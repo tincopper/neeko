@@ -21,7 +21,6 @@ describe('ProjectGroup — 拖拽把手范围与键盘契约', () => {
     render(
       <ProjectGroup
         name="neeko"
-        sessionCount={2}
         expanded
         actions={{ onToggle: vi.fn(), onContextMenu: vi.fn() }}
         dragHandleProps={{ onPointerDown }}
@@ -41,14 +40,7 @@ describe('ProjectGroup — 拖拽把手范围与键盘契约', () => {
 
   it('不传 dragHandleProps 时项目头照常可点（折叠语义不受影响）', () => {
     const onToggle = vi.fn();
-    render(
-      <ProjectGroup
-        name="neeko"
-        sessionCount={1}
-        expanded
-        actions={{ onToggle, onContextMenu: vi.fn() }}
-      />,
-    );
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle, onContextMenu: vi.fn() }} />);
     fireEvent.click(screen.getByTestId('project-group-header'));
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
@@ -59,7 +51,6 @@ describe('ProjectGroup — 拖拽把手范围与键盘契约', () => {
     render(
       <ProjectGroup
         name="neeko"
-        sessionCount={1}
         expanded
         actions={{ onToggle, onContextMenu: vi.fn() }}
         // 真实 `listeners` 不含 `onKeyDown`（键盘激活靠 `attributes`，本项目不传）。

@@ -7,7 +7,6 @@ function setup(overrides: Partial<React.ComponentProps<typeof ProjectGroup>> = {
   const onToggle = vi.fn();
   const props: React.ComponentProps<typeof ProjectGroup> = {
     name: 'neeko',
-    sessionCount: 3,
     expanded: true,
     actions: { onToggle, ...overrides.actions },
     ...overrides,
@@ -22,15 +21,14 @@ describe('ProjectGroup header', () => {
    * 不再是名字后面的 `(N)`，也不再画独立的浮动 pill 底色。
    * hover 期间计数文本淡出、动作槽淡入，两者不叠影。
    */
-  it('会话数渲染为行尾文本（无浮动底色块）', () => {
-    setup({ sessionCount: 2 });
+  /**
+   * 2026-11-20 用户定案：项目行右侧不再显示会话数 —— 头行右侧只保留 hover 动作槽。
+   * 计数元素必须连 DOM 都不出现（不是 opacity 0 隐藏），避免残留可聚焦/可读内容。
+   */
+  it('不再渲染行尾计数（2026-11-20 定案：右侧只留动作槽）', () => {
+    setup({ name: 'neeko' });
     expect(screen.getByText('neeko')).toBeInTheDocument();
-    const count = screen.getByTestId('project-group-count');
-    expect(count).toBeInTheDocument();
-    expect(count).toHaveTextContent('2');
-    expect(count).toHaveClass('group-hover/proj:opacity-0');
-    expect(count).not.toHaveClass('bg-bg-tertiary');
-    expect(count).not.toHaveClass('rounded-full');
+    expect(screen.queryByTestId('project-group-count')).not.toBeInTheDocument();
   });
 
   it('渲染基于 name 派生的字母 avatar（方案 C：20px 无描边小方块）', () => {
@@ -52,9 +50,8 @@ describe('ProjectGroup header', () => {
     expect(header).toHaveClass('group/proj');
     // 根容器不再带命名组：展开区是 header 的兄弟，不在 group 后代链上
     expect(screen.getByTestId('project-group-root')).not.toHaveClass('group/proj');
-    // 依赖该组的两个视觉仍以 header 为祖先
+    // 依赖该组的视觉仍以 header 为祖先
     expect(screen.getByTestId('project-group-actions')).toHaveClass('group-hover/proj:opacity-100');
-    expect(screen.getByTestId('project-group-count')).toHaveClass('group-hover/proj:opacity-0');
   });
 
   /**
@@ -107,14 +104,14 @@ describe('ProjectGroup header', () => {
 
   it('展开时渲染 children；折叠时隐藏 children', () => {
     const { rerender } = render(
-      <ProjectGroup name="neeko" sessionCount={1} expanded actions={{ onToggle: vi.fn() }}>
+      <ProjectGroup name="neeko" expanded actions={{ onToggle: vi.fn() }}>
         <span data-testid="session-child">child</span>
       </ProjectGroup>,
     );
     expect(screen.getByTestId('session-child')).toBeInTheDocument();
 
     rerender(
-      <ProjectGroup name="neeko" sessionCount={1} expanded={false} actions={{ onToggle: vi.fn() }}>
+      <ProjectGroup name="neeko" expanded={false} actions={{ onToggle: vi.fn() }}>
         <span data-testid="session-child">child</span>
       </ProjectGroup>,
     );
@@ -126,9 +123,7 @@ describe('ProjectGroup hover actions', () => {
   it('提供 onAddWorktree 时渲染 + 按钮，点击不触发 onToggle 但触发 callback', () => {
     const onToggle = vi.fn();
     const onAddWorktree = vi.fn();
-    render(
-      <ProjectGroup name="neeko" sessionCount={1} expanded actions={{ onToggle, onAddWorktree }} />,
-    );
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle, onAddWorktree }} />);
     fireEvent.click(screen.getByTitle('New Worktree'));
     expect(onAddWorktree).toHaveBeenCalledTimes(1);
     expect(onToggle).not.toHaveBeenCalled();
@@ -141,7 +136,6 @@ describe('ProjectGroup hover actions', () => {
     render(
       <ProjectGroup
         name="neeko"
-        sessionCount={1}
         expanded
         actions={{
           onToggle: vi.fn(),
@@ -160,7 +154,7 @@ describe('ProjectGroup hover actions', () => {
   });
 
   it('未提供回调时不渲染对应按钮', () => {
-    render(<ProjectGroup name="neeko" sessionCount={1} expanded actions={{ onToggle: vi.fn() }} />);
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle: vi.fn() }} />);
     expect(screen.queryByTitle('Open in IDE')).not.toBeInTheDocument();
     expect(screen.queryByTitle('Git actions')).not.toBeInTheDocument();
     expect(screen.queryByTitle('Remove project')).not.toBeInTheDocument();
@@ -169,20 +163,13 @@ describe('ProjectGroup hover actions', () => {
 
   it('Chevron 按钮独立触发 onToggle', () => {
     const onToggle = vi.fn();
-    render(<ProjectGroup name="neeko" sessionCount={1} expanded actions={{ onToggle }} />);
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle }} />);
     fireEvent.click(screen.getByTitle('Collapse'));
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
   it('expanded=false 时 Chevron title=Expand', () => {
-    render(
-      <ProjectGroup
-        name="neeko"
-        sessionCount={1}
-        expanded={false}
-        actions={{ onToggle: vi.fn() }}
-      />,
-    );
+    render(<ProjectGroup name="neeko" expanded={false} actions={{ onToggle: vi.fn() }} />);
     expect(screen.getByTitle('Expand')).toBeInTheDocument();
   });
 });
@@ -190,14 +177,7 @@ describe('ProjectGroup hover actions', () => {
 describe('ProjectGroup right-click', () => {
   it('提供 onContextMenu 时右键触发回调', () => {
     const onContextMenu = vi.fn();
-    render(
-      <ProjectGroup
-        name="neeko"
-        sessionCount={1}
-        expanded
-        actions={{ onToggle: vi.fn(), onContextMenu }}
-      />,
-    );
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle: vi.fn(), onContextMenu }} />);
     fireEvent.contextMenu(screen.getByTestId('project-group-header'));
     expect(onContextMenu).toHaveBeenCalledTimes(1);
   });
@@ -206,13 +186,7 @@ describe('ProjectGroup right-click', () => {
 describe('ProjectGroup avatar color override', () => {
   it('提供 avatarColor 时优先用作 avatar 颜色', () => {
     render(
-      <ProjectGroup
-        name="neeko"
-        avatarColor="#e06c75"
-        sessionCount={1}
-        expanded
-        actions={{ onToggle: vi.fn() }}
-      />,
+      <ProjectGroup name="neeko" avatarColor="#e06c75" expanded actions={{ onToggle: vi.fn() }} />,
     );
     const avatar = screen.getByTestId('project-group-avatar');
     expect(avatar).toBeInTheDocument();
@@ -222,8 +196,8 @@ describe('ProjectGroup avatar color override', () => {
   });
 
   it('avatarColor 缺省时走 hash 兜底（与同名稳定一致）', () => {
-    render(<ProjectGroup name="neeko" sessionCount={1} expanded actions={{ onToggle: vi.fn() }} />);
-    render(<ProjectGroup name="neeko" sessionCount={1} expanded actions={{ onToggle: vi.fn() }} />);
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle: vi.fn() }} />);
+    render(<ProjectGroup name="neeko" expanded actions={{ onToggle: vi.fn() }} />);
     const avatars = screen.getAllByTestId('project-group-avatar');
     expect(avatars.length).toBeGreaterThanOrEqual(2);
     expect(avatars[0].style.color).toBe(avatars[1].style.color);

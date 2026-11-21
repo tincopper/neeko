@@ -156,7 +156,6 @@ const ConnectionProjectCard: React.FC<ConnectionProjectCardProps> = React.memo(
 
     // ── derived values for ProjectGroup / SessionRow ──
     const worktrees = gitInfo?.worktrees ?? [];
-    const sessionCount = 1 + worktrees.length;
     const ideIconSrc = project.selected_ide
       ? getIdeIconByCommand(project.selected_ide, ideCommandOverrides)
       : undefined;
@@ -193,7 +192,6 @@ const ConnectionProjectCard: React.FC<ConnectionProjectCardProps> = React.memo(
           dragHandleProps={listeners}
           name={project.name}
           avatarColor={project.avatar_color}
-          sessionCount={sessionCount}
           expanded={!collapsed}
           ideIconSrc={ideIconSrc}
           actions={{

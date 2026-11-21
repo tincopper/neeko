@@ -11,7 +11,7 @@ import {
 } from '@/shared/components/icons';
 import { getAvatarStyle, getProjectInitials } from '@/shared/utils/projectAvatar';
 
-import HoverActionSlot, { META_FADE_GROUP_CLASSES } from './HoverActionSlot';
+import HoverActionSlot from './HoverActionSlot';
 
 interface ProjectGroupActions {
   /** 折叠/展开切换。点击 header 主体或 chevron 按钮均触发 */
@@ -38,8 +38,6 @@ interface ProjectGroupProps {
    * `null/undefined` 表示由 name 的 DJB2 hash 兜底。
    */
   avatarColor?: string | null;
-  /** 会话总数（一项 = 1 主终端 + worktrees.length） */
-  sessionCount: number;
   /** 是否展开 */
   expanded: boolean;
   /** 项目头与子行的交互回调（折叠 / 右键 / hover 动作槽） */
@@ -114,7 +112,6 @@ const HeaderActionButton: React.FC<HeaderActionButtonProps> = ({
 const ProjectGroup: React.FC<ProjectGroupProps> = ({
   name,
   avatarColor,
-  sessionCount,
   expanded,
   actions,
   ideIconSrc,
@@ -187,19 +184,11 @@ const ProjectGroup: React.FC<ProjectGroupProps> = ({
         <span className="flex-1 min-w-0 text-[var(--font-size)] font-medium text-text-primary truncate">
           {name}
         </span>
-        {/* 计数文本：行尾对齐；hover 时让位给动作槽（同一位置只说一件事） */}
-        <span
-          data-testid="project-group-count"
-          className={cn(
-            'shrink-0 px-1.5 py-1 font-mono text-[0.75em] leading-none text-text-muted transition-opacity',
-            META_FADE_GROUP_CLASSES.proj,
-          )}
-        >
-          {sessionCount}
-        </span>
+        {/* 计数已移除（2026-11-20 定案）：头行右侧只保留 hover 动作槽 ——
+            同一位置只说一件事，动作槽淡入时无需再让位给计数 */}
 
         {/* 统一 HoverActionSlot：hover 时出现，不消耗 flex 空间；用与 header hover 一致的实底
-            压住项目名 / 计数，不画圆角、阴影或额外内边距，避免浮块 */}
+            压住项目名，不画圆角、阴影或额外内边距，避免浮块 */}
         <HoverActionSlot
           testId="project-group-actions"
           group="proj"

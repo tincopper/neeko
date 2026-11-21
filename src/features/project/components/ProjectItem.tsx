@@ -109,7 +109,6 @@ const ProjectItem: React.FC<ProjectItemProps & ProjectItemViewExtras> = ({
     });
   };
 
-  const sessionCount = 1 + (project.git_info?.worktrees.length ?? 0);
   const hasGitActions = !!(onCommit || (project.git_info && (onPush || onPull)));
   const ideIconSrc = project.selected_ide
     ? getIdeIconByCommand(project.selected_ide, ideCommandOverrides)
@@ -133,7 +132,6 @@ const ProjectItem: React.FC<ProjectItemProps & ProjectItemViewExtras> = ({
       <ProjectGroup
         name={project.name}
         avatarColor={project.avatar_color}
-        sessionCount={sessionCount}
         expanded={!projectCollapsed}
         ideIconSrc={ideIconSrc}
         forceShowActions={gitMenuOpen}
