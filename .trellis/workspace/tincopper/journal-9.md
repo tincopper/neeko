@@ -1503,3 +1503,23 @@ Session summary was not supplied.
 ### Next Steps
 
 - 成员独立 worktree 的后端判据（execution.rs:400）放开后，把 useTeamFreeWorktrees 的判据从「团队的树」扩成「团队 ∪ 成员的树」
+
+
+## Session 488: 侧栏项目列表 H1「唯一高亮」落地（去岛式容器）
+<!-- trellis-session: v=2 fp=315da2caf0a19e93 -->
+
+**Date**: 2026-11-21
+**Task**: 侧栏项目列表 H1「唯一高亮」落地（去岛式容器）
+**Branch**: `main`
+
+### Summary
+
+按 2026-11-21 拍板的 H1 方案重构侧栏项目列表：废止方案 C 岛式容器，所有项目零装饰、统一 mb-2.5 间距，唯一差异=当前项目一块 --bg-hot 表面色底（亮色主题加 1px --border-hot 描边）；块内 hover 经 [--bg-hover:var(--bg-hot-hover)] 作用域覆盖自动换档（light/claude 白块内 hover 比海面还深的问题）。节奏修复随行落地：ProjectGroup 折叠箭头移出 hover 槽常驻（槽 right-7）、相邻单元行 2px（.sidebar-unit-row 相邻选择器）、SessionList 左导轨（--sidebar-rail）、会话行 pl-2.5、ProjectTeamList mt-0.5 补组件边界间距。新增主题契约 4 token（bg-hot/bg-hot-hover/border-hot/sidebar-rail）登记进 themeVariables.ts surface 组并同步五主题文件。验证：vitest related 165 绿 + check:quick 16/16 护栏绿 + vite build 产物确认 bg-bg-hot/相邻规则/变量覆盖/导轨 before 变体均生成。未提交（按规范不主动 commit）。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
