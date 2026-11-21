@@ -156,3 +156,25 @@ describe('ProjectItem — 打开本项目的 Tasks（design §4.2c）', () => {
     expect(screen.queryByText('Open Tasks')).not.toBeInTheDocument();
   });
 });
+
+describe('ProjectItem — H1「唯一高亮」当前项目块（2026-11-21）', () => {
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue(undefined);
+  });
+
+  it('当前项目根节点带 bg-bg-hot 与块内 hover 换档覆盖；非当前项目零装饰', () => {
+    const project = createProject();
+    const actions = createActions();
+
+    const { rerender } = render(<ProjectItem project={project} isActive actions={actions} />);
+    const root = screen.getByTestId('project-card');
+    // 「唯一高亮」的核心语义：只有当前项目一块底（H1，2026-11-21）
+    expect(root).toHaveClass('bg-bg-hot');
+    // 块内 hover 换档 = 覆盖 Tailwind 命名空间变量（机理见 ProjectItem 注释）
+    expect(root).toHaveClass('[--color-bg-hover:var(--bg-hot-hover)]');
+
+    rerender(<ProjectItem project={project} isActive={false} actions={actions} />);
+    expect(root).not.toHaveClass('bg-bg-hot');
+  });
+});

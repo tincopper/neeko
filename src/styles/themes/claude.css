@@ -24,6 +24,14 @@
   --bg-hover:     #dcd4c8;
   --bg-selected:  #d5ccbe;
 
+  /* 侧栏当前项目块（2026-11-21 H1，取值原则见 themeVariables.ts surface 组）：
+   * 亮色主题的选中语义是「加深」（与 dark 的提亮相反）：hot 底 = 海面→hover 阶梯的
+   * **~5% 档**（f0ebe2→efeae1→dcd4c8），与 light/classic 同批收敛（用户指令「跟着
+   * 一起调」）。曾取表面色 #faf7f2（白块与海面融为一体）、bg-tertiary #e6dfd6
+   * （50% 档，实测偏重），均已废止。与海面只差 (1,1,1)，8bit 可表示下限附近。 */
+  --bg-hot:       #efeae1;
+  --bg-hot-hover: #dcd4c8;
+
   /* Text */
   --text-primary:   #2d1e14;
   /* 弱分割线：claude —— 亮底，深色 8%（原值 4% 白在亮底上完全不可见） */

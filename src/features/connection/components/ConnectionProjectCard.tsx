@@ -180,9 +180,15 @@ const ConnectionProjectCard: React.FC<ConnectionProjectCardProps> = React.memo(
         ref={setNodeRef}
         style={style}
         data-project-id={project.id}
+        data-testid="project-card"
         className={cn(
-          // 方案 C：与本地 `ProjectItem` 同一套岛式容器（岛内缩进由 `ProjectGroup` 给）
-          'relative mb-1.5 rounded-lg bg-bg-secondary overflow-visible',
+          // H1「唯一高亮」（2026-11-21 定案）：与本地 `ProjectItem` 同一套——所有项目
+          // 零装饰、统一 10px 间距，唯一差异 = 当前项目一块 `--bg-hot` 表色底；
+          // 块内 hover 经 `[--color-bg-hover:var(--bg-hot-hover)]` 覆盖 Tailwind 命名空间
+          // 变量自动换档（为什么是 --color-bg-hover 而不是 --bg-hover，机理详见
+          // themeVariables.ts surface 组注释与 ProjectItem 同位置注释）。
+          'relative mb-2.5 rounded-lg overflow-visible',
+          isActive && 'bg-bg-hot [--color-bg-hover:var(--bg-hot-hover)]',
           isDragging && 'opacity-50 scale-[1.02] shadow-lg shadow-black/20 z-50',
           !isDragging && 'cursor-grab',
         )}

@@ -42,7 +42,29 @@ export const THEME_VARIABLE_GROUPS = {
   /** Titlebar 渐变色 */
   titlebar: ['--titlebar-gradient-start'],
 
-  /** 表面层级：primary（海面）→ secondary（浮岛）→ tertiary（浮岛内区块） */
+  /** 表面层级：primary（海面）→ secondary（浮岛）→ tertiary（浮岛内区块）。
+   *
+   * `--bg-hot` / `--bg-hot-hover`（2026-11-21 H1「唯一高亮」定案）：
+   * 侧栏项目列表里**只有当前项目**是一块带底的容器（岛反过来用：不是人人都一块底，
+   * 而是只有当前项目一块）。**取值原则**：hot 底在该主题「海面→hover」阶梯上取位，
+   * 块内 hover 取阶梯上更深的一档（light 因 8bit 精度收敛实际跳到 bg-selected 值，
+   * 跨过全局 hover 档 —— 见 light.css 注释）；**位置按各主题观感校准，不追求跨主题同比例** —— dark 基准
+   * 38.5%（0.225，用户确认符合预期）；**其余四主题同批收敛到 ~5%**（light #eaebef /
+   * classic-dark #272a30 / claude #efeae1 / odp #292d36，四轮指令 40% → 25% → 10% →
+   * 5%）—— 浅底上块的存在感压到极隐约；**与海面均只差 (1,1,1)，8bit RGB 可表示
+   * 下限**，再降只能等于海面（块消失）。**不要取
+   * bg-secondary**：dark 之外的表面色要么与海面几乎融为一体（light/claude 白块），
+   * 要么反向变暗（classic-dark），要么唤起旧岛式容器的联想（odp）—— 四主题实测
+   * 均「不符合预期」。曾配 1px 描边（`--border-hot`）与会话导轨（`--sidebar-rail`），
+   * 用户看过真实渲染后拍板全部去掉 —— 线条噪声 > 边界收益，两个 token 一并废止。
+   *
+   * 块内 hover 换档机制：hot 块容器上覆盖 Tailwind 的**命名空间变量**
+   * `[--color-bg-hover:var(--bg-hot-hover)]` —— 注意覆盖 `--bg-hover` 无效：
+   * `bg-bg-hover` 编译产物消费 `var(--color-bg-hover)`，而
+   * `--color-bg-hover: var(--bg-hover)` 在 :root 求值后的**计算值**继承给子树，
+   * 子树覆盖 `--bg-hover` 不会让它重算（2026-11-21 实测踩坑）。覆盖后子树里既有的
+   * `hover:bg-bg-hover` / HoverActionSlot 实底自动换档，组件层零改动。
+   */
   surface: [
     '--bg-primary',
     '--bg-gradient-start',
@@ -51,6 +73,8 @@ export const THEME_VARIABLE_GROUPS = {
     '--bg-tertiary',
     '--bg-hover',
     '--bg-selected',
+    '--bg-hot',
+    '--bg-hot-hover',
   ],
 
   /** 文字层级 */

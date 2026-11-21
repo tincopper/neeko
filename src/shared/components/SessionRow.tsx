@@ -201,9 +201,10 @@ const SessionRow: React.FC<SessionRowProps> = ({
       <div
         data-testid="unit-row"
         className={cn(
-          // 岛内几何（方案 C）：行自带左右 8px / 上下 5px 内距，不再有 `mx-1.5` ——
-          // 岛的左右缩进由 `ProjectGroup` 展开区统一给。
-          'group relative flex items-center gap-2 pl-2 pr-1.5 py-[5px] rounded-md transition-colors',
+          // 行几何（2026-11-21 H1 定案）：行自带左右 8px / 上下 5px 内距，块的左右缩进由
+          // `ProjectGroup` 展开区统一给。`sidebar-unit-row` 配合 tailwind.css 的相邻选择器
+          // 给相邻单元行之间 2px 间距（一摞 worktree 拆成「一格一个」）。
+          'sidebar-unit-row group relative flex items-center gap-2 pl-2 pr-1.5 py-[5px] rounded-md transition-colors',
           'hover:bg-bg-hover',
           deleting && 'wt-deleting',
           // 三态：子行被选中 ⇒ 父行不填充（把「当前」让给子行）；否则按单元是否当前填充。
@@ -270,8 +271,9 @@ const SessionRow: React.FC<SessionRowProps> = ({
           </HoverActionSlot>
         ) : null}
       </div>
-      {/* 子列表：不画竖线（窄侧栏里是持续噪声），只缩进约一个「图标槽」——
-          看得从属关系，又不会把会话行推到面板中间。 */}
+      {/* 子列表：缩进约一个「图标槽」。不画导轨（2026-11-21 用户在真实渲染后定案，
+          重新确认 2026-11-08 的判断 —— 竖线在窄侧栏里是持续噪声），会话从属靠缩进 +
+          相邻单元行 2px（`.sidebar-unit-row`）表达。 */}
       {hasChildren && expanded ? <div className="ml-5 mr-0.5 mb-0.5">{children}</div> : null}
     </>
   );

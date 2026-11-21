@@ -138,7 +138,9 @@ const ProjectTeamList: React.FC<ProjectTeamListProps> = React.memo(
     );
 
     return (
-      <div role="list" aria-label="Teams" className="flex flex-col gap-0.5 pb-0.5">
+      // `mt-0.5`（2026-11-21 H1 节奏定案）：本容器隔断了 `.sidebar-unit-row` 的相邻
+      // 选择器（行与行之间隔着这层 div），团队块与最后一个地点行之间的 2px 由它补上。
+      <div role="list" aria-label="Teams" className="mt-0.5 flex flex-col gap-0.5 pb-0.5">
         {teams.map((team) => (
           <ProjectTeamRow
             key={team.teamId}

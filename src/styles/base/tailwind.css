@@ -10,6 +10,11 @@
   --color-bg-tertiary: var(--bg-tertiary);
   --color-bg-hover: var(--bg-hover);
   --color-bg-selected: var(--bg-selected);
+  /* 侧栏当前项目块（H1「唯一高亮」）：只有当前项目一块底。块内 hover 档不经 @theme
+   * 映射 —— 换档机制是 hot 块容器上覆盖 Tailwind **命名空间变量**
+   * `[--color-bg-hover:var(--bg-hot-hover)]`（覆盖 `--bg-hover` 无效，机理见
+   * themeVariables.ts surface 组注释），子树里既有的 bg-bg-hover 自动切档。 */
+  --color-bg-hot: var(--bg-hot);
   --color-text-primary: var(--text-primary);
   --color-text-secondary: var(--text-secondary);
   --color-text-muted: var(--text-muted);
@@ -113,6 +118,14 @@
  * 父级（单元行）用中性 `--bg-selected`，两级仍是不同通道，嵌套时不会「同色套同色」。 */
 @utility row-current {
   background: rgba(var(--accent-blue-rgb), 0.12);
+}
+
+/* 侧栏相邻单元行 2px（2026-11-21 H1「唯一高亮」节奏定案）：local / worktree / team
+ * 共用同一行几何（SessionRow），零间距时一摞 worktree 读成一坨；2px 让每个单元成格，
+ * 会话子块的从属靠缩进 + 这层格距表达（导轨经用户真实渲染后拍板废止）。
+ * 相邻选择器进不了 @utility（编译期单类名），落成普通规则；消费方只要挂 `.sidebar-unit-row`。 */
+.sidebar-unit-row + .sidebar-unit-row {
+  margin-top: 2px;
 }
 
 /* 完全隐藏滚动条但 **保留滚动能力**（滚轮 / 触控板 / 键盘 / scrollIntoView 全不受影响）。

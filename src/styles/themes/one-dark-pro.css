@@ -91,6 +91,13 @@
   --bg-hover:     #434852;
   --bg-selected:  #4d5666;
 
+  /* 侧栏当前项目块（2026-11-21 H1，取值原则见 themeVariables.ts surface 组）：
+   * hot 底 = 海面→hover 阶梯的**~5% 档**（282c34→292d36→434852），与 light/classic
+   * 同批收敛（用户指令「跟着一起调」）。曾取 bg-secondary #333842（旧岛底色联想）、
+   * bg-tertiary #383e4a（55% 档，实测偏重），均已废止。 */
+  --bg-hot:       #292d36;
+  --bg-hot-hover: #434852;
+
   /* Text */
   --text-primary:   #abb2bf;
   /* 弱分割线：one-dark-pro —— 等效原值 */

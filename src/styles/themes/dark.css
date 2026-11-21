@@ -26,6 +26,12 @@
   --bg-hover:     oklch(0.3 0 0);
   --bg-selected:  oklch(0.35 0 0);
 
+  /* 侧栏当前项目块（2026-11-21 H1「唯一高亮」定案，取值原则见 themeVariables.ts surface 组）：
+   * hot 底 = 海面→hover 阶梯的**中间醒目档**（0.178→0.225→0.3）。本主题的取值是全部
+   * 五主题里第一个被用户确认「符合预期」的基准，其余主题按同一原则取各自色阶中点。 */
+  --bg-hot:       oklch(0.225 0 0);
+  --bg-hot-hover: oklch(0.3 0 0);
+
   /* Text */
   --text-primary:   oklch(0.985 0 0);
   /* 弱分割线：dark —— 等效原值 */

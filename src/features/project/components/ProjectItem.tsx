@@ -121,10 +121,23 @@ const ProjectItem: React.FC<ProjectItemProps & ProjectItemViewExtras> = ({
       ref={setNodeRef}
       style={style}
       data-project-id={project.id}
+      data-testid="project-card"
       className={cn(
-        // 方案 C（2026-11-08 定案）：项目卡 = 岛式容器（淡起底的圆角块），岛间距 6px
-        // 承担项目分隔（旧 `mb-0.5` + 无底通栏卡废止）。岛内缩进由 `ProjectGroup` 给。
-        'relative mb-1.5 rounded-lg bg-bg-secondary overflow-visible',
+        // H1「唯一高亮」（2026-11-21 定案，废止方案 C 的岛式容器）：所有项目零装饰、
+        // 统一 10px 间距；唯一差异 = 当前项目一块表面色底（`--bg-hot`）。岛反过来用——
+        // 不是人人都一块底，而是只有当前项目一块，割裂感（11-21 反馈）随之消失。
+        // 无描边：真实渲染后用户拍板去掉外围线条（曾用 1px 内描边定义亮色白块边界，
+        // 观感噪声 > 收益）。
+        //
+        // `[--color-bg-hover:var(--bg-hot-hover)]` 是块内 hover 换档：`bg-bg-hover` 编译
+        // 产物消费的是 Tailwind @theme 命名空间变量 `--color-bg-hover`（`var(--bg-hover)`
+        // 在 **:root 求值后的计算值**继承给子树 —— 覆盖 `--bg-hover` 不会让它重算，实测
+        // 无效）。在 hot 块上覆盖 `--color-bg-hover` 本身，子树里既有的
+        // `hover:bg-bg-hover` / HoverActionSlot 实底自动切到块内档 —— 亮色主题的全局
+        // hover 比海面还深，块内沿用会「悬停时块内反而比块外灰」（机理详见
+        // themeVariables.ts surface 组注释）。
+        'relative mb-2.5 rounded-lg overflow-visible',
+        isActive && 'bg-bg-hot [--color-bg-hover:var(--bg-hot-hover)]',
         isDragging && 'opacity-50 scale-[1.02] shadow-lg shadow-black/20 z-50',
         !isDragging && 'cursor-grab',
       )}

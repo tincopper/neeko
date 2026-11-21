@@ -71,7 +71,7 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
   }, [draft, onRename, session]);
 
   const rowClass = cn(
-    // 「当前」由 `row-current` 一个语义类表达（强调色淡底，见 `styles/base/tailwind.css`）。
+    // 「当前」由 `row-current` 一个语义类表达（强调色 12%，见 `styles/base/tailwind.css`）。
     // hover 与「菜单/聚焦强制显示」统一铺 `bg-bg-hover`，让行尾覆盖槽不会变成孤立色块。
     'group/session relative flex w-full items-center gap-1.5 rounded-[5px] pl-2 pr-1.5 py-1 transition-colors',
     'hover:bg-bg-hover',

@@ -90,6 +90,8 @@ const SessionList: React.FC<SessionListProps> = ({
   const remaining = sessions.length - visible.length;
 
   return (
+    // 不画左导轨（2026-11-21 用户在真实渲染后定案，废止同日早间的「加导轨」草案）：
+    // 竖线在真实侧栏里仍是持续噪声，会话从属靠 20px 缩进 + 相邻单元行 2px 表达。
     <div className={cn('flex flex-col gap-0.5 pb-1', className)} role="list">
       {visible.map((session) => (
         <SessionListRow

@@ -196,3 +196,44 @@ describe('ConnectionProjectCard (WSL)', () => {
     expect(screen.queryByText('↑3')).not.toBeInTheDocument();
   });
 });
+
+describe('ConnectionProjectCard — H1「唯一高亮」当前项目块（2026-11-21）', () => {
+  beforeEach(() => {
+    vi.mocked(invoke).mockReset();
+    vi.mocked(invoke).mockResolvedValue([]);
+    useWorkspaceStore.setState({ byProject: {} });
+    useProjectStore.setState({ statuses: {} });
+    useGitStore.setState({ aheadBehind: {} });
+  });
+
+  it('当前项目根节点带 bg-bg-hot 与块内 hover 换档覆盖；非当前项目零装饰', () => {
+    const project = makeWslProject();
+
+    const { rerender } = render(
+      <ConnectionProjectCard
+        project={project}
+        entryId="entry-1"
+        source={{ type: 'wsl', distro: 'Ubuntu' }}
+        isActive
+        onSelectProject={vi.fn()}
+        onRemoveProject={vi.fn()}
+      />,
+    );
+    const root = screen.getByTestId('project-card');
+    // 与本地 ProjectItem 同一套「唯一高亮」语义（H1，2026-11-21）
+    expect(root).toHaveClass('bg-bg-hot');
+    expect(root).toHaveClass('[--color-bg-hover:var(--bg-hot-hover)]');
+
+    rerender(
+      <ConnectionProjectCard
+        project={project}
+        entryId="entry-1"
+        source={{ type: 'wsl', distro: 'Ubuntu' }}
+        isActive={false}
+        onSelectProject={vi.fn()}
+        onRemoveProject={vi.fn()}
+      />,
+    );
+    expect(root).not.toHaveClass('bg-bg-hot');
+  });
+});

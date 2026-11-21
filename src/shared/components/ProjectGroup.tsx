@@ -125,23 +125,24 @@ const ProjectGroup: React.FC<ProjectGroupProps> = ({
   const initials = getProjectInitials(name);
 
   return (
-    // 项目卡是**岛式容器**（`bg-bg-secondary` 圆角块由调用方根节点负责，见
-    // `ProjectItem` / `ConnectionProjectCard`）；本组件负责岛内的行几何。
+    // 项目卡容器（2026-11-21 H1「唯一高亮」定案，废止方案 C 的岛式容器）：根节点的
+    // 底色/描边/hover 换档由 `ProjectItem` / `ConnectionProjectCard` 负责并记录，本组件
+    // 只负责行几何（头行 / 展开区缩进）。非当前项目零装饰，头行 `mx-1 mt-1` 的缩进
+    // 仍然保留 —— hot 块的内缩与全员行位置由它统一对齐。
     //
-    // 分割线史（2026-10-27 用户定案）：项目之间不画横杠 —— 原实现
-    // `border-b border-white/[0.04]`（4% 白，亮色主题下完全不可见），连带删除了为它
-    // 服务的 isLast 数据链。方案 C 落地后分隔职责由岛间距（`mb-1.5`）承担，结论不变。
+    // 分隔史：2026-10-27 定案项目之间不画横杠（4% 白不可见）；方案 C 交由岛间距承担；
+    // H1 起分隔职责 = 统一间距（`mb-2.5`）+「只有当前项目一块底」的对照，结论不变。
     //
-    // 项目头**重新铺 hover 底**（2026-11-08 方案 C 定案，废止 2026-11-03 的通栏定案）：
-    // 岛式布局里项目头是「岛内的第一行」，与单元行同一套 hover 反馈才一致；且头已随岛
-    // 内缩（`mx-1`），不再是通栏 —— 当年「经典滚动条占位留通高竖条」的前提消失。
-    // 悬停的完整表达：头铺 hover 实底 + 计数文本淡出 + 动作槽淡入（三者同一时刻只说一件事）。
+    // 项目头**铺 hover 底**（2026-11-08 定案维持）：与单元行同一套 hover 反馈才一致；
+    // 当年「经典滚动条占位留通高竖条」的前提随通栏消失而不成立。
+    // 悬停的完整表达：头铺 hover 实底 + 动作槽淡入（同一时刻只说一件事）；块内 hover
+    // 档由 hot 块的 `--color-bg-hover` 作用域覆盖自动切换（见 ProjectItem 注释）。
     // 菜单展开（forceShowActions）时也让 header 保持同一层实底，否则动作槽会变成孤立色块。
     //
     // `group/proj` 挂在**项目头这一行**（2026-11-08 用户定案）：挂在整张卡外层时，
     // hover 到展开的 local / 会话行也会命中命名组，于是「鼠标只是路过会话」项目工具栏
     // 就冒出来。收窄到 header 行后，动作槽与 pill 的 hover 门只认项目头自己。
-    // 键盘聚焦另有指示（`ring-inset`：外扩的环会被 Island 的 overflow-hidden 裁掉）。
+    // 键盘聚焦用 `ring-inset`：环画在行内，不会被任何祖先的圆角/裁剪吃掉。
     <div data-testid="project-group-root">
       <div
         ref={dragHandleRef}
@@ -151,7 +152,9 @@ const ProjectGroup: React.FC<ProjectGroupProps> = ({
         // 就变成「拖动了整个项目」，卡片会被抬起并跟手 —— 用户看到的是「项目块自己飘了」。
         {...dragHandleProps}
         className={cn(
-          'group/proj flex items-center gap-2 mx-1 mt-1 px-1.5 py-[5px] rounded-md cursor-pointer relative hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-blue',
+          // `pr-7` 给常驻折叠箭头让位（H1 定案：折叠 affordance 不进 hover 槽，见 slot 处注释），
+          // 名字在箭头前截断。
+          'group/proj flex items-center gap-2 mx-1 mt-1 pl-1.5 pr-7 py-[5px] rounded-md cursor-pointer relative hover:bg-bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-blue',
           forceShowActions && 'bg-bg-hover',
         )}
         onClick={actions.onToggle}
@@ -188,12 +191,13 @@ const ProjectGroup: React.FC<ProjectGroupProps> = ({
             同一位置只说一件事，动作槽淡入时无需再让位给计数 */}
 
         {/* 统一 HoverActionSlot：hover 时出现，不消耗 flex 空间；用与 header hover 一致的实底
-            压住项目名，不画圆角、阴影或额外内边距，避免浮块 */}
+            压住项目名，不画圆角、阴影或额外内边距，避免浮块。
+            `right-7` 为右侧常驻折叠箭头让位（H1 定案，见 slot 后的独立按钮注释）。 */}
         <HoverActionSlot
           testId="project-group-actions"
           group="proj"
           forceShow={forceShowActions}
-          rightClassName="right-2"
+          rightClassName="right-7"
           className="gap-0.5"
         >
           {actions.onOpenIde ? (
@@ -236,15 +240,29 @@ const ProjectGroup: React.FC<ProjectGroupProps> = ({
               <PlusIcon size={15} />
             </HeaderActionButton>
           ) : null}
-          <HeaderActionButton title={expanded ? 'Collapse' : 'Expand'} onClick={actions.onToggle}>
-            <ChevronRightIcon
-              size={15}
-              className={cn('transition-transform duration-150', expanded && 'rotate-90')}
-            />
-          </HeaderActionButton>
         </HoverActionSlot>
+        {/* 折叠箭头**常驻**（2026-11-21 H1 定案，修订 2026-11-08「动作槽收编一切」）：
+            折叠/展开是头行唯一的静态 affordance，藏进 hover 槽意味着非悬停时折叠态与
+            展开态长得一模一样（原型对比实证）。动作槽右移让位（right-7），名字在
+            `pr-7` 处截断。箭头自身不铺底常显；hover 反馈 = 图标变色 + bg-hover 底
+            （行已悬停时同色，靠变色区分）。 */}
+        <button
+          type="button"
+          title={expanded ? 'Collapse' : 'Expand'}
+          aria-expanded={expanded}
+          className="absolute right-1.5 top-1/2 flex h-[21px] w-[21px] -translate-y-1/2 items-center justify-center rounded-md bg-transparent border-none text-text-muted transition hover:bg-bg-hover hover:text-text-primary cursor-pointer shrink-0"
+          onClick={(e) => {
+            e.stopPropagation();
+            actions.onToggle();
+          }}
+        >
+          <ChevronRightIcon
+            size={15}
+            className={cn('transition-transform duration-150', expanded && 'rotate-90')}
+          />
+        </button>
       </div>
-      {/* 展开区：岛内左右各缩 4px（行不再自带 `mx-1.5`，缩进由这里统一给） */}
+      {/* 展开区：相对块左右各缩 4px（行不再自带 `mx-1.5`，缩进由这里统一给） */}
       {expanded ? <div className="px-1 pb-1">{children}</div> : null}
     </div>
   );
