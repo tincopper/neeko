@@ -98,13 +98,20 @@ export function useGitStatusEventsSync() {
       }
     });
 
-    const unlistenFocus = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-      if (!focused) return;
-      // 当前视图所在单元 —— 经唯一派生点取（见 workspaceStore.selectActiveWorkspaceKey）
-      const key = activeWorkspaceKeyOf();
-      if (!key) return;
-      debounce.schedule(key, (k) => void refreshWorkspaceStatus(k));
-    });
+    // 窗口聚焦 hint 只在 Tauri 环境可用：`getCurrentWindow` 读 `__TAURI_INTERNALS__`，
+    // 纯浏览器（debugBridge 调试路径）没有它 —— 不判守卫会在挂载 effect 里直接抛
+    // 「reading 'metadata'」炸掉整棵树（2026-08-30 纯浏览器调试路径的最后一处硬崩）。
+    // 判定写法与 commentTranslationCacheSingleton 同款（`in` 判存，window 无此声明）。
+    const unlistenFocus =
+      typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+        ? getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+            if (!focused) return;
+            // 当前视图所在单元 —— 经唯一派生点取（见 workspaceStore.selectActiveWorkspaceKey）
+            const key = activeWorkspaceKeyOf();
+            if (!key) return;
+            debounce.schedule(key, (k) => void refreshWorkspaceStatus(k));
+          })
+        : Promise.resolve(() => {});
 
     return () => {
       void unlistenChanged.then((fn) => safeUnlisten(fn)());

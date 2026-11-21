@@ -62,6 +62,18 @@ function emit(event: string, payload: unknown) {
   for (const cb of listeners[event] ?? []) cb({ payload });
 }
 
+// 本文件全部用例测的是 **Tauri 环境**行为；hook 里聚焦监听有
+// `'__TAURI_INTERNALS__' in window` 守卫（2026-11-21，纯浏览器 debugBridge 路径的
+// `getCurrentWindow` 硬崩修复），jsdom 默认没有 internals —— 不补环境，聚焦相关用例
+// 会静默走「非 Tauri」分支。文件级 beforeEach 覆盖两个 describe；afterEach 清理防泄漏。
+beforeEach(() => {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { metadata: {} };
+});
+
+afterEach(() => {
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+});
+
 describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
   beforeEach(() => {
     focusHandlers.length = 0;
