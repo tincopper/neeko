@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端分层与目录归属：闸门必须落在 languages/java/ 而非通用 runner"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "LangIo 新原语与判定状态的类型形状（可辨识联合）"}
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "Java 运行/调试链路的领域约束（JDTLS 后端、classpath 与产物契约落点）"}
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "判据必须落到 test/guard 层，不得停在 prose"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Run/Debug 两链路漂移收敛为单点实现"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "fake LangIo 注入式单测的形状"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "IO 注入替身策略：默认 null（降级档）"}

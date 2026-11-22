@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "检查：判定矩阵是否覆盖 R1 三判据与 A6/A7"}
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "检查：三判据是否有 test 层落点，而非仅注释"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "检查：Run/Debug 是否真的共用同一入口"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "检查：降级档用例是否用替身而非 mock Tauri"}

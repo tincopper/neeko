@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端分层与目录归属：改动全部落在既有 runner 模块内"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "store 新字段与可空 ProjectId 的类型形状"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "组件/store 单测形状与环境（node vs jsdom）约定"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "断言面选择：mock store 边界而非 mock 自有模块"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "50 行裁剪逻辑不得复制：tailLines 单一来源；errorProjectId 惯用法照抄"}
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "「可见性判定只允许一处实现」必须落 test 层"}
