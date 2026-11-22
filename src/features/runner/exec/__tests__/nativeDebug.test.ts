@@ -1,0 +1,98 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import { useNotificationStore } from '@/shared/store/notificationStore';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
+
+import type { RunTarget } from '../../runTarget';
+import { useDebugStore } from '../../store/debugStore';
+import type { TestActionContext } from '../context';
+import { runNativeDebug, type NativeDebugHooks } from '../nativeDebug';
+
+const P1 = 'p1' as ProjectId;
+
+const ctx: TestActionContext = {
+  projectId: P1,
+  filePath: '/repo/interview/interview_test.go',
+  projectPath: '/repo',
+};
+
+const target: RunTarget = {
+  kind: 'test',
+  testCase: { name: 'Test1', line: 10, lang: 'go' },
+};
+
+/** 只实现编排会用到的三个 hook；构建结果由用例注入。 */
+function hooks(build: NativeDebugHooks['build']): NativeDebugHooks {
+  return {
+    build,
+    parse: () => ({ ok: true, path: '/tmp/bin' }),
+    launchConfig: () => ({
+      name: 'Debug test',
+      type: 'go',
+      request: 'launch',
+      program: '/tmp/bin',
+      cwd: '/repo',
+      mode: 'exec',
+      args: [],
+      stopOnEntry: false,
+    }),
+  };
+}
+
+beforeEach(() => {
+  useDebugStore.setState({
+    consoleLines: [],
+    consoleProjectId: null,
+    error: null,
+    errorProjectId: null,
+    panelOpen: false,
+    panelTab: 'session',
+  });
+  useNotificationStore.setState({ notifications: [], unreadCount: 0 });
+});
+
+describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
+  it('构建 exit≠0：stderr 原文进 console，面板横幅与通知同源', async () => {
+    await runNativeDebug(
+      hooks(async () => ({
+        exitCode: 1,
+        stdout: '',
+        stderr:
+          '# go-demo/interview\ninterview/interview_test.go:131:14: conversion from int to string yields a string of one rune, not a string of digits',
+      })),
+      target,
+      ctx,
+    );
+
+    const s = useDebugStore.getState();
+    // 构建开始时的 sys 行保留在缓冲里；失败证据是随后的 err 行（尾部 = stderr 原文）。
+    const errLines = s.consoleLines.filter((l) => l.kind === 'err').map((l) => l.text);
+    expect(errLines).toEqual([
+      '# go-demo/interview',
+      'interview/interview_test.go:131:14: conversion from int to string yields a string of one rune, not a string of digits',
+    ]);
+    expect(s.consoleLines.every((l) => l.projectId === P1)).toBe(true);
+    expect(s.error).toContain('Build failed; debug not started');
+    expect(s.errorProjectId).toBe(P1);
+    expect(s.panelOpen).toBe(true);
+    expect(s.panelTab).toBe('console');
+    expect(useNotificationStore.getState().notifications[0].message).toContain('Build failed');
+  });
+
+  it('构建无法启动（抛错）：错误进 console，不只弹通知', async () => {
+    await runNativeDebug(
+      hooks(async () => {
+        throw new Error('Headless build failed: go not found');
+      }),
+      target,
+      ctx,
+    );
+
+    const s = useDebugStore.getState();
+    const errLines = s.consoleLines.filter((l) => l.kind === 'err').map((l) => l.text);
+    expect(errLines).toEqual(['Headless build failed: go not found']);
+    expect(s.error).toContain('Headless build failed');
+    expect(s.panelTab).toBe('console');
+  });
+});

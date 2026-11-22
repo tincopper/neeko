@@ -22,3 +22,21 @@ export function isSessionVisibleFor(
 ): boolean {
   return !!session && !!projectId && session.projectId === projectId;
 }
+
+/**
+ * 当前项目可见的 console 行（渲染与「有没有行」共用同一个谓词）。
+ *
+ * 与 `isSessionVisibleFor` 并列而不合并：会话的归属是 `session.projectId`，行的归属是
+ * `line.projectId` —— 两者回答的是不同问题。`activeProjectId === null`（无激活项目）
+ * 返回空；`projectId === null` 的行（认领前写入）永不命中，也就不会被误归到任何项目。
+ *
+ * **不要**再写一个 `isConsoleVisibleFor`：空态判定就是 `consoleLinesFor(...).length === 0`
+ * —— 同一件事两种问法就是两套实现，迟早会分叉。
+ */
+export function consoleLinesFor<T extends { projectId: ProjectId | null }>(
+  lines: readonly T[],
+  activeProjectId: ProjectId | null,
+): T[] {
+  if (!activeProjectId) return [];
+  return lines.filter((line) => line.projectId === activeProjectId);
+}

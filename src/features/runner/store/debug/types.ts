@@ -36,9 +36,17 @@ export interface DebugPanelSlice {
   setPanelTab: (tab: DebugPanelTab) => void;
 }
 
-/** 控制台行缓冲（含「相邻 sys 去重 + 200 行上限」不变式）。 */
+/** 控制台行缓冲（含「相邻 sys 去重 + 每项目 200 行上限」不变式）。 */
 export interface DebugConsoleSlice {
   consoleLines: ConsoleLine[];
+  /**
+   * 写入盖戳上下文（不是渲染依据）：`pushConsole` 用它给新行盖 `projectId`。
+   *
+   * 换项目只改这个值，**永不清空行** —— 历史是用户对照修代码的证据。
+   */
+  consoleProjectId: ProjectId | null;
+  /** 认领后续 console 行的归属；不碰 `consoleLines`（历史必须保留）。 */
+  claimConsole: (projectId: ProjectId) => void;
   pushConsole: (kind: ConsoleLine['kind'], text: string) => void;
 }
 

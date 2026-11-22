@@ -83,6 +83,13 @@ export interface ConsoleLine {
   id: string;
   kind: 'in' | 'out' | 'err' | 'sys';
   text: string;
+  /**
+   * 写入时确定的所属项目；读时按当前项目过滤。
+   *
+   * 归属主语是「行」而不是「会话」：构建失败 / 前置阻断发生在会话建立之前，
+   * 用会话当门控会让失败证据永远不可见。`null` = 认领前写入（永不渲染）。
+   */
+  projectId: ProjectId | null;
 }
 
 /** Which pane is focused in the bottom debug panel. */

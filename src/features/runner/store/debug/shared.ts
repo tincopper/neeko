@@ -1,4 +1,5 @@
 import { useNotificationStore } from '@/shared/store/notificationStore';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { withStopLocation } from '../../stopLocation';
 import type { StopLocationState } from '../../stopLocation';
@@ -37,6 +38,38 @@ export function toVisualEntries(
   muted: boolean,
 ): { line: number; enabled: boolean }[] {
   return entries.map((e) => ({ line: e.line, enabled: isBreakpointEffective(e.enabled, muted) }));
+}
+
+/**
+ * 新会话开始前的状态复位补丁：只清**当前项目**的 console 行。
+ *
+ * console 行以 `projectId` 为归属（与 `errorProjectId` 同构）：同一项目的上一轮证据让位给本轮，
+ * 其它项目的历史必须保留 —— 切项目不清行是用户明确要求（失败证据要能对照修代码）。
+ */
+export function resetSessionPatch(state: DebugStore): Partial<DebugStore> {
+  return {
+    error: null,
+    errorProjectId: null,
+    consoleLines: state.consoleLines.filter((line) => line.projectId !== state.consoleProjectId),
+    frames: [],
+    variables: [],
+    ...CLEAR_EXPANSION,
+    // 复位也是一次位置事件（序号 +1）+ 无效代际：在途旧链必须整批判死。
+    ...withStopLocation(state, null),
+    generation: null,
+    selectedFrameId: null,
+  };
+}
+
+/** 会话建立前的面板失败：error 横幅 + 打开 Console，同时认领 console 归属。 */
+export function sessionFailurePatch(projectId: ProjectId, message: string): Partial<DebugStore> {
+  return {
+    error: message,
+    errorProjectId: projectId,
+    consoleProjectId: projectId,
+    panelOpen: true,
+    panelTab: 'console',
+  };
 }
 
 /** CodeMirror breakpoint field 的同步键：视觉态形态变化才重派发（避免同形重复 dispatch）。 */

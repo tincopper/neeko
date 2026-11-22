@@ -121,6 +121,8 @@ export function debugTarget(target: RunTarget, ctx: TestActionContext): void {
   const lang = targetLang(target);
   const runner = runnerFor(lang);
   if (!capabilitiesFor(lang).debug || !runner.planDebug) return;
+  // Debug 的唯一前门：在这里认领归属，一处覆盖全部语言（失败证据的后续 pushConsole 才能盖对戳）。
+  useDebugStore.getState().claimConsole(ctx.projectId);
   useDebugStore.getState().openPanel('console');
   void runner.planDebug({ ctx, target, io: langIo });
 }

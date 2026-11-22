@@ -7,6 +7,7 @@ import { Island } from '@/ui/Island';
 
 import { useDragResize } from '../hooks/useDragResize';
 import { useVisibleDebugSession } from '../hooks/useVisibleDebugSession';
+import { consoleLinesFor } from '../sessionVisibility';
 import { statusMeta } from '../statusMeta';
 import { useDebugStore } from '../store/debugStore';
 import { useJavaDebugStore } from '../store/javaDebugStore';
@@ -35,6 +36,7 @@ function DebugPanel() {
   const session = useVisibleDebugSession();
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
   const panelOpen = useDebugStore((s) => s.panelOpen);
+
   /** 「重试 JDTLS」：清除本会话的降级记忆并提示再点 Debug（不自动重启会话）。 */
   const handleRetryJdtls = useCallback(() => {
     if (!activeProjectId) return;
@@ -57,6 +59,12 @@ function DebugPanel() {
   const listAllBreakpoints = useDebugStore((s) => s.listAllBreakpoints);
   const error = useDebugStore((s) => s.error);
   const errorProjectId = useDebugStore((s) => s.errorProjectId);
+  const consoleLines = useDebugStore((s) => s.consoleLines);
+  /** Console 的可见性 = 行属于当前项目（唯一判定 `consoleLinesFor`，与会话无关）。 */
+  const projectConsoleLines = useMemo(
+    () => consoleLinesFor(consoleLines, activeProjectId),
+    [consoleLines, activeProjectId],
+  );
   const rawJavaBackendLabel = useJavaDebugStore((s) => s.backendLabel);
   /** error 按所属项目屏蔽（#14）：errorProjectId 由所有 error 写入点携带。 */
   const visibleError = errorProjectId !== null && errorProjectId === activeProjectId ? error : null;
@@ -211,8 +219,9 @@ function DebugPanel() {
           </div>
         ) : null}
 
-        {/* Body —— session/console 页签仅当存在当前项目的可见会话时渲染；
-            跨项目残留会话的帧/变量/输出在 DebugPanel 一层整体屏蔽（#14）。 */}
+        {/* Body —— session 页签以「当前项目可见会话」为门控；console 页签以「当前项目有行」
+            为门控（会话建立前的失败也要能显示证据）。会话隔离仍由 `isSessionVisibleFor` 承担，
+            console 隔离由行归属承担 —— 换项目不清空行，切回原项目历史仍在。 */}
         {panelTab === 'session' &&
           (session ? (
             <div className="flex-1 flex min-h-0">
@@ -226,13 +235,11 @@ function DebugPanel() {
           ))}
 
         {panelTab === 'console' &&
-          (session ? (
-            <DebugConsolePane />
+          (projectConsoleLines.length > 0 ? (
+            <DebugConsolePane lines={projectConsoleLines} />
           ) : (
             <div className="flex-1 flex items-center justify-center">
-              <EmptyHint>
-                Debug output appears here after starting a session for this project
-              </EmptyHint>
+              <EmptyHint>No debug output yet for this project</EmptyHint>
             </div>
           ))}
 

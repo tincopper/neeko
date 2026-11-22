@@ -13,7 +13,7 @@ import type { JavaDebugBackend, JavaJdtlsTarget } from '@/features/runner/types'
 import { prefersJdtlsBackend } from '@/shared/utils/javaDebugBackend';
 
 import { runCwdOf, type TestActionContext } from '../../exec/context';
-import { notifyDebugError } from '../../exec/debugConsole';
+import { failDebugSession } from '../../exec/debugConsole';
 import type { RunTarget } from '../../runTarget';
 import { langIo } from '../io';
 
@@ -206,8 +206,7 @@ async function debugJavaViaJdtls(
   const modulePom = await readModulePom(ctx, javaRoot);
   const buildProblem = await javaBuildGuard(javaRoot, modulePom);
   if (buildProblem) {
-    useDebugStore.getState().pushConsole('err', buildProblem);
-    notifyDebugError(buildProblem);
+    failDebugSession({ projectId: ctx.projectId, message: buildProblem });
     // `auto` 下这属**静态可判定**的 terminal（B' 永远无法用于无构建系统的工程）：
     // 与 BundleMissing 同样给"一次性确认改用 Host"，而不是留下死路。
     if (backend === 'auto') {
@@ -226,8 +225,7 @@ async function debugJavaViaJdtls(
     if (symbols) {
       const problem = javaSelectorProblem(symbols, target.testCase);
       if (problem) {
-        useDebugStore.getState().pushConsole('err', problem);
-        notifyDebugError(problem);
+        failDebugSession({ projectId: ctx.projectId, message: problem });
         return true;
       }
     }
@@ -237,8 +235,7 @@ async function debugJavaViaJdtls(
       const msg =
         `JUnit Platform Console Launcher is required (one-time download).\n` +
         `Download: ${junitLauncherDownloadUrl()}\nSave to: ${launcherPath}`;
-      useDebugStore.getState().pushConsole('err', msg);
-      notifyDebugError(msg);
+      failDebugSession({ projectId: ctx.projectId, message: msg });
       return true;
     }
     // `@Nested` 内层类链（与 Run 链路同源，复用上面已取的符号表）；无法判断时原样。
@@ -285,8 +282,7 @@ async function debugJavaViaJdtls(
         return true;
       } catch (e) {
         const msg = `Failed to install the java-debug plugin: ${String(e)}`;
-        useDebugStore.getState().pushConsole('err', msg);
-        notifyDebugError(msg);
+        failDebugSession({ projectId: ctx.projectId, message: msg });
       }
     }
     if (backend === 'auto') {
@@ -304,14 +300,15 @@ async function debugJavaViaJdtls(
 
 export async function debugJava(target: RunTarget, ctx: TestActionContext): Promise<void> {
   const debug = useDebugStore.getState();
+  // 本入口自己推出的行（如 `Compiling test classes once: …`）必须有归属：不依赖前门先认领。
+  debug.claimConsole(ctx.projectId);
   const cwd = runCwdOf(ctx);
   const javaRoot = await resolveJavaRunRoot(cwd, ctx.filePath, langIo);
   // 编译产物预检：未编译时 JVM 报 ClassNotFound、直接退出，断点永不命中 ——
   // fail fast 给出指引，不启动会话（避免 Debug 面板永久 running）。
   const blockReason = await ensureJavaCompiled(ctx, javaRoot, ctx.filePath);
   if (blockReason) {
-    debug.pushConsole('err', blockReason);
-    notifyDebugError(blockReason);
+    failDebugSession({ projectId: ctx.projectId, message: blockReason });
     return;
   }
   // 后端 dispatch：配置读取仅作 hint（后端在同一次调用内权威复核）。

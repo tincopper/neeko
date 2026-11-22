@@ -45,6 +45,7 @@ vi.mock('@/features/runner/store/debugStore', () => ({
       attachSession: vi.fn(),
       openPanel: mockOpenDebugPanel,
       pushConsole: mockPushConsole,
+      claimConsole: vi.fn(),
       refreshStackAndVars: vi.fn(),
     }),
   },

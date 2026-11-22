@@ -9,11 +9,16 @@ import {
   dapStopSession,
 } from '../../api/debugApi';
 import { activeWorkspaceRoot } from '../../exec/context';
-import { withStopLocation } from '../../stopLocation';
 import type { DapSessionInfo, EntryPoint, LaunchConfig } from '../../types';
 import { languageHooks } from '../languageHooks';
 
-import { CLEAR_EXPANSION, endedSessionPatch, isLiveSession, notifyError } from './shared';
+import {
+  endedSessionPatch,
+  isLiveSession,
+  notifyError,
+  resetSessionPatch,
+  sessionFailurePatch,
+} from './shared';
 import type { DebugSessionSlice, DebugSliceCreator } from './types';
 /**
  * 会话生命周期：启动 / 附加 / 停止 / 控制 / 复位 / 面板级错误。
@@ -22,20 +27,7 @@ import type { DebugSessionSlice, DebugSliceCreator } from './types';
  * 本 slice 不含任何语言字面量。
  */
 export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, get) => {
-  const resetSession = () => {
-    set({
-      error: null,
-      errorProjectId: null,
-      consoleLines: [],
-      frames: [],
-      variables: [],
-      ...CLEAR_EXPANSION,
-      // 复位也是一次位置事件（序号 +1）+ 无效代际：在途旧链必须整批判死。
-      ...withStopLocation(get(), null),
-      generation: null,
-      selectedFrameId: null,
-    });
-  };
+  const resetSession = () => set(resetSessionPatch(get()));
 
   /** Adapter check + session launch + panel/console wiring, shared by `start` (named config)
    *  and `startWithConfig` (synthetic config from editor test debug). Rethrows on failure. */
@@ -55,7 +47,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           languageHook?.debugHooks?.adapterHint() ??
           'Install lldb-dap (LLVM) or codelldb and ensure it is on PATH';
         const msg = `Debug adapter for type "${config.type}" not found. ${hint}`;
-        set({ error: msg, errorProjectId: projectId, panelOpen: true, panelTab: 'console' });
+        set(sessionFailurePatch(projectId, msg));
         get().pushConsole('err', msg);
         notifyError(msg);
         throw new Error(msg);
@@ -64,7 +56,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         get().pushConsole('sys', `preLaunchTask: ${config.preLaunchTask}`);
       }
       get().pushConsole('sys', `Starting: ${config.name}…`);
-      set({ panelOpen: true, panelTab: 'console' });
+      set({ panelOpen: true, panelTab: 'console', consoleProjectId: projectId });
       const session = await start();
       set({ session, panelOpen: true, panelTab: 'session' });
       get().pushConsole('sys', `Started: ${session.configName} (${session.status})`);
@@ -76,10 +68,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     } catch (e) {
       const msg = String(e).replace(/^Error:\s*/, '');
       set({
-        error: msg,
-        errorProjectId: projectId,
-        panelOpen: true,
-        panelTab: 'console',
+        ...sessionFailurePatch(projectId, msg),
         // 启动失败 ⇒ 会话不存在 ⇒ 无有效停点：代际必须作废，否则在途旧链仍会被判为「当前」。
         generation: null,
         session: get().session
@@ -133,11 +122,12 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
 
     setLastLaunch: (intent) => set({ lastLaunch: intent }),
 
-    /** Rerun：带相同意图再走现有启动链（thunk 自带 reset + 回显）。
-     *  互斥位由重放的链（startWithConfig / Java 链）自行 check+set+finally；本函数只 check。 */
+    /** Rerun：带相同意图重放启动链；互斥位由被重放的链自行 check+set+finally，本函数只 check。 */
     rerun: async (projectId) => {
       const { lastLaunch, isLaunching } = get();
       if (!lastLaunch || lastLaunch.projectId !== projectId || isLaunching) return;
+      // 先认领再重放：后续 pushConsole 才能盖对戳。
+      get().claimConsole(projectId);
       await lastLaunch.replay();
     },
 
@@ -148,12 +138,12 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     start: async (projectId, currentFile) => {
       // 互斥位 check 必须最先（resetSession 之前）：并发双链时不得误清在途链的会话状态。
       if (get().isLaunching) return;
-      // Fresh session: clear previous console output (do not append across runs).
+      get().claimConsole(projectId);
+      // Fresh session: clear previous console output for this project (do not append across runs).
       resetSession();
       let name = get().selectedConfigName;
       let config = get().configs.find((c) => c.name === name);
 
-      // Auto-pick / discover when nothing selected
       if (!config) {
         await get().loadConfigs(projectId);
         name = get().selectedConfigName;
@@ -162,7 +152,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       if (!config) {
         const msg =
           'No launch configuration or entry point found. Add a config or ensure the project has a Go/Rust main.';
-        set({ error: msg, errorProjectId: projectId, panelOpen: true, panelTab: 'console' });
+        set(sessionFailurePatch(projectId, msg));
         get().pushConsole('err', msg);
         notifyError(msg);
         throw new Error(msg);
@@ -182,9 +172,10 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     },
 
     startWithConfig: async (projectId, config, opts) => {
-      // 单一 chokepoint：所有启动链（含 rerun 重放、Java attach 经此）在此 check+set。
-      // check 在 resetSession 之前：并发时不得误清在途链的会话状态。
+      // 单一 chokepoint：所有启动链（含 rerun 重放、Java attach 经此）在此 check+set；
+      // check 在 resetSession 之前，且认领必须先于 reset（reset 只清本项目行）。
       if (get().isLaunching) return;
+      get().claimConsole(projectId);
       if (opts?.reset !== false) resetSession();
       set({ isLaunching: true });
       try {
@@ -203,7 +194,14 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
 
     attachSession: (session) => {
       // 面板互斥由 store 级中间件承担（`set` 里 panelOpen=true 即触发）。
-      set({ session, panelOpen: true, panelTab: 'session', error: null, errorProjectId: null });
+      set({
+        session,
+        panelOpen: true,
+        panelTab: 'session',
+        error: null,
+        errorProjectId: null,
+        consoleProjectId: session.projectId,
+      });
       // 握手会尽量等到入口停住；立即回填栈/高亮（与 startWithConfig 收尾一致）。
       void get().refreshStackAndVars();
     },
@@ -213,7 +211,11 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         set({ error: null, errorProjectId: null });
         return;
       }
-      set({ error: message, errorProjectId: projectId, panelOpen: true, panelTab: 'console' });
+      set(
+        projectId
+          ? sessionFailurePatch(projectId, message)
+          : { error: message, errorProjectId: null, panelOpen: true, panelTab: 'console' },
+      );
     },
 
     debugEntry: async (projectId, entry: EntryPoint, currentFile) => {
@@ -271,12 +273,8 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         await dapControl(sid, action);
       } catch (e) {
         const msg = String(e);
-        set({
-          error: msg,
-          errorProjectId: get().session?.projectId ?? null,
-          panelOpen: true,
-          panelTab: 'console',
-        });
+        const projectId = get().session?.projectId ?? null;
+        set({ error: msg, errorProjectId: projectId, panelOpen: true, panelTab: 'console' });
         get().pushConsole('err', msg);
         notifyError(msg);
       }
