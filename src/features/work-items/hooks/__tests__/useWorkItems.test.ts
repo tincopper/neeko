@@ -6,7 +6,10 @@
  * `workItemsStore.test.ts` 钉住。
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { VisibilityScope } from '@/shared/contexts';
 
 const api = vi.hoisted(() => ({
   getStagePlan: vi.fn(),
@@ -198,5 +201,32 @@ describe('useWorkItems — 动作面', () => {
     });
     expect(result.current.actions.undo()).toBe(false);
     expect(api.deleteWorkItem).not.toHaveBeenCalled();
+  });
+});
+
+describe('useWorkItems — 可见性门控（VisibilityScope 契约）', () => {
+  /**
+   * Tasks 面板常驻挂载但可能隐藏（中心分栏 / 任何 hidden 容器）：挂载 ≠ 可见，
+   * mount 拉取必须按 `useVisible()` 门控 —— 否则「进过一次 Tasks 之后每次切项目都
+   * 后台拉列表」成为默认路径。可见性由挂载方（AppCenter）声明，hook 只消费。
+   *
+   * 变可见时 effect 重跑触发 load = 「再次激活时后台刷新」，与 LibraryPanel 同一语义。
+   */
+  it('子树不可见时不拉数据；变为可见时拉', async () => {
+    let visible = false;
+    const { result, rerender } = renderHook(() => useWorkItems('p1'), {
+      // wrapper 函数每次 render 重新调用，闭包读到的是变量的当前值
+      wrapper: ({ children }) => createElement(VisibilityScope, { visible }, children),
+    });
+
+    await act(async () => {});
+    expect(api.listWorkItems).not.toHaveBeenCalled();
+    // 槽位还没加载过：loading 投影为 true（「还没问到」）
+    expect(result.current.loading).toBe(true);
+
+    visible = true;
+    rerender();
+    await waitFor(() => expect(api.listWorkItems).toHaveBeenCalledTimes(1));
+    expect(api.listWorkItems).toHaveBeenCalledWith('p1');
   });
 });

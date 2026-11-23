@@ -30,6 +30,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isGhAuthenticated, isGhInstalled } from '@/features/git/api/gitApi';
+import { useVisible } from '@/shared/contexts';
 import { useActiveWorkspaceSession } from '@/shared/store/workspaceStore';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
@@ -147,8 +148,13 @@ export function useGithubPrs(projectId: string | null, repoLabel = ''): UseGithu
     };
   }, [projectId]);
 
+  // 常驻挂载 ≠ 可见（VisibilityScope 契约）：列表请求按可见性门控 —— 隐藏态不打 gh 进程，
+  // 变可见时 effect 重跑；重跑后「同一单元 + 同一 epoch」的去重仍生效，所以**不**强制重拉
+  // （刷新走面板的 Refresh 按钮，`refresh()` 自增 epoch 绕过去重）。
+  const visible = useVisible();
+
   useEffect(() => {
-    if (!enabled || probe.status !== 'ready' || session === null) return;
+    if (!visible || !enabled || probe.status !== 'ready' || session === null) return;
     const workspaceKey = session.key;
     const last = lastRequest.current;
     // 同一单元、同一 epoch 已经拉过（或正在拉）⇒ 不再发请求（开关反复勾选不会重复打 gh）。
@@ -177,7 +183,7 @@ export function useGithubPrs(projectId: string | null, repoLabel = ''): UseGithu
     return () => {
       cancelled = true;
     };
-  }, [enabled, probe.status, session, epoch, repoLabel]);
+  }, [visible, enabled, probe.status, session, epoch, repoLabel]);
 
   const setEnabled = useCallback((next: boolean) => {
     setEnabledState(next);

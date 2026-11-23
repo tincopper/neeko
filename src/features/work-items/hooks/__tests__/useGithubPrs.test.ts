@@ -13,6 +13,7 @@
  * 5. 失败保留旧列表 + 记 error（一次网络抖动不该清空看板，也不该让 PR 看起来"被合掉"）。
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const gitApi = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const gitApi = vi.hoisted(() => ({
 
 vi.mock('../../../git/api/gitApi', () => gitApi);
 
+import { VisibilityScope } from '@/shared/contexts';
 import type { PRListItem } from '@/shared/types/git';
 
 import { PROVIDER_STORAGE_KEY } from '../../utils/providerPreference';
@@ -83,6 +85,28 @@ describe('useGithubPrs — 开关默认关', () => {
     await waitFor(() => expect(result.current.items).toHaveLength(1));
     expect(result.current.enabled).toBe(true);
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
+  });
+
+  it('子树不可见时不拉 PR（VisibilityScope 契约；探测照常，它是一次性机器事实）', async () => {
+    window.localStorage.setItem(PROVIDER_STORAGE_KEY, 'true');
+    gitApi.listPrs.mockResolvedValue([pr()]);
+
+    let visible = false;
+    const rendered = renderHook(() => useGithubPrs('p1', 'neeko'), {
+      // wrapper 函数每次 render 重新调用，闭包读到的是变量的当前值
+      wrapper: ({ children }) => createElement(VisibilityScope, { visible }, children),
+    });
+    await waitFor(() => expect(rendered.result.current.availability).not.toBe('checking'));
+
+    await act(async () => {});
+    // gh 装没装、登录没登录已经探测过了（机器事实与可见性无关）
+    expect(gitApi.isGhInstalled).toHaveBeenCalled();
+    // 但列表请求被可见性门控挡住
+    expect(gitApi.listPrs).not.toHaveBeenCalled();
+
+    visible = true;
+    rendered.rerender();
+    await waitFor(() => expect(gitApi.listPrs).toHaveBeenCalledTimes(1));
   });
 
   it('勾选 / 取消都落 localStorage（下次挂载仍按用户的选择）', async () => {

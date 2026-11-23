@@ -21,6 +21,8 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/shallow';
 
+import { useVisible } from '@/shared/contexts';
+
 import { useWorkItemsStore } from '../store/workItemsStore';
 import type { CreateWorkItemParams, UpdateWorkItemParams, WorkItem } from '../types';
 
@@ -73,11 +75,17 @@ export function useWorkItems(projectId: string | null): UseWorkItemsResult {
   );
   const load = useWorkItemsStore((state) => state.load);
 
+  // 常驻挂载 ≠ 可见（VisibilityScope 契约，AppCenter 声明）：隐藏态不拉列表 ——
+  // 否则「进过一次 Tasks 之后每次切项目都后台拉」成为默认路径。变可见时 effect 重跑
+  // 触发 load = 「再次激活时后台刷新」，与 LibraryPanel 同一语义（store 槽位有缓存，
+  // 刷新期间旧数据照常显示）。
+  const visible = useVisible();
+
   useEffect(() => {
     // `null` 不发请求（面板还没绑定项目）；store 侧的 in-flight 去重让重复挂载不重复拉。
-    if (projectId === null) return;
+    if (projectId === null || !visible) return;
     void load(projectId);
-  }, [projectId, load]);
+  }, [projectId, load, visible]);
 
   const actions = useMemo<WorkItemsActions>(
     () => ({
