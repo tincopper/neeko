@@ -488,6 +488,45 @@ describe('workItemsStore — 阶段轨', () => {
  * 持有一个 `mine !== generation` 分支。守卫被删掉时症状是「切项目后看见另一个项目的任务」，
  * 这类缺陷不会让任何值断言变红（旧值本来就是合法值），只能靠「响应回来之后槽位仍是空的」来钉。
  */
+describe('workItemsStore — 选中项（跨重挂的 UI 事实）', () => {
+  beforeEach(reset);
+
+  /**
+   * 中心区有两个看板挂载点，工作区从填充态变成真内容时面板会整体重挂一次。
+   * 选中项必须活过这次重挂 —— 它因此住在 store，而不是组件的 `useState`。
+   */
+  it('selectItem 按项目分槽：互不串台', () => {
+    state().selectItem('p1', 'wi_1');
+    state().selectItem('p2', 'wi_9');
+
+    expect(state().selectedIdByProject).toEqual({ p1: 'wi_1', p2: 'wi_9' });
+  });
+
+  it('关闭详情 = 写 null（不是删键），所以「读过且没开」与「从没读过」不混', () => {
+    state().selectItem('p1', 'wi_1');
+    state().selectItem('p1', null);
+
+    expect(state().selectedIdByProject).toMatchObject({ p1: null });
+  });
+
+  it('同一个目标重复选中不产生新引用（卡片 memo 依赖这一点）', () => {
+    state().selectItem('p1', 'wi_1');
+    const before = state().selectedIdByProject;
+
+    state().selectItem('p1', 'wi_1');
+
+    expect(state().selectedIdByProject).toBe(before);
+  });
+
+  it('reset 清空选中槽位（不把上一个会话的 id 带到新项目）', () => {
+    state().selectItem('p1', 'wi_1');
+
+    state().reset();
+
+    expect(state().selectedIdByProject).toEqual({});
+  });
+});
+
 describe('workItemsStore — reset 与迟到响应', () => {
   beforeEach(reset);
 

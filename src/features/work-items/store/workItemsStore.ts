@@ -81,6 +81,24 @@ export interface WorkItemsState {
   loading: Record<string, boolean>;
   /** 每个项目最近一次**读路径**错误（渲染用；下一次成功 load 清掉）。 */
   errors: Record<string, string | null>;
+  /**
+   * 每个项目「当前打开详情」的工作项 id（缺省 = 没打开）。
+   *
+   * # 为什么这条 UI 状态在 store 里，而 `view` / `search` 留在挂载期
+   *
+   * 判据是**寿命**而不是「它像不像数据」：中心区有两个看板挂载点（分栏右格 / 看板独占），
+   * 工作区从填充态变成真内容时面板会被整体重挂一次。`useState` 会随重挂丢掉选中项 ——
+   * 用户刚从看板 Run 出终端，详情岛就自己关了。所以它的寿命必须长于一次挂载；
+   * 而 `view` / `search` 的寿命要求是「关掉面板再开仍在」（跨进程，走 localStorage），
+   * 两者都不是「随便放哪都行」的偏好问题。
+   *
+   * # 为什么分槽而不是一个全局 id
+   *
+   * 与 `itemsByProject` 同寿命同粒度：一条 id 只在它所属项目的列表里有意义，
+   * 全局单个 id 会在切项目后指向别的项目的行（`selected` 的派生化会静默关掉详情，
+   * 看起来像「切回来选中项丢了」）。`reset()` 一并清空。
+   */
+  selectedIdByProject: Record<string, string | null>;
 
   /** 拉阶段轨（全局只拉一次：已有或已在飞就复用）。 */
   loadPlan: () => Promise<void>;
@@ -96,6 +114,8 @@ export interface WorkItemsState {
   deleteWithUndo: (id: string, projectId: string) => Promise<void>;
   /** 撤销该项目最近一次删除；窗口外（没有待提交的删除）返回 `false`。 */
   undoDelete: (projectId: string) => boolean;
+  /** 打开 / 关闭某项目的详情（`id === null` 关闭）。 */
+  selectItem: (projectId: string, id: string | null) => void;
   /** 清空全部槽位 + 取消所有撤销窗口（测试与项目切换用）。 */
   reset: () => void;
 }
@@ -173,6 +193,7 @@ export const useWorkItemsStore = create<WorkItemsState>((set, get) => ({
   plan: null,
   loading: {},
   errors: {},
+  selectedIdByProject: {},
 
   loadPlan: () => {
     // 全局同一份阶段轨：已有就不再问（后端是 `StagePlan::default()`，不存在「过期的 plan」）。
@@ -332,6 +353,14 @@ export const useWorkItemsStore = create<WorkItemsState>((set, get) => ({
     return true;
   },
 
+  selectItem: (projectId: string, id: string | null) => {
+    set((state) => {
+      // 幂等：同一个目标再点一次不该触发订阅者重渲染（卡片 `React.memo` 指望这一点）。
+      if ((state.selectedIdByProject[projectId] ?? null) === id) return state;
+      return { selectedIdByProject: { ...state.selectedIdByProject, [projectId]: id } };
+    });
+  },
+
   reset: () => {
     // 先作废在飞响应，再收定时器：迟到的列表/阶段轨不许写进新会话的槽位。
     generation += 1;
@@ -339,6 +368,6 @@ export const useWorkItemsStore = create<WorkItemsState>((set, get) => ({
     pendingDeletes.clear();
     inFlight.clear();
     planInFlight = null;
-    set({ itemsByProject: {}, plan: null, loading: {}, errors: {} });
+    set({ itemsByProject: {}, plan: null, loading: {}, errors: {}, selectedIdByProject: {} });
   },
 }));

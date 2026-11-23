@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 
+import { cn } from '@/lib/utils';
 import { ContextMenu, ContextMenuTrigger } from '@/ui/ContextMenu';
 
 import type { StagePlan } from '../types';
@@ -9,7 +10,7 @@ import type { TaskItem } from '../viewModel';
 
 import StageMoveMenu from './StageMoveMenu';
 import TaskSourceBadge from './TaskSourceBadge';
-import { LabelChips, PriorityChip } from './WorkItemChips';
+import { LabelChips, PriorityDot } from './WorkItemChips';
 
 /**
  * 看板列里的一张卡片（右键菜单见 [`StageMoveMenu`](./StageMoveMenu.tsx)，design §11.5 方式三）。
@@ -19,6 +20,20 @@ import { LabelChips, PriorityChip } from './WorkItemChips';
  * 卡片所在的列**就是**它的 stage（列头已写明）。在卡片上再贴一枚 stage chip，等于同一事实
  * 有两个表示点，而它们会漂移 —— 乐观流转的那一帧里，列已经换了、卡片上的 chip 还在旧值。
  * 列表行没有列，所以由 [`ListView`](./ListView.tsx) 自己补 stage chip。
+ *
+ * # 优先级在卡片上是**色点**，不是文字 chip（2026-11-22 C 方案）
+ *
+ * 色点（[`PriorityDot`](./WorkItemChips.tsx)）是卡片的扫读锚点：余光扫出「哪张卡最急」。
+ * 文字 chip 退场（同一次定案里卡片也去掉了描边语言），完整文字信息留给详情层。时间从
+ * 独立一行移到首行右端 —— 卡片从「标题 / 时间 / chips」三行堆叠变成「首行 + 可选元数据行」。
+ *
+ * # 「当前打开」的锚点态（2026-11-22）
+ *
+ * 点开详情岛后，`selected` 卡片带 **accent 内环**（`ring-1 ring-inset`）。换底不行：
+ * hover 换底是瞬态、打开态是常驻，常驻状态不能建立在瞬态通道上 —— 所以两者互斥
+ * （选中卡片不再吃 `hover:bg-bg-hover`）。`aria-current="true"` 把这个状态交给读屏 ——
+ * 按钮的动作是「打开」，不是「按下/弹起」，所以不用 `aria-pressed`（那会把读屏读成
+ * 「toggle button」并与 aria-label 的 Open 语义打架）。
  *
  * # 只有本地工作项有右键 [Move to]
  *
@@ -49,112 +64,115 @@ import { LabelChips, PriorityChip } from './WorkItemChips';
  */
 const CARD_TEXT_MEASURE_CLASS = 'max-w-[44ch]';
 
+/**
+ * 卡片的表面与选中语汇（2026-11-22 C 方案）。
+ *
+ * 底色沿用 2026-11-03 二次裁决的 `bg-bg-secondary`（列 `bg-bg-tertiary` 之上更亮的一层，
+ * 五主题实测成立）。这次改掉的是**描边**：`border border-border` 是旧「硬边界」语言 ——
+ * 卡片小、shadow 在浅色主题不可靠，当时靠描边兜底。侧栏 11-21「砍掉所有线条」定案后，
+ * 全仓线条语言整体退场，卡片层次交给「表面阶梯 + 阴影」两重承担（阴影可靠性判据见
+ * `surfaceContrast.test.ts`：相邻表面 ≥1.05 由护栏跨五主题验算，不靠人眼）。
+ */
+const CARD_BASE_CLASS =
+  'w-full rounded-lg bg-bg-secondary p-3 text-left shadow-sm transition-colors focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none';
+/** 打开态（常驻）与 hover 换底（瞬态）互斥 —— 见文件头「锚点态」。 */
+const CARD_SELECTED_CLASS = 'ring-1 ring-inset ring-accent-blue/60';
+const CARD_HOVER_CLASS = 'hover:bg-bg-hover';
+
 interface WorkItemCardProps {
   item: TaskItem;
   /** `null` = 阶段轨还没拿到：右键菜单里没有可去目标（不猜一条假轨道）。 */
   plan: StagePlan | null;
+  /** 这张卡片是否正开着详情岛（宿主从 `selectedId` 派生）。 */
+  selected?: boolean;
   onOpen: (id: string) => void;
   /** 右键菜单选中一个 stage：宿主负责 `transition` + 失败 toast。 */
   onMove: (id: string, stage: string) => void;
 }
 
-const WorkItemCard: React.FC<WorkItemCardProps> = React.memo(({ item, plan, onOpen, onMove }) => {
-  const handleOpen = useCallback(() => onOpen(item.id), [onOpen, item.id]);
+const WorkItemCard: React.FC<WorkItemCardProps> = React.memo(
+  ({ item, plan, selected = false, onOpen, onMove }) => {
+    const handleOpen = useCallback(() => onOpen(item.id), [onOpen, item.id]);
 
-  // 渲染期取一次 `now`：同一帧内所有卡片共用同一个基准，且**不读全局时钟**
-  // （`relativeUpdatedAt` 是纯函数，见它的文件头 —— 内部读 `Date.now()` 会让 memo 全灭）。
-  const timeLabel = cardTimeOf(item, Date.now());
-  const handleMove = useCallback((stage: string) => onMove(item.id, stage), [onMove, item.id]);
+    // 渲染期取一次 `now`：同一帧内所有卡片共用同一个基准，且**不读全局时钟**
+    // （`relativeUpdatedAt` 是纯函数，见它的文件头 —— 内部读 `Date.now()` 会让 memo 全灭）。
+    const timeLabel = cardTimeOf(item, Date.now());
+    const handleMove = useCallback((stage: string) => onMove(item.id, stage), [onMove, item.id]);
 
-  // `plan` 的引用来自 store（稳定），`item.stage` 是字符串 ⇒ 这里不会每次渲染都重建数组，
-  // 卡片与菜单的 `memo` 才站得住。
-  const moveTargets = useMemo(
-    () =>
-      plan === null || item.source !== 'local'
-        ? []
-        : stageNodes(plan, item.stage)
-            .filter((node) => node.status === 'reachable')
-            .map((node) => node.stage),
-    [plan, item.stage, item.source],
-  );
+    // `plan` 的引用来自 store（稳定），`item.stage` 是字符串 ⇒ 这里不会每次渲染都重建数组，
+    // 卡片与菜单的 `memo` 才站得住。
+    const moveTargets = useMemo(
+      () =>
+        plan === null || item.source !== 'local'
+          ? []
+          : stageNodes(plan, item.stage)
+              .filter((node) => node.status === 'reachable')
+              .map((node) => node.stage),
+      [plan, item.stage, item.source],
+    );
 
-  const card = (
-    <button
-      type="button"
-      data-work-item-id={item.id}
-      aria-label={`Open work item ${item.title}`}
-      onClick={handleOpen}
-      // # 卡片适配「圆角块列」的底层（2026-11-03 二次裁决）
-      //
-      // 用户看过参考图后确认：**列变圆角块**、**底层 token 不变**、**卡片自己适配**。
-      // 所以这里要同时满足两条约束：
-      //
-      // 1. 列的底色仍是 `bg-bg-tertiary`（不动底层阶梯）；
-      // 2. 卡片必须在这层之上**看得出是更亮的一层**（参考图的核心观感是「卡片浮在列上」）。
-      //
-      // 取 `bg-bg-secondary`：它在每个主题里都比 `bg-bg-tertiary` 亮（实测
-      // dark 1.19 / light 1.09 / claude 1.24 / one-dark 1.10 / classic-dark 1.39）。
-      // 上一版用的 `bg-bg-primary` 在 dark 下反而**比列暗**（1.25 是「列更亮」），
-      // 观感是「列在发光、卡片是洞」——与参考图相反。
-      //
-      // | 特征 | 取值 | 理由 |
-      // | --- | --- | --- |
-      // | 底色 | `bg-bg-secondary` | 列之上更亮的一层 |
-      // | 圆角 | `rounded-lg` | 与列同源 |
-      // | 描边 | `border border-border` | 卡片小，阴影不可靠（light 的岛/海只有 1.18） |
-      // | 阴影 | `shadow-sm` | 轻；参考图的卡片也有极淡的投影 |
-      // | 内距 | `p-3`（12px） | 参考图明显更松（上一版 `px-2.5 py-2` = 10/8px） |
-      className="w-full rounded-lg border border-border bg-bg-secondary p-3 text-left shadow-sm transition-colors hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-    >
-      <span className="flex min-w-0 items-start gap-1">
-        <TaskSourceBadge source={item.source} />
-        {/* 标题是卡片的**主信息**（参考图里它占 2-3 行、字重最重）。
-            上一版是 `text-meta font-medium` + 外层 `truncate`：长标题被压成一行省略号，
-            扫视时读不到「这件事是什么」。`line-clamp-3` 给它三行上限 —— 卡片高度仍然有界
-            （列是固定宽度的块，无界标题会把一列撑成瀑布）。 */}
-        <span
-          className={`min-w-0 flex-1 ${CARD_TEXT_MEASURE_CLASS} text-meta font-semibold break-words text-text-primary line-clamp-3`}
-        >
-          {item.title}
-        </span>
-      </span>
-      {/* 时间单独一行（参考图里它在卡片底部，与 assignee 同一行）。
-          判据见 `utils/relativeTime.ts`：取 `updatedAt`（「多久没动过」），空串则不渲染。 */}
-      {timeLabel === '' ? null : (
-        <span data-testid="work-item-card-time" className="mt-1.5 block text-micro text-text-muted">
-          {timeLabel}
-        </span>
-      )}
-      {item.priority === null && item.labels.length === 0 && item.assignee === null ? null : (
-        // 行间 6px（原 `mt-1` = 4px）：标题与元数据挤在一起时，卡片读起来像
-        // 「一行文本加了一串标签」，而不是「一张有层次的卡片」。
-        <span
-          data-testid="work-item-card-meta"
-          className="mt-1.5 flex flex-wrap items-center gap-1"
-        >
-          <PriorityChip priority={item.priority} />
-          <LabelChips labels={item.labels} />
-          {item.assignee === null ? null : (
-            <span className="text-micro text-text-muted">@{item.assignee}</span>
+    const card = (
+      <button
+        type="button"
+        data-work-item-id={item.id}
+        aria-label={`Open work item ${item.title}`}
+        aria-current={selected ? 'true' : undefined}
+        onClick={handleOpen}
+        className={cn(CARD_BASE_CLASS, selected ? CARD_SELECTED_CLASS : CARD_HOVER_CLASS)}
+      >
+        <span className="flex min-w-0 items-start gap-1.5">
+          {/* 优先级色点：卡片的第一扫读锚点。未设优先级 = 空心环（判据见 `PriorityDot`）。 */}
+          <PriorityDot priority={item.priority} />
+          <TaskSourceBadge source={item.source} />
+          {/* 标题是卡片的**主信息**。`line-clamp-2` 给它两行上限（首行已分给色点/来源/时间，
+              三行会把窄列撑得过高）；卡片高度仍然有界（列是固定宽度的块，无界标题会把一列
+              撑成瀑布）。 */}
+          <span
+            className={`min-w-0 flex-1 ${CARD_TEXT_MEASURE_CLASS} text-meta font-semibold break-words text-text-primary line-clamp-2`}
+          >
+            {item.title}
+          </span>
+          {/* 时间在首行右端（2026-11-22 C 方案：从独立一行移过来）。判据见
+              `utils/relativeTime.ts`：取 `updatedAt`（「多久没动过」），空串则不渲染。 */}
+          {timeLabel === '' ? null : (
+            <span
+              data-testid="work-item-card-time"
+              className="mt-0.5 shrink-0 text-micro text-text-muted"
+            >
+              {timeLabel}
+            </span>
           )}
         </span>
-      )}
-    </button>
-  );
+        {item.labels.length === 0 && item.assignee === null ? null : (
+          // 行间 6px（`mt-1.5`）：标题与元数据挤在一起时，卡片读起来像
+          // 「一行文本加了一串标签」，而不是「一张有层次的卡片」。
+          <span
+            data-testid="work-item-card-meta"
+            className="mt-1.5 flex flex-wrap items-center gap-1"
+          >
+            <LabelChips labels={item.labels} />
+            {item.assignee === null ? null : (
+              <span className="text-micro text-text-muted">@{item.assignee}</span>
+            )}
+          </span>
+        )}
+      </button>
+    );
 
-  return (
-    <li>
-      {item.source === 'local' ? (
-        <ContextMenu>
-          <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
-          <StageMoveMenu stages={moveTargets} onMove={handleMove} />
-        </ContextMenu>
-      ) : (
-        card
-      )}
-    </li>
-  );
-});
+    return (
+      <li>
+        {item.source === 'local' ? (
+          <ContextMenu>
+            <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
+            <StageMoveMenu stages={moveTargets} onMove={handleMove} />
+          </ContextMenu>
+        ) : (
+          card
+        )}
+      </li>
+    );
+  },
+);
 WorkItemCard.displayName = 'WorkItemCard';
 
 export default WorkItemCard;

@@ -12,7 +12,7 @@
  * 靠行高与分隔线分层 —— **不该**给行加圆角/阴影（那会让表变成卡片堆）。
  * 它需要的只是纵向留白：`py-1.5`（6px）在 12px 字号下太紧，行与行读起来连成一片。
  */
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { toLocalTask, type TaskItem } from '../../viewModel';
@@ -183,5 +183,43 @@ describe('ListView — 卡片式行（参考图 2026-11-03）', () => {
       // 行的 `<li>` 不再画分隔线
       expect(row.parentElement?.className.split(/\s+/)).not.toContain('border-b');
     }
+  });
+});
+
+describe('ListView — 当前打开的锚点（2026-11-22 C 方案）', () => {
+  /**
+   * 与看板卡片同一条规则：点开详情后，列表里必须有「当前打开」的锚点。
+   * 行的锚点 = **`row-current`**（全仓「当前项」的唯一视觉实现，强调色 12%），不是换底 ——
+   * 打开态是常驻状态，hover 换底是瞬态，两者互斥。
+   */
+  it('打开的行是 row-current 底，其余行保持 hover 换底', () => {
+    render(<ListView items={ITEMS} onOpen={vi.fn()} selectedId="wi_1" />);
+
+    const openRow = screen.getByRole('button', { name: 'Open work item 修复登录' });
+    expect(openRow).toHaveClass('row-current');
+    expect(openRow.className.split(/\s+/)).not.toContain('hover:bg-bg-hover');
+
+    const otherRow = screen.getByRole('button', { name: 'Open work item 补充文档' });
+    expect(otherRow).not.toHaveClass('row-current');
+    expect(otherRow.className.split(/\s+/)).toContain('hover:bg-bg-hover');
+  });
+
+  it('未传 selectedId 时没有任何行带选中底', () => {
+    renderList();
+
+    for (const row of screen.getAllByRole('button', { name: /Open work item/ })) {
+      expect(row).not.toHaveClass('row-current');
+    }
+  });
+
+  it('优先级色点替代文字 chip：行上有 data-priority 点，P1 文字退场', () => {
+    render(<ListView items={[item('wi_1', '修复登录', { priority: 'p1' })]} onOpen={vi.fn()} />);
+
+    const row = screen.getByRole('button', { name: 'Open work item 修复登录' });
+    expect(within(row).getByTestId('work-item-priority-dot')).toHaveAttribute(
+      'data-priority',
+      'p1',
+    );
+    expect(within(row).queryByText('P1')).not.toBeInTheDocument();
   });
 });

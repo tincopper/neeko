@@ -153,15 +153,18 @@ describe('WorkItemCard — 卡片像岛 + 呼吸感（2026-11-03）', () => {
     return screen.getByRole('button', { name: 'Open work item 修复登录' });
   }
 
-  it('岛同源几何：圆角 + 细阴影 + 描边（不是裸方块）', () => {
+  it('岛同源几何：圆角 + 细阴影，描边废止（2026-11-22 C 方案）', () => {
     renderCard();
     const cardEl = cardOf();
 
     // 与 `ISLAND_CLASS` 同源的圆角与阴影 —— 卡片与岛「看起来是一套语汇"
     expect(cardEl).toHaveClass('rounded-lg');
     expect(cardEl).toHaveClass('shadow-sm');
-    // 卡片小，仍需硬边界：纯阴影在浅色主题下几乎看不见（light 的岛/海只有 1.18）
-    expect(cardEl).toHaveClass('border', 'border-border');
+    // 描边废止（侧栏 11-21「砍掉所有线条」定案的延续）：层次交给表面阶梯 + 阴影
+    // 两重承担 —— 相邻表面 ≥1.05 由 `surfaceContrast.test.ts` 跨五主题验算，不靠人眼。
+    const tokens = new Set(cardEl.className.split(/\s+/));
+    expect(tokens).not.toContain('border');
+    expect(tokens).not.toContain('border-border');
   });
 
   /**
@@ -271,13 +274,14 @@ describe('WorkItemCard — 参考图式卡片（2026-11-03 二次）', () => {
     const title = screen.getByText('订阅额度用尽导致的构建失败需要用户手动重跑');
 
     const tokens = new Set(title.className.split(/\s+/));
-    // 不截断：`truncate` 会把长标题压成一行省略号，参考图里标题占 2-3 行
+    // 不截断：`truncate` 会把长标题压成一行省略号，标题始终可换行
     expect(tokens).not.toContain('truncate');
     expect(tokens).toContain('break-words');
     // 粗体：标题是卡片的主信息
     expect(tokens).toContain('font-semibold');
-    // 最多 3 行，超出的省略（卡片高度要有界）
-    expect(tokens).toContain('line-clamp-3');
+    // 2026-11-22 C 方案：首行分给色点/来源/时间后标题收窄，上限从 3 行收到 2 行
+    // （卡片高度要有界）
+    expect(tokens).toContain('line-clamp-2');
   });
 
   it('卡片内距 p-3（参考图明显更松）', () => {
@@ -298,5 +302,87 @@ describe('WorkItemCard — 参考图式卡片（2026-11-03 二次）', () => {
     expect(time).toHaveTextContent(/3d ago/);
     // 时间戳用 `text-micro`（它正是「时间戳"的用途，见字阶表）
     expect(time).toHaveClass('text-micro');
+  });
+});
+
+describe('WorkItemCard — 当前打开的锚点（2026-11-22 C 方案）', () => {
+  /**
+   * 点开详情岛后，看板上必须有一枚「当前打开」的锚点 —— 否则用户回到看板就找不到
+   * 详情显示的是哪一条（原型 A 里可以直接看到这个缺陷）。
+   *
+   * 锚点形态 = **accent 内环**（`ring-1 ring-inset`），不是换底：打开态是常驻状态，
+   * hover 换底是瞬态 —— 两者是不同通道，打开的卡片不能再吃 hover 底（悬停一秒锚点就没了）。
+   */
+  function renderCard(props: Partial<React.ComponentProps<typeof WorkItemCard>> = {}): void {
+    render(
+      <ul>
+        <WorkItemCard item={item()} plan={PLAN} onOpen={vi.fn()} onMove={vi.fn()} {...props} />
+      </ul>,
+    );
+  }
+
+  it('selected 卡片带 accent 内环，且不再吃 hover 换底', () => {
+    renderCard({ selected: true });
+
+    const cardEl = screen.getByRole('button', { name: 'Open work item 修复登录' });
+    const tokens = new Set(cardEl.className.split(/\s+/));
+    expect(tokens).toContain('ring-1');
+    expect(tokens).toContain('ring-inset');
+    expect(tokens).toContain('ring-accent-blue/60');
+    // 打开态与 hover 换底互斥：锚点不能被悬停瞬态覆盖
+    expect(tokens).not.toContain('hover:bg-bg-hover');
+  });
+
+  it('未选中卡片无环，保持 hover 换底', () => {
+    renderCard();
+
+    const cardEl = screen.getByRole('button', { name: 'Open work item 修复登录' });
+    const tokens = new Set(cardEl.className.split(/\s+/));
+    // 按 token 判：裸字符串会误伤基类里的 `focus-visible:ring-accent-blue`
+    expect(tokens).not.toContain('ring-1');
+    expect(tokens).not.toContain('ring-inset');
+    expect(tokens).not.toContain('ring-accent-blue/60');
+    expect(tokens).toContain('hover:bg-bg-hover');
+  });
+
+  it('优先级色点前置：p1 是实心橙点，未设优先级是空心环（不是实心灰点）', () => {
+    const { unmount } = render(
+      <ul>
+        <WorkItemCard
+          item={item('Ready', { priority: 'p1' })}
+          plan={PLAN}
+          onOpen={vi.fn()}
+          onMove={vi.fn()}
+        />
+      </ul>,
+    );
+    const dot = screen.getByTestId('work-item-priority-dot');
+    expect(dot).toHaveAttribute('data-priority', 'p1');
+    expect(dot).toHaveClass('bg-accent-orange');
+    unmount();
+
+    render(
+      <ul>
+        <WorkItemCard item={item()} plan={PLAN} onOpen={vi.fn()} onMove={vi.fn()} />
+      </ul>,
+    );
+    const hollow = screen.getByTestId('work-item-priority-dot');
+    expect(hollow).toHaveAttribute('data-priority', 'none');
+    expect(hollow).toHaveClass('border-text-muted');
+  });
+
+  it('优先级文字 chip 从卡片退场（色点接管；文字 chip 留给详情）', () => {
+    render(
+      <ul>
+        <WorkItemCard
+          item={item('Ready', { priority: 'p1' })}
+          plan={PLAN}
+          onOpen={vi.fn()}
+          onMove={vi.fn()}
+        />
+      </ul>,
+    );
+
+    expect(screen.queryByText('P1')).not.toBeInTheDocument();
   });
 });

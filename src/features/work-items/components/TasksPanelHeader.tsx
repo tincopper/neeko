@@ -3,8 +3,8 @@ import React, { useCallback } from 'react';
 
 import { cn } from '@/lib/utils';
 import { Button } from '@/ui/Button';
-import { Checkbox } from '@/ui/Checkbox';
 import { Input } from '@/ui/Input';
+import { ToggleGroup, ToggleGroupItem } from '@/ui/ToggleGroup';
 
 import type { GithubAvailability } from '../hooks/useGithubPrs';
 import type { PanelView } from '../utils/viewPreference';
@@ -19,10 +19,16 @@ import type { PanelView } from '../utils/viewPreference';
  * 的 300 行红线 —— 但判据不是行数，而是「这块没有任何状态」：抽走后宿主剩下的正好是
  * 「状态 + 动作 + 组合」。
  *
- * # 视图切换用 `aria-pressed` 而不是 tablist
+ * # 视图切换是 `ui/ToggleGroup`（`type="single"`），不是 `aria-pressed` 按钮组
  *
- * Board / List 是同一份数据的两种排布，不是两个内容面板（切过去不会挂载另一棵树）。
- * `tablist` 会向读屏承诺「Tab 键在面板间移动」，而这里只是两个互斥开关。
+ * Board / List 是同一份数据的两种排布，不是两个内容面板（切过去不会挂载另一棵树），
+ * 所以不是 `tablist` —— `tablist` 会向读屏承诺「Tab 键在面板间移动」。
+ * 但也不是「N 个独立开关」：它们是**N 选 1**。Radix 的 `type="single"` 给出
+ * `role="radio"` + `aria-checked`，并自带 roving focus 与方向键导航；本地手写按钮组
+ * 只能靠 `aria-pressed` 硬凑互斥语义，且键盘必须自己实现（十个实现九个漏）。
+ *
+ * 视觉仍是 C 方案的「槽底下沉 + 激活块浮起」：`ToggleGroup variant="raised"`，
+ * 皮在 `ui/ToggleGroup` 里，不在本文件复制一遍。
  *
  * # `TaskView` 的唯一定义点在 `utils/viewPreference.ts`
  *
@@ -43,23 +49,28 @@ import type { PanelView } from '../utils/viewPreference';
  * # 工具栏的三分区（2026-11-03 三次修订）
  *
  * ```
- * [视图切换] [搜索框（flex-1）] [数据源开关] [动作：新建 / 刷新]
+ * [视图切换] [搜索框（定宽）──弹性留白──] [数据源开关] [动作：新建 / 刷新]
  * ```
  *
- * 三条偏离全仓惯例的地方已修正：
+ * # 头部精修（2026-11-22 C 方案）
  *
  * | # | 旧 | 新 | 为什么 |
  * | --- | --- | --- | --- |
- * | 1 | 字符 `↻` 当刷新图标 | lucide `RefreshCw` | 全仓只有 work-items 用字符图标；字符图标不跟字号、在部分字体下被渲染成方块 |
- * | 2 | 搜索框裸 input | `Search` 前置图标 + `X` 清空 | `LibrarySearchBar` 同款；没有清空按钮时用户只能全选删除 |
- * | 3 | GitHub 勾选框夹在搜索与动作之间 | 独立「数据源」分组 | 它是**数据源开关**，不是每帧都点的动作。夹在中间时 `flex-1` 的搜索框被两侧各挤一次，窄窗口下先换行的是开关，把主动作推到第二行 |
+ * | 1 | Board/List 是两个裸 `text-micro`（10px）按钮，激活态只有一层 selected 底 | **分段控件**（`ToggleGroup variant="raised"`：`bg-bg-primary` 槽 + 激活块 `bg-bg-secondary` 浮起） | 两个互斥开关排在一起就该有「一组」的形态；10px 是 hint 字阶，拿来当切换钮让激活态靠猜 |
+ * | 2 | 搜索框 `flex-1` 无上限，宽窗口拉成一条长带 | 定宽 `w-[240px]`，中间让位给弹性留白 | 搜索框不是「剩余宽度的填缝物」；重心失衡是病灶之一 |
+ * | 3 | GitHub 开关是裸 Checkbox 挤在搜索与动作之间 | **pill 开关**（圆角描边 + 6px 状态点，`aria-pressed`） | 与分段控件同一开关语汇；状态点让「开着」一眼可辨，不需要找勾选框的勾 |
+ * | 4 | New 按钮走 `Button` sm（13px），与 10px 切换钮同排 —— 字阶失衡 | 头部控件**统一 `text-meta`（11px）+ `h-7`** | 头部是一条工具栏，不是一个字阶展示柜 |
  *
- * # GitHub 勾选框为什么在这个文件里
+ * 分段控件的槽底用 `bg-bg-primary`（岛内下沉一档）、激活块 `bg-bg-secondary`（浮起）：
+ * 五主题的表面阶梯都保证 primary < secondary（暗色）或 primary > secondary（亮色，
+ * classic-dark 反向）成立，激活块在哪个主题里都读得出来。
+ *
+ * # GitHub 开关为什么在这个文件里
  *
  * 它是**开关**，不是数据面：本组件仍然不发 IPC、不认识 provider 实现，只把「用户勾了什么」
  * 与「为什么勾不了」交给宿主。勾不了的理由必须**可见**（右侧一行灰字）而不是只挂在 `title`
  * 上：`title` 要悬停才出现，而 `disabled` 的控件往往连 hover 事件都不触发 —— 一个沉默的
- * 灰勾选框与「坏了」在界面上无法区分。`title` 仍然给一份，供读屏/悬停时看到完整原因。
+ * 灰开关与「坏了」在界面上无法区分。`title` 仍然给一份，供读屏/悬停时看到完整原因。
  */
 export type TaskView = PanelView;
 
@@ -67,34 +78,6 @@ const VIEWS: { id: TaskView; label: string }[] = [
   { id: 'board', label: 'Board' },
   { id: 'list', label: 'List' },
 ];
-
-interface ViewButtonProps {
-  view: TaskView;
-  label: string;
-  active: boolean;
-  onSelectView: (view: TaskView) => void;
-}
-
-const ViewButton: React.FC<ViewButtonProps> = React.memo(
-  ({ view, label, active, onSelectView }) => {
-    const handleClick = useCallback(() => onSelectView(view), [onSelectView, view]);
-
-    return (
-      <button
-        type="button"
-        aria-pressed={active}
-        onClick={handleClick}
-        className={cn(
-          'rounded px-1.5 py-0.5 text-micro focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none',
-          active ? 'bg-bg-selected text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
-        )}
-      >
-        {label}
-      </button>
-    );
-  },
-);
-ViewButton.displayName = 'ViewButton';
 
 interface TasksPanelHeaderProps {
   view: TaskView;
@@ -106,7 +89,7 @@ interface TasksPanelHeaderProps {
   onNew: () => void;
   /** GitHub PR provider 的开关状态（design §8.3，默认关闭）。 */
   githubEnabled: boolean;
-  /** `checking` / `blocked` 都不可勾：还不知道能不能用，与「确定不行」一样不能承诺。 */
+  /** `checking` / `blocked` 都不可点：还不知道能不能用，与「确定不行」一样不能承诺。 */
   githubAvailability: GithubAvailability;
   /** 勾不了的原因（`null` = 可用）；两个位置都渲染：可见文字 + `title`。 */
   githubBlockedReason: string | null;
@@ -133,11 +116,24 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
 
     const handleClearSearch = useCallback(() => onSearchChange(''), [onSearchChange]);
 
+    // Radix `type="single"` 在「点已选中项」时给空串（表示取消选择）；视图切换**必须有一档**，
+    // 空串直接忽略 —— 否则面板会停在一个既非 board 也非 list 的态。
+    const handleSelectView = useCallback(
+      (next: string) => {
+        if (next === 'board' || next === 'list') onSelectView(next);
+      },
+      [onSelectView],
+    );
+
+    const handleToggleGithub = useCallback(
+      () => onToggleGithub(!githubEnabled),
+      [githubEnabled, onToggleGithub],
+    );
+
     return (
       // 一行横排 + `flex-wrap` 兑窄：本面板现在是**中心全宽视图**（tab 面板），
       // 搜索/筛选/视图切换原来竖着堆三行，在 1400px 宽的看板上方就是三条空得很厉害的栏。
-      // 不写断点式响应式：同一份标记在窄窗口（用户把窗口拉窄）下靠 `wrap` 自动堆回去，
-      // 而搜索框的 `min-w` 决定它什么时候才让位（低于它就不硬撑，而是换行）。
+      // 不写断点式响应式：同一份标记在窄窗口（用户把窗口拉窄）下靠 `wrap` 自动堆回去。
       //
       // 岛内 header：**不套 `<Island>`**（岛壳在主岛那一层，见文件头），
       // 也**不自刷 `bg-bg-*`** —— 表面透传岛底，只靠 `border-b` 划界。
@@ -146,22 +142,26 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
       // （而它明明在同一座岛里），且一条满宽 tertiary 横条会与它下面的分区（也是 tertiary）
       // 直接连成一片、分隔线形同虚设。
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-2.5 py-2">
-        {/* ① 视图切换：互斥开关，不是 tablist（见文件头） */}
-        <div role="group" aria-label="View" className="flex shrink-0 items-center gap-0.5">
+        {/* ① 视图切换：分段控件 = `ui/ToggleGroup` 的 raised 变体（Radix，radio 语义 +
+            方向键导航）。互斥关系由 `type="single"` 表达，不用一组 aria-pressed 按钮。 */}
+        <ToggleGroup
+          type="single"
+          variant="raised"
+          value={view}
+          aria-label="View"
+          className="h-7 shrink-0"
+          onValueChange={handleSelectView}
+        >
           {VIEWS.map((option) => (
-            <ViewButton
-              key={option.id}
-              view={option.id}
-              label={option.label}
-              active={view === option.id}
-              onSelectView={onSelectView}
-            />
+            <ToggleGroupItem key={option.id} value={option.id}>
+              {option.label}
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
 
-        {/* ② 搜索：`flex-1` 吃掉剩余宽度。前置图标 + 有内容才出现的清空按钮
-            （`LibrarySearchBar` 同款）—— 没有清空按钮时用户只能全选删除。 */}
-        <div className="relative min-w-[140px] flex-1">
+        {/* ② 搜索：定宽（240px），不再吃掉全部剩余宽度（见文件头 #2）。
+            前置图标 + 有内容才出现的清空按钮（`LibrarySearchBar` 同款）。 */}
+        <div data-testid="header-search" className="relative w-[240px] shrink-0">
           <Search
             aria-hidden="true"
             data-testid="icon-search"
@@ -187,18 +187,30 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
           )}
         </div>
 
-        {/* ③ 数据源开关：**独立分组**。它是「拉不拉外部数据」，不是每帧都点的动作。
-            夹在搜索与动作之间时，`flex-1` 的搜索框被两侧各挤一次，窄窗口下先换行的
-            是开关，把主动作（新建 / 刷新）推到第二行。 */}
+        {/* 弹性留白：搜索框右移出去之后，剩余宽度交给它（分组之间的海面）。 */}
+        <div className="min-w-2 flex-1" />
+
+        {/* ③ 数据源开关：**独立分组** + pill 形态（见文件头 #3）。
+            `aria-pressed`（它是真·开关，不是 N 选 1）；状态点让「开着」一眼可辨。 */}
         <div role="group" aria-label="Sources" className="flex shrink-0 items-center gap-1.5">
-          <Checkbox
-            label="GitHub PRs"
-            checked={githubEnabled}
+          <button
+            type="button"
+            aria-pressed={githubEnabled}
             disabled={githubAvailability !== 'ready'}
-            onCheckedChange={(next) => onToggleGithub(next === true)}
+            onClick={handleToggleGithub}
             title={githubBlockedReason ?? undefined}
-            className="shrink-0 text-meta text-text-secondary"
-          />
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 text-meta text-text-secondary transition-colors hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+          >
+            <span
+              aria-hidden="true"
+              data-testid="github-source-dot"
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                githubEnabled ? 'bg-accent-blue' : 'bg-border',
+              )}
+            />
+            GitHub PRs
+          </button>
           {githubBlockedReason === null ? null : (
             <span
               data-github-blocked-reason=""
@@ -212,9 +224,10 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
           )}
         </div>
 
-        {/* ④ 动作：主（新建）在左、次（刷新）在右，与全仓工具栏同序。 */}
+        {/* ④ 动作：主（新建）在左、次（刷新）在右，与全仓工具栏同序。
+            New 自写按钮（不再走 `Button` sm）：头部控件统一 `text-meta` + `h-7`（见文件头 #4）。 */}
         <div role="group" aria-label="Actions" className="flex shrink-0 items-center gap-1">
-          <Button variant="secondary" size="sm" onClick={onNew} className="shrink-0">
+          <Button variant="secondary" size="xs" onClick={onNew} className="shrink-0">
             <Plus aria-hidden="true" data-testid="icon-new" className="size-3.5" />
             New
           </Button>
@@ -222,7 +235,7 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
             type="button"
             onClick={onRefresh}
             aria-label="Refresh work items"
-            // 图标按钮：`size-7` 与全仓工具栏图标按钮同档；`text-meta` 不是 hint 档
+            // 图标按钮：`size-7` 与全仓工具栏图标按钮同档
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-meta text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
           >
             <RefreshCw aria-hidden="true" data-testid="icon-refresh" className="size-3.5" />

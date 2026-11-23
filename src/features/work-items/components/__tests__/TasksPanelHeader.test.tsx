@@ -129,13 +129,14 @@ describe('TasksPanelHeader — 分组与布局', () => {
     const actionGroup = screen.getByRole('group', { name: 'Actions' });
 
     expect(dataSourceGroup).not.toBe(actionGroup);
-    // 开关住在数据源组，主按钮住在动作组 —— 各归其位
-    expect(
-      within(dataSourceGroup).getByRole('checkbox', { name: 'GitHub PRs' }),
-    ).toBeInTheDocument();
+    // 开关住在数据源组，主按钮住在动作组 —— 各归其位。
+    // 开关自 2026-11-22 起是 pill button（`aria-pressed`），不再是 checkbox。
+    expect(within(dataSourceGroup).getByRole('button', { name: 'GitHub PRs' })).toBeInTheDocument();
     expect(within(actionGroup).getByRole('button', { name: 'New' })).toBeInTheDocument();
     // 反证：动作组里不该有开关（同一组里既有开关又有主按钮，读屏会把它们当成一件事）
-    expect(within(actionGroup).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(
+      within(actionGroup).queryByRole('button', { name: 'GitHub PRs' }),
+    ).not.toBeInTheDocument();
   });
 
   it('刷新按钮有 aria-label（图标按钮没有可见文字，必须靠它可读）', () => {
@@ -169,5 +170,54 @@ describe('TasksPanelHeader — 字阶对齐全仓', () => {
 
     const tokens = new Set(refresh.className.split(/\s+/));
     expect(tokens).not.toContain('text-micro');
+  });
+});
+
+describe('TasksPanelHeader — 头部精修（2026-11-22 C 方案）', () => {
+  /**
+   * 四处精修（判据详见 `TasksPanelHeader.tsx` 文件头）：
+   * Board/List 成分段控件、搜索框定宽、GitHub 开关 pill 化、头部字阶统一 `text-meta`。
+   */
+  it('视图切换是分段控件：槽底下沉一档，激活块浮起', () => {
+    renderHeader({ view: 'board' });
+
+    const group = screen.getByRole('group', { name: 'View' });
+    // 槽底：`bg-bg-primary`（岛内下沉一档）
+    expect(group).toHaveClass('bg-bg-primary');
+
+    // N 选 1 的语义由 Radix `type="single"` 给：role=radio + aria-checked
+    const board = within(group).getByRole('radio', { name: 'Board' });
+    const list = within(group).getByRole('radio', { name: 'List' });
+    // 激活块浮起由 `data-[state=on]` 变体承担（不再靠 JS 条件拼 class）：
+    // 断言「选中档 = on + 变体类在」而不是字面 class 相等。
+    expect(board).toHaveAttribute('data-state', 'on');
+    expect(board).toBeChecked();
+    expect(board).toHaveClass('data-[state=on]:bg-bg-secondary');
+    expect(list).toHaveAttribute('data-state', 'off');
+    expect(list).not.toBeChecked();
+  });
+
+  it('搜索框定宽 240px，不再吃掉全部剩余宽度', () => {
+    renderHeader();
+
+    // 定宽在 wrapper 上（input 是 `w-full` 填满 wrapper）
+    expect(screen.getByTestId('header-search')).toHaveClass('w-[240px]');
+    const input = screen.getByLabelText('Search work items');
+    expect(input.className.split(/\s+/)).toContain('w-full');
+  });
+
+  it('GitHub 开关是 pill：aria-pressed 开关 + 状态点（开着时点亮）', () => {
+    const { rerender } = render(<TasksPanelHeader {...BASE_PROPS} githubEnabled={false} />);
+
+    const toggle = screen.getByRole('button', { name: 'GitHub PRs' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    const offDot = within(toggle).getByTestId('github-source-dot');
+    expect(offDot.className.split(/\s+/)).not.toContain('bg-accent-blue');
+
+    rerender(<TasksPanelHeader {...BASE_PROPS} githubEnabled />);
+    const onDot = within(screen.getByRole('button', { name: 'GitHub PRs' })).getByTestId(
+      'github-source-dot',
+    );
+    expect(onDot.className.split(/\s+/)).toContain('bg-accent-blue');
   });
 });

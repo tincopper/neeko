@@ -35,6 +35,8 @@ interface BoardViewProps {
   planLoading: boolean;
   /** 已按 store 顺序排好的工作项（本组件不重排）。 */
   items: TaskItem[];
+  /** 当前打开详情岛的条目 id（`null` = 没有打开项）。 */
+  selectedId?: string | null;
   onOpen: (id: string) => void;
   /** 卡片右键菜单选中一个 stage（design §11.5 方式三）：宿主做 `transition` + 失败 toast。 */
   onMove: (id: string, stage: string) => void;
@@ -78,21 +80,35 @@ const BOARD_COLUMN_WIDTH_CLASS = 'flex-1 basis-0 min-w-[168px]';
  * └ 主岛（<Island data-testid="tasks-main-island">：头部 + 内容都在岛内）
  *   └ 看板横向区（列之间 6px 空隙）
  *     └ 列（rounded-lg 块，bg-bg-tertiary，无阴影）
- *       └ 卡片（bg-bg-primary，自己适配底层）
+ *       └ 卡片（bg-bg-secondary，自己适配底层）
  * ```
  */
 const BOARD_COLUMN_CLASS = `flex min-h-0 flex-col overflow-hidden rounded-lg bg-bg-tertiary ${BOARD_COLUMN_WIDTH_CLASS}`;
+
+/**
+ * 空列的占位（2026-11-22 C 方案）：**虚线框**。
+ *
+ * 一句裸灰字在圆角块列里读起来像「没渲染完」。虚线框是看板语言里「这一列等着放卡片」的
+ * 形态 —— 但它**只是视觉占位，不是按钮**：2026-11-03 已裁决列底不放 `+ Add`（工具栏已有
+ * 新建，第二入口做同一件事），可点的空态引导会复活那个被否决的形态。面板级空态的
+ * 「Create your first work item」引导按钮在 [`TasksPanelBody`](./TasksPanelBody.tsx)，
+ * 那里是唯一入口、不与列级占位冲突。
+ */
+const EMPTY_COLUMN_CLASS =
+  'rounded-md border border-dashed border-border px-1 py-3 text-center text-meta text-text-muted';
 
 interface BoardColumnProps {
   stage: string;
   plan: StagePlan | null;
   items: TaskItem[];
+  /** 当前打开详情岛的条目 id（`null` = 没有打开项；卡片据此出锚点态）。 */
+  selectedId: string | null;
   onOpen: (id: string) => void;
   onMove: (id: string, stage: string) => void;
 }
 
 const BoardColumn: React.FC<BoardColumnProps> = React.memo(
-  ({ stage, plan, items, onOpen, onMove }) => {
+  ({ stage, plan, items, selectedId, onOpen, onMove }) => {
     return (
       <section
         aria-label={`${stage} column`}
@@ -102,29 +118,22 @@ const BoardColumn: React.FC<BoardColumnProps> = React.memo(
         {/* 列头：`aria-label` 带上数量，读屏不必自己去数卡片；`h3` 让「列」在标题导航里可跳。 */}
         <h3
           aria-label={`${stage} stage, ${items.length} items`}
-          // 分区头：与列体同色（列体是 `bg-bg-tertiary`），靠 `border-b` 分界 ——
-          // 它不再是「岛内 header」，因为列本身已经不是岛。
-          // 纵向 6px（原 `py-1` = 4px）：列头与列体之间要有一点松紧对比，
-          // 否则整列读起来是「上下两条薄横条夹着卡片」= 表格，不是「一叠卡片」。
-          // 字号 `text-meta`（原 `text-micro` 是 10px 的 hint 档，列名不是 hint）。
-          className="flex shrink-0 items-center gap-1.5 border-b border-border px-2.5 py-1.5 text-meta font-semibold text-text-secondary"
+          // 列头安静化（2026-11-22 C 方案）：去 `border-b` 分界线、去中性圆点、count 从
+          // pill 底降级为内联弱数字。理由：①线条语言整体退场（侧栏 11-21 定案），列头那条
+          // border-b 是列内唯一的线；②扫读锚点的职责移交给卡片上的**优先级色点**（每张卡
+          // 一枚、语义可扫），列头一枚无语义的中性点只剩装饰；③pill 底把「元数据」抬成了
+          // 「控件」，内联弱数字才是 count 的身份。
+          // 纵向 6px（`py-1.5`）保留：列头与列体之间仍要一点松紧对比。
+          className="flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 text-meta font-semibold text-text-secondary"
         >
-          {/* 阶段圆点：扫视锚点。列头是一行小字，纯文字扫起来很慢，一个点就够了。
-              **中性色**（`bg-text-muted`）而不是语义色 —— 阶段不是严重度，
-              红黄绿会让用户以为「红的列有问题」。靠形状区分，不靠颜色。 */}
-          <span
-            data-testid="board-column-dot"
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-text-muted"
-          />
           <span className="truncate">{stage}</span>
-          {/* 数字 pill：与名字**视觉分离**（同字号同行会读成名字的一部分）。
-              对读屏是重复信息 —— 数量已经在列头的 `aria-label`（「共 N 条」）里了。 */}
+          {/* 数量内联（弱色）：数量已经在列头的 `aria-label`（「共 N 条」）里了，
+              对读屏是重复信息。 */}
           <span
             data-testid="board-column-count"
             aria-hidden="true"
             data-column-count={items.length}
-            className="ml-auto inline-flex shrink-0 items-center rounded-full bg-bg-secondary px-1.5 py-0.5 text-micro tabular-nums text-text-muted"
+            className="ml-auto shrink-0 text-micro tabular-nums text-text-muted"
           >
             {items.length}
           </span>
@@ -135,10 +144,17 @@ const BoardColumn: React.FC<BoardColumnProps> = React.memo(
             原来是 `gap-1`（4px）：卡片挨着卡片，扫视时读成一整块。 */}
         <ul className={`flex min-h-0 flex-1 flex-col ${ISLAND_GAP_CLASS} overflow-y-auto p-1.5`}>
           {items.length === 0 ? (
-            <li className="px-1 py-2 text-meta text-text-muted">No items</li>
+            <li className={EMPTY_COLUMN_CLASS}>No items</li>
           ) : (
             items.map((item) => (
-              <WorkItemCard key={item.id} item={item} plan={plan} onOpen={onOpen} onMove={onMove} />
+              <WorkItemCard
+                key={item.id}
+                item={item}
+                plan={plan}
+                selected={item.id === selectedId}
+                onOpen={onOpen}
+                onMove={onMove}
+              />
             ))
           )}
         </ul>
@@ -173,7 +189,7 @@ function groupByStage(plan: StagePlan, items: TaskItem[]): GroupedBoard {
 const EMPTY_GROUPS: GroupedBoard = { groups: new Map(), orphans: 0 };
 
 const BoardView: React.FC<BoardViewProps> = React.memo(
-  ({ plan, planLoading, items, onOpen, onMove }) => {
+  ({ plan, planLoading, items, selectedId = null, onOpen, onMove }) => {
     const { groups, orphans } = useMemo(
       () => (plan === null ? EMPTY_GROUPS : groupByStage(plan, items)),
       [plan, items],
@@ -203,6 +219,7 @@ const BoardView: React.FC<BoardViewProps> = React.memo(
               stage={stage}
               plan={plan}
               items={groups.get(stage) ?? []}
+              selectedId={selectedId}
               onOpen={onOpen}
               onMove={onMove}
             />

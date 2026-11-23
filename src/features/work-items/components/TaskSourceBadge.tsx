@@ -12,14 +12,20 @@ import type { TaskSource } from '../viewModel';
  *
  * 「这条来自哪里」不能只用颜色表达：色盲用户、亮色主题下的低对比、截图转灰度 —— 三条路都会
  * 把「蓝色 = GitHub」变成「看不出 = GitHub」。所以两档都渲染**可读的词**，`data-task-source`
- * 供测试与选择器定位，颜色只是让扫视更快一点（两档共用同一套 `border-border*` token，
- * 不引入新的语义色：来源不是严重度，不需要红黄绿）。
+ * 供测试与选择器定位，颜色只是让扫视更快一点（见下方两档的类差）。
  *
  * # 为什么 `Local` 也要画
  *
  * 只在 GitHub 卡片上贴徽标，会让「没有徽标」这个状态本身变成第二个含义（= local），
  * 于是加第三个 provider 时所有旧卡片都需要改判据。两档都画，`Record<TaskSource, …>` 保证
  * 新增来源时**编译失败**（漏一档就没人能渲染它），而不是悄悄渲染成空白。
+ *
+ * # 纯文字（2026-11-22 C 方案）
+ *
+ * 曾经是 1px 描边小徽标 —— 与优先级/标签 chip 一道，把卡片变成「一屏 20+ 条线」的来源之一。
+ * 现在退成**纯文字**：Local 用 muted、GitHub 用 accent（GitHub 的品牌识别色就是它的蓝，
+ * accent 在五主题里各自取值，Claude 主题下自动是陶土色）。描边语言整体退场的定案见
+ * `WorkItemChips.tsx`。
  */
 const SOURCE_LABEL: Record<TaskSource, string> = {
   local: 'Local',
@@ -27,10 +33,10 @@ const SOURCE_LABEL: Record<TaskSource, string> = {
   github: GITHUB_PR_PROVIDER_LABEL,
 };
 
-/** 两档的样式差 = 描边有无（语义色留给 stage / 优先级，来源不抢那个色板）。 */
+/** 两档的样式差 = 文字色（描边语言已废止；语义色留给 stage / 优先级，来源不抢那个色板）。 */
 const SOURCE_CLASS: Record<TaskSource, string> = {
-  local: 'border-border-subtle text-text-muted',
-  github: 'border-border text-text-secondary',
+  local: 'text-text-muted',
+  github: 'text-accent-blue',
 };
 
 interface TaskSourceBadgeProps {
@@ -42,7 +48,7 @@ const TaskSourceBadge: React.FC<TaskSourceBadgeProps> = React.memo(({ source }) 
     data-task-source={source}
     title={`Source: ${SOURCE_LABEL[source]}`}
     className={cn(
-      'inline-flex shrink-0 items-center rounded border px-1 py-0.5 text-micro leading-none',
+      'inline-flex shrink-0 items-center text-micro leading-none',
       SOURCE_CLASS[source],
     )}
   >

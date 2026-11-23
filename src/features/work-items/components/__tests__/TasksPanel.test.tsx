@@ -146,13 +146,14 @@ beforeEach(() => {
 });
 
 describe('TasksPanel — 视图', () => {
-  it('默认是 Board：列来自 plan，View 开关的 aria-pressed 对得上', async () => {
+  it('默认是 Board：列来自 plan，View 分段控件的选中档对得上', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     render(<TasksPanel projectId="p1" />);
 
     expect(await screen.findByRole('region', { name: 'Backlog column' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Board' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'false');
+    // 视图切换是 N 选 1（Radix radio 语义），不是一组 aria-pressed 按钮
+    expect(screen.getByRole('radio', { name: 'Board' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'List' })).not.toBeChecked();
   });
 
   it('切到 List 后行数与工作项数量一致（同一份数据换个排布）', async () => {
@@ -165,11 +166,11 @@ describe('TasksPanel — 视图', () => {
     render(<TasksPanel projectId="p1" />);
     await screen.findByRole('region', { name: 'Backlog column' });
 
-    await user.click(screen.getByRole('button', { name: 'List' }));
+    await user.click(screen.getByRole('radio', { name: 'List' }));
 
     expect(screen.getAllByRole('button', { name: /^Open work item/ })).toHaveLength(3);
     expect(screen.queryByRole('region', { name: 'Backlog column' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('radio', { name: 'List' })).toBeChecked();
   });
 
   it('搜索按标题过滤；搜不到时说明「没有匹配」而不是「还没有工作项」', async () => {
@@ -278,21 +279,15 @@ describe('TasksPanel — 视图记忆（design §4.5）', () => {
   it('切到 List 后卸载再挂载，仍然是 List（偏好活过面板的挂载期）', async () => {
     const user = userEvent.setup();
     const view = render(<TasksPanel projectId="p1" />);
-    expect(await screen.findByRole('button', { name: 'Board' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(await screen.findByRole('radio', { name: 'Board' })).toBeChecked();
 
-    await user.click(screen.getByRole('button', { name: 'List' }));
+    await user.click(screen.getByRole('radio', { name: 'List' }));
     expect(window.localStorage.getItem('neeko.work-items.view')).toBe('list');
 
     view.unmount();
     render(<TasksPanel projectId="p1" />);
 
-    expect(await screen.findByRole('button', { name: 'List' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(await screen.findByRole('radio', { name: 'List' })).toBeChecked();
   });
 
   it('存储里的值非法时回落 Board（不因为一个脏值就渲染不出东西）', async () => {
@@ -300,17 +295,14 @@ describe('TasksPanel — 视图记忆（design §4.5）', () => {
 
     render(<TasksPanel projectId="p1" />);
 
-    expect(await screen.findByRole('button', { name: 'Board' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(await screen.findByRole('radio', { name: 'Board' })).toBeChecked();
   });
 });
 
 describe('TasksPanel — 快捷键（design §11.7）', () => {
   /** 把焦点放进面板内部：快捷键只在**面板获得焦点**时生效（监听器挂在根元素上）。 */
   async function focusPanel(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-    await user.click(screen.getByRole('button', { name: 'Board' }));
+    await user.click(screen.getByRole('radio', { name: 'Board' }));
   }
 
   it('Cmd+N 打开创建对话框', async () => {
@@ -463,8 +455,8 @@ describe('TasksPanel — GitHub PR provider（design §8.3）', () => {
     render(<TasksPanel projectId="p1" />);
     await screen.findByRole('region', { name: 'Backlog column' });
 
-    const toggle = screen.getByRole('checkbox', { name: 'GitHub PRs' });
-    expect(toggle).not.toBeChecked();
+    const toggle = screen.getByRole('button', { name: 'GitHub PRs' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(gitApi.listPrs).not.toHaveBeenCalled();
 
     await user.click(toggle);
@@ -492,7 +484,7 @@ describe('TasksPanel — GitHub PR provider（design §8.3）', () => {
     render(<TasksPanel projectId="p1" />);
     await screen.findByRole('region', { name: 'Backlog column' });
 
-    const toggle = screen.getByRole('checkbox', { name: 'GitHub PRs' });
+    const toggle = screen.getByRole('button', { name: 'GitHub PRs' });
     await waitFor(() => expect(toggle).toBeDisabled());
     expect(toggle).toHaveAttribute('title', 'GitHub CLI (gh) is not installed');
     // 原因必须**可见**：disabled 控件连 hover 都可能不触发，只挂 title 等于没说。
@@ -525,7 +517,7 @@ describe('TasksPanel — PR 详情（只读）', () => {
     render(<TasksPanel projectId="p1" repoLabel="neeko" />);
     await screen.findByRole('region', { name: 'Backlog column' });
 
-    await user.click(screen.getByRole('checkbox', { name: 'GitHub PRs' }));
+    await user.click(screen.getByRole('button', { name: 'GitHub PRs' }));
     await user.click(
       await within(column('Review')).findByRole('button', {
         name: 'Open work item 统一任务中心：PR provider',
@@ -787,7 +779,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
     render(<TasksPanel projectId="p1" />);
     await screen.findByRole('region', { name: 'Backlog column' });
 
-    await user.click(screen.getByRole('button', { name: 'List' }));
+    await user.click(screen.getByRole('radio', { name: 'List' }));
     await user.click(screen.getByRole('button', { name: 'Open work item 修复登录' }));
 
     expect(screen.getByRole('list', { name: 'Work items' })).toBeInTheDocument();
@@ -801,5 +793,87 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
     await screen.findByRole('region', { name: 'Backlog column' });
 
     expect(screen.queryByTestId('work-items-detail-island')).not.toBeInTheDocument();
+  });
+});
+
+describe('TasksPanel — 选中项跨重挂存活（store 槽位）', () => {
+  /**
+   * 中心区有两个看板挂载点（分栏右格 / 看板独占），工作区从填充态变成真内容时
+   * 本组件会被整体重挂一次。选中项住在 `workItemsStore.selectedIdByProject`
+   * （寿命 = store，不是组件），所以重挂不丢 —— 症状（修前）：从看板 Run 出终端，
+   * 详情岛自己关了。卸载再挂载是最接近真实重挂的模拟。
+   */
+  it('点开详情后卸载再挂载：详情仍打开（不因重挂丢失）', async () => {
+    const user = userEvent.setup();
+    api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
+    const view = render(<TasksPanel projectId="p1" />);
+    await screen.findByRole('region', { name: 'Backlog column' });
+
+    await user.click(card('修复登录'));
+    expect(card('修复登录')).toHaveAttribute('aria-current', 'true');
+
+    view.unmount();
+    render(<TasksPanel projectId="p1" />);
+    await screen.findByRole('region', { name: 'Backlog column' });
+
+    expect(card('修复登录')).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByTestId('work-items-detail-island')).toBeInTheDocument();
+  });
+
+  it('切换项目不串台：p2 上不显示 p1 的选中态', async () => {
+    const user = userEvent.setup();
+    api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
+    const view = render(<TasksPanel projectId="p1" />);
+    await screen.findByRole('region', { name: 'Backlog column' });
+    await user.click(card('修复登录'));
+
+    view.unmount();
+    api.listWorkItems.mockResolvedValue([item('wi_9', 'Ready', '另一件事')]);
+    render(<TasksPanel projectId="p2" />);
+    await screen.findByRole('region', { name: 'Ready column' });
+
+    expect(screen.getByRole('button', { name: 'Open work item 另一件事' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    expect(screen.queryByTestId('work-items-detail-island')).not.toBeInTheDocument();
+  });
+});
+
+describe('TasksPanel — 当前打开的锚点（2026-11-22 C 方案）', () => {
+  /**
+   * 点开详情岛后，看板卡片 / 列表行必须拿到「当前打开」的锚点态（`aria-current`）——
+   * 否则用户回到主内容区就找不到详情显示的是哪一条。锚点的样式判据在卡片 / 列表的
+   * 单测里钉，这里钉的是**透传链路**（selectedId → 两个视图）。
+   */
+  it('点开详情后那张卡片 aria-current=true，关掉详情后复位', async () => {
+    const user = userEvent.setup();
+    api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
+    render(<TasksPanel projectId="p1" />);
+    await screen.findByRole('region', { name: 'Backlog column' });
+
+    const target = card('修复登录');
+    // 未打开时**没有** aria-current（不是 aria-current="false"：属性缺席才是「不是当前项」）
+    expect(target).not.toHaveAttribute('aria-current');
+
+    await user.click(target);
+    expect(card('修复登录')).toHaveAttribute('aria-current', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Close work item detail' }));
+    expect(card('修复登录')).not.toHaveAttribute('aria-current');
+  });
+
+  it('List 视图同样吃到锚点态：打开的行 aria-current=true', async () => {
+    const user = userEvent.setup();
+    api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
+    render(<TasksPanel projectId="p1" />);
+    await screen.findByRole('region', { name: 'Backlog column' });
+
+    await user.click(screen.getByRole('radio', { name: 'List' }));
+    await user.click(screen.getByRole('button', { name: 'Open work item 修复登录' }));
+
+    expect(screen.getByRole('button', { name: 'Open work item 修复登录' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
   });
 });

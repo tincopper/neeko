@@ -217,8 +217,10 @@ describe('BoardView — 岛屿布局（design §4.2b）', () => {
     expect(cardSurfaces).toHaveLength(1);
     // 且不是列的那一个
     expect(cardSurfaces[0]).not.toBe(columnSurface);
-    // 边框仍然要：卡片靠「描边 + 不同底"两重标识
-    expect(card).toHaveClass('border', 'border-border');
+    // 描边已废止（2026-11-22 C 方案）：卡片只靠「不同底 + 阴影」两重标识，
+    // 相邻表面 ≥1.05 由 `surfaceContrast.test.ts` 跨五主题验算。
+    expect(card).not.toHaveClass('border');
+    expect(card).not.toHaveClass('border-border');
   });
 });
 
@@ -360,20 +362,18 @@ describe('BoardView — 列内的呼吸感（2026-11-03）', () => {
   });
 });
 
-describe('BoardView — 列头：圆点 + 数字 pill（参考图 2026-11-03）', () => {
+describe('BoardView — 列头安静化（2026-11-22 C 方案）', () => {
   /**
-   * 参考图的列头是「● 待开始 10"：一个阶段圆点 + 名字 + 一枚数字 pill。
+   * 列头从「● Backlog ⓷」收成「Backlog 3」：去中性圆点、去 `border-b` 分界线、
+   * count 从 pill 底降级为内联弱数字。
    *
-   * 三个元素各有分工，缺一个都会退化成「一行纯文本"：
-   *
-   * | 元素 | 作用 |
+   * | 移除 | 理由 |
    * | --- | --- |
-   * | 圆点 | 扫视锚点（列头是一行小字，纯文字扫起来很慢） |
-   * | 名字 | 主信息 |
-   * | 数字 pill | 与名字**视觉分离**：数字是元数据，同字号同行读起来像名字的一部分 |
+   * | 中性圆点 | 无语义的中性点只剩装饰；扫读锚点的职责移交给卡片上的**优先级色点**（每张一枚、语义可扫） |
+   * | `border-b` | 线条语言整体退场（侧栏 11-21 定案的延续），列头那条线是列内唯一的线 |
+   * | count 的 pill 底 | pill 把「元数据」抬成「控件」；内联弱数字才是 count 的身份 |
    *
-   * 圆点**不用语义色**（红黄绿）：阶段不是严重度，引入色板会让用户以为「红的列有问题"。
-   * 用 `bg-text-muted` 的中性点，靠形状而不靠颜色区分。
+   * 名字与 `py-1.5` 纵向呼吸保留（列头与列体的松紧对比仍要存在）。
    */
   function renderBoard() {
     render(
@@ -381,26 +381,29 @@ describe('BoardView — 列头：圆点 + 数字 pill（参考图 2026-11-03）'
     );
   }
 
-  it('列头有阶段圆点（中性色，不用语义色）', () => {
+  it('列头没有圆点（扫读锚点已移交给卡片优先级色点）', () => {
     renderBoard();
     const headers = screen.getAllByRole('heading', { name: / stage, \d+ items/ });
     expect(headers.length).toBeGreaterThan(1);
 
     for (const header of headers) {
-      const dot = within(header).getByTestId('board-column-dot');
-      const tokens = new Set(dot.className.split(/\s+/));
-
-      // 中性色：阶段不是严重度，红黄绿会让用户以为「红的列有问题"
-      expect(tokens).toContain('bg-text-muted');
-      for (const semantic of ['bg-accent-red', 'bg-accent-yellow', 'bg-accent-green']) {
-        expect(tokens).not.toContain(semantic);
-      }
-      // 是个圆点（圆 + 小尺寸），不是方块
-      expect(tokens).toContain('rounded-full');
+      expect(within(header).queryByTestId('board-column-dot')).not.toBeInTheDocument();
     }
   });
 
-  it('数字是独立 pill（与名字视觉分离），且不在读屏名称里', () => {
+  it('列头没有 border-b（线条语言退场），纵向呼吸保留', () => {
+    renderBoard();
+    const headers = screen.getAllByRole('heading', { name: / stage, \d+ items/ });
+    expect(headers.length).toBeGreaterThan(1);
+
+    for (const header of headers) {
+      const tokens = new Set(header.className.split(/\s+/));
+      expect(tokens).not.toContain('border-b');
+      expect(tokens).toContain('py-1.5');
+    }
+  });
+
+  it('count 是内联弱数字（无 pill 底），且不在读屏名称里', () => {
     renderBoard();
     const headers = screen.getAllByRole('heading', { name: / stage, \d+ items/ });
     expect(headers.length).toBeGreaterThan(1);
@@ -409,11 +412,23 @@ describe('BoardView — 列头：圆点 + 数字 pill（参考图 2026-11-03）'
       const count = within(header).getByTestId('board-column-count');
       const tokens = new Set(count.className.split(/\s+/));
 
-      // pill：背景 + 圆角 + 内距 —— 纯文本数字与名字同排会读成名字的一部分
-      expect(tokens).toContain('rounded-full');
-      expect(tokens).toContain('bg-bg-secondary');
-      // 数量已经进了列头的 `aria-label`（「共 N items"），pill 本身对读屏是重复信息
+      // 内联元数据：无背景、无 pill 形态（判据见文件头）
+      expect(tokens).not.toContain('rounded-full');
+      expect(tokens).not.toContain('bg-bg-secondary');
+      // 数量已经进了列头的 `aria-label`（「共 N items"），count 本身对读屏是重复信息
       expect(count).toHaveAttribute('aria-hidden', 'true');
     }
+  });
+
+  it('空列是虚线占位框（视觉形态），但不是按钮 —— 列底入口定案不复活', () => {
+    renderBoard();
+
+    const emptyColumn = screen.getByRole('region', { name: 'Done column' });
+    const empty = within(emptyColumn).getByText('No items');
+    const tokens = new Set(empty.className.split(/\s+/));
+    // 虚线框：这一列「等着放卡片」的看板语言
+    expect(tokens).toContain('border-dashed');
+    // 2026-11-03 定案：列里除卡片外不允许任何按钮 —— 空态占位不做成可点入口
+    expect(within(emptyColumn).queryAllByRole('button')).toHaveLength(0);
   });
 });

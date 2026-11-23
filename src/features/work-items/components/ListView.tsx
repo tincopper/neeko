@@ -1,9 +1,11 @@
 import React, { useCallback } from 'react';
 
+import { cn } from '@/lib/utils';
+
 import type { TaskItem } from '../viewModel';
 
 import TaskSourceBadge from './TaskSourceBadge';
-import { LabelChips, PriorityChip, StageChip } from './WorkItemChips';
+import { LabelChips, PriorityDot, StageChip } from './WorkItemChips';
 
 /**
  * 列表视图：一行一条工作项（窄 dock 列里的主视图）。
@@ -36,6 +38,19 @@ import { LabelChips, PriorityChip, StageChip } from './WorkItemChips';
  *
  * 行与看板列/卡片共用同一套语汇：**圆角块 + 更亮的底色 + 块间 6px 空隙**，不画分隔线。
  * 曾经行是「`border-b` 的表格行」—— 与看板的圆角块并列时，两个视图读起来像两个产品。
+ *
+ * # 「当前打开」的锚点态（2026-11-22 C 方案）
+ *
+ * `selectedId` 命中的行带 **`row-current`**（全仓「当前项」的唯一视觉实现，强调色 12%）。
+ * 打开态是常驻状态、hover 换底是瞬态 —— 常驻不能建立在瞬态通道上，所以两者互斥：
+ * 选中的行不再吃 `hover:bg-bg-hover`。看板卡片用 accent 内环、列表行用淡底：块上描环、
+ * 行上铺底，是同一语义在两种几何上的自然形态。`aria-current="true"` 同步给读屏 ——
+ * 它是「这一条是当前项」，不是「按下去/弹起来」的 toggle。
+ *
+ * # 优先级在行上是**色点**（2026-11-22 C 方案）
+ *
+ * [`PriorityDot`](./WorkItemChips.tsx) 替代文字 chip：与看板卡片同一枚锚点，扫视语言
+ * 跨视图一致。文字 chip 留给详情层。
  */
 /**
  * 列表行正文的**可读宽度上限**（≈80 字符）。
@@ -46,17 +61,31 @@ import { LabelChips, PriorityChip, StageChip } from './WorkItemChips';
  */
 const ROW_TEXT_MEASURE_CLASS = 'max-w-[80ch]';
 
+const ROW_BASE_CLASS =
+  'flex w-full flex-col gap-1 rounded-lg bg-bg-secondary px-3 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none';
+/**
+ * 行选中底：复用 `styles/base/tailwind.css` 的 `@utility row-current`（强调色 12%）。
+ *
+ * 不写 `bg-accent-blue/12` —— 那是同一个视觉的**第二个表示点**（数值相同、来源不同），
+ * 改 `row-current` 时这里不会跟随，且「当前项」在全仓会慢慢分成两种蓝。
+ */
+const ROW_SELECTED_CLASS = 'row-current';
+const ROW_HOVER_CLASS = 'hover:bg-bg-hover';
+
 interface ListViewProps {
   items: TaskItem[];
   onOpen: (id: string) => void;
+  /** 当前打开详情岛的条目 id（`null` / 未传 = 没有打开项）。 */
+  selectedId?: string | null;
 }
 
 interface ListRowProps {
   item: TaskItem;
+  selected: boolean;
   onOpen: (id: string) => void;
 }
 
-const ListRow: React.FC<ListRowProps> = React.memo(({ item, onOpen }) => {
+const ListRow: React.FC<ListRowProps> = React.memo(({ item, selected, onOpen }) => {
   const handleOpen = useCallback(() => onOpen(item.id), [onOpen, item.id]);
 
   return (
@@ -64,18 +93,21 @@ const ListRow: React.FC<ListRowProps> = React.memo(({ item, onOpen }) => {
     // 判据与看板一致：圆角 + 底色（列/分区之上更亮的一层），但**不加阴影** ——
     // 一屏 20 行的阴影会让列表看起来在抖。行之间靠 6px 空隙分开（`ISLAND_GAP_CLASS`
     // 在 `<ul>` 上），所以这里**不再画 `border-b`**：块之间画线就退回「表格行」。
+    // 描边同样废止（2026-11-22 C 方案，定案见 `WorkItemCard`）：层次交给表面阶梯。
     <li>
       <button
         type="button"
         data-work-item-id={item.id}
         aria-label={`Open work item ${item.title}`}
+        aria-current={selected ? 'true' : undefined}
         onClick={handleOpen}
-        className="flex w-full flex-col gap-1 rounded-lg border border-border bg-bg-secondary px-3 py-2.5 text-left transition-colors hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
+        className={cn(ROW_BASE_CLASS, selected ? ROW_SELECTED_CLASS : ROW_HOVER_CLASS)}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <TaskSourceBadge source={item.source} />
           <StageChip stage={item.stage} />
-          <PriorityChip priority={item.priority} />
+          {/* 优先级色点（文字 chip 已退场，判据见文件头与 `PriorityDot`）。 */}
+          <PriorityDot priority={item.priority} />
           <span
             className={`min-w-0 flex-1 truncate ${ROW_TEXT_MEASURE_CLASS} text-meta text-text-primary`}
           >
@@ -96,7 +128,7 @@ const ListRow: React.FC<ListRowProps> = React.memo(({ item, onOpen }) => {
 });
 ListRow.displayName = 'ListRow';
 
-const ListView: React.FC<ListViewProps> = React.memo(({ items, onOpen }) => {
+const ListView: React.FC<ListViewProps> = React.memo(({ items, onOpen, selectedId = null }) => {
   if (items.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col bg-bg-tertiary">
@@ -132,7 +164,7 @@ const ListView: React.FC<ListViewProps> = React.memo(({ items, onOpen }) => {
         className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-1.5"
       >
         {items.map((item) => (
-          <ListRow key={item.id} item={item} onOpen={onOpen} />
+          <ListRow key={item.id} item={item} selected={item.id === selectedId} onOpen={onOpen} />
         ))}
       </ul>
     </div>

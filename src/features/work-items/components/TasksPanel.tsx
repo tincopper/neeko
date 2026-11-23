@@ -11,6 +11,7 @@ import { useTaskFeed } from '../hooks/useTaskFeed';
 import { useWorkItemDelete } from '../hooks/useWorkItemDelete';
 import { useWorkItemDialogSubmit } from '../hooks/useWorkItemDialogSubmit';
 import { GITHUB_PR_PROVIDER_LABEL } from '../providers/githubPr';
+import { useWorkItemsStore } from '../store/workItemsStore';
 import { filterWorkItems } from '../utils/filterWorkItems';
 import {
   localStorageOrNull,
@@ -38,8 +39,15 @@ import WorkItemDialog from './WorkItemDialog';
  * | 视图 / provider 开关的持久化与容错 | `utils/viewPreference` / `utils/providerPreference` |
  * | 详情岛的接线（选中项 + 阶段轨 + 四个动作） | `components/WorkItemDetailPane` |
  *
- * 留下的是「这次挂载」的状态（搜索 / 选中 / 对话框）与把动作接到对应 hook 的胶水。选中项由
+ * 留下的是「这次挂载」的状态（搜索 / 对话框）与把动作接到对应 hook 的胶水。选中项由
  * `selectedId` **派生**：被删的行从列表消失时详情自然关掉，不需要任何同步代码。
+ *
+ * # 选中项**不是**挂载期状态（与搜索不同）
+ *
+ * 中心区有两个看板挂载点（分栏右格 / 看板独占），工作区从填充态变成真内容时本组件会被整体
+ * 重挂一次（`AppCenter` 的 `TasksCenter` 注释里有量化）。选中项若住 `useState`，重挂即丢 ——
+ * 症状是「从看板 Run 出终端，详情岛自己关了」。所以它归 `workItemsStore`
+ * （`selectedIdByProject`，与 `itemsByProject` 同槽位寿命），本组件只负责派生与转发。
  *
  * # `transition` 的失败必须在这里 catch
  *
@@ -78,7 +86,11 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(({ projectId, repoLabel
   // 视图的初值来自持久化的偏好（读不到 / 存储不可用时 `viewPreference` 自己回落 `board`）。
   const [view, setView] = useState<TaskView>(() => readViewPreference(localStorageOrNull()));
   const [search, setSearch] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 选中项归 store（跨重挂存活，见文件头）：本组件**不持有**它，只读当前项目的槽位。
+  const selectedId = useWorkItemsStore((s) =>
+    projectId === null ? null : (s.selectedIdByProject[projectId] ?? null),
+  );
+  const selectItem = useWorkItemsStore((s) => s.selectItem);
   /** 删除 + 撤销窗口（规则见 `useWorkItemDelete` 的文件头）。 */
   const {
     pendingTitle,
@@ -114,9 +126,16 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(({ projectId, repoLabel
 
   const handleNew = useCallback(() => dialog.openCreate(plan?.stages[0]), [dialog, plan]);
 
-  const handleOpen = useCallback((id: string) => setSelectedId(id), []);
+  const handleOpen = useCallback(
+    (id: string) => {
+      if (projectId !== null) selectItem(projectId, id);
+    },
+    [projectId, selectItem],
+  );
 
-  const handleCloseDetail = useCallback(() => setSelectedId(null), []);
+  const handleCloseDetail = useCallback(() => {
+    if (projectId !== null) selectItem(projectId, null);
+  }, [projectId, selectItem]);
 
   const handleEdit = useCallback(() => dialog.openEdit(selected), [dialog, selected]);
 
@@ -134,10 +153,11 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(({ projectId, repoLabel
   const handleDelete = useCallback(() => {
     const item = selected;
     if (item === null) return;
-    // 先收起详情：删掉的那条从列表消失时详情自然关掉，不做第二次同步。
-    setSelectedId(null);
+    // 先收起详情（写 store 的槽位）：删掉的那条从列表消失时 `selected` 也会派生成 null，
+    // 但槽位留着旧 id 会让「撤销后重新出现」意外复活详情 —— 显式清掉更可预测。
+    if (projectId !== null) selectItem(projectId, null);
     removeItem(item.id, item.title);
-  }, [removeItem, selected]);
+  }, [projectId, removeItem, selectItem, selected]);
 
   const handleDetailMove = useCallback(
     (stage: string) => {
@@ -165,7 +185,8 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(({ projectId, repoLabel
     // 这是**加速器**而非唯一入口（新建 / 删除 / 关闭都有可见按钮），且面板本身不是 widget ——
     // 给它 `role` 反而会向读屏逐报一个并不存在的交互组件，所以只给事件、不给角色。
     //
-    // # 几何全部由中心区容器给（`AppCenter` 的 `CENTER_WRAPPER_CLASS`）
+    // # 几何全部由中心区分栏的**右格**给（`AppCenter` 的 `center-tasks` ResizablePanel，
+    // 2026-11-22 起 Tasks 与 ProjectView 并存为「工作区 │ 看板」分栏；左栏 Projects 保持展开）
     //
     // 这里**不写**背景 / 内缩 / 圆角 / 高度 —— 那些是中心框架的职责，写在这里就会与
     // 其它中心视图对不齐（本面板曾经自写 `rounded-lg bg-bg-primary p-1.5`，四周比
@@ -213,6 +234,7 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(({ projectId, repoLabel
             view={view}
             plan={plan}
             planLoading={planLoading}
+            selectedId={selectedId}
             onOpen={handleOpen}
             onMove={handleMove}
             onNew={handleNew}

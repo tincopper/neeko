@@ -68,6 +68,8 @@ interface TasksPanelBodyProps {
   view: TaskView;
   plan: StagePlan | null;
   planLoading: boolean;
+  /** 当前打开详情岛的条目 id（`null` = 没有打开项）：Board / List 据此出锚点态。 */
+  selectedId: string | null;
   onOpen: (id: string) => void;
   /** 卡片右键菜单选中一个 stage（design §11.5 方式三）。 */
   onMove: (id: string, stage: string) => void;
@@ -101,6 +103,7 @@ const TasksPanelBody: React.FC<TasksPanelBodyProps> = React.memo(
     view,
     plan,
     planLoading,
+    selectedId,
     onOpen,
     onMove,
     onNew,
@@ -151,6 +154,7 @@ const TasksPanelBody: React.FC<TasksPanelBodyProps> = React.memo(
               plan={plan}
               planLoading={planLoading}
               items={visible}
+              selectedId={selectedId}
               onOpen={onOpen}
               onMove={onMove}
             />
@@ -159,7 +163,10 @@ const TasksPanelBody: React.FC<TasksPanelBodyProps> = React.memo(
       );
     } else {
       return (
-        <WorkItemsSplitView detail={detail} main={<ListView items={visible} onOpen={onOpen} />} />
+        <WorkItemsSplitView
+          detail={detail}
+          main={<ListView items={visible} selectedId={selectedId} onOpen={onOpen} />}
+        />
       );
     }
 
