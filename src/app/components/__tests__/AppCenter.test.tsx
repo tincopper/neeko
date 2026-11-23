@@ -3,6 +3,29 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAppViewStore } from '@/shared/store/appViewStore';
 
+// 判据 hook 的逻辑由它自己的单测钉住；这里 mock 掉以隔离 store 装配，
+// 只测 AppCenter 吃判据后的**几何**（折叠/分栏/handle 禁用）。
+// 开关必须走 zustand store 而不是裸模块变量：AppCenter 是 React.memo —— 裸变量翻转
+// 后 rerender 会被 props 浅比较拦下（内部订阅才能穿透 memo）。
+const contentFlag = vi.hoisted(() => ({ setContent: () => {} }));
+
+vi.mock('@/app/hooks/useWorkspaceContentState', async () => {
+  const { create } = await import('zustand');
+  const useFlag = create(() => ({ hasContent: true }));
+  contentFlag.setContent = (v: boolean) => useFlag.setState({ hasContent: v });
+  return {
+    useWorkspaceContentState: () => {
+      const hasContent = useFlag((s) => s.hasContent);
+      // 组件只消费 hasRealContent；给一个合法的 centerState 让形状与真实 hook 一致
+      // （形状不一致的 mock 会让「消费方偷偷重算布尔」这类回归测不出来）。
+      return {
+        centerState: hasContent ? 'editor' : 'guide',
+        hasRealContent: hasContent,
+      };
+    },
+  };
+});
+
 // Mock the three center views so the routing test focuses on which one mounts.
 vi.mock('@/app/components/ProjectView', () => ({
   default: () => <div data-testid="view-workspace">Workspace</div>,
@@ -26,9 +49,22 @@ vi.mock('@/app/dock/wrappers/TasksPanelWrapper', async () => {
 
 import AppCenter from '../AppCenter';
 
-/** hidden 是独立 class；包装层 className 恒含 overflow-hidden，不能用字符串包含判断。 */
-// eslint-disable-next-line testing-library/no-node-access
-const isHidden = (el: HTMLElement) => el.parentElement?.classList.contains('hidden') ?? false;
+/**
+ * 元素是否落在 display:none 的祖先里（2026-11-22 起中心区是分栏：library 独占时
+ * `hidden` 加在整条分栏 Group 上，workspace 的**直系父层**不再是隐藏声明者，
+ * 所以要向上走）。
+ */
+// eslint-disable-next-line testing-library/no-node-access -- hidden 是 DOM 形态事实，无查询等价物
+const isHidden = (el: HTMLElement) => {
+  // eslint-disable-next-line testing-library/no-node-access
+  let node: HTMLElement | null = el;
+  while (node !== null) {
+    if (node.classList.contains('hidden')) return true;
+    // eslint-disable-next-line testing-library/no-node-access
+    node = node.parentElement;
+  }
+  return false;
+};
 
 describe('AppCenter — single-source center routing (appViewStore)', () => {
   beforeEach(() => {
@@ -97,9 +133,23 @@ describe('AppCenter — single-source center routing (appViewStore)', () => {
   });
 });
 
-describe('AppCenter — tasks 中心视图（首进后常驻）', () => {
+describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () => {
+  /**
+   * 2026-11-22 起 tasks 不再独占中心：打开 = 分栏右格在场，工作区**保持可见**
+   * （看板按激活项目展示工作项，盖掉工作区等于断了项目上下文）。分栏格是
+   * **条件挂载**（tasksActive ∧ 工作区有内容才在场），关掉即卸载 —— 重开时
+   * lazy chunk 已解析、数据按项目槽缓存、视图偏好走 localStorage，重挂只丢
+   * 选中态/搜索词。
+   *
+   * 工作区**无内容**（引导页/欢迎页态）时看板**独占中心**：分栏整条让位（hidden），
+   * Tasks 以全宽容器顶上（声明式几何，与 Library 让位同构）。曾经用「左格命令式
+   * collapse」实现，被 v4 deferred 布局结算覆盖（实测停在 50/50）且折叠态仍留
+   * handle/gap —— 改为声明式让位，无竞态。判据语义由 `useWorkspaceContentState`
+   * 自己的单测钉住，这里锁几何接线。
+   */
   beforeEach(() => {
     useAppViewStore.setState({ appView: 'normal' });
+    act(() => contentFlag.setContent(true));
     vi.restoreAllMocks();
   });
 
@@ -111,26 +161,59 @@ describe('AppCenter — tasks 中心视图（首进后常驻）', () => {
     expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
   });
 
-  it('首进 tasks 后常驻（hidden 切换），且 ProjectView 让位', async () => {
-    useAppViewStore.setState({ appView: 'tasks' });
-    const { rerender } = render(<AppCenter />);
-    const tasks = await screen.findByTestId('view-tasks');
-    expect(isHidden(tasks)).toBe(false);
-    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
-
-    act(() => useAppViewStore.setState({ appView: 'normal' }));
-    rerender(<AppCenter />);
-    // 常驻：切走后仍在 DOM（hidden），再进无需重挂载
-    expect(screen.getByTestId('view-tasks')).toBe(tasks);
-    expect(isHidden(tasks)).toBe(true);
-  });
-
-  it('向 tasks 子树声明可见性（与 Library 同一个契约）', async () => {
+  it('打开 tasks（工作区有内容）：分栏在手，handle 可拖', async () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
-    expect(await screen.findByTestId('view-tasks')).toHaveAttribute('data-visible', 'true');
+
+    const tasks = await screen.findByTestId('view-tasks');
+    expect(isHidden(tasks)).toBe(false);
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(false);
+    expect(tasks).toHaveAttribute('data-visible', 'true');
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+  });
+
+  it('打开 tasks（工作区无内容）：看板独占 —— 分栏整条 hidden（ProjectView 保持挂载），Tasks 全宽容器顶上', async () => {
+    act(() => contentFlag.setContent(false));
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+    const tasks = await screen.findByTestId('view-tasks');
+
+    // 分栏整条让位：ProjectView 的 DOM 仍在（TerminalInsert / file-drop 注册不丢），
+    // 但不占几何
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
+    // 看板以全宽容器在场（不是分栏右格）且可见
+    expect(isHidden(tasks)).toBe(false);
+    expect(tasks).toHaveAttribute('data-visible', 'true');
+    // 分栏右格不在场（几何只有一个所有者）
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+
+    // 内容出现（如从看板 Run 打开了终端 tab）→ 分栏恢复、独占容器退场
+    act(() => contentFlag.setContent(true));
+    await screen.findByTestId('view-tasks');
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(false);
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
+  });
+
+  it('关闭 tasks：分栏格卸载，工作区保持可见', async () => {
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+    await screen.findByTestId('view-tasks');
 
     act(() => useAppViewStore.setState({ appView: 'normal' }));
-    expect(screen.getByTestId('view-tasks')).toHaveAttribute('data-visible', 'false');
+
+    // 条件格：关闭即卸载（不占几何），工作区回到独占
+    expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
+    expect(screen.getByTestId('view-workspace')).toBeInTheDocument();
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(false);
+  });
+
+  it('打开 library 时整条分栏让位（library 独占不变），tasks 格不在场', async () => {
+    useAppViewStore.setState({ appView: 'library' });
+    render(<AppCenter />);
+
+    expect(await screen.findByTestId('view-library')).toBeInTheDocument();
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
+    expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
   });
 });

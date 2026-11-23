@@ -5,8 +5,10 @@ import AppModals from '@/app/AppModals';
 import AppCenter from '@/app/components/AppCenter';
 import { resetLibraryState, useLibraryStore } from '@/features/library/store/libraryStore';
 import { AppProvider, TerminalInsertProvider } from '@/shared/contexts';
+import { ConnectionProjectProvider } from '@/shared/contexts/ConnectionProjectContext';
 import { useAppViewStore } from '@/shared/store/appViewStore';
 import { useOverlayStore } from '@/shared/store/overlayStore';
+import { createConnectionProjectValue } from '@/testing/factories';
 
 // Center views stubbed: the test cares about「宿主是否依赖中心视图提供渲染点」, not the views themselves.
 vi.mock('@/app/components/ProjectView', () => ({
@@ -62,12 +64,16 @@ describe('prompt 弹窗宿主与中心视图解耦', () => {
     'appView=%s：Library 未挂载时变量表单仍可渲染并在主界面结算',
     async (appView) => {
       useAppViewStore.setState({ appView });
+      // AppCenter 的中心判据严格消费 ConnectionProject context（无 Provider 即抛）：
+      // 测试在边界上提供它，而不是让生产代码为测试保留一条空表兜底。
       render(
         <AppProvider value={appValue}>
-          <TerminalInsertProvider>
-            <AppCenter />
-            <AppModals {...NO_PROPS} />
-          </TerminalInsertProvider>
+          <ConnectionProjectProvider value={createConnectionProjectValue()}>
+            <TerminalInsertProvider>
+              <AppCenter />
+              <AppModals {...NO_PROPS} />
+            </TerminalInsertProvider>
+          </ConnectionProjectProvider>
         </AppProvider>,
       );
 

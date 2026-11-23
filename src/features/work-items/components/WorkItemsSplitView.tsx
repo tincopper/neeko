@@ -1,7 +1,7 @@
 import React from 'react';
-import { useDefaultLayout } from 'react-resizable-panels';
 
 import { ISLAND_SPLIT_GROUP_CLASS } from '@/layout/islands';
+import { usePersistedSplit } from '@/shared/hooks/usePersistedSplit';
 import { Island } from '@/ui/Island';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/ui/Resizable';
 
@@ -27,19 +27,19 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/ui/Resiz
  *
  * 曾经主格里的看板是「每列一座岛」，导致「一排浮岛漂在海面」；现在是主岛内的分区。
  *
- * # 尺寸存哪：`useDefaultLayout`，不是 `workItemsStore`
+ * # 尺寸存哪：`usePersistedSplit`，不是 `workItemsStore`
  *
  * 判据是「谁拥有存储格式」（`component-guidelines.md` 的变体节）。`workItemsStore` 是
  * 「这个项目的工作项集合」，且会随 `reset()` 清空（切项目时清）。把布局比例塞进去，会让
  * 「切项目后回到默认宽度」变成一条无解释的行为 —— 用户没有要求重置面板宽度。
  * 而团队域的同款选择（团队列表与创建流同为「列表优先 + 视图推入」）已经踩过这个坑，这里照抄。
  *
- * `onlySaveAfterUserInteractions: true` **不能省**：不传的默认是「每次布局提交都存」
- * （含首次布局与窗口 resize），那样注释里这句「只存用户拖动」就是假的。
+ * 存储键与两条「写了才正确」的规则（`onlySaveAfterUserInteractions` 不能省、条件面板
+ * 必须恒声明 `panelIds`）统一在 `usePersistedSplit` 里，本组件不再复述。
  *
  * # 详情不存在时不渲染第二块
  *
- * 没有选中项时组里只有一块面板。`panelIds` 仍然声明两块 —— 这是 `useDefaultLayout` 对
+ * 没有选中项时组里只有一块面板。`panelIds` 仍然声明两块 —— 这是 `usePersistedSplit` 对
  * 「条件渲染面板」的既定用法（它按当前在场 id 集合分槽存布局），所以「打开详情」不会把
  * 主面板的宽度重置一次。
  */
@@ -68,11 +68,7 @@ const DEFAULT_SPLIT: Record<string, number> = { [MAIN_PANEL_ID]: 62, [DETAIL_PAN
 const PANEL_MIN_PX = 220;
 
 const WorkItemsSplitView: React.FC<WorkItemsSplitViewProps> = React.memo(({ main, detail }) => {
-  const layout = useDefaultLayout({
-    id: SPLIT_ID,
-    panelIds: PANEL_IDS,
-    onlySaveAfterUserInteractions: true,
-  });
+  const layout = usePersistedSplit(SPLIT_ID, PANEL_IDS);
 
   return (
     <ResizablePanelGroup
