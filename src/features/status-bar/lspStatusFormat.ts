@@ -153,7 +153,13 @@ export function formatInfoFooter(
   if (status === 'error' && info.outcome?.message) {
     return `${statusLabel} — ${info.outcome.message}`;
   }
-  const version = info.version ? `v${info.version}` : 'v?';
+  // 已带非数字前缀的版本（如 Go 工具链的 `go1.26.4`）原样保留，不再包 `v` ——
+  // 那会产出 `vgo1.26.4` 这种缝合怪；`v` 只该加在纯数字版本（`1.2.3`）前。
+  const version = info.version
+    ? /^v?\d/.test(info.version)
+      ? `v${info.version.replace(/^v/, '')}`
+      : info.version
+    : 'v?';
   const metaParts: string[] = [];
   if (info.commit) metaParts.push(info.commit);
   if (info.buildDate) metaParts.push(info.buildDate);

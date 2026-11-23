@@ -70,6 +70,12 @@ describe('formatInfoFooter', () => {
     ).toBe('Running — v1.2.3 (abc1234 2026-01-01) — 250 MB');
   });
 
+  it('已带非数字前缀的版本原样保留（Go 工具链 go1.26.4 不包 v）', () => {
+    expect(formatInfoFooter('ready', { version: 'go1.26.4', memoryMb: 100 } as never)).toBe(
+      'Running — go1.26.4 — 100 MB',
+    );
+  });
+
   it('缺字段时降级为 v? 且省略空 meta', () => {
     expect(formatInfoFooter('ready', { version: null, memoryMb: 0 } as never)).toBe(
       'Running — v? — —',
