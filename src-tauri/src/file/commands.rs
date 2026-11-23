@@ -189,6 +189,21 @@ pub async fn read_file_size(
     reader_bytes::read_file_size(scope, address).await
 }
 
+/// File metadata (size + mtime, stat only): 产物新鲜度判定的事实源。
+///
+/// 与 `read_file_size` 同一寻址（含 `base`），同一份地址事实只描述一次；
+/// 前端封装在 `shared/api/fileBytes.ts::readFileStat`（跨域字节/元数据通道）。
+#[tauri::command]
+pub async fn read_file_stat(
+    workspace: WorkspaceSession,
+    file_path: String,
+    base: Option<String>,
+    state: State<'_, AppStateWrapper>,
+) -> Result<reader_bytes::FileMetadata, AppError> {
+    let (address, scope) = resolve_file_target(&state, &workspace, file_path, base).await?;
+    reader_bytes::read_file_metadata(scope, address).await
+}
+
 /// Write file content.
 #[tauri::command]
 pub async fn write_file_content(

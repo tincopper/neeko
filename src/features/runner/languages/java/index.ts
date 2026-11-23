@@ -19,16 +19,11 @@ import { buildTestConfigId } from '../../exec/shell';
 import type { LangIo, LanguageModule } from '../contract';
 import { defaultLabels } from '../labels';
 
+import { ensureJavaArtifacts } from './artifacts';
 import { buildJavaMainRunCommand, buildJavaRunCommand } from './commands';
 import { debugJava } from './debug';
 import { discoverJavaMains, discoverJavaTests } from './discover';
-import {
-  checkJavaCompiled,
-  javaCommandEnv,
-  prepareJavaMainRun,
-  prepareJavaRun,
-  resolveJavaRunRoot,
-} from './env';
+import { javaCommandEnv, prepareJavaMainRun, prepareJavaRun, resolveJavaRunRoot } from './env';
 import { javaIo } from './io';
 import { readJavaResults } from './results';
 import { javaConsoleInvariant } from './runtime';
@@ -61,8 +56,20 @@ export const JAVA: LanguageModule = {
     const javaRoot = await resolveJavaRunRoot(runRoot, ctx.filePath, io);
     const javaEnv = await prepareJavaRun(ctx, javaRoot, io);
     if (!javaEnv) return null; // launcher 缺失（通知已发）→ 阻断
-    const blockReason = await checkJavaCompiled(javaRoot, ctx.filePath, io);
-    if (blockReason) return notifyBlocked(io, 'Java Test', blockReason);
+    // 产物可信性闸门（与 Debug 同一入口）：过期/桩/缺失 → Maven 一次性自愈或阻断。
+    const gate = await ensureJavaArtifacts({
+      ctx,
+      moduleRoot: javaRoot,
+      filePath: ctx.filePath,
+      io,
+      onCompileStart: (command) =>
+        io.notify({
+          type: 'info',
+          title: 'Java Test',
+          message: `Rebuilding artifacts: ${command}`,
+        }),
+    });
+    if (!gate.ok) return notifyBlocked(io, 'Java Test', gate.message ?? 'artifacts not runnable');
     // `@Nested` 内层类链（LSP documentSymbol）：不就绪 / 失败 → 原样（选择器与历史一致）。
     const effectiveCase = await withJavaNestedClassPath(ctx, testCase, io);
     return {
@@ -79,8 +86,15 @@ export const JAVA: LanguageModule = {
 
   async planMainRun({ ctx, runRoot, io }) {
     const javaRoot = await resolveJavaRunRoot(runRoot, ctx.filePath, io);
-    const block = await checkJavaCompiled(javaRoot, ctx.filePath, io);
-    if (block) return notifyBlocked(io, 'Java Run', block);
+    const gate = await ensureJavaArtifacts({
+      ctx,
+      moduleRoot: javaRoot,
+      filePath: ctx.filePath,
+      io,
+      onCompileStart: (command) =>
+        io.notify({ type: 'info', title: 'Java Run', message: `Rebuilding artifacts: ${command}` }),
+    });
+    if (!gate.ok) return notifyBlocked(io, 'Java Run', gate.message ?? 'artifacts not runnable');
     // main 直跑不需要 launcher jar（仅测试需要）→ 轻量前置。
     const javaEnv = await prepareJavaMainRun(ctx, javaRoot, io);
     return {

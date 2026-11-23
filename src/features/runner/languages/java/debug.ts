@@ -17,22 +17,20 @@ import { failDebugSession } from '../../exec/debugConsole';
 import type { RunTarget } from '../../runTarget';
 import { langIo } from '../io';
 
+import { ensureJavaArtifacts, javaBuildSystem } from './artifacts';
 import {
   buildJavaClasspathEntries,
   buildJavaDebugCommand,
   buildJavaLauncherArgs,
   buildJavaLauncherPath,
   buildMainJavaDebugCommand,
-  buildMavenTestCompileCommand,
   deriveJavaFqcn,
   isMavenAggregatePom,
   javaClassName,
   mavenArtifactId,
   JUNIT_CONSOLE_LAUNCHER_MAIN_CLASS,
-  type JavaBuildSystem,
 } from './commands';
 import {
-  checkJavaCompiled,
   javaCommandEnv,
   junitLauncherDownloadUrl,
   prepareJavaMainRun,
@@ -71,53 +69,9 @@ import {
  * - Maven 聚合根（`<packaging>pom</packaging>`）→ 自身没有可调试 classpath →
  *   硬报错并指引到子模块。
  */
-async function javaBuildSystem(javaRoot: string): Promise<JavaBuildSystem | null> {
-  const root = javaRoot.replace(/[/\\]+$/, '');
-  if (await langIo.fileExists(`${root}/pom.xml`)) return 'maven';
-  if (
-    (await langIo.fileExists(`${root}/build.gradle`)) ||
-    (await langIo.fileExists(`${root}/build.gradle.kts`))
-  ) {
-    return 'gradle';
-  }
-  return null;
-}
-
-/**
- * 编译产物预检 + **一次性**自动编译（M3）。
- *
- * 未编译时 Console Launcher 报 ClassNotFound → 断点永不命中（静默失败）。因此缺产物时
- * 触发**一次** `test-compile`：失败即阻断并给出真实报错（不静默继续），成功则复核。
- */
-async function ensureJavaCompiled(
-  ctx: TestActionContext,
-  javaRoot: string,
-  filePath: string,
-): Promise<string | null> {
-  const missing = await checkJavaCompiled(javaRoot, filePath, langIo);
-  if (!missing) return null;
-
-  // 仅 Maven 自动编译（Gradle 在缺产物时回落到原有指引文案 —— 见 buildMavenTestCompileCommand）。
-  if ((await javaBuildSystem(javaRoot)) !== 'maven') return missing;
-
-  const command = buildMavenTestCompileCommand();
-  useDebugStore.getState().pushConsole('sys', `Compiling test classes once: ${command}`);
-  try {
-    const out = await langIo.runBuild({ projectId: ctx.projectId, command, cwd: javaRoot });
-    if (out.exitCode !== 0) {
-      const detail = (out.stderr || out.stdout).trim();
-      return `Java test compilation failed (exit ${out.exitCode}).${detail ? `\n${detail}` : ''}`;
-    }
-  } catch (e) {
-    return `Java test compilation could not run: ${String(e)}`;
-  }
-  // 编译后复核：仍缺产物才阻断（构建系统可能把输出放到非默认目录）。
-  return checkJavaCompiled(javaRoot, filePath, langIo);
-}
-
 async function javaBuildGuard(javaRoot: string, pom: string | null): Promise<string | null> {
   const root = javaRoot.replace(/[/\\]+$/, '');
-  const system = await javaBuildSystem(javaRoot);
+  const system = await javaBuildSystem(javaRoot, langIo);
 
   if (system === null) {
     return (
@@ -304,11 +258,21 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
   debug.claimConsole(ctx.projectId);
   const cwd = runCwdOf(ctx);
   const javaRoot = await resolveJavaRunRoot(cwd, ctx.filePath, langIo);
-  // 编译产物预检：未编译时 JVM 报 ClassNotFound、直接退出，断点永不命中 ——
-  // fail fast 给出指引，不启动会话（避免 Debug 面板永久 running）。
-  const blockReason = await ensureJavaCompiled(ctx, javaRoot, ctx.filePath);
-  if (blockReason) {
-    failDebugSession({ projectId: ctx.projectId, message: blockReason });
+  // 产物可信性闸门（与 Run 同一入口）：过期/桩/缺失 → Maven 一次性自愈或阻断。
+  // fail fast：不可信产物交给 Console Launcher 只会得到 ClassNotFound / 桩 Error，
+  // 断点永不命中 —— 阻断并给出真实原因，不启动会话（避免 Debug 面板永久 running）。
+  const gate = await ensureJavaArtifacts({
+    ctx,
+    moduleRoot: javaRoot,
+    filePath: ctx.filePath,
+    io: langIo,
+    onCompileStart: (command) => debug.pushConsole('sys', `Rebuilding artifacts: ${command}`),
+  });
+  if (!gate.ok) {
+    failDebugSession({
+      projectId: ctx.projectId,
+      message: gate.message ?? 'artifacts not runnable',
+    });
     return;
   }
   // 后端 dispatch：配置读取仅作 hint（后端在同一次调用内权威复核）。

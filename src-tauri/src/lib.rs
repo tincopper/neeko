@@ -348,6 +348,7 @@ macro_rules! neeko_invoke_handler {
             $crate::file::commands::read_file_content,
             $crate::file::commands::read_file_bytes,
             $crate::file::commands::read_file_size,
+            $crate::file::commands::read_file_stat,
             $crate::file::commands::write_file_content,
             $crate::file::commands::create_new_file,
             $crate::file::commands::save_new_file,

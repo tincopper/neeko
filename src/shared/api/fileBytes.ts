@@ -70,6 +70,25 @@ export function readFileSize(
   });
 }
 
+/** stat 元数据（大小 + mtime，不读内容）：产物新鲜度判定的事实源。 */
+export interface FileStat {
+  size: number;
+  /** Unix epoch 毫秒；远端秒级精度 ×1000。 */
+  mtimeMs: number;
+}
+
+/** stat 通道 = 大小 + mtime（与 `readFileSize` 同族、同寻址）。 */
+export function readFileStat(
+  workspace: WorkspaceSession,
+  filePath: string,
+  options: FileAddressOptions = {},
+): Promise<FileStat> {
+  return invoke<FileStat>('read_file_stat', {
+    workspace,
+    ...addressArgs(filePath, options.base),
+  });
+}
+
 /** 按返回长度推进 offset，把 `[begin, end)` 读满。 */
 async function fillRange(
   workspace: WorkspaceSession,

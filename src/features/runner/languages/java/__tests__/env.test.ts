@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LangIo } from '../../contract';
-import { javaCommandEnv, findJavaModuleDir, javaCompiledClassExists } from '../env';
+import { javaCommandEnv, findJavaModuleDir, findJavaCompiledClass } from '../env';
 
 /**
  * `javaCommandEnv` 契约（Neeko Check F3 回归）：Java 命令入参的**唯一解析点**。
@@ -115,23 +115,23 @@ describe('findJavaModuleDir', () => {
   });
 });
 
-describe('javaCompiledClassExists', () => {
+describe('findJavaCompiledClass', () => {
   it('should_hit_maven_test_classes_output', async () => {
     const probe = async (p: string) =>
       p === '/tmp/proj/learning-algorithm/target/test-classes/com/tomgs/BaseTest.class';
     await expect(
-      javaCompiledClassExists('/tmp/proj/learning-algorithm', 'com.tomgs.BaseTest', probe),
-    ).resolves.toBe(true);
+      findJavaCompiledClass('/tmp/proj/learning-algorithm', 'com.tomgs.BaseTest', probe),
+    ).resolves.toBe('/tmp/proj/learning-algorithm/target/test-classes/com/tomgs/BaseTest.class');
   });
 
   it('should_hit_gradle_main_output_and_miss_when_uncompiled', async () => {
     const probe = async (p: string) =>
       p === '/tmp/proj/build/classes/java/main/com/example/App.class';
-    await expect(javaCompiledClassExists('/tmp/proj', 'com.example.App', probe)).resolves.toBe(
-      true,
+    await expect(findJavaCompiledClass('/tmp/proj', 'com.example.App', probe)).resolves.toBe(
+      '/tmp/proj/build/classes/java/main/com/example/App.class',
     );
-    await expect(javaCompiledClassExists('/tmp/proj', 'com.example.Missing', probe)).resolves.toBe(
-      false,
-    );
+    await expect(
+      findJavaCompiledClass('/tmp/proj', 'com.example.Missing', probe),
+    ).resolves.toBeNull();
   });
 });

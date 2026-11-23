@@ -22,7 +22,6 @@ import type { JavaCommandEnv } from './commands';
 import {
   JUNIT_CONSOLE_LAUNCHER_VERSION,
   buildJavaLauncherPath,
-  deriveJavaFqcn,
   junitLauncherJarName,
 } from './commands';
 
@@ -77,17 +76,18 @@ export async function findJavaModuleDir(
 }
 
 /**
- * Java 用例类编译产物存在性：按 Maven（`target/classes|test-classes`）与 Gradle
- *（`build/classes/java/{main,test}`）标准输出目录找 `<FQCN>.class`。
- * 任一命中 → true；均缺失/探测失败 → false（调用方据此提示先编译，不阻塞为原则，
- * 故探测异常按缺失处理，由调用方决定是否阻断）。
+ * Java 用例类编译产物**定位**：按 Maven（`target/classes|test-classes`）与 Gradle
+ *（`build/classes/java/{main,test}`）标准输出目录找 `<FQCN>.class`，返回**命中路径**。
+ *
+ * 全缺失/探测失败 → `null`。调用方据此区分「missing」（无产物）与「拿到路径后做
+ * 桩/新鲜度判定」—— 存在性只是三判据的第一步，不再单独是一个终态谓词。
  */
-export async function javaCompiledClassExists(
+export async function findJavaCompiledClass(
   moduleRoot: string,
   fqcn: string,
   probe: ExistsProbe,
-): Promise<boolean> {
-  if (!moduleRoot || !fqcn) return false;
+): Promise<string | null> {
+  if (!moduleRoot || !fqcn) return null;
   const base = moduleRoot.replace(/[/\\]+$/, '');
   const rel = `${fqcn.replace(/\./g, '/')}.class`;
   const candidates = [
@@ -98,12 +98,12 @@ export async function javaCompiledClassExists(
   ];
   for (const c of candidates) {
     try {
-      if (await probe(c)) return true;
+      if (await probe(c)) return c;
     } catch {
-      return false;
+      return null;
     }
   }
-  return false;
+  return null;
 }
 
 /**
@@ -123,27 +123,6 @@ export async function resolveJavaRunRoot(
   } catch {
     return runRoot;
   }
-}
-
-/**
- * Java 编译产物预检：用例类在模块输出目录（Maven `target/` / Gradle `build/`）无
- * `.class` → 返回阻断文案（调用方展示后中止），否则 null。
- * 未编译是 attach 调试"卡 running"的首因：Console Launcher 报 ClassNotFound、0 tests、
- * JVM 直接退出，断点永不命中 —— 必须fail fast 给出指引，而非静默启动会话。
- */
-export async function checkJavaCompiled(
-  javaRoot: string,
-  filePath: string,
-  io: LangIo,
-): Promise<string | null> {
-  const fqcn = deriveJavaFqcn(filePath);
-  const ok = await javaCompiledClassExists(javaRoot, fqcn, io.fileExists).catch(() => true);
-  if (ok) return null;
-  return (
-    `Test class ${fqcn} is not compiled (no class output under ${javaRoot}/target); ` +
-    'breakpoints cannot be hit. Run mvn test-compile (Gradle: ./gradlew testClasses) ' +
-    'in the module directory, then retry.'
-  );
 }
 
 /** Java 依赖 classpath 文本读取探针（bind projectId + runRoot）：读 .neeko/java-classpath.txt。

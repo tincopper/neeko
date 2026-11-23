@@ -138,6 +138,9 @@ describe('useRunActions', () => {
       ) {
         return Promise.resolve(true);
       }
+      // 产物闸门的 stat / 桩嗅探：默认产物「新鲜且非桩」（专属场景自行覆盖 mock）
+      if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
+      if (cmd === 'read_file_bytes') return Promise.resolve(new ArrayBuffer(8));
       return Promise.resolve(false);
     });
     mockHomeDir.mockResolvedValue('/Users/tester');
@@ -786,6 +789,8 @@ describe('useRunActions', () => {
         if (cmd === 'file_exists' && String(args.path ?? '').endsWith('.class')) {
           return Promise.resolve(true); // 用例类已编译 → 通过编译产物预检
         }
+        if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
+        if (cmd === 'read_file_bytes') return Promise.resolve(new ArrayBuffer(8));
         return cmd === 'read_file_content' &&
           args.filePath?.endsWith('.neeko/junit-reports/TEST-com.example.CalculatorTest.xml')
           ? Promise.resolve({ path: 'x', content: xml, size: 1, is_binary: false })
@@ -848,6 +853,8 @@ describe('useRunActions', () => {
         if (cmd === 'file_exists' && String(args.path ?? '').endsWith('.class')) {
           return Promise.resolve(true); // 用例类已编译 → 通过编译产物预检
         }
+        if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
+        if (cmd === 'read_file_bytes') return Promise.resolve(new ArrayBuffer(8));
         return cmd === 'read_file_content' &&
           args.filePath?.includes('TEST-com.example.CalculatorTest.xml')
           ? Promise.resolve({ path: 'x', content: xml, size: 1, is_binary: false })
@@ -892,6 +899,8 @@ describe('useRunActions', () => {
         if (cmd === 'file_exists' && String(args.path ?? '').endsWith('.class')) {
           return Promise.resolve(true); // 用例类已编译 → 通过编译产物预检
         }
+        if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
+        if (cmd === 'read_file_bytes') return Promise.resolve(new ArrayBuffer(8));
         return cmd === 'read_file_content'
           ? Promise.reject(new Error('missing'))
           : Promise.resolve(false);
@@ -1747,6 +1756,9 @@ describe('useRunActions', () => {
             '/tmp/proj/learning-algorithm/target/test-classes/com/tomgs/algorithm/base/BaseTest.class'
         )
           return Promise.resolve(true);
+        // 产物闸门：stat / 桩嗅探默认「新鲜且非桩」（本用例只关心多模块根解析）
+        if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
+        if (cmd === 'read_file_bytes') return Promise.resolve(new ArrayBuffer(8));
         return Promise.resolve(false);
       });
       const { result } = renderHook(() =>
@@ -1789,6 +1801,21 @@ describe('useRunActions', () => {
           String(args?.path ?? '').includes('.neeko/junit-platform-console-standalone')
         )
           return Promise.resolve(true);
+        if (cmd === 'file_exists' && String(args?.path ?? '').endsWith('pom.xml'))
+          return Promise.resolve(true); // Maven 模块 → 闸门走自愈
+        return Promise.resolve(false);
+      });
+      // 自愈编译失败 → 阻断消息含编译器原文（替代旧的「存在性预检」文案）
+      mockInvoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+        if (
+          cmd === 'file_exists' &&
+          String(args?.path ?? '').includes('.neeko/junit-platform-console-standalone')
+        )
+          return Promise.resolve(true);
+        if (cmd === 'file_exists' && String(args?.path ?? '').endsWith('pom.xml'))
+          return Promise.resolve(true);
+        if (cmd === 'debug_build_test_binary')
+          return Promise.resolve({ exit_code: 1, stdout: '', stderr: 'javac: cannot find symbol' });
         return Promise.resolve(false);
       });
       const { result } = renderJavaDebugHook();
@@ -1803,15 +1830,64 @@ describe('useRunActions', () => {
       await waitFor(() =>
         expect(mockPushConsole).toHaveBeenCalledWith(
           'err',
-          expect.stringContaining('test-compile'),
+          expect.stringContaining('compilation failed'),
         ),
+      );
+      expect(mockPushConsole).toHaveBeenCalledWith(
+        'err',
+        expect.stringContaining('cannot find symbol'),
       );
       expect(mockStartJavaAttach).not.toHaveBeenCalled();
       expect(
         useNotificationStore
           .getState()
-          .notifications.some((n) => n.message.includes('test-compile')),
+          .notifications.some((n) => n.message.includes('compilation failed')),
       ).toBe(true);
+    });
+  });
+
+  describe('Java 产物闸门（Run 链路）', () => {
+    it('stub 产物 → planTestRun 阻断（null 计划）且 io.notify 收到消息', async () => {
+      const stub = new TextEncoder().encode('... Unresolved compilation problem ...');
+      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
+        if (
+          cmd === 'file_exists' &&
+          String(args?.path ?? '').includes('.neeko/junit-platform-console-standalone')
+        )
+          return Promise.resolve(true);
+        if (cmd === 'file_exists' && String(args?.path ?? '').endsWith('pom.xml'))
+          return Promise.resolve(true);
+        if (cmd === 'file_exists' && String(args?.path ?? '').endsWith('.class'))
+          return Promise.resolve(true);
+        if (cmd === 'read_file_bytes') return Promise.resolve(stub.buffer as ArrayBuffer);
+        if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
+        // 桩 + Maven → 闸门自愈；编译仍失败（javac 原文带出）→ 阻断
+        if (cmd === 'debug_build_test_binary')
+          return Promise.resolve({ exit_code: 1, stdout: '', stderr: 'javac: cannot find symbol' });
+        return Promise.resolve(false);
+      });
+      const { result } = renderHook(() =>
+        useRunActions({
+          projectId: 'proj-1',
+          filePath: 'src/test/java/com/example/CalculatorTest.java',
+          projectPath: '/tmp/proj',
+        }),
+      );
+      act(() =>
+        result.current.handleRun({
+          kind: 'test',
+          testCase: { name: 'testAdd', line: 4, lang: 'java' },
+        }),
+      );
+      // 阻断：桩被拒绝 + 编译器原文可读（用户据此修代码），无 Task Console 会话
+      await waitFor(() =>
+        expect(
+          useNotificationStore
+            .getState()
+            .notifications.some((n) => n.message.includes('compilation failed')),
+        ).toBe(true),
+      );
+      expect(mockStart).not.toHaveBeenCalled();
     });
   });
 
