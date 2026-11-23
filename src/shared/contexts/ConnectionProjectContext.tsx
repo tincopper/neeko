@@ -53,6 +53,14 @@ export interface ConnectionProjectContextValue extends WslContextValue, RemoteCo
 
 // ── Context ───────────────────────────────────────────────────────────────
 
+/**
+ * 刻意**不导出**：消费侧一律走 `useConnectionProjectContext`（必在守卫）。
+ *
+ * 曾经为了让「只读一份派生事实」的 hook 能在无 Provider 下也跑起来而导出过原始 context，
+ * 代价是「必须有 Provider」这条不变量对所有消费方失效 —— 空表兜底会让远程项目恒判成
+ * 「未鉴权」，静默且无处报错。生产上 AppCenter 恒在 `AppProviders` 的 Provider 内，
+ * 兜底本就是死代码；测试要省包装，应该在测试里包 Provider，而不是把不变量降级。
+ */
 const ConnectionProjectContext = createContext<ConnectionProjectContextValue | null>(null);
 
 export function ConnectionProjectProvider({

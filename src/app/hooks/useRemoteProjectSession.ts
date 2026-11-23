@@ -3,6 +3,7 @@ import { useCallback, useMemo } from 'react';
 import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { AuthMethod, Project, RemoteEntrySession } from '@/shared/types';
+import { remoteEntryOf } from '@/shared/utils/remoteProject';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 export interface RemoteProjectProp {
@@ -26,9 +27,13 @@ interface UseRemoteProjectSessionParams {
 }
 
 /**
- * 远程项目会话派生逻辑：是否需要鉴权、供给 EditorGroupLayout 的 remoteProject、
- * 以及「输入凭据」动作。
+ * 远程项目会话派生逻辑：供给 EditorGroupLayout 的 `remoteProject` + 「输入凭据」动作。
  * 从 ProjectView 抽出，集中 Remote 环境判断与 store 查询。
+ *
+ * **不产出 `needsRemoteAuth`**：那是中心区路由的判据，唯一来源是
+ * `useWorkspaceContentState`（它订阅 entries）。本 hook 再算一份就是第二个新鲜度 ——
+ * 两个新鲜度即两个事实。这里只回答「能不能装配出可用的远程会话」，与「中心该路由到
+ * 哪一态」是两件事，不该共用一个派生值。
  */
 export function useRemoteProjectSession({
   activeProject,
@@ -37,7 +42,6 @@ export function useRemoteProjectSession({
   setRemoteOpenSessions,
   setPendingAuthEntry,
 }: UseRemoteProjectSessionParams): {
-  needsRemoteAuth: boolean;
   remoteProjectProp: RemoteProjectProp | null;
   onRemoteSessionReady: (pid: string) => void;
   handleEnterCredentials: () => void;
@@ -49,18 +53,13 @@ export function useRemoteProjectSession({
     [setRemoteOpenSessions],
   );
 
-  // Remote project needs authentication but has no credentials yet
-  const needsRemoteAuth = (() => {
-    if (!activeProject || activeProject.environment.type !== 'Remote') return false;
-    const env = activeProject.environment;
-    const entry = useConnectionStore.getState().remoteEntries.find((e) => e.host === env.host);
-    return !!entry && !remoteAuthStore.has(entry.id);
-  })();
+  // 订阅 entries，不是 `getState()` 快照：条目在「添加连接」时才出现，快照读会让
+  // 新条目的 auth 在下次无关重渲染前都拿不到（症状：凭据填完了，编辑器还是空）。
+  const remoteEntries = useConnectionStore((s) => s.remoteEntries);
 
   const remoteProjectProp = useMemo(() => {
-    if (!activeProject || activeProject.environment.type !== 'Remote') return null;
-    const env = activeProject.environment;
-    const entry = useConnectionStore.getState().remoteEntries.find((e) => e.host === env.host);
+    if (!activeProject) return null;
+    const entry = remoteEntryOf(activeProject, remoteEntries);
     if (!entry) return null;
     const auth = remoteAuthStore.get(entry.id);
     if (!auth) return null;
@@ -76,17 +75,23 @@ export function useRemoteProjectSession({
       auth,
       onSessionReady: onRemoteSessionReady,
     };
-  }, [activeProject, remoteAuthStore, activeRemoteCheckoutPath, onRemoteSessionReady]);
+  }, [
+    activeProject,
+    remoteEntries,
+    remoteAuthStore,
+    activeRemoteCheckoutPath,
+    onRemoteSessionReady,
+  ]);
 
+  // 命令路径（点「Enter Credentials」）读**当下**的 store 快照，不复用渲染期的订阅值：
+  // handler 可能在很久以后才被触发。
   const handleEnterCredentials = useCallback(() => {
-    const p = useProjectStore.getState().activeProject;
-    if (!p) return;
-    const env = p.environment;
-    if (env.type === 'Remote') {
-      const entry = useConnectionStore.getState().remoteEntries.find((e) => e.host === env.host);
-      if (entry) setPendingAuthEntry(entry);
-    }
+    const entry = remoteEntryOf(
+      useProjectStore.getState().activeProject,
+      useConnectionStore.getState().remoteEntries,
+    );
+    if (entry) setPendingAuthEntry(entry);
   }, [setPendingAuthEntry]);
 
-  return { needsRemoteAuth, remoteProjectProp, onRemoteSessionReady, handleEnterCredentials };
+  return { remoteProjectProp, onRemoteSessionReady, handleEnterCredentials };
 }

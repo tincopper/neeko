@@ -59,12 +59,18 @@ vi.mock('@/app/hooks/useProjectAgents', () => ({
   useProjectAgents: () => ({ installedMap: new Map(), handleAgentClick: () => false }),
 }));
 vi.mock('@/app/hooks/useRemoteProjectSession', () => ({
+  // 纯判据（needsRemoteAuthOf）住在 `shared/utils/remoteProject`，不再从此处导出 ——
+  // 本 mock 只需覆盖 hook 本身。
   useRemoteProjectSession: () => ({
-    needsRemoteAuth: false,
     remoteProjectProp: null,
     onRemoteSessionReady: vi.fn(),
     handleEnterCredentials: vi.fn(),
   }),
+}));
+// 中心区判据要读凭据表：本用例关心的是「editorLayout 的组 → 四态」，远程鉴权不是变量，
+// 所以在 context 边界上给一份空凭据表（生产侧仍走必在守卫）。
+vi.mock('@/shared/contexts/ConnectionProjectContext', () => ({
+  useConnectionProjectContext: () => ({ remoteAuthStore: new Map() }),
 }));
 vi.mock('@/features/connection', () => ({
   useRemoteContext: () => ({

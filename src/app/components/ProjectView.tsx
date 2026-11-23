@@ -4,6 +4,7 @@ import { useMoveTabToSlot } from '@/app/hooks/useMoveTabToSlot';
 import { useProjectAgents } from '@/app/hooks/useProjectAgents';
 import { useRemoteProjectSession } from '@/app/hooks/useRemoteProjectSession';
 import { useTerminalTabs } from '@/app/hooks/useTerminalTabs';
+import { useCenterTabKey, useWorkspaceContentState } from '@/app/hooks/useWorkspaceContentState';
 import { buildLayoutId } from '@/app/utils/layoutId';
 import { ActionPalette, SaveFileDialog } from '@/features/action-menu';
 import type { ActionRegistryItem, ActionContext } from '@/features/action-menu/types/actionMenu';
@@ -23,17 +24,10 @@ import { KeyRound } from '@/shared/components/icons';
 import { useEditorContext, useAppContext, useTerminalInsert } from '@/shared/contexts';
 import { panelView } from '@/shared/dock';
 import { useDockStore } from '@/shared/store/dockStore';
-import { useEditorStore } from '@/shared/store/editorStore';
-import { hasCenterTabs } from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
-import {
-  activeWorkspaceSession,
-  useActiveWorkspaceKey,
-  useActiveCheckoutPath,
-} from '@/shared/store/workspaceStore';
+import { activeWorkspaceSession, useActiveCheckoutPath } from '@/shared/store/workspaceStore';
 import type { AgentConfig } from '@/shared/types';
 import { createUntitledFileTab } from '@/shared/utils/createUntitledFileTab';
-import { tabSpaceKeyOf } from '@/shared/utils/tabIdentity';
 import { Button } from '@/ui/Button';
 
 import { WelcomeScreen } from './WelcomeScreen';
@@ -47,16 +41,10 @@ function ProjectView() {
   const activeCheckoutPath = useActiveCheckoutPath();
   // Determine the current project ID (all types via unified store)
   const currentProjectId = activeProject?.id ?? null;
-  const activeWorkspaceKey = useActiveWorkspaceKey(currentProjectId);
-  // Composite tab key: worktree gets its own independent tab space
-  const tabKey = currentProjectId
-    ? (activeWorkspaceKey ?? tabSpaceKeyOf({ kind: 'app' }))
-    : tabSpaceKeyOf({ kind: 'app' });
-  // 中心区形态：只看 `editorLayout` 的组（left ∪ right ∪ pinned，且 id 仍在注册表里）。注册表里
-  // 可能有停靠在 dock 槽位的 tab —— 那些由宿主自己渲染，不参与中心区判据（否则点右栏 Terminal
-  // 图标会让中心组全空的布局顶掉引导页 = 空白岛）。判据唯一实现在 `editorTabSelectors`。
-  const centerHasTabs = useEditorStore((s) => hasCenterTabs(s, tabKey));
-  const hasActiveProject = !!activeProject;
+  // 中心区 tabKey 推导与「有无内容」判据的唯一来源（AppCenter 的分栏收/放吃同一份）：
+  // 两处各自推导会漂移成「工作区被收起了、内容却还在渲染」。
+  const tabKey = useCenterTabKey();
+  const { centerState } = useWorkspaceContentState();
 
   // 文件拖拽投递：dragend 时按**插入端口身份**仲裁（指针落点 → 焦点 → 文本控件 →
   // composer → 编辑器 → 终端）。一个端口都不接时回调本处提示 —— `file` 域不 import UI（R5），
@@ -77,7 +65,7 @@ function ProjectView() {
     onAgentClick,
   });
 
-  const { needsRemoteAuth, remoteProjectProp, handleEnterCredentials } = useRemoteProjectSession({
+  const { remoteProjectProp, handleEnterCredentials } = useRemoteProjectSession({
     activeProject,
     remoteAuthStore,
     activeRemoteCheckoutPath,
@@ -243,7 +231,7 @@ function ProjectView() {
 
   return (
     <div className="main-content flex-1 flex flex-col overflow-hidden min-h-0 h-full">
-      {needsRemoteAuth ? (
+      {centerState === 'credentials' ? (
         <div className="empty-state flex-1 flex flex-col text-text-secondary">
           <div className="empty-body flex-1 flex flex-col items-center justify-center gap-4">
             <KeyRound
@@ -261,7 +249,7 @@ function ProjectView() {
             </Button>
           </div>
         </div>
-      ) : centerHasTabs ? (
+      ) : centerState === 'editor' ? (
         <EditorGroupLayout
           tabKey={tabKey}
           onAddTerminalTab={handleAddTerminalTab}
@@ -270,7 +258,7 @@ function ProjectView() {
           onMoveTabToSlot={moveTabToSlotAction}
           canDockTab={canDockTab}
         />
-      ) : hasActiveProject && activeProject ? (
+      ) : centerState === 'guide' && activeProject ? (
         <ProjectGuidePage
           projectId={activeProject.id}
           projectName={activeProject.name}
@@ -286,9 +274,9 @@ function ProjectView() {
           installedMap={installedMap}
           onSelectAgent={handleSelectAgent}
         />
-      ) : !hasActiveProject ? (
+      ) : (
         <WelcomeScreen onAddProject={onAddProject} />
-      ) : null}
+      )}
 
       <ActionPalette ctx={paletteCtx} onExecute={handlePaletteExecute} />
       <SaveFileDialog />

@@ -1,4 +1,5 @@
 import type { StackFrameDto } from '@/features/runner/types';
+import type { ConnectionProjectContextValue } from '@/shared/contexts/ConnectionProjectContext';
 import type {
   Project,
   AgentConfig,
@@ -442,6 +443,42 @@ export function createClosedReply(overrides?: Partial<ClosedReply>): ClosedReply
     membersFailed: [],
     teamState: 'sealed',
     notes: [],
+    ...overrides,
+  };
+}
+
+/**
+ * `ConnectionProjectContext` 值的夹具（Provider 的 `value`）。
+ *
+ * 为什么要有：中心区判据（`useWorkspaceContentState`）现在**严格**消费该 context
+ * （无 Provider 即抛）—— 任何渲染中心子树的测试都必须包 Provider。把「最小可用值」
+ * 收在这里，避免每个测试各写一份 25 行的空实现（那种副本一改字段就集体失效，
+ * 而症状是「某个测试莫名其妙地抛 Provider 缺失」）。
+ */
+export function createConnectionProjectValue(
+  overrides: Partial<ConnectionProjectContextValue> = {},
+): ConnectionProjectContextValue {
+  return {
+    wslEntries: [],
+    wslOpenSessions: new Set(),
+    activeWslCheckoutPath: null,
+    wslDiffState: null,
+    setWslOpenSessions: () => {},
+    onCloseWslProject: () => {},
+    onRemoveWslProject: () => {},
+    onRemoveWslEntry: () => {},
+    onAddWslProject: () => {},
+    onWslDiffBack: () => {},
+    remoteEntries: [],
+    remoteOpenSessions: new Set(),
+    activeRemoteCheckoutPath: null,
+    remoteAuthStore: new Map(),
+    setRemoteOpenSessions: () => {},
+    onCloseRemoteProject: () => {},
+    onRemoveRemoteProject: () => {},
+    onRemoveRemoteEntry: () => {},
+    onAddRemoteProject: () => {},
+    setPendingAuthEntry: () => {},
     ...overrides,
   };
 }
