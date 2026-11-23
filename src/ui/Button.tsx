@@ -20,6 +20,8 @@ const buttonVariants = cva(
       size: {
         default: 'px-4 py-2 text-[var(--font-size)]',
         sm: 'px-3 py-1.5 text-[13px]',
+        /** 工具栏级（`h-7` + `text-meta`）：头部控件统一字阶用，不是新尺寸家族。 */
+        xs: 'h-7 gap-1.5 px-2.5 text-meta',
         lg: 'h-11 rounded-md px-8',
         icon: 'w-7 h-7 p-0',
       },
