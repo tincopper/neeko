@@ -216,7 +216,20 @@ impl LspSession {
         let mut server_info = if !plugin.tuning.version_probe {
             LspServerInfo::unknown()
         } else {
-            let run = probe_command(&ctx, &cmd[0], &["--version"], PROBE_TIMEOUT);
+            // 探测目标由插件数据决定（默认服务器自身的 `--version`）：gopls 声明的是
+            // `go version` —— 它的行为由 Go 工具链版本约束，且不支持 GNU 风格 `--version`。
+            let probe_binary = plugin
+                .tuning
+                .version_probe_binary
+                .unwrap_or(cmd[0].as_str());
+            let probe_args = plugin.tuning.version_probe_args;
+            // 日志要写**真实**跑的命令，否则「为什么不支持 --version」无从对账。
+            let probe_label = if probe_args.is_empty() {
+                probe_binary.to_string()
+            } else {
+                format!("{probe_binary} {}", probe_args.join(" "))
+            };
+            let run = probe_command(&ctx, probe_binary, probe_args, PROBE_TIMEOUT);
             match classify_probe_run(&run) {
                 ProbeVerdict::Answered => {
                     let stdout = run.as_ref().map(|r| r.stdout.as_str()).unwrap_or("");
@@ -230,12 +243,12 @@ impl LspSession {
                 ProbeVerdict::Refused { evidence } => {
                     diagnostics.push_line(
                         "warn",
-                        &format!("{server_name} --version refused to answer: {evidence}"),
+                        &format!("{probe_label} refused to answer: {evidence}"),
                     );
                     LspServerInfo::unknown()
                 }
                 ProbeVerdict::Weak { note } => {
-                    diagnostics.push_line("info", &format!("{server_name} --version: {note}"));
+                    diagnostics.push_line("info", &format!("{probe_label}: {note}"));
                     LspServerInfo::unknown()
                 }
                 ProbeVerdict::NotRunnable { reason } => {

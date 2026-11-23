@@ -141,12 +141,20 @@ impl LspInstallMethod {
 /// 语言名分支：第二个 Java 系服务器只需声明同一 tuning，无需改 session。
 #[derive(Debug, Clone, Copy)]
 pub struct LspServerTuning {
-    /// 创建会话前是否探测 `<server> --version` 取版本元数据。
+    /// 创建会话前是否探测版本元数据。
     ///
-    /// 某些服务器的 `--version` 会启动重量级运行时（如 jdtls 的完整 OSGi JVM），
+    /// 某些服务器的版本探测会启动重量级运行时（如 jdtls 的完整 OSGi JVM），
     /// 且并发探测会在 workspace 锁上互挂 → 这类服务器声明 `false`（版本降级为
-    /// unknown），避免 `--version` 阻塞会话创建。
+    /// unknown），避免探测阻塞会话创建。
     pub version_probe: bool,
+    /// 版本探测用的可执行文件（`None` = 服务器自身 `server_command[0]`）。
+    ///
+    /// 需要探测**可执行文件以外的对象**时必须可声明：gopls 不支持 GNU 风格的
+    /// `--version`（会报 `flag provided but not defined: -version` 并打一条 warn），
+    /// 而它的行为由 Go 工具链版本约束 —— 故 gopls 声明探测 `go version`。
+    pub version_probe_binary: Option<&'static str>,
+    /// 版本探测的参数（默认 `["--version"]`；gopls 声明子命令 `["version"]`）。
+    pub version_probe_args: &'static [&'static str],
     /// 是否从项目环境 PATH 的 `java` 解析并注入 `JAVA_HOME`
     /// （对齐 VSCode `java.jdt.ls.java.home` 的 "Tooling JDK" 语义：服务器启动器
     /// 默认可能取最新版 JDK，超出其支持范围会导致 JDK 源码映射失效）。
@@ -161,15 +169,21 @@ pub struct LspServerTuning {
 }
 
 impl Default for LspServerTuning {
-    /// 通用默认：探测版本、不注入 `JAVA_HOME`、退出宽限 2s。
+    /// 通用默认：探测 `<server> --version`、不注入 `JAVA_HOME`、退出宽限 2s。
     fn default() -> Self {
         Self {
             version_probe: true,
+            version_probe_binary: None,
+            version_probe_args: DEFAULT_VERSION_PROBE_ARGS,
             java_home_from_path: false,
             shutdown_grace_ms: DEFAULT_SHUTDOWN_GRACE_MS,
         }
     }
 }
+
+/// 版本探测的通用默认参数：绝大多数服务器（rust-analyzer / pyright / tsserver …）
+/// 都接受 GNU 风格的 `--version`。不接受者用自己的插件数据覆盖（如 gopls）。
+pub const DEFAULT_VERSION_PROBE_ARGS: &[&str] = &["--version"];
 
 /// 未声明宽限的服务器走这个值：一般 LSP 服务器收到 `exit` 即退，2s 足够覆盖
 /// 包装器（`sh` / `node` / `python` 启动器）的收尾。
@@ -361,6 +375,20 @@ impl LspPlugin {
     #[must_use]
     pub const fn with_tuning(mut self, tuning: LspServerTuning) -> Self {
         self.tuning = tuning;
+        self
+    }
+
+    /// 声明版本探测该跑什么（`binary = None` → 服务器自身）。
+    ///
+    /// 只改调优的**探测目标**，不动其余字段（调用方无需重复整份 `LspServerTuning`）。
+    #[must_use]
+    pub const fn with_version_probe(
+        mut self,
+        binary: Option<&'static str>,
+        args: &'static [&'static str],
+    ) -> Self {
+        self.tuning.version_probe_binary = binary;
+        self.tuning.version_probe_args = args;
         self
     }
 
@@ -673,6 +701,7 @@ echo two"
                 version_probe: false,
                 java_home_from_path: true,
                 shutdown_grace_ms: 9_000,
+                ..LspServerTuning::default()
             },
         );
         assert!(!p.tuning.version_probe);

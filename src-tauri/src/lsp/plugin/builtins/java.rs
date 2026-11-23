@@ -54,6 +54,7 @@ pub fn plugins() -> Vec<LspPlugin> {
         // 硬杀会把 `0.snap` 截断到半写状态 → 下次启动 `SaveManager.restore()`
         // 抛 ObjectNotFoundException → Application error（现场见 11-12 任务 research）。
         shutdown_grace_ms: 10_000,
+        ..LspServerTuning::default()
     })
     // 首请求超时：JVM + Eclipse/OSGi 冷启动常超通用预算（原为前端
     // `languageId === 'java'` 分支，见 `lspClientManager`）。声明在此 = 第二个
