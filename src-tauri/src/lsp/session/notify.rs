@@ -1,15 +1,46 @@
-//! Server → client notification handlers (diagnostics, progress).
+//! Server → client notification handlers (diagnostics, progress, log messages).
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
+use super::super::attempt_diagnostics::AttemptDiagnostics;
 use super::super::diag_bus::{DiagnosticBus, DiagnosticEvent};
 use super::super::transport::{LspTransport, ProgressKind};
 use super::lifecycle::Lifecycle;
 use super::publish_status;
 use super::status::LspSessionStatus;
+
+/// `window/logMessage` 的唯一消费点（LSP §window/logMessage）：服务器把「等价于
+/// stderr 的运行日志」发在 stdout RPC 通道上 —— gopls 从不写 stderr，它的全部日志
+/// （Created View / packages.Load 耗时 / 诊断摘要）都在这里。不泵进
+/// [`AttemptDiagnostics`]，这类服务器的「View logs」面板就永远是空的
+///（2026-11-23 实测：go-demo 会话 stderr 行数为 0，日志面板只有占位行）。
+pub(super) fn handle_log_message_notification(
+    params: &Value,
+    server_name: &str,
+    log: &Arc<AttemptDiagnostics>,
+) {
+    let message = params.get("message").and_then(Value::as_str).unwrap_or("");
+    if message.trim().is_empty() {
+        return;
+    }
+    // LSP MessageType: 1=Error 2=Warning 3=Info 4=Log。多行日志（如 gopls 的
+    // Created View 块）逐行入环 —— 单条超长由 `LogRingBuffer::clamp_line` 收口。
+    let level = match params.get("type").and_then(Value::as_u64) {
+        Some(1) => "error",
+        Some(2) => "warn",
+        _ => "info",
+    };
+    for line in message.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            continue;
+        }
+        log.push_line(level, &format!("[{server_name}] {trimmed}"));
+    }
+}
 
 pub(super) fn handle_diagnostics_notification(
     params: &Value,
@@ -562,5 +593,64 @@ mod tests {
         let diags = event.diagnostics.as_array().expect("diagnostics array");
         assert_eq!(diags[0]["code"], "UndeclaredName");
         assert_eq!(diags[1]["code"], 1234);
+    }
+
+    /// `window/logMessage` → attempt 证据（gopls 唯一的日志通道，见本函数文档）。
+    #[test]
+    fn log_message_pumps_into_attempt_evidence() {
+        let log = Arc::new(AttemptDiagnostics::new("/p"));
+        let params = serde_json::json!({
+            "type": 3,
+            "message": "2026/11/23 11:19:48 Created View (#1)\n\tdirectory=/repo/\n\tgo_version=\"go version go1.26.4 darwin/arm64\"\n"
+        });
+
+        handle_log_message_notification(&params, "gopls", &log);
+
+        let entries = log.snapshot_logs(50, 0);
+        // 空行被丢弃，多行逐条入环，带服务器名前缀。
+        assert_eq!(entries.len(), 3, "got {entries:?}");
+        assert!(entries[0]
+            .message
+            .starts_with("[gopls] 2026/11/23 11:19:48 Created View (#1)"));
+        assert_eq!(entries[1].message, "[gopls] \tdirectory=/repo/");
+        assert!(entries[2].message.contains("go1.26.4"));
+        assert!(entries.iter().all(|e| e.level == "info"));
+    }
+
+    #[test]
+    fn log_message_maps_type_to_level() {
+        let log = Arc::new(AttemptDiagnostics::new("/p"));
+        handle_log_message_notification(
+            &serde_json::json!({"type": 1, "message": "boom"}),
+            "gopls",
+            &log,
+        );
+        handle_log_message_notification(
+            &serde_json::json!({"type": 2, "message": "meh"}),
+            "gopls",
+            &log,
+        );
+        handle_log_message_notification(
+            &serde_json::json!({"type": 4, "message": "fine"}),
+            "gopls",
+            &log,
+        );
+        handle_log_message_notification(&serde_json::json!({"message": "no type"}), "gopls", &log);
+
+        let entries = log.snapshot_logs(50, 0);
+        let levels: Vec<&str> = entries.iter().map(|e| e.level.as_str()).collect();
+        assert_eq!(levels, ["error", "warn", "info", "info"]);
+    }
+
+    #[test]
+    fn log_message_ignores_blank_and_empty() {
+        let log = Arc::new(AttemptDiagnostics::new("/p"));
+        handle_log_message_notification(
+            &serde_json::json!({"type": 3, "message": "  \n\t"}),
+            "gopls",
+            &log,
+        );
+        handle_log_message_notification(&serde_json::json!({}), "gopls", &log);
+        assert!(log.snapshot_logs(50, 0).is_empty());
     }
 }

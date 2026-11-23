@@ -22,7 +22,7 @@ use crate::lsp::types::{parse_server_version_output, LspServerInfo};
 
 use super::lifecycle::{crash_message, Lifecycle};
 use super::notify::{
-    handle_diagnostics_notification, handle_progress_notification,
+    handle_diagnostics_notification, handle_log_message_notification, handle_progress_notification,
     handle_server_status_notification, SERVER_STATUS_METHOD,
 };
 use super::request::PendingSender;
@@ -405,6 +405,15 @@ impl LspSession {
                                             &pp_reader,
                                             &lang_id_clone,
                                             &diag_bus,
+                                        );
+                                    } else if notif.method == "window/logMessage" {
+                                        // 服务器运行日志（gopls 全部走这里，从不写 stderr）→
+                                        // 与 stderr 泵同宿主（attempt_diagnostics），「View
+                                        // logs」面板对两类服务器才有相同的信息量。
+                                        handle_log_message_notification(
+                                            &notif.params,
+                                            &server_name_reader,
+                                            &diag_reader,
                                         );
                                     } else if notif.method == "window/workDoneProgress"
                                         || notif.method == "$/progress"
