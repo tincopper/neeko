@@ -247,20 +247,14 @@
   .cm-editor .cm-activeLine.cm-debug-current-line {
     background: color-mix(in srgb, var(--accent-yellow) 32%, transparent) !important;
   }
-  /* 停点行叠在变更行上：黄色为主、变更色退为底部提示（变更条仍在左侧独立承载）。
-   * 若不做这组覆盖，git-line（源顺序在前）会被 debug 覆盖到底色完全不可见 ——
-   * 变更信息只靠 4px 条；这里给 8% 变更色垫底，两路信息都在。 */
-  .cm-editor .cm-git-line-added.cm-debug-current-line {
-    background: color-mix(in srgb, var(--accent-yellow) 26%, transparent) !important;
-    box-shadow:
-      inset 3px 0 0 var(--accent-yellow),
-      inset 0 -2px 0 color-mix(in srgb, var(--git-status-added) 60%, transparent);
-  }
+  /* 停点行叠在变更行上：与普通停点行同一形态（黄底 + 黄竖条），不再额外垫变更色 ——
+   * 曾试过底部 2px 变更色垫底，读起来像多余的杂线（2026-11-23 现场反馈）；
+   * 变更身份由左侧 4px 变更条独立承载，不靠行底。这组覆盖只为一个目的：
+   * 让 debug 背景在源顺序上胜过 git-line，底色不被变更绿压没。 */
+  .cm-editor .cm-git-line-added.cm-debug-current-line,
   .cm-editor .cm-git-line-modified.cm-debug-current-line {
     background: color-mix(in srgb, var(--accent-yellow) 26%, transparent) !important;
-    box-shadow:
-      inset 3px 0 0 var(--accent-yellow),
-      inset 0 -2px 0 color-mix(in srgb, var(--git-status-modified) 60%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent-yellow);
   }
 
   /* ── 注释译文（`commentView.ts` 产出的 widget 类名）──
