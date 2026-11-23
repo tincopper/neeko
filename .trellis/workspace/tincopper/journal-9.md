@@ -1523,3 +1523,38 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 489: Runner failure contract: Java artifact guard + debug console visibility
+<!-- trellis-session: v=2 fp=7ee811ae2270531d -->
+
+**Date**: 2026-11-23
+**Task**: Runner failure contract: Java artifact guard + debug console visibility
+**Branch**: `fix-java`
+
+### Summary
+
+父任务 runner-failure-contract 收敛两条同源缺陷并全部落地归档。D1 java-artifact-guard：Java Run/Debug 不再执行过期或 ECJ 错误桩 class —— artifacts.ts 唯一闸门（存在→桩→新鲜三判据，桩判定先于 mtime），Maven 一次性自愈 + javac 原文阻断，Gradle 指引；新增 read_file_stat（Rust）→ readFileStat → LangIo.statFile/readBytes。D2 debug-console-visibility：会话建立前的失败证据（构建失败/前置阻断）渲染进 Debug Console —— ConsoleLine 每行携带 projectId（唯一写入渠道盖戳、换项目不清空、每项目 200 行），consoleLinesFor 唯一判定，failDebugSession 统一 9 处失败出口。顺带修：gopls 版本探测改 go version（子命令而非 GNU --version）、window/logMessage 泵进 attempt 日志（gopls View logs 不再空）、版本号不包 v 前缀、停点行黄底在 git 变更行上可见且无多余底线。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `686b478c` | fix(debug): render pre-session failure evidence in the console pane |
+| `2a6fe8e3` | fix(lsp): probe the Go toolchain instead of `gopls --version` |
+| `5d5de842` | fix(lsp): pump window/logMessage into the attempt log |
+| `1f1716b4` | fix(lsp): don't wrap non-numeric versions in v |
+| `fa701281` | fix(java): refuse stale or placeholder class artifacts (R1-R6) |
+| `6339b92f` | fix(editor): debug stop-line highlight survives git line background |
+
+### Testing
+
+- [OK] pnpm test:fe 848 文件/7903 用例全绿；pnpm test:rust 3417 全绿；lint:fe/lint:rust/check:quick 全绿；判据顺序与归属语义均做变异验证（桩后置→顺序用例红；claimConsole 加清空→切回可见用例红）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机四入口验收由用户逐步确认；TaskConsoleOutput 渲染指纹问题（output.length 当 diff 指纹会漏显示/错位拼接）待单独任务
