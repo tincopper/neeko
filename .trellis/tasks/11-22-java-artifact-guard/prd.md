@@ -93,21 +93,24 @@ Gradle 模块不做自动编译（沿用既有决策）：不可信产物 → �
 
 ## Acceptance Criteria
 
-- [ ] **A1 复现事故**：构造「源码已修好、`target/` 里是桩」的状态点 Run → 不再出现
+- [x] **A1 复现事故**：构造「源码已修好、`target/` 里是桩」的状态点 Run → 不再出现
   `java.lang.Error: Unresolved compilation problem`，而是自动编译后正常执行（Maven）。
-- [ ] **A2 过期产物自愈**：源码 mtime 晚于 class → 点 Run 触发一次编译（控制台/通知可见编译提示），
+- [x] **A2 过期产物自愈**：源码 mtime 晚于 class → 点 Run 触发一次编译（控制台/通知可见编译提示），
   成功后直接跑新产物，无失败。
-- [ ] **A3 源码真错**：改坏源码后点 Run → 阻断，消息含编译器原文（如 `cannot find symbol`）与「未执行测试」。
-- [ ] **A4 桩拒执行**：桩状态且 Maven 编译仍失败 → 阻断消息明确指出「产物是编译错误占位类」，全程不启动 JUnit。
-- [ ] **A5 Gradle**：Gradle 模块不可信产物 → 阻断 + `./gradlew` 指引，无 `mvn` 调用。
-- [ ] **A6 热路径零构建**：产物新鲜时一次 Run 的 `runBuild` 调用次数为 0（单测断言）。
-- [ ] **A7 降级**：stat 抛错 / 返回 null → 判定结果与今天一致（存在即通过），有单测覆盖。
-- [ ] **A8 单点实现**：`rg "test-compile"` 在 runner 语言模块内只有一处命令构造点被闸门调用；
+- [x] **A3 源码真错**：改坏源码后点 Run → 阻断，消息含编译器原文（如 `cannot find symbol`）与「未执行测试」。
+- [x] **A4 桩拒执行**：桩状态且 Maven 编译仍失败 → 阻断消息明确指出「产物是编译错误占位类」，全程不启动 JUnit。
+- [x] **A5 Gradle**：Gradle 模块不可信产物 → 阻断 + `./gradlew` 指引，无 `mvn` 调用。
+- [x] **A6 热路径零构建**：产物新鲜时一次 Run 的 `runBuild` 调用次数为 0（单测断言）。
+- [x] **A7 降级**：stat 抛错 / 返回 null → 判定结果与今天一致（存在即通过），有单测覆盖。
+- [x] **A8 单点实现**：`rg "test-compile"` 在 runner 语言模块内只有一处命令构造点被闸门调用；
   Run 与 Debug 调同一入口（单测 + 代码结构）。
-- [ ] **A9 单测**：判定函数为纯函数，覆盖 fresh / missing / outdated / stub / unknown × maven / gradle 组合。
-- [ ] **A10 门禁**：`pnpm lint:fe`、`pnpm test:fe`、`pnpm lint:rust`、`pnpm test:rust` 全绿。
+- [x] **A9 单测**：判定函数为纯函数，覆盖 fresh / missing / outdated / stub / unknown × maven / gradle 组合。
+- [x] **A10 门禁**：`pnpm lint:fe`、`pnpm test:fe`、`pnpm lint:rust`、`pnpm test:rust` 全绿。
 
 ## 手工验收脚本（真实工程）
+
+> 代码级验收已由单测覆盖（A1-A4 的判定矩阵 + 决策表、顺序用例变异验证）。
+> 真机 UI 验收待人工确认（需在 Neeko 里点 Run/Debug）。
 
 工程：`/Users/tomgs/workspaces/java_space/tomgs-java/learning-algorithm`
 

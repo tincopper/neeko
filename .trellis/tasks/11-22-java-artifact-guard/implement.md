@@ -54,6 +54,14 @@
 
 ---
 
+## 兄弟任务已交付的新事实（2026-11-23）
+
+`11-22-debug-console-visibility` 已合入（`686b478c`）：Debug 失败统一出口
+`failDebugSession({projectId, message, detail})` 已存在（`exec/debugConsole.ts`），
+Java `debug.ts` 的 5 处阻断已改走它。本任务的闸门在 Debug 侧**直接复用** `failDebugSession`，
+不再手写 `pushConsole + notifyDebugError`；Run 侧（planTestRun / planMainRun）仍走
+`io.notify`（语言模块无 store 依赖，维持既有形态）。
+
 ## 阶段 3 · 判定与闸门（`languages/java/artifacts.ts` 新增）
 
 - [ ] 常量 `ECJ_ERROR_STUB_MARKER = 'Unresolved compilation problem'`，注明来源与失效条件。
