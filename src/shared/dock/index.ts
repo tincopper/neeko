@@ -33,4 +33,9 @@ export {
 
 export { isZoneRenderable, zoneFrontView, zoneHostedViews } from './zone';
 
-export { DEFAULT_ZONE_SIZE_PERCENT, DOCK_VIEW_META, MIN_ZONE_SIZE_PERCENT } from './panelMeta';
+export {
+  DEFAULT_ZONE_SIZE_PERCENT,
+  DOCK_VIEW_META,
+  MIN_ZONE_SIZE_PERCENT,
+  isCenterTakeoverView,
+} from './panelMeta';

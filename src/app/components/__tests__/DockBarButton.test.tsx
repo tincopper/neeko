@@ -56,16 +56,17 @@ describe('DockBarButton — 左栏 Tasks 入口', () => {
     expect(innerSpanOf('Tasks').className).toContain('bg-bg-selected');
   });
 
-  it('点一下进中心视图：左栏按既定协议收起，退出时恢复原状', () => {
+  it('点一下进中心分栏：左栏保持展开（tasks 与 library 的分野，见 dockStore 契约）', () => {
     useDockStore.getState().setSlotExpanded('left', true);
     renderButton(TASKS, 'left');
 
     fireEvent.click(screen.getByRole('button', { name: /^Tasks/ }));
 
     expect(useAppViewStore.getState().appView).toBe('tasks');
-    // 中心视图占满中间区 ⇒ 左栏收起；「原来是不是展开的」被记下来，退出时还原
-    expect(useDockStore.getState().zones.left.expanded).toBe(false);
-    expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBe(true);
+    // tasks 是「工作区 │ 看板」的中心分栏：看板按项目存数据，收起左栏等于让用户
+    // 看不见自己在看哪个项目 —— 左栏不动（library 才走 enterCenterView 收起）
+    expect(useDockStore.getState().zones.left.expanded).toBe(true);
+    expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBeNull();
   });
 });
 

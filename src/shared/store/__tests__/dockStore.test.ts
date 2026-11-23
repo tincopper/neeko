@@ -57,6 +57,7 @@ vi.mock('../../dock/panelMeta', async (importOriginal) => {
 const PROJECTS = panelView('projects');
 const FILES = panelView('files');
 const LIBRARY = appViewKey('library');
+const TASKS = appViewKey('tasks');
 const MYSTERY = appViewKey('mysteryTab');
 const TAB_HOST = 'tabHost:right' as never;
 
@@ -184,6 +185,101 @@ describe('dockStore — Library（中心视图入口）', () => {
     useDockStore.getState().toggleView(panelView('ghost'));
 
     expect(useDockStore.getState().zones).toBe(before.zones);
+  });
+});
+
+describe('dockStore — 中心独占态的进出（library）', () => {
+  /**
+   * 「谁独占中心」是 `DOCK_VIEW_META.centerTakeover` 的数据位，进出由**前后状态之差**驱动。
+   *
+   * 这里钉的是曾经漏掉的那条路：`library → tasks` 是**一步** appView 切换，
+   * 按「目标是不是 library」分支的写法会让两个分支都不进 —— 左栏永久收起，
+   * 且 `leftZoneExpandedBeforeLibrary` 悬空（下次进入时被覆写成已收起）。
+   */
+  it('library → tasks：左栏恢复展开，记账归零（不留悬空副本）', () => {
+    useDockStore.getState().toggleView(LIBRARY);
+    expect(useDockStore.getState().zones.left.expanded).toBe(false);
+
+    useDockStore.getState().toggleView(TASKS);
+
+    const state = useDockStore.getState();
+    expect(useAppViewStore.getState().appView).toBe('tasks');
+    expect(state.zones.left.expanded).toBe(true);
+    expect(state.leftZoneExpandedBeforeLibrary).toBeNull();
+  });
+
+  it('library → tasks → 关 tasks：仍是展开（不会被二次收起）', () => {
+    useDockStore.getState().toggleView(LIBRARY);
+    useDockStore.getState().toggleView(TASKS);
+    useDockStore.getState().toggleView(TASKS);
+
+    expect(useAppViewStore.getState().appView).toBe('normal');
+    expect(useDockStore.getState().zones.left.expanded).toBe(true);
+    expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBeNull();
+  });
+
+  it('library 往返之后仍能恢复「进入前是收起的」', () => {
+    useDockStore.getState().setSlotExpanded('left', false);
+
+    useDockStore.getState().toggleView(LIBRARY);
+    useDockStore.getState().toggleView(TASKS);
+    useDockStore.getState().toggleView(LIBRARY);
+    useDockStore.getState().toggleView(LIBRARY);
+
+    expect(useAppViewStore.getState().appView).toBe('normal');
+    expect(useDockStore.getState().zones.left.expanded).toBe(false);
+  });
+
+  it('重复进入不覆盖记账（幂等：已在独占态再 enter 不改写保存的展开态）', () => {
+    useDockStore.getState().toggleView(LIBRARY);
+    expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBe(true);
+
+    // 直接再进一次（模拟任何未来新增的调用路径）
+    useDockStore.getState().enterCenterView();
+    expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBe(true);
+  });
+});
+
+describe('dockStore — tasks（中心分栏，左栏保持）', () => {
+  /**
+   * tasks 与 library 的分野：library 是**中心全宽视图**（打开收左栏、关闭恢复，
+   * `enterCenterView/exitCenterView` 唯一写入口）；tasks 是「工作区 │ 看板」的中心分栏
+   * —— 看板按项目存数据，收起左栏等于让用户看不见自己在看哪个项目的工作项
+   * （panelMeta tasks 声明行的注释意图，2026-11-22 起在 store 分支兑现）。
+   */
+  it('打开 tasks：切 appView，左栏保持展开（不收起）', () => {
+    useDockStore.getState().toggleView(TASKS);
+
+    expect(useAppViewStore.getState().appView).toBe('tasks');
+    expect(useDockStore.getState().zones.left.expanded).toBe(true);
+    expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBeNull();
+  });
+
+  it('关闭 tasks：回到 normal，左栏状态不变（没收过也无须恢复）', () => {
+    useDockStore.getState().toggleView(TASKS);
+    useDockStore.getState().toggleView(TASKS);
+
+    expect(useAppViewStore.getState().appView).toBe('normal');
+    expect(useDockStore.getState().zones.left.expanded).toBe(true);
+  });
+
+  it('打开 tasks 前左栏已收起：保持收起（尊重用户的折叠，不强制展开）', () => {
+    useDockStore.getState().setSlotExpanded('left', false);
+
+    useDockStore.getState().toggleView(TASKS);
+
+    expect(useAppViewStore.getState().appView).toBe('tasks');
+    expect(useDockStore.getState().zones.left.expanded).toBe(false);
+  });
+
+  it('打开 dock 面板不退出 tasks（它是与工作区并存的侧分栏，不是独占中心）', () => {
+    useDockStore.getState().toggleView(TASKS);
+    expect(useAppViewStore.getState().appView).toBe('tasks');
+
+    useDockStore.getState().toggleView(FILES);
+
+    expect(useAppViewStore.getState().appView).toBe('tasks');
+    expect(useDockStore.getState().zones.right.activeView).toBe(FILES);
   });
 });
 

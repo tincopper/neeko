@@ -66,6 +66,17 @@ export interface DockViewMeta {
    */
   dockEntryScope?: 'anywhere' | 'slot';
   /**
+   * 该 appView 激活时**独占中心**（打开即收起左栏，退出即恢复原态）。缺省 `false`。
+   *
+   * 数据位而不是 store 里的字面量比较（`view === 'library'`）：中心视图会有第三种、
+   * 第四种，而「谁独占中心」是与它们**正交**的一个事实。写成 store 分支的话，新增一个
+   * 中心视图就要回来改 store —— 那是改核心逻辑，不是加代码（开闭原则）。
+   *
+   * 消费点：`dockStore` 的 toggleView / activateView / dock-panel 分支，经
+   * `isCenterTakeoverView(appView)` 判据（唯一实现点）。
+   */
+  centerTakeover?: boolean;
+  /**
    * 该种类**新建的 tab** 是否默认停靠到宿主槽（缺省 `false` = 落中心区）。
    *
    * 显式能力位而不是从 `activation.kind` 推断：种类入口（`openTab`）与「新 tab 的落点」

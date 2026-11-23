@@ -120,18 +120,23 @@ export const DOCK_VIEW_META: Record<string, DockViewMeta> = Object.fromEntries([
     movable: false,
     defaultSlotSize: 28,
   }),
-  // 中心全宽展示（与左栏互斥：打开即收起左栏，关闭即恢复）。它有落位（图标占某一栏），
+  // 中心全宽展示（**独占中心**：打开即收起左栏，退出即恢复）。它有落位（图标占某一栏），
   // 但 `host: 'none'` ⇒ 不进 zone —— 「图标在哪栏」与「面板渲染在哪」是两件事。
+  //
+  // `centerTakeover` 是这条「独占」事实的**唯一声明点**：dockStore 不再比较
+  // `view === 'library'` 字面量，而是问 `isCenterTakeoverView(appView)`。
   row(appViewKey('library'), {
     host: 'none',
     activation: { kind: 'appView', view: 'library' },
     defaultSlot: 'left',
     defaultOrder: 3,
+    centerTakeover: true,
   }),
-  // 中心视图入口：工作项看板占**中间区**（`host: 'none'` ⇒ 不进 zone，只上 bar）。
+  // 中心视图入口：工作项看板是中心区的「工作区 │ 看板」**分栏右格**（`host: 'none'` ⇒ 不进 zone，只上 bar）。
   // 排序 4 紧跟 library（3）—— 两者都是「中心视图入口」，在左栏菜单里连排。
-  // 左栏 Projects 不因此收起：看板按项目存数据，收起左栏等于让用户看不见自己在看哪个项目
-  // 的工作项（library 相反，它自带导航列）。`search`(5) 仍在右栏，两处不同 slot 故不同序无冲突。
+  // 打开 tasks 时左栏 Projects **保持展开**（2026-11-22 兑现）：看板按项目存数据，收起左栏
+  // 等于让用户看不见自己在看哪个项目的工作项 —— tasks 行**刻意不声明** `centerTakeover`，
+  // dockStore 因此不会为它收起左栏。`search`(5) 仍在右栏，两处不同 slot 故不同序无冲突。
   row(appViewKey('tasks'), {
     host: 'none',
     activation: { kind: 'appView', view: 'tasks' },
@@ -165,3 +170,14 @@ export const DOCK_VIEW_META: Record<string, DockViewMeta> = Object.fromEntries([
     defaultOnBar: true,
   }),
 ]);
+
+/**
+ * 「这个 appView 是否独占中心」的**唯一判据**（`DOCK_VIEW_META` 是唯一声明点）。
+ *
+ * 输入保持裸字符串：`shared/dock` 不依赖 `shared/store/appViewStore`（依赖方向是
+ * store → dock，反过来会成环）。未登记的 appView（`normal` / `settings`）自然落到
+ * false —— 那正是「不独占」的缺省语义，不需要额外分支。
+ */
+export function isCenterTakeoverView(appView: string): boolean {
+  return DOCK_VIEW_META[appViewKey(appView)]?.centerTakeover === true;
+}

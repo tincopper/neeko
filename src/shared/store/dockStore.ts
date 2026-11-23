@@ -11,6 +11,7 @@ import {
   applyOnBar,
   applyToggle,
   appViewKey,
+  isCenterTakeoverView,
   isDockSlot,
   panelView,
   placementsInSlot,
@@ -237,11 +238,15 @@ export const useDockStore = create<DockStore>()(
       },
 
       activateView: (view: ViewKey) => {
-        // 激活一个 zone 视图 = 离开全宽中心视图（与 `toggleView` 同一语义：打开任何 dock 面板
+        // 激活一个 zone 视图 = 离开中心独占视图（与 `toggleView` 同一语义：打开任何 dock 面板
         // 都会退出 Library）。缺了这一步，「把 tab 停靠到左栏」会得到「中心仍是 Library、
         // 左栏却展开」—— 互斥不变量在构造上被打破（P1 发现的边缘态）。
         const meta = DOCK_VIEW_META[view];
-        if (meta && meta.host !== 'none' && useAppViewStore.getState().appView === 'library') {
+        if (
+          meta &&
+          meta.host !== 'none' &&
+          isCenterTakeoverView(useAppViewStore.getState().appView)
+        ) {
           useAppViewStore.getState().setAppView('normal');
           get().exitCenterView();
         }
@@ -263,8 +268,19 @@ export const useDockStore = create<DockStore>()(
           const current = useAppViewStore.getState().appView;
           const next: AppView = current === target ? 'normal' : target;
           useAppViewStore.getState().setAppView(next);
-          if (next === target) get().enterCenterView();
-          else get().exitCenterView();
+          // 进入/退出中心独占态**只由「前后状态之差」驱动**，不看「目标是谁」。
+          //
+          // 按目标分支的失败形态：`library → tasks` 是一步 appView 切换，target 是 tasks，
+          // 于是两个分支都不进 —— 左栏就此永久收起（直到用户手展开），且
+          // `leftZoneExpandedBeforeLibrary` 悬空成脏数据。判据必须问「我是不是正在离开
+          // 独占态」，而不是「我要去的地方叫不叫 library」。
+          //
+          // 「谁独占中心」不在 store 里列举，而是问声明表（`isCenterTakeoverView`）：
+          // 新增第三种中心视图只改 `DOCK_VIEW_META` 一行。
+          if (next !== current) {
+            if (isCenterTakeoverView(next)) get().enterCenterView();
+            else if (isCenterTakeoverView(current)) get().exitCenterView();
+          }
           return;
         }
 
@@ -273,9 +289,9 @@ export const useDockStore = create<DockStore>()(
         // 「点了图标但 store 什么都不该动」—— 否则会出现「槽被打开了、tab 却没出现」。
         if (meta.activation.kind === 'openTab') return;
 
-        // 从中心视图退出：本次点击强制**激活**（tab 覆盖期间 zone 可见态是过期的，
+        // 从中心独占视图退出：本次点击强制**激活**（tab 覆盖期间 zone 可见态是过期的，
         // 此时走 toggle 会反直觉地关掉用户刚点的面板）。
-        const exitedCenterView = useAppViewStore.getState().appView === 'library';
+        const exitedCenterView = isCenterTakeoverView(useAppViewStore.getState().appView);
         if (exitedCenterView) {
           useAppViewStore.getState().setAppView('normal');
           get().exitCenterView();
@@ -314,13 +330,18 @@ export const useDockStore = create<DockStore>()(
       setLeftSlotSize: (size: number) => set({ leftSlotSize: size }),
 
       enterCenterView: () => {
-        set((state) => ({
-          leftZoneExpandedBeforeLibrary: state.zones.left?.expanded ?? true,
-          zones: {
-            ...state.zones,
-            left: { ...state.zones.left, expanded: false },
-          },
-        }));
+        set((state) => {
+          // 幂等：已在独占态时不重写记账 —— 否则「再次进入」会把上次保下的展开态
+          // 覆盖成当前的收起态（退出时就把左栏永久收起了）。
+          if (state.leftZoneExpandedBeforeLibrary !== null) return state;
+          return {
+            leftZoneExpandedBeforeLibrary: state.zones.left?.expanded ?? true,
+            zones: {
+              ...state.zones,
+              left: { ...state.zones.left, expanded: false },
+            },
+          };
+        });
       },
 
       exitCenterView: () => {
@@ -329,6 +350,9 @@ export const useDockStore = create<DockStore>()(
             ...state.zones,
             left: { ...state.zones.left, expanded: state.leftZoneExpandedBeforeLibrary ?? true },
           },
+          // 记账只在独占态存续期间有效：恢复后立即归零。留着它就是一条悬空的
+          // 「另一方的状态副本」（红线 17 同族）—— 任何没走 exit 的路径都会让它变成错误事实。
+          leftZoneExpandedBeforeLibrary: null,
         }));
       },
     }),
