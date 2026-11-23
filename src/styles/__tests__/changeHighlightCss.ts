@@ -80,6 +80,7 @@ export const LINE_BACKGROUND_CLASSES = [
   'cm-git-line-added',
   'cm-git-line-modified',
   'cm-nav-flash-line',
+  'cm-debug-current-line',
 ] as const;
 
 /** `background` 值是否透出下层（即能为选中块留出通道） */

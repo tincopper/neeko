@@ -3,11 +3,20 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useAppContext } from '@/shared/contexts/AppContext';
 import { resolveTerminalType } from '@/shared/utils/terminal';
 
-import { useDebugStore } from '../store/debugStore';
+import type { ConsoleLine } from '../types';
+
+interface DebugConsolePaneProps {
+  /**
+   * 当前项目可见的行（父级经 `consoleLinesFor` 过滤后注入）。
+   *
+   * 必须由父级传入而不是本组件直读 store：否则「有没有行」的判定与渲染会各写一套
+   * 项目比较，出现「判定说有行、渲染却没行」。
+   */
+  lines: readonly ConsoleLine[];
+}
 
 /** Debug console — same bg / fg / size / typeface as Task Console (xterm). */
-function DebugConsolePane() {
-  const consoleLines = useDebugStore((s) => s.consoleLines);
+function DebugConsolePane({ lines }: DebugConsolePaneProps) {
   const { config } = useAppContext();
 
   const consoleEndRef = useRef<HTMLDivElement>(null);
@@ -26,7 +35,7 @@ function DebugConsolePane() {
   // Pane mounts only when the console tab is active — scroll on mount + new lines.
   useEffect(() => {
     consoleEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [consoleLines]);
+  }, [lines]);
 
   return (
     <div
@@ -42,7 +51,7 @@ function DebugConsolePane() {
           lineHeight: 1.35,
         }}
       >
-        {consoleLines.length === 0 ? (
+        {lines.length === 0 ? (
           <div
             className="h-full flex items-center justify-center px-3 text-center leading-relaxed"
             style={{
@@ -54,7 +63,7 @@ function DebugConsolePane() {
             Debug output and build messages appear here.
           </div>
         ) : (
-          consoleLines.map((line) => (
+          lines.map((line) => (
             <div
               key={line.id}
               className="whitespace-pre-wrap"

@@ -231,6 +231,32 @@
     background: color-mix(in srgb, var(--git-status-modified, #2997ff) 14%, transparent) !important;
   }
 
+  /* ── 调试停点行（currentLineDecoField 产出 `.cm-debug-current-line`）──
+   * 为什么样式住这里而不是 CM theme：层叠!important 规则里 **layered 胜 unlayered**
+   * （CSS 层级反转），原先住在 breakpointGutterTheme（无 layer）里的背景被本文件
+   * git-line 的 !important 整块压住 —— 新增/修改行上的停点行只剩黄色竖条可见，
+   * 底色几乎看不出（2026-11-23 现场截图）。搬进同 layer 且排在 git-line 之后，
+   * 源顺序+同 specificity 自然胜出，叠加语义（黄底为主）不再靠碰运气。
+   * 竖条（boxShadow）仍留在 CM theme 侧：它是 decoration 专属，无层叠冲突。
+   * 护栏：本类已登记进 changeHighlightCss 的 LINE_BACKGROUND_CLASSES ——
+   * 底色必须半透明（拖选可见性铁律同上）。 */
+  .cm-editor .cm-debug-current-line {
+    background: color-mix(in srgb, var(--accent-yellow) 26%, transparent) !important;
+    box-shadow: inset 3px 0 0 var(--accent-yellow);
+  }
+  .cm-editor .cm-activeLine.cm-debug-current-line {
+    background: color-mix(in srgb, var(--accent-yellow) 32%, transparent) !important;
+  }
+  /* 停点行叠在变更行上：与普通停点行同一形态（黄底 + 黄竖条），不再额外垫变更色 ——
+   * 曾试过底部 2px 变更色垫底，读起来像多余的杂线（2026-11-23 现场反馈）；
+   * 变更身份由左侧 4px 变更条独立承载，不靠行底。这组覆盖只为一个目的：
+   * 让 debug 背景在源顺序上胜过 git-line，底色不被变更绿压没。 */
+  .cm-editor .cm-git-line-added.cm-debug-current-line,
+  .cm-editor .cm-git-line-modified.cm-debug-current-line {
+    background: color-mix(in srgb, var(--accent-yellow) 26%, transparent) !important;
+    box-shadow: inset 3px 0 0 var(--accent-yellow);
+  }
+
   /* ── 注释译文（`commentView.ts` 产出的 widget 类名）──
    * 为什么需要这组样式：译文 widget 与原文注释在同一个编辑器里，若无视觉区隔，
    * 读者分不清「哪行是原文、哪行是译文」；失败 reason 也只是裸文字。

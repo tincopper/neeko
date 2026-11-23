@@ -15,7 +15,7 @@ import type { RunTarget } from '../runTarget';
 
 import type { TestActionContext } from './context';
 import { runCwdOf } from './context';
-import { pushBuildLogTail, notifyDebugError } from './debugConsole';
+import { failDebugSession } from './debugConsole';
 import type { NativeDebugLaunchConfig, TestBinaryResult } from './nativeBuild';
 
 /** Phase 1 无头构建的产物（退出码 + 双流管道输出，与后端 DTO 对齐）。 */
@@ -75,6 +75,9 @@ export async function runNativeDebug(
   ctx: TestActionContext,
 ): Promise<void> {
   const debug = useDebugStore.getState();
+  // 本模块要推的第一行也必须有归属：不依赖调用方（`debugTarget`）先认领 ——
+  // 绕过前门的调用（测试、未来的其它入口）否则会推出 `projectId=null` 的行（永不渲染）。
+  debug.claimConsole(ctx.projectId);
   debug.pushConsole(
     'sys',
     target.kind === 'test' ? 'Building test binary…' : 'Building main binary…',
@@ -84,31 +87,34 @@ export async function runNativeDebug(
     build = await hooks.build(target, ctx);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    debug.pushConsole('err', message);
-    notifyDebugError(message);
+    failDebugSession({ projectId: ctx.projectId, message });
     return;
   }
   if (build.exitCode !== 0) {
-    pushBuildLogTail(build.stdout, build.stderr);
-    notifyDebugError(
-      target.kind === 'test'
-        ? 'Build failed; debug not started (see the build log in the DebugPanel console)'
-        : 'Main build failed; debug not started (see the build log in the DebugPanel console)',
-    );
+    failDebugSession({
+      projectId: ctx.projectId,
+      message:
+        target.kind === 'test'
+          ? 'Build failed; debug not started (see the build log in the DebugPanel console)'
+          : 'Main build failed; debug not started (see the build log in the DebugPanel console)',
+      detail: { stdout: build.stdout, stderr: build.stderr },
+    });
     return;
   }
   const parsed = hooks.parse(target, build, ctx);
   if (!parsed.ok) {
-    pushBuildLogTail(build.stdout, build.stderr);
-    notifyDebugError(
-      parsed.error === 'binary_ambiguous'
-        ? target.kind === 'test'
-          ? 'Multiple test binaries found; cannot pick a debug target, debug not started'
-          : 'Multiple main binaries found; cannot pick a debug target, debug not started'
-        : target.kind === 'test'
-          ? 'No unique test binary: the build produced no test artifact, debug not started'
-          : 'Main binary not found: the build produced no executable, debug not started',
-    );
+    failDebugSession({
+      projectId: ctx.projectId,
+      message:
+        parsed.error === 'binary_ambiguous'
+          ? target.kind === 'test'
+            ? 'Multiple test binaries found; cannot pick a debug target, debug not started'
+            : 'Multiple main binaries found; cannot pick a debug target, debug not started'
+          : target.kind === 'test'
+            ? 'No unique test binary: the build produced no test artifact, debug not started'
+            : 'Main binary not found: the build produced no executable, debug not started',
+      detail: { stdout: build.stdout, stderr: build.stderr },
+    });
     return;
   }
   const cwd = runCwdOf(ctx);

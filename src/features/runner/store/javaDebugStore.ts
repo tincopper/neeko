@@ -16,6 +16,7 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { debugJavaAttach, debugJavaStart } from '../api/debugApi';
 import { activeWorkspaceRoot } from '../exec/context';
+import { failDebugSession } from '../exec/debugConsole';
 import type {
   DapSessionInfo,
   JavaBackendLabel,
@@ -110,6 +111,8 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
 
   startJavaAttach: async (projectId, command, cwd, testName, classpath) => {
     const debug = useDebugStore.getState();
+    // 先认领归属：resetSession 只清本项目行，认领晚了会清错项目的历史。
+    debug.claimConsole(projectId);
     // 进入新会话前复位（与 `start` / `startWithConfig` / `startJavaDebug` 一致），
     // 随后回显真实执行命令（reset 之后推，否则被清空；用户可复制复现排查）。
     debug.resetSession();
@@ -148,6 +151,8 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
     useDebugStore.getState().setLaunching(true);
     try {
       const debug = useDebugStore.getState();
+      // 先认领归属：resetSession 只清本项目行，认领晚了会清错项目的历史。
+      debug.claimConsole(projectId);
       // 与其它入口一致：进入新会话前重置本会话状态。漏掉它会有两个实证后果：`zeroTestReported`
       // 永不复位（「0 用例即终止」的不变式只生效一次）、Console 跨次累积。重置必须在 pushConsole
       // 之前，否则回显被清掉。
@@ -183,9 +188,7 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
         ? ' Switch to the host backend (dap.javaBackend = "host") to debug anyway (limited: no expression evaluation).'
         : ' Retry once the Java language server is ready, or switch to the host backend (dap.javaBackend = "host").';
       const msg = `${result.message}${hint}`;
-      debug.setPanelError(projectId, msg);
-      debug.pushConsole('err', msg);
-      notify('error', msg);
+      failDebugSession({ projectId, message: msg });
       return result;
     } finally {
       useDebugStore.getState().setLaunching(false);

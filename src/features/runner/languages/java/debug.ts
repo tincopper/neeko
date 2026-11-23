@@ -13,26 +13,24 @@ import type { JavaDebugBackend, JavaJdtlsTarget } from '@/features/runner/types'
 import { prefersJdtlsBackend } from '@/shared/utils/javaDebugBackend';
 
 import { runCwdOf, type TestActionContext } from '../../exec/context';
-import { notifyDebugError } from '../../exec/debugConsole';
+import { failDebugSession } from '../../exec/debugConsole';
 import type { RunTarget } from '../../runTarget';
 import { langIo } from '../io';
 
+import { ensureJavaArtifacts, javaBuildSystem } from './artifacts';
 import {
   buildJavaClasspathEntries,
   buildJavaDebugCommand,
   buildJavaLauncherArgs,
   buildJavaLauncherPath,
   buildMainJavaDebugCommand,
-  buildMavenTestCompileCommand,
   deriveJavaFqcn,
   isMavenAggregatePom,
   javaClassName,
   mavenArtifactId,
   JUNIT_CONSOLE_LAUNCHER_MAIN_CLASS,
-  type JavaBuildSystem,
 } from './commands';
 import {
-  checkJavaCompiled,
   javaCommandEnv,
   junitLauncherDownloadUrl,
   prepareJavaMainRun,
@@ -71,53 +69,9 @@ import {
  * - Maven 聚合根（`<packaging>pom</packaging>`）→ 自身没有可调试 classpath →
  *   硬报错并指引到子模块。
  */
-async function javaBuildSystem(javaRoot: string): Promise<JavaBuildSystem | null> {
-  const root = javaRoot.replace(/[/\\]+$/, '');
-  if (await langIo.fileExists(`${root}/pom.xml`)) return 'maven';
-  if (
-    (await langIo.fileExists(`${root}/build.gradle`)) ||
-    (await langIo.fileExists(`${root}/build.gradle.kts`))
-  ) {
-    return 'gradle';
-  }
-  return null;
-}
-
-/**
- * 编译产物预检 + **一次性**自动编译（M3）。
- *
- * 未编译时 Console Launcher 报 ClassNotFound → 断点永不命中（静默失败）。因此缺产物时
- * 触发**一次** `test-compile`：失败即阻断并给出真实报错（不静默继续），成功则复核。
- */
-async function ensureJavaCompiled(
-  ctx: TestActionContext,
-  javaRoot: string,
-  filePath: string,
-): Promise<string | null> {
-  const missing = await checkJavaCompiled(javaRoot, filePath, langIo);
-  if (!missing) return null;
-
-  // 仅 Maven 自动编译（Gradle 在缺产物时回落到原有指引文案 —— 见 buildMavenTestCompileCommand）。
-  if ((await javaBuildSystem(javaRoot)) !== 'maven') return missing;
-
-  const command = buildMavenTestCompileCommand();
-  useDebugStore.getState().pushConsole('sys', `Compiling test classes once: ${command}`);
-  try {
-    const out = await langIo.runBuild({ projectId: ctx.projectId, command, cwd: javaRoot });
-    if (out.exitCode !== 0) {
-      const detail = (out.stderr || out.stdout).trim();
-      return `Java test compilation failed (exit ${out.exitCode}).${detail ? `\n${detail}` : ''}`;
-    }
-  } catch (e) {
-    return `Java test compilation could not run: ${String(e)}`;
-  }
-  // 编译后复核：仍缺产物才阻断（构建系统可能把输出放到非默认目录）。
-  return checkJavaCompiled(javaRoot, filePath, langIo);
-}
-
 async function javaBuildGuard(javaRoot: string, pom: string | null): Promise<string | null> {
   const root = javaRoot.replace(/[/\\]+$/, '');
-  const system = await javaBuildSystem(javaRoot);
+  const system = await javaBuildSystem(javaRoot, langIo);
 
   if (system === null) {
     return (
@@ -206,8 +160,7 @@ async function debugJavaViaJdtls(
   const modulePom = await readModulePom(ctx, javaRoot);
   const buildProblem = await javaBuildGuard(javaRoot, modulePom);
   if (buildProblem) {
-    useDebugStore.getState().pushConsole('err', buildProblem);
-    notifyDebugError(buildProblem);
+    failDebugSession({ projectId: ctx.projectId, message: buildProblem });
     // `auto` 下这属**静态可判定**的 terminal（B' 永远无法用于无构建系统的工程）：
     // 与 BundleMissing 同样给"一次性确认改用 Host"，而不是留下死路。
     if (backend === 'auto') {
@@ -226,8 +179,7 @@ async function debugJavaViaJdtls(
     if (symbols) {
       const problem = javaSelectorProblem(symbols, target.testCase);
       if (problem) {
-        useDebugStore.getState().pushConsole('err', problem);
-        notifyDebugError(problem);
+        failDebugSession({ projectId: ctx.projectId, message: problem });
         return true;
       }
     }
@@ -237,8 +189,7 @@ async function debugJavaViaJdtls(
       const msg =
         `JUnit Platform Console Launcher is required (one-time download).\n` +
         `Download: ${junitLauncherDownloadUrl()}\nSave to: ${launcherPath}`;
-      useDebugStore.getState().pushConsole('err', msg);
-      notifyDebugError(msg);
+      failDebugSession({ projectId: ctx.projectId, message: msg });
       return true;
     }
     // `@Nested` 内层类链（与 Run 链路同源，复用上面已取的符号表）；无法判断时原样。
@@ -285,8 +236,7 @@ async function debugJavaViaJdtls(
         return true;
       } catch (e) {
         const msg = `Failed to install the java-debug plugin: ${String(e)}`;
-        useDebugStore.getState().pushConsole('err', msg);
-        notifyDebugError(msg);
+        failDebugSession({ projectId: ctx.projectId, message: msg });
       }
     }
     if (backend === 'auto') {
@@ -304,14 +254,25 @@ async function debugJavaViaJdtls(
 
 export async function debugJava(target: RunTarget, ctx: TestActionContext): Promise<void> {
   const debug = useDebugStore.getState();
+  // 本入口自己推出的行（如 `Compiling test classes once: …`）必须有归属：不依赖前门先认领。
+  debug.claimConsole(ctx.projectId);
   const cwd = runCwdOf(ctx);
   const javaRoot = await resolveJavaRunRoot(cwd, ctx.filePath, langIo);
-  // 编译产物预检：未编译时 JVM 报 ClassNotFound、直接退出，断点永不命中 ——
-  // fail fast 给出指引，不启动会话（避免 Debug 面板永久 running）。
-  const blockReason = await ensureJavaCompiled(ctx, javaRoot, ctx.filePath);
-  if (blockReason) {
-    debug.pushConsole('err', blockReason);
-    notifyDebugError(blockReason);
+  // 产物可信性闸门（与 Run 同一入口）：过期/桩/缺失 → Maven 一次性自愈或阻断。
+  // fail fast：不可信产物交给 Console Launcher 只会得到 ClassNotFound / 桩 Error，
+  // 断点永不命中 —— 阻断并给出真实原因，不启动会话（避免 Debug 面板永久 running）。
+  const gate = await ensureJavaArtifacts({
+    ctx,
+    moduleRoot: javaRoot,
+    filePath: ctx.filePath,
+    io: langIo,
+    onCompileStart: (command) => debug.pushConsole('sys', `Rebuilding artifacts: ${command}`),
+  });
+  if (!gate.ok) {
+    failDebugSession({
+      projectId: ctx.projectId,
+      message: gate.message ?? 'artifacts not runnable',
+    });
     return;
   }
   // 后端 dispatch：配置读取仅作 hint（后端在同一次调用内权威复核）。

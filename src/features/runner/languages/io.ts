@@ -13,6 +13,7 @@ import { homeDir } from '@tauri-apps/api/path';
 
 import { fileExists, readFileContent } from '@/features/file/api/fileApi';
 import { lspRequest } from '@/features/lsp/api/lspApi';
+import { readFileBytes, readFileStat } from '@/shared/api/fileBytes';
 import { confirmAction } from '@/shared/store/confirmStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -34,6 +35,28 @@ export const langIo: LangIo = {
       const filePath = base && base.trim() !== '' ? `${base}/${relPath}` : relPath;
       const file = await readFileContent(activeWorkspaceSession(projectId), filePath);
       return file.content || null;
+    } catch {
+      return null;
+    }
+  },
+
+  statFile: async (projectId, relPath, base) => {
+    try {
+      const filePath = base && base.trim() !== '' ? `${base}/${relPath}` : relPath;
+      const stat = await readFileStat(activeWorkspaceSession(projectId), filePath);
+      return { size: stat.size, mtimeMs: stat.mtimeMs };
+    } catch {
+      return null;
+    }
+  },
+
+  readBytes: async (projectId, relPath, base, maxBytes) => {
+    try {
+      const filePath = base && base.trim() !== '' ? `${base}/${relPath}` : relPath;
+      const buffer = await readFileBytes(activeWorkspaceSession(projectId), filePath, {
+        length: maxBytes,
+      });
+      return new Uint8Array(buffer);
     } catch {
       return null;
     }

@@ -996,6 +996,16 @@ export function useDebugStopReveal(p: {
     「切项目后旧项目的停点画到本项目编辑器上」。判定散落即回到「同一规则多处解释」，新增消费方一律调用它。
 12. **selector 返回对象必须套 `useShallow`**：`useStopLocation` 的合并选择器若不套，每次 `getSnapshot` 都是新引用 → React 判定 tearing 并持续重渲。
 13. **路径形态归一只能住在身份所有者里，且出现点必须登记**：任何消费方都不得自造 `\`→`/`、去尾斜杠这类字符串重写来做同文件判定 —— 那是同一份文件的第二种表示。确属展示/URL/树结构/命令入参派生的归一可以保留，但必须在 `tools/guards/ledger/path_identity_scope.json` 登记分类（`owner` / `legit` / `debt`）与计数。该护栏已接入 `pnpm lint` 与 CI：**未登记命中 / 登记失效 / 计数漂移 / 扫描集为空** 四种情况都会判失败。改动前请先跑它（`pnpm guards list check_path_identity_scope` 看全量台账）。
+14. **Console 行的归属是「行」而不是「会话」，且换项目不得清空**：`ConsoleLine.projectId` 在写入时由唯一写入渠道
+    `pushConsole` 盖戳（取自 `consoleProjectId` 上下文，37 处调用点不手传）；读取一律经
+    `consoleLinesFor(lines, activeProjectId)`（与 `isSessionVisibleFor` 并列的唯一判定）。
+    - **禁止用 `session` 当 Console 的门控**：构建失败 / 产物预检阻断发生在会话建立**之前**，
+      用会话门控会让「通知说去看日志、面板却是空的」（2026-11-22 的 Go 构建失败事故）。
+    - **禁止“换项目就清空”**：一次失败往往要对照着修代码，切走再切回证据必须还在；
+      限长按项目各自 200 行（`capPerProject`），不再用“全局清空”保证不串台。
+    - **禁止另写 `isConsoleVisibleFor`**：空态就是 `consoleLinesFor(...).length === 0`，同一件事两种问法即两套实现。
+    - 会话建立前的失败**只有一条出口** `failDebugSession({projectId, message, detail})`：认领归属 → 推证据尾部 →
+      置 `error`/`errorProjectId`/`panelOpen`/`panelTab` → 发同一摘要的通知。分两步手写就会出现“只弹通知、面板无内容”。
 
 ### 4. Validation & Error Matrix
 

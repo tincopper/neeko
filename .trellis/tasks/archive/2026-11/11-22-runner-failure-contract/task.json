@@ -1,0 +1,29 @@
+{
+  "id": "runner-failure-contract",
+  "name": "runner-failure-contract",
+  "title": "运行/调试失败必须可见，且不得执行不可信产物",
+  "description": "两条同源缺陷的统一验收树：(1) Java 运行/调试把 target/ 当可信输入，产物过期或为 ECJ 编译错误桩时仍被执行；(2) 调试失败证据（无头构建失败、前置阻断、DAP 启动异常）写入 consoleLines，但 DebugPanel 的 Console 页签在无会话时不渲染任何行 —— 通知让用户去看日志，日志却不可见。父任务只持有需求集、任务映射与跨子任务验收，不直接实现。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-11-22",
+  "completedAt": "2026-11-23",
+  "branch": "fix-java",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "11-22-java-artifact-guard",
+    "11-22-debug-console-visibility"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

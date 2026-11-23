@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-9.md`
-- **Total Sessions**: 488
-- **Last Active**: 2026-11-21
+- **Total Sessions**: 489
+- **Last Active**: 2026-11-23
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-9.md` | ~1525 | Active |
+| `journal-9.md` | ~1560 | Active |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
 | `journal-6.md` | ~2069 | Archived |
@@ -37,6 +37,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 489 | 2026-11-23 | Runner failure contract: Java artifact guard + debug console visibility | `686b478c`, `2a6fe8e3`, `5d5de842`, `1f1716b4`, `fa701281`, `6339b92f` | `fix-java` |
 | 488 | 2026-11-21 | 侧栏项目列表 H1「唯一高亮」落地（去岛式容器） | - | `main` |
 | 487 | 2026-11-20 | 侧栏第二级「当前行」收成一份判据 + 团队占位工作树的隐藏边界 | - | `feat-team` |
 | 486 | 2026-11-20 | 团队上移为跨单元容器（成员会话进侧栏） | - | `feat-team` |

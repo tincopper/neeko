@@ -102,6 +102,29 @@ export interface LangIo {
   fileExists(absPath: string): Promise<boolean>;
   /** 读项目内文本文件（缺失/失败 → `null`）；`base` 为宿主目录前缀（文件在其下），scope 恒取当前Workspace。 */
   readText(projectId: ProjectId, relPath: string, base: string | null): Promise<string | null>;
+  /**
+   * 文件 stat（大小 + mtime，不读内容）：产物新鲜度判定的唯一事实源。
+   *
+   * **不抛**，失败（IPC 不可用 / 文件被删 / 越界）一律 `null` —— 调用方把 `null`
+   * 解读为「无法判定」并落到自己的降级档，绝不因探测抖动改变运行结果。
+   */
+  statFile(
+    projectId: ProjectId,
+    relPath: string,
+    base: string | null,
+  ): Promise<{ size: number; mtimeMs: number } | null>;
+  /**
+   * 读一段**原始字节**（产物桩识别）：`maxBytes` 是「至多返回这么多」（短读是契约，
+   * 与后端 `max_chunk` 同语义，见 `shared/api/fileBytes.ts` 的通道文档）。
+   *
+   * **不抛**，失败一律 `null`（语义同 [`LangIo.statFile`]）。
+   */
+  readBytes(
+    projectId: ProjectId,
+    relPath: string,
+    base: string | null,
+    maxBytes: number,
+  ): Promise<Uint8Array | null>;
   /** 宿主 home 目录（缓存产物落点）。 */
   homeDir(): Promise<string>;
   /**

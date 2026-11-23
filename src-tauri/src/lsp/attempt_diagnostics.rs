@@ -29,7 +29,8 @@ pub(crate) struct AttemptDiagnostics {
 }
 
 impl AttemptDiagnostics {
-    fn new(project_path: &str) -> Self {
+    /// 测试与 notify 模块共享构造；生产路径仍由 `AttemptDiagnosticsStore::begin` 铸造。
+    pub(crate) fn new(project_path: &str) -> Self {
         Self {
             project_path: project_path.to_string(),
             log: Mutex::new(LogRingBuffer::new()),

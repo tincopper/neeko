@@ -122,6 +122,51 @@ pub async fn read_file_size(scope: FileAccessScope, address: FileAddress) -> Res
     }
 }
 
+/// stat 元数据（大小 + mtime）：产物新鲜度判定的唯一事实源。
+///
+/// 与 [`read_file_size`] 同址同构 —— 「stat 通道」的返回从 `u64` 扩成结构体，
+/// 新调用方（Java 产物闸门）不再为拿 mtime 再开一条通道。
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMetadata {
+    /// 字节大小。
+    pub size: u64,
+    /// 修改时间（毫秒，Unix epoch）；远端秒级精度 ×1000。
+    pub mtime_ms: u64,
+}
+
+/// stat 元数据：Local 走 `std::fs::metadata`（spawn_blocking，红线 3），
+/// WSL/Remote 走 `stat -c '%s %Y'`（Linux 语义，与 [`shell_file_size`] 同一通道）。
+pub async fn read_file_metadata(
+    scope: FileAccessScope,
+    address: FileAddress,
+) -> Result<FileMetadata, AppError> {
+    let FileAddress { target, base, path } = address;
+    match target {
+        ExecTarget::Local => tokio::task::spawn_blocking(move || {
+            let canonical = canonical_in_scope(&scope, &base, &path)?;
+            let m = std::fs::metadata(&canonical)
+                .map_err(|e| AppError::File(format!("Failed to read metadata: {e}")))?;
+            let mtime_ms = m
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .and_then(|d| u64::try_from(d.as_millis()).ok())
+                .unwrap_or(0);
+            Ok(FileMetadata {
+                size: m.len(),
+                mtime_ms,
+            })
+        })
+        .await
+        .map_err(|e| AppError::File(format!("file stat join error: {e}")))?,
+        ExecTarget::Wsl { .. } | ExecTarget::Remote { .. } => {
+            let full = join_remote_path(&base, &path);
+            shell_file_metadata(&target, &full).await
+        }
+    }
+}
+
 // ── Local ────────────────────────────────────────────────────────────────────
 
 /// Local 通道阻塞实现（仅由 `spawn_blocking` 调用）。
@@ -225,6 +270,40 @@ async fn shell_file_size(target: &ExecTarget, full: &str) -> Result<u64, AppErro
         .trim()
         .parse::<u64>()
         .map_err(|e| AppError::File(format!("Failed to parse file size: {e}")))
+}
+
+/// 远程 `stat -c '%s %Y'`（Linux 语义）：大小 + mtime 秒，一次往返拿齐。
+/// 解析纯函数化为 [`parse_stat_size_mtime`]，行为由单测钉住。
+async fn shell_file_metadata(target: &ExecTarget, full: &str) -> Result<FileMetadata, AppError> {
+    let out = collect(target, "stat", &["-c", "%s %Y", full], None)
+        .await
+        .map_err(|e| AppError::File(format!("Failed to stat file: {e}")))?;
+    if out.exit_code != 0 {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(AppError::File(format!(
+            "Failed to stat file: {}",
+            stderr.trim()
+        )));
+    }
+    parse_stat_size_mtime(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `"<size> <mtime_seconds>"` → [`FileMetadata`]（秒 → 毫秒）。
+fn parse_stat_size_mtime(output: &str) -> Result<FileMetadata, AppError> {
+    let line = output.trim();
+    let (size_str, mtime_str) = line
+        .split_once(' ')
+        .ok_or_else(|| AppError::File(format!("Failed to parse stat output: {line}")))?;
+    let size = size_str
+        .parse::<u64>()
+        .map_err(|e| AppError::File(format!("Failed to parse stat size: {e}")))?;
+    let mtime_s = mtime_str
+        .parse::<u64>()
+        .map_err(|e| AppError::File(format!("Failed to parse stat mtime: {e}")))?;
+    Ok(FileMetadata {
+        size,
+        mtime_ms: mtime_s.saturating_mul(1_000),
+    })
 }
 
 // ── 共用 ─────────────────────────────────────────────────────────────────────
@@ -517,5 +596,48 @@ mod tests {
         assert_eq!(plan_range(Some(9), None, 10, 4).unwrap(), (9, 1));
         // 上界为 0 时退化为空（调用方会拿到 0 字节并停下，不会死循环）
         assert_eq!(plan_range(None, None, 10, 0).unwrap(), (0, 0));
+    }
+
+    fn stat_addr(path: &Path) -> FileAddress {
+        FileAddress::absolute(local_target(), path.to_string_lossy())
+    }
+
+    #[tokio::test]
+    async fn metadata_reports_size_and_fresh_mtime() {
+        let fx = fixture();
+        let path = fx.root.join("data.bin");
+        let meta = read_file_metadata(in_project(&fx), stat_addr(&path))
+            .await
+            .unwrap();
+        assert_eq!(meta.size, 10);
+        // tempdir 刚写入：mtime 必然晚于 epoch（同量级断言，不锁具体时刻）。
+        assert!(
+            meta.mtime_ms > 1_600_000_000_000,
+            "mtime_ms = {}",
+            meta.mtime_ms
+        );
+    }
+
+    #[tokio::test]
+    async fn metadata_rejects_missing_file() {
+        let fx = fixture();
+        let err = read_file_metadata(in_project(&fx), stat_addr(&fx.root.join("nope.bin")))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::File(_)));
+    }
+
+    #[test]
+    fn parse_stat_size_mtime_parses_linux_output() {
+        let meta = parse_stat_size_mtime("107047 1764393600\n").unwrap();
+        assert_eq!(meta.size, 107_047);
+        assert_eq!(meta.mtime_ms, 1_764_393_600_000);
+    }
+
+    #[test]
+    fn parse_stat_size_mtime_rejects_garbage() {
+        assert!(parse_stat_size_mtime("").is_err());
+        assert!(parse_stat_size_mtime("abc").is_err());
+        assert!(parse_stat_size_mtime("10 xyz").is_err());
     }
 }

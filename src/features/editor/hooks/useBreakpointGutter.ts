@@ -179,13 +179,8 @@ export const breakpointGutterTheme = EditorView.theme({
     color: 'var(--text-primary, #abb2bf)',
   },
   '.cm-debug-current-line': {
-    backgroundColor:
-      'color-mix(in srgb, var(--accent-yellow, #e5c07b) 38%, transparent) !important',
-    boxShadow: 'inset 3px 0 0 var(--accent-yellow, #e5c07b)',
-  },
-  '.cm-activeLine.cm-debug-current-line': {
-    backgroundColor:
-      'color-mix(in srgb, var(--accent-yellow, #e5c07b) 42%, transparent) !important',
+    // 背景已迁往 editor.css（layered !important 胜 unlayered —— 见该文件「调试停点行」段）。
+    // 此处只保留 decoration 专属的竖条；双写会被层叠反转意外盖住，反而不可预测。
   },
 });
 

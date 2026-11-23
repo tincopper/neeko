@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "跨子任务验收必须落可执行用例，不停在 prose"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "两个子任务的改动面归属"}

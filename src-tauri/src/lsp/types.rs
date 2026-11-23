@@ -155,12 +155,15 @@ fn split_parenthetical(text: &str) -> Option<(&str, &str)> {
     Some((text[open + 1..open + close].trim(), text[..open].trim()))
 }
 
-/// Best-effort parse of language-server `--version` stdout/stderr.
+/// Best-effort parse of language-server version-probe stdout/stderr.
 ///
 /// Handles common shapes:
 /// - `rust-analyzer 1.97.1 (8bab26f4 2026-07-14)`
-/// - `golang.org/x/tools/gopls v0.16.1`
+/// - `golang.org/x/tools/gopls v0.16.1`（`gopls version` 子命令输出）
 /// - `Version 5.4.2`
+/// - `go version go1.26.4 darwin/arm64`（gopls 的探测目标是 Go 工具链，见
+///   `plugin/builtins/go.rs`；保留 `go` 前缀，让「server 版本」栏里一眼看出
+///   这是工具链而非服务器自身版本）
 #[must_use]
 pub fn parse_server_version_output(output: &str) -> LspServerInfo {
     let line = output
@@ -177,6 +180,26 @@ pub fn parse_server_version_output(output: &str) -> LspServerInfo {
     let mut version = String::new();
     let mut commit = String::new();
     let mut build_date = String::new();
+
+    // Go 工具链探测输出：`go version go1.26.4 darwin/arm64`。通用 semver 提取会把
+    // `go1.26.4` 当成普通 token 并剥掉 `go` 前缀 —— 这会让「server 版本」栏显示
+    // `1.26.4`，与 gopls 自身版本号无法区分。保留完整 token（含 `go` 前缀）。
+    if let Some(rest) = line.strip_prefix("go version ") {
+        if let Some(token) = rest.split_whitespace().next() {
+            if token.len() > 2
+                && token.starts_with("go")
+                && token[2..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit())
+            {
+                return LspServerInfo {
+                    version: token.to_string(),
+                    ..LspServerInfo::unknown()
+                };
+            }
+        }
+    }
 
     // Prefer parenthetical: (commit date) or (commit)
     if let Some((inner, before)) = split_parenthetical(&line) {
@@ -270,6 +293,24 @@ mod tests {
         let info = parse_server_version_output("golang.org/x/tools/gopls v0.16.1\n");
         assert_eq!(info.version, "0.16.1");
         assert!(info.commit.is_empty());
+    }
+
+    /// gopls 的探测目标是 Go 工具链（`go version`，见 `plugin/builtins/go.rs`）。
+    /// 保留 `go` 前缀：工具链版本与服务器版本是两个东西，混用会误导诊断。
+    #[test]
+    fn parse_go_toolchain_version() {
+        let info = parse_server_version_output("go version go1.26.4 darwin/arm64\n");
+        assert_eq!(info.version, "go1.26.4");
+        assert!(info.commit.is_empty());
+        assert!(info.build_date.is_empty());
+    }
+
+    /// 非 `go version` 开头的行不走工具链分支（其它形态不受影响）。
+    #[test]
+    fn parse_version_go_prefix_lookalike_still_semver() {
+        // 服务器自身叫 "gopherls" 之类的行不得被误判。
+        let info = parse_server_version_output("gopherls --version 1.2.3\n");
+        assert_eq!(info.version, "1.2.3");
     }
 
     #[test]
