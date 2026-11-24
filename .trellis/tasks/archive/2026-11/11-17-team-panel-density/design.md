@@ -9,7 +9,7 @@
 | D3 | 任务板默认 | **展开** | 折叠是用户主动动作，不做默认隐藏 |
 | D4 | 列表页同批 | **否** | 另开任务 |
 
-原型：`.trellis/tasks/11-17-team-panel-density/prototype-team-panel-density.html`（视觉契约以它为准）。
+原型：本任务目录内 `prototype-team-panel-density.html`（视觉契约以它为准）。
 
 ## 1. 变更边界
 

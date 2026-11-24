@@ -2,7 +2,7 @@
 
 > 本文记录 **Agent Client Protocol（ACP）里「模型」这件事的正统做法**，以及 Neeko 的
 > 对应实现。协议证据与各 agent 实测见
-> `.trellis/tasks/10-20-unify-acp-model-selection/research/acp-model-selection.md`。
+> `.trellis/tasks/archive/2026-10/10-20-unify-acp-model-selection/research/acp-model-selection.md`。
 
 ## 1. Scope / Trigger
 

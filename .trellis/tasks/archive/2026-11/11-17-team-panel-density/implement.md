@@ -1,6 +1,6 @@
 # 实施计划：团队面板密度优化（A + B）
 
-> 视觉契约：`.trellis/tasks/11-17-team-panel-density/prototype-team-panel-density.html`
+> 视觉契约：本目录 `prototype-team-panel-density.html`
 > 技术裁决：`design.md`。TDD：每一档先写/改测试 → 确认红 → 实现 → 确认绿。
 
 ## 0. 基线（必做，先看红绿再动手）
@@ -111,8 +111,9 @@ pnpm check:quick
 
 ## 7. 收尾
 
-- [ ] `python3 ./.trellis/scripts/add_session.py --title "team-panel-density: A+B 落地" --commit <hash>`
-- [ ] 不主动 commit（等用户）。
+- [x] `python3 ./.trellis/scripts/add_session.py --title "team-panel-density: A+B 落地" --commit <hash>`
+      → 实际记录为 **Session 495**（提交 `35f05032`）。
+- [x] 不主动 commit（等用户）→ 执行期间用户自行推进并合入 main（收尾归档由用户在 2026-11-24 触发）。
 
 ## 回滚点
 
@@ -150,8 +151,9 @@ pnpm check:quick
 - **`showState` 口径**：按 design 用 `column.states.length > 1`（列级）。副作用：`pending`
   列（`pending`/`proposed` 两态）的卡片也会带「待认领」chip；原型是逐卡判（状态文案 ≠ 列
   标签才出 chip）。若后续觉得这一枚多余，改成逐卡判即可（判据仍在 `taskBoard.ts` 的封闭枚举）。
-- **AC2 的高度实测未在 CLI 里做**：jsdom 无布局，`0.42` 的降幅只能靠原型口径回归；实现逐条
-  对齐了原型的三处结构（两行头 / 单行花名册 / 扁平分组 + 空列汇总）。需要人工开面板复核。
+- **AC2 的高度实测**：当时未做（jsdom 无布局，`0.42` 的降幅只能靠原型口径回归），实现当时逐条
+  对齐了原型的三处结构（两行头 / 单行花名册 / 扁平分组 + 空列汇总）——**2026-11-24 已由用户在真应用
+  280px 下人工验收通过（未发现问题，未留具体 px）**，记在 `prd.md` 的「AC2 的人工验收记录」。
 
 ## 执行记录 · B+ 档追加（2026-11-17 复评，R13 / R14 / R15）
 

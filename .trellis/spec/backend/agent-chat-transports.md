@@ -1715,7 +1715,7 @@ icon 等）照旧生效，「有没有 CLI 旁路」由能力位说了算。
 
 ## 11. opencode serve 的双栈：同一份代码支持 1.x 与 2.x
 
-> 一手证据：`.trellis/tasks/10-20-opencode-2x-serve-dual-stack/research/opencode-2x-protocol.md`
+> 一手证据：`.trellis/tasks/archive/2026-10/10-20-opencode-2x-serve-dual-stack/research/opencode-2x-protocol.md`
 > 实现：`src-tauri/src/agent/chat/adapter/opencode/`
 
 opencode 2.0 重写了 serve 的握手与 HTTP/SSE 协议。这不是"新增了几个端点"，

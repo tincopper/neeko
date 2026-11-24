@@ -544,7 +544,7 @@ LSP 规范顺序，三步都必须**有界**：
 > 退出预算用尽后的兜底 `kill_child()` 是**有意的取舍**：宁可下次重建索引，也不能让用户等
 > `N × 2 × grace` 才退出。
 
-### 3. 违反现场（2026-11-12 实测，证据在 `.trellis/tasks/11-12-lsp-graceful-shutdown/research/`）
+### 3. 违反现场（2026-11-12 实测，证据在 `.trellis/tasks/archive/2026-11/11-12-lsp-graceful-shutdown/research/`）
 
 项目停用路径曾把 `shutdown` 当 **notification** 发、`sleep(10ms)` 后 `kill_child()`：
 

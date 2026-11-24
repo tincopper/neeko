@@ -1972,8 +1972,9 @@ const WorktreeBranchStatusBarWidget = () => { ... };
 
 ## 团队面板密度契约（2026-11-17，A + B 档）
 
-> 触发任务：`.trellis/tasks/11-17-team-panel-density`（原型实测 280px 下内容高度 1041 → 600px）。
-> 视觉契约是 `prototype-team-panel-density.html`；这里的条目是**判据**，不是配色说明。
+> 触发任务：`.trellis/tasks/archive/2026-11/11-17-team-panel-density`（原型实测 280px 下内容高度 1041 → 618px，
+> 含 R13 卡片外壳 + R14 persona 的计入）。
+> 视觉契约是同一目录内的 `prototype-team-panel-density.html`；这里的条目是**判据**，不是配色说明。
 > 改 `src/features/agent-team/**` 的这几个组件时按本节验收。
 
 ### 头部：两行，低频入口进 `⋯` 菜单
