@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-9.md`
-- **Total Sessions**: 496
+- **Total Sessions**: 499
 - **Last Active**: 2026-11-24
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-9.md` | ~1794 | Active |
+| `journal-9.md` | ~1898 | Active |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
 | `journal-6.md` | ~2069 | Archived |
@@ -37,6 +37,9 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 499 | 2026-11-24 | multi-agent-orchestration: 收尾（P4 判据换向 + History 打标 + 清单回填） | `3986c2b4` | `main` |
+| 498 | 2026-11-24 | history-team-tagging: History 成员会话拆组 + 红线 4 取证 | - | `main` |
+| 497 | 2026-11-24 | team-member-worktree: 成员工作树判据换向（仓身份替代路径前缀） | - | `main` |
 | 496 | 2026-11-24 | team-container-sidebar: 团队升为项目层容器（7 轮迭代 + 回填） | `395b38cb`, `bcb1b197`, `3ad0d70b`, `ef5ea074`, `0a00f61a`, `9749d08f`, `12108a3c` | `main` |
 | 495 | 2026-11-24 | team-panel-density: A+B 落地（头部两行 / 花名册单行 / 任务板扁平分组） | `3ff71d46`, `23bd7ec2`, `2a24f7fb`, `82f09e86`, `fb298779` | `main` |
 | 494 | 2026-11-24 | worktree 身份变更不再留下孤儿会话（删除拆 / 改名搬 / 团队跟随） | `a197b86a`, `beb2f47d`, `72da8296` | `main` |

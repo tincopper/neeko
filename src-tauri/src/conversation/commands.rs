@@ -1,7 +1,8 @@
 use crate::conversation::manager::{ListScope, ScanProgressEvent};
 use crate::conversation::types::{
-    ConversationListPage, ConversationListScope, ConversationMessagePage, ConversationMeta,
-    ConversationSearchHit, ConversationStats, ScanReport,
+    mark_team_member_sessions, ConversationListPage, ConversationListScope,
+    ConversationMessagePage, ConversationMeta, ConversationSearchHit, ConversationStats,
+    ScanReport,
 };
 use crate::AppError;
 use crate::AppStateWrapper;
@@ -145,7 +146,33 @@ pub async fn list_conversations(
             page(ListScope::Unit(&unit))
         }
     };
-    page.map_err(AppError::from)
+    let page = page.map_err(AppError::from)?;
+
+    // 团队成员的归属只在团队域有（成员行），会话文件里没有 ⇒ 在**命令层**求交（组合根）。
+    // 会话域不认识团队域，团队域也不该认识会话：两边各拿一半，标记在这里拼上。
+    let mut page = page;
+    let member_sessions = team_member_sessions(state.team_manager.as_ref());
+    mark_team_member_sessions(&mut page.items, &member_sessions);
+    Ok(page)
+}
+
+/// 团队成员的原生会话集合：`(agentId, nativeSessionId)`。
+///
+/// 关闭的团队也包含在内：`team_close` 归档成员行，但行仍在（`agent_session_id` 也还在），
+/// 所以历史里那些会话仍然可辨 —— 而它们正是用户重开之前想回头读的那些。
+fn team_member_sessions(
+    manager: &crate::agent::team::manager::TeamManager,
+) -> std::collections::HashSet<(String, String)> {
+    manager
+        .teams()
+        .into_iter()
+        .flat_map(|team| manager.members_of(&team.id))
+        .filter_map(|member| {
+            member
+                .agent_session_id
+                .map(|native| (member.agent_id.clone(), native))
+        })
+        .collect()
 }
 
 /// Get one page of a conversation's messages by its ID.

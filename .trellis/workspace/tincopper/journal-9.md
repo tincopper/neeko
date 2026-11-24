@@ -1792,3 +1792,107 @@ Session summary was not supplied.
 
 - 成员独立 workspace：后端 execution::workspace_cwd 仍要求成员路径在团队根内（execution.rs:400），放开后成员行下加空间子项
 - 届时 useTeamFreeWorktrees 的判据从「团队的树」扩成「团队 ∪ 成员的树」
+
+
+## Session 497: team-member-worktree: 成员工作树判据换向（仓身份替代路径前缀）
+<!-- trellis-session: v=2 fp=523050a1a8e0d145 -->
+
+**Date**: 2026-11-24
+**Task**: team-member-worktree: 成员工作树判据换向（仓身份替代路径前缀）
+**Branch**: `main`
+
+### Summary
+
+workspace_cwd 接受同仓工作树（.git gitfile 的 gitdir 落在 <repo gitdir>/worktrees/ 下），关闭保持不删工作树并逐条点名；spec 记下信任边界换向。
+
+### Main Changes
+
+- execution::repo_git_dir / read_gitfile / strip_worktree_segment / is_worktree_of 四个私有判据，workspace_cwd 复用同一份
+- bootstrap 默认 workspace 复用同一判据，补同仓工作树正例
+- 关闭不删工作树钉成用例（kept for manual review）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib agent::team ⇒ 514 passed
+- [OK] cargo clippy --all-targets -D warnings ⇒ clean
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 498: history-team-tagging: History 成员会话拆组 + 红线 4 取证
+<!-- trellis-session: v=2 fp=ac43384379bb19a7 -->
+
+**Date**: 2026-11-24
+**Task**: history-team-tagging: History 成员会话拆组 + 红线 4 取证
+**Branch**: `main`
+
+### Summary
+
+命令层按 (agentId, 原生会话 id) 给会话清单标 team_member；History 末尾追加 Team members 分组（不混排、行内可见 Team 标记）；补红线 4 用例把成员详情载荷钉在 2MB 与固定键集上；3.5 判决不做 skill 部署。
+
+### Main Changes
+
+- conversation::types 增加 team_member + 纯函数 mark_team_member_sessions（成对求交）
+- list_conversations 在命令层向 TeamManager 求交（组合根；会话域不认识团队域）
+- ConversationList/ConversationItem：拆组 + 行内 Team 标记；空集合逐字一致
+- a_member_detail_never_carries_a_transcript：上界填充 < 2MB + 线上键集恰好六个
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib agent::team ⇒ 515 passed；--lib conversation ⇒ 273 passed
+- [OK] pnpm exec vitest run src/features/conversation ⇒ 16 passed
+- [OK] pnpm check:quick ⇒ 28/28 护栏通过
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 499: multi-agent-orchestration: 收尾（P4 判据换向 + History 打标 + 清单回填）
+<!-- trellis-session: v=2 fp=cc0e392e2daf1668 -->
+
+**Date**: 2026-11-24
+**Task**: multi-agent-orchestration: 收尾（P4 判据换向 + History 打标 + 清单回填）
+**Branch**: `main`
+
+### Summary
+
+10-30 父任务收口：新建并完成两个子任务（成员 worktree 判据换向 / History 成员会话拆组 + 红线 4 取证），回填 104 条陈旧清单并把 7 条被裁决取代的计划项改成非复选框，18 条 AC 全部勾上并注明取证。
+
+### Main Changes
+
+- P4：workspace_cwd 接受『团队根内 或 同仓工作树』；关闭一律不删工作树并逐条点名
+- 3.4：命令层按 (agentId, nativeSessionId) 标 team_member；History 末尾独立分组 + 行内 Team 标记
+- 3.3：a_member_detail_never_carries_a_transcript（< 2MB + 线上键集恰好六个）
+- 3.5 判决：不做 neeko-team skill 部署，preamble 进 argv 已覆盖同一目的（避免第二份协议文本）
+- spec：team-domain 第 8 条（信任边界=仓库身份）+ conversation-adapter 的归属求交一节
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3986c2b4` | docs(trellis): record the density acceptance and repoint archived task paths |
+
+### Testing
+
+- [OK] cargo test --lib agent::team ⇒ 515 passed；--lib conversation ⇒ 273 passed
+- [OK] pnpm exec vitest run src/features/conversation ⇒ 16 passed
+- [OK] pnpm check:quick ⇒ 28/28 护栏通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- AC6 的『两成员并行编辑互不覆盖』属人工验证（步骤写在 implement.md 的回填记录）

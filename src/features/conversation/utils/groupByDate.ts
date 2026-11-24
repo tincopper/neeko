@@ -82,3 +82,29 @@ export function groupConversationsByDate(
 
   return groups;
 }
+
+/** 团队成员会话的独立分组身份（History 里「可见但不混排」的那一组）。 */
+export const TEAM_MEMBERS_GROUP_KEY = 'teamMembers';
+export const TEAM_MEMBERS_GROUP_LABEL = 'Team members';
+
+/**
+ * 把团队成员会话从普通清单里**拆出去**（顺序保持不变）。
+ *
+ * # 为什么是「拆出去」而不是「打标后照旧混排」
+ *
+ * 混排的结果是：用户在 History 里数自己昨天做过什么时，会数到一堆 agent 替团队做的事。
+ * 分组是**可见性不变、语义分开**的最小做法 —— 它们仍在同一份列表里、仍可点开。
+ *
+ * 空集合 ⇒ `team` 为空、`mine` 逐项相同，调用方拿到的分组与今天**完全一致**（回归锚点）。
+ */
+export function partitionTeamMembers(conversations: readonly ConversationMeta[]): {
+  mine: ConversationMeta[];
+  team: ConversationMeta[];
+} {
+  const mine: ConversationMeta[] = [];
+  const team: ConversationMeta[] = [];
+  for (const conversation of conversations) {
+    (conversation.teamMember === true ? team : mine).push(conversation);
+  }
+  return { mine, team };
+}

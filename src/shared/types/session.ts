@@ -30,6 +30,13 @@ export interface ConversationMeta {
    * 缺失（旧载荷 / 旧磁盘索引）按 `unsupported` 处理。
    */
   deleteSupport?: ConversationDeleteSupport;
+  /**
+   * 这条会话是不是某个团队成员的（后端按 `(agentId, 原生会话 id)` 求交后标记）。
+   *
+   * History 用它把成员会话放进独立分组：**可见但不与用户自己的会话混排**。
+   * 缺失（旧载荷 / 旧磁盘索引）按普通会话读。
+   */
+  teamMember?: boolean;
 }
 
 /** 删除能力三态（与 Rust `SessionDeleteSupport` 的 snake_case 序列化同形）。 */

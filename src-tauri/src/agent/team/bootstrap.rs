@@ -740,7 +740,7 @@ mod tests {
         }
     }
 
-    /// 缺省工作区越界（团队根之外）必须在**写库之前**拒绝（红线 8）。
+    /// 缺省工作区越界（既不在团队根下、也不是同仓工作树）必须在**写库之前**拒绝（红线 8）。
     ///
     /// 夹具全部由 `tempdir()` 推导（红线 13）。
     #[test]
@@ -748,6 +748,9 @@ mod tests {
         let root = tempfile::tempdir().expect("team root");
         let outside = tempfile::tempdir().expect("outside");
         let team_root = std::fs::canonicalize(root.path()).expect("canonical root");
+        // 让团队根成为一个 git 仓库（`.git` 是目录）：否则负例停在「团队根不是 git 仓库」
+        // 那条入口拒绝上，就测不到真正的「不是同仓工作树」判据。
+        std::fs::create_dir(team_root.join(".git")).expect("mkdir .git");
 
         // 根内（真的建出来：canonicalize 要求存在）—— 放行。
         let inside = team_root.join("wt");
@@ -770,9 +773,13 @@ mod tests {
             },
             &team_root,
         )
-        .expect_err("团队根之外的 worktree");
+        .expect_err("团队根之外的普通目录");
         assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
-        assert!(err.to_string().contains("outside the team root"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("nor a worktree of this team's repository"),
+            "{err}"
+        );
 
         // 相对路径同样是拒绝（绝对路径是红线 8 的入口一半）。
         let err = validate_config(
@@ -798,6 +805,37 @@ mod tests {
             )
             .is_ok());
         }
+    }
+
+    /// 同仓的工作树可以当默认工作区（P4：Neeko 自己的 worktree 落在项目目录**之外**）。
+    ///
+    /// 判据靠 git 写下的归属事实，所以夹具只需把形态造对：主 checkout 的 `.git` 是目录，
+    /// 工作树的 `.git` 是 `gitdir: <repo>/.git/worktrees/<name>`。
+    #[test]
+    fn a_default_worktree_of_the_same_repository_is_accepted() {
+        let root = tempfile::tempdir().expect("root");
+        let checkout = root.path().join("repo");
+        let git_dir = checkout.join(".git");
+        let wt_git_dir = git_dir.join("worktrees").join("wt");
+        std::fs::create_dir_all(&wt_git_dir).expect("fake .git layout");
+        let tree = root.path().join("repo-wt");
+        std::fs::create_dir_all(&tree).expect("worktree dir");
+        std::fs::write(
+            tree.join(".git"),
+            format!("gitdir: {}\n", wt_git_dir.display()),
+        )
+        .expect("gitfile");
+
+        let team_root = std::fs::canonicalize(&checkout).expect("canonical checkout");
+        let config = TeamConfig {
+            default_workspace: Workspace::Worktree { path: tree.clone() },
+            ..TeamConfig::default()
+        };
+        assert!(
+            validate_config(&config, &team_root).is_ok(),
+            "同仓工作树必须被接受：{}",
+            tree.display()
+        );
     }
 
     /// 默认 model 会进 argv：空白与控制字符在**构造期**就拒（不是等第一次 spawn 才炸）。

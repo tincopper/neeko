@@ -46,6 +46,38 @@ pub struct ConversationMeta {
     /// （fail-closed），而不是让整份索引解析失败。
     #[serde(default)]
     pub delete_support: SessionDeleteSupport,
+    /// 这条会话是不是**某个团队成员**的原生会话（命令层按 `(agentId, 原生会话 id)` 求交）。
+    ///
+    /// # 为什么它是「算出来的」而不是扫描时就知道的
+    ///
+    /// 归属写在**团队成员的成员行**上（`TeamMember.agent_session_id`，由 hook 上报），
+    /// 而会话扫描只读磁盘上的会话文件 —— 文件里没有「我是谁的成员」这个事实。所以标记由
+    /// **命令层**（组合根）求交后填进结果，会话域不认识团队域（红线 17 的反面：不做镜像）。
+    ///
+    /// `#[serde(default)]` = `false`：旧磁盘索引 / 旧载荷里没有该字段时按「普通会话」读，
+    /// 而不是让整份索引解析失败。
+    #[serde(default)]
+    pub team_member: bool,
+}
+
+/// **标记**哪些会话属于团队成员（纯函数）。
+///
+/// 判据是 `(agent_id, native_session_id)` 的**精确相等**（不做前缀 / 模糊匹配）：同一份
+/// `agent_id` 下原生会话 id 就是那一条对话的身份，而成员行里的绑定来自 hook 上报的
+/// `agent_session_id`（`TeamMember::agent_session_id` 的文档说明了它是全仓唯一副本）。
+///
+/// 空集合 ⇒ 一条都不改（列表与今天逐字节一致）。
+pub(crate) fn mark_team_member_sessions(
+    items: &mut [ConversationMeta],
+    member_sessions: &std::collections::HashSet<(String, String)>,
+) {
+    if member_sessions.is_empty() {
+        return;
+    }
+    for item in items {
+        let key = (item.agent_id.clone(), item.native_session_id.clone());
+        item.team_member = member_sessions.contains(&key);
+    }
 }
 
 /// 消息内容块 - 表示 Agent 执行过程中的不同类型内容
@@ -294,5 +326,59 @@ mod tests {
             let parsed: Result<ConversationListScope, _> = serde_json::from_value(json.clone());
             assert!(parsed.is_err(), "项目级请求必须给出项目 id：{json}");
         }
+    }
+
+    fn meta(agent_id: &str, native: &str) -> ConversationMeta {
+        ConversationMeta {
+            id: format!("{agent_id}:{native}"),
+            native_session_id: native.to_string(),
+            agent_id: agent_id.to_string(),
+            title: "t".into(),
+            model: None,
+            started_at: 0,
+            updated_at: 0,
+            message_count: 0,
+            preview: String::new(),
+            file_path: std::path::PathBuf::new(),
+            project_path: None,
+            user_title: None,
+            tags: Vec::new(),
+            supports_resume: false,
+            delete_support: SessionDeleteSupport::Unsupported,
+            team_member: false,
+        }
+    }
+
+    /// 团队成员的会话按 `(agentId, nativeSessionId)` **精确求交**打标。
+    ///
+    /// 判据必须成对：只比原生会话 id 会让「另一个 agent 下的同名 id」（不同 CLI 的会话
+    /// 命名空间互不相干）被误标成成员会话 —— 那是把别人的历史搬进团队分组。
+    #[test]
+    fn team_member_marking_requires_the_pair_to_match() {
+        let mut items = vec![
+            meta("claude-code", "n1"),
+            meta("codex", "n1"),
+            meta("claude-code", "n2"),
+        ];
+        let members: std::collections::HashSet<(String, String)> = [
+            ("claude-code".to_string(), "n1".to_string()),
+            ("codex".to_string(), "n2".to_string()),
+        ]
+        .into_iter()
+        .collect();
+
+        mark_team_member_sessions(&mut items, &members);
+
+        assert!(items[0].team_member, "配对命中 ⇒ 成员会话");
+        assert!(!items[1].team_member, "同 id 但不同 agent 不得命中");
+        assert!(!items[2].team_member, "不同 id 不得命中");
+    }
+
+    /// 空集合 ⇒ 一条都不改（列表与今天逐字节一致：没有团队的机器上零行为变化）。
+    #[test]
+    fn an_empty_member_set_marks_nothing() {
+        let mut items = vec![meta("claude-code", "n1")];
+        mark_team_member_sessions(&mut items, &std::collections::HashSet::new());
+        assert!(!items[0].team_member);
     }
 }

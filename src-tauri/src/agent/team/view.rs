@@ -1818,6 +1818,60 @@ mod tests {
         assert!(!detail.events_truncated);
     }
 
+    /// 红线 4：成员详情的载荷**不随成员会话大小增长** —— transcript 永不上行。
+    ///
+    /// 两条判据，缺一不可：
+    ///
+    /// 1. 序列化后的字节数 < 2MB（本用例把任务行与事件流都填到上界，模拟“很忙的成员”）；
+    /// 2. **线上键集恰好是这六个** —— 将来有人往 `MemberDetail` 上挂一个 transcript 字段时，
+    ///    第 1 条可能仍然通过（一条会话可以很小），第 2 条会立刻变红。
+    ///
+    /// 第 2 条因此是本用例的真正守卫：红线 4 说的是“正文永不过 IPC”，不是“正文通常不大”。
+    #[test]
+    fn a_member_detail_never_carries_a_transcript() {
+        let manager = seeded();
+        for index in 0..=MAX_BOARD_TASKS {
+            let id = format!("t{index:04}");
+            manager.create_task(task(&id)).expect("task");
+            manager
+                .claim_task(&TaskRef::new(TEAM, &id), W1, 1_000)
+                .expect("claim");
+            let at = 1_000 + i64::try_from(index).expect("小整数");
+            manager
+                .observe_signal(W1, MemberSignal::TurnCompleted, at)
+                .expect("signal");
+        }
+
+        let detail = member_detail(&manager, W1, &NoSessions).expect("detail");
+        let json = serde_json::to_string(&detail).expect("serialize");
+        assert!(
+            json.len() < 2 * 1024 * 1024,
+            "成员详情必须 < 2MB，实际 {} 字节",
+            json.len()
+        );
+
+        let value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let mut keys: Vec<&str> = value
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "awaitingApproval",
+                "events",
+                "eventsTruncated",
+                "member",
+                "tasks",
+                "tasksTruncated",
+            ],
+            "成员详情的线上键集变了：新增字段必须问一句「它会不会带正文」"
+        );
+    }
+
     /// 任务行也有上界 + 截断标记（红线 4）：脚本化的队长可以给一个人派几百个任务。
     #[test]
     fn a_member_detail_bounds_its_task_rows() {

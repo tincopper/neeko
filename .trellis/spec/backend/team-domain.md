@@ -580,6 +580,27 @@ t1 摘要在「现根目」三个字处被截断，t2/t3 的硬约束整段丢�
    （红线 12）；空 `projectId`（v16 之前的旧行）前端不渲染。`lead_member_id` 与关闭路径的审计
    `actor` 共用同一个查法（`lead_id_in(&Inner, team_id)`）：两处各 `find(..)` 一遍就会造出「两个队长」。
 
+8. **成员 workspace 的信任边界是「仓库身份」不是「路径前缀」**（2026-11-24，P4）：
+   `execution::workspace_cwd` 对 `Workspace::Worktree` 接受两类路径 —— ① 落在团队根之下（既有
+   允许面，子目录也算）；② **同一个仓库的工作树**（`~/.neeko/worktrees/<name>` 这一类落在项目
+   目录之外的树）。② 是新增的那一半：旧判据只认「在团队根里」，于是「成员跑在自己的 worktree」
+   必然被拒，而它正是 AC6 的前提。
+
+   - 判据只读 git 自己写下的归属事实：候选路径的 `.git`（gitfile）指向
+     `<repo gitdir>/worktrees/<name>`，而 `<repo gitdir>` 由团队根的 `.git` 推出（团队根本身是
+     worktree 时剥掉末尾 `worktrees/<name>`；主 checkout 的 `.git` 是目录，就是它自己）。
+   - **为什么不查项目库**：`WorkspaceRef::resolve` 是「项目认不认这棵树」的既有裁决点，但它在
+     app 层要 `Project` 行与 `ExecTarget`；而 `workspace_cwd` 在执行层、同步、还被建队期的
+     `bootstrap::validate_config` 复用。为一个 cwd 把 app 层拖进执行层是反向依赖。
+   - **团队根不是 git 仓库时**，外部路径无法证明归属 ⇒ 明确拒绝（`Shared`/`ReadOnly` 不受影响，
+     所以非 git 项目仍可用团队，只是成员不能指定外部工作树）。
+   - 四条拒绝理由各自可读：相对路径 / 不存在 / 有 `.git` 但属于别的仓库 / 没有 `.git`。
+
+   **关闭不删工作树**：`close_notes` 逐个写 `worktree kept for manual review: <path>`，从不删除。
+   删除需要「这棵树是团队建的」这个事实，今天没有列可查 —— 猜着删等于把用户自己
+   `git worktree add` 出来的树一起删掉。R3.7 的意图（不静默删除）由「一律保留 + 逐条点名」满足；
+   真要删除，前置条件是归属列（schema 升级）+ 独立任务。
+
 ## 3. 准入表（红线 15 落点）
 
 「这个 CLI 能不能当成员、走哪条通道」是 **per-CLI 数据**，只允许是 `ADMISSIONS` 里的一行：

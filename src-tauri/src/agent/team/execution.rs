@@ -137,7 +137,7 @@ pub struct ConfigDirPlan {
 /// | 该 CLI 没有 MCP 面（`omp` / `reasonix`） | 起得来也收不到任务（`channel = None`），花名册里多一个永远不动的成员 |
 /// | 注入档未实现（`Subcommand` / `ConfigFile`） | 写用户全局配置需要备份 / 幂等 / 拆除，v1 一件都没有 |
 /// | 模板里有渲染不了的占位符 | 拼错的 URL / 字面量 `{{token}}` 都会得到“起得来、连不上”的成员 |
-/// | worktree 落在团队根之外 | 红线 8：执行层要拿它当 cwd 与 `git worktree` 的目标 |
+/// | worktree 既不在团队根下、也不是**同一仓库**的工作树 | 红线 8：执行层要拿它当 cwd，产物会落到无人认领的项目里 |
 ///
 /// # 参数
 ///
@@ -363,24 +363,37 @@ pub fn mcp_config_json(mcp_url: &str, token: &str) -> String {
 /// **工作区 → 落地目录**的唯一判据（红线 8）。
 ///
 /// - `Shared` / `ReadOnly` → 团队根。只读是**策略**不是路径，执行层不据此换目录。
-/// - `Worktree { path }` → 该路径，且必须是**绝对**路径并落在团队根之下。
+/// - `Worktree { path }` → 该路径，且必须是**绝对**路径，并且满足下面二者之一：
+///   ① 落在团队根之下（子目录也算；这是改动前的既有允许面）；
+///   ② 是**同一个仓库**的工作树（`~/.neeko/worktrees/<name>` 这一类落在项目目录之外的树）。
+///
+/// ② 是 P4 新增的那一半：Neeko 自己的工作树按设计落在项目目录**之外**，而旧判据只认
+/// 「在团队根里」，于是「成员跑在自己的 worktree」必然被拒 —— 而它正是 AC6 的前提。
+///
+/// # 信任边界是**仓库身份**，不是路径前缀
+///
+/// 「不许跑出去」的正确读法是「不许跑到别的项目里」：成员跑在同仓的另一棵树上，产物与
+/// 分支仍然可认领；跑到别的仓库里才会让产物落在无人认领的地方。所以 ② 的判据来自 git
+/// 自己写下的归属事实 —— 候选路径的 `.git`（gitfile）指向 `<repo gitdir>/worktrees/<name>`，
+/// 而 `<repo gitdir>` 从团队根的 `.git` 推出来（团队根本身是工作树时同样成立，见
+/// [`repo_git_dir`]）。不查项目库：执行层拿不到 `Project` 行，也不应该为一个 cwd 去要。
 ///
 /// # 两个调用方，一份判据
 ///
 /// ① 执行层起进程时给成员算 `cwd`（[`plan_member_spawn`]）；
 /// ② 建队时为 `Team.default_workspace` 做构造期校验（`bootstrap::validate_config`）。
 ///
-/// 两处各写一份 `starts_with` 的话，它们迟早会对「符号链接下的同一棵树」给出两个答案，
-/// 而其中一个会放行一个跑在团队根之外的成员 —— 那种错误在花名册上看不出来。
+/// 两处各写一份的话，它们迟早会对「符号链接下的同一棵树」给出两个答案，而其中一个会放行
+/// 一个跑在团队根之外的成员 —— 那种错误在花名册上看不出来。
 ///
-/// **团队根无条件规范化**（不是只在 worktree 分支）：它是 `starts_with` 的信任边界 ——
-/// 在符号链接与 `/var` ↔ `/private/var` 这类平台差异上，未规范化的根会让「落在根内」的
-/// 判据整体失效。`Shared` 分支同样要吃这条：成员进程的 cwd 与「根内」判据必须是同一个
-/// 字符串身份，否则同一棵树上会存在两种写法。
+/// **团队根无条件规范化**（不是只在 worktree 分支）：它是 ① 的信任边界 —— 在符号链接与
+/// `/var` ↔ `/private/var` 这类平台差异上，未规范化的根会让「落在根内」的判据整体失效。
+/// `Shared` 分支同样要吃这条：成员进程的 cwd 与「根内」判据必须是同一个字符串身份，否则
+/// 同一棵树上会存在两种写法。
 ///
 /// # 阻塞（红线 3）
 ///
-/// 会 `std::fs::canonicalize` ⇒ **必须在阻塞池里调**。
+/// 会 `std::fs::canonicalize` / 读 gitfile ⇒ **必须在阻塞池里调**。
 pub fn workspace_cwd(team_root: &Path, workspace: &Workspace) -> Result<PathBuf, AppError> {
     let root = canonicalize(team_root, "team root")?;
     match workspace {
@@ -397,12 +410,20 @@ pub fn workspace_cwd(team_root: &Path, workspace: &Workspace) -> Result<PathBuf,
                 )));
             }
             let target = canonicalize(path, "member worktree")?;
-            if !target.starts_with(&root) {
+            // ① 既有允许面：团队根之下的子目录。
+            if target.starts_with(&root) {
+                return Ok(target);
+            }
+            // ② P4 新增：同一个仓库的工作树（Neeko 的工作树落在项目目录之外）。
+            let repo_git = repo_git_dir(&root)?;
+            if !is_worktree_of(&target, &repo_git)? {
                 return Err(AppError::InvalidInput(format!(
-                    "member workspace {} is outside the team root {}; a member must not be \
-                     launched outside its team's project",
+                    "member workspace {} is neither inside the team root {} nor a worktree of \
+                     this team's repository ({}); a member must not be launched outside its \
+                     team's project",
                     target.display(),
-                    root.display()
+                    root.display(),
+                    repo_git.display()
                 )));
             }
             Ok(target)
@@ -449,6 +470,100 @@ pub fn environment_source(team: &Team) -> EnvironmentSource {
     } else {
         EnvironmentSource::ProjectId(team.project_id.clone())
     }
+}
+
+/// 团队根所属仓库的 **git dir**（通常是 `<repo>/.git`）。
+///
+/// 两个 git 形态都要认：
+///
+/// | `<team_root>/.git` | 含义 | 仓库 git dir |
+/// | --- | --- | --- |
+/// | 目录 | 主 checkout | 就是该目录 |
+/// | gitfile（`gitdir: <path>`） | 团队根自己是工作树 / 子模块 | 取 gitfile 指向的目录，再剥掉末尾的 `worktrees/<name>` |
+///
+/// 剥那一级是**唯一**的形态判断，不是启发式：linked worktree 的 gitdir 恒为
+/// `<repo>/.git/worktrees/<name>`（git 自己的布局）。团队根本身是工作树时，不剥就会把
+/// 「同一个仓库的姊妹树」全部判成外部仓库 —— 而“团队建在工作树里”是允许的既有形态
+/// （`start_team_session` 的 `workspace_worktree`）。
+///
+/// 非 git 目录 → `InvalidInput`：没有仓库身份就无法回答“这是不是同仓的树”（`Shared` 分支
+/// 不会走到这里，所以非 git 项目仍可用团队 —— 只是它的成员不能指定外部工作树）。
+fn repo_git_dir(team_root: &Path) -> Result<PathBuf, AppError> {
+    let dot_git = team_root.join(".git");
+    if dot_git.is_dir() {
+        return canonicalize(&dot_git, "repository git directory");
+    }
+    if dot_git.is_file() {
+        let git_dir = strip_worktree_segment(&read_gitfile(&dot_git)?);
+        return canonicalize(&git_dir, "repository git directory");
+    }
+    Err(AppError::InvalidInput(format!(
+        "team root {} is not a git working tree, so a member worktree outside it cannot be \
+         proven to belong to the same repository",
+        team_root.display()
+    )))
+}
+
+/// 读 gitfile 首行 `gitdir: <path>`；相对路径按**持有它的目录**解析。
+///
+/// `gitdir:` 后允许一个空格（git 的标准写法），也容忍 `\r`（Windows 的 CRLF）。
+fn read_gitfile(dot_git: &Path) -> Result<PathBuf, AppError> {
+    let text = std::fs::read_to_string(dot_git)
+        .map_err(|err| AppError::Io(format!("reading {} failed: {err}", dot_git.display())))?;
+    let line = text.lines().next().unwrap_or_default().trim();
+    let raw = line
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty())
+        .ok_or_else(|| {
+            AppError::InvalidInput(format!(
+                "{} does not start with `gitdir:`; it is not a gitfile",
+                dot_git.display()
+            ))
+        })?;
+    Ok(resolve_relative(dot_git.parent(), raw))
+}
+
+/// 相对路径按给定基准目录解析（绝对路径原样返回）。
+fn resolve_relative(base: Option<&Path>, raw: &str) -> PathBuf {
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    base.unwrap_or_else(|| Path::new(".")).join(path)
+}
+
+/// `<repo>/.git/worktrees/<name>` → `<repo>/.git`；其它形态原样返回。
+fn strip_worktree_segment(git_dir: &Path) -> PathBuf {
+    let parent_is_worktrees = git_dir
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "worktrees");
+    if parent_is_worktrees {
+        return git_dir
+            .parent()
+            .and_then(Path::parent)
+            .map_or_else(|| git_dir.to_path_buf(), Path::to_path_buf);
+    }
+    git_dir.to_path_buf()
+}
+
+/// 候选路径是不是**这个仓库**的工作树（主 checkout 自身也算）。
+///
+/// 只读两个文件，不问 git 命令：`gitworktree` 的归属本来就是 git 写进 `.git` 的事实。
+fn is_worktree_of(target: &Path, repo_git: &Path) -> Result<bool, AppError> {
+    let dot_git = target.join(".git");
+    if dot_git.is_dir() {
+        // 主 checkout：它的 `.git` 就是仓库 git dir 本身。
+        return Ok(canonicalize(&dot_git, "worktree git directory")? == repo_git);
+    }
+    if dot_git.is_file() {
+        let git_dir = read_gitfile(&dot_git)?;
+        let git_dir = canonicalize(&git_dir, "worktree git directory")?;
+        return Ok(git_dir.starts_with(repo_git.join("worktrees")));
+    }
+    // 普通目录：不是 git 工作树，不能当成员 cwd（那里没有分支 / HEAD 可归）。
+    Ok(false)
 }
 
 /// 成员进程的 cwd（[`workspace_cwd`] 的成员视图）。
@@ -1177,6 +1292,32 @@ mod tests {
         tempfile::tempdir().expect("tempdir")
     }
 
+    /// 造一个「假仓库」布局（不跑 git）：主 checkout 的 `.git` 目录 + 一棵 linked worktree。
+    ///
+    /// 判据只读 git 自己写下的两个事实（`.git` 是目录 / gitfile 的 `gitdir:` 行），所以夹具
+    /// 把形态造对即可；路径一律由 `tempdir()` 推导（红线 13）。
+    fn fake_repo(root: &Path, name: &str, worktree: &str) -> (PathBuf, PathBuf) {
+        let checkout = root.join(name);
+        std::fs::create_dir_all(checkout.join(".git").join("worktrees").join(worktree))
+            .expect("fake .git layout");
+        let tree = add_worktree(&checkout, root, name, worktree);
+        (checkout, tree)
+    }
+
+    /// 给一个假仓库再加一棵 linked worktree（gitdir 指向 `<repo>/.git/worktrees/<name>`）。
+    fn add_worktree(checkout: &Path, root: &Path, repo: &str, worktree: &str) -> PathBuf {
+        let git_dir = checkout.join(".git").join("worktrees").join(worktree);
+        std::fs::create_dir_all(&git_dir).expect("fake worktree gitdir");
+        let tree = root.join(format!("{repo}-{worktree}"));
+        std::fs::create_dir_all(&tree).expect("fake worktree dir");
+        std::fs::write(
+            tree.join(".git"),
+            format!("gitdir: {}\n", git_dir.display()),
+        )
+        .expect("fake gitfile");
+        tree
+    }
+
     // ══════════════════════════════════════════════════════════════
     // 环境来源（v16）：按项目 id 精确查表，旧行才退回路径前缀
     // ══════════════════════════════════════════════════════════════
@@ -1766,10 +1907,96 @@ mod tests {
         );
     }
 
-    /// 红线 8：团队根之外的 worktree 一律拒绝（否则等于给成员一个任意的 cwd）。
+    /// 同仓的 linked worktree（落在团队根**之外**）⇒ 接受。P4 之前这里一律被拒。
     #[test]
-    fn worktree_outside_the_team_root_is_rejected() {
+    fn a_linked_worktree_of_the_same_repository_is_accepted() {
+        let tmp = tempdir();
+        let (checkout, worktree) = fake_repo(tmp.path(), "repo", "wt-a");
+        let member = TeamMember {
+            workspace: Workspace::Worktree {
+                path: worktree.clone(),
+            },
+            ..fixture_member(W1, TEAM)
+        };
+
+        let plan =
+            plan_for_team(&team_at(&checkout), &tmp, &member, 0).expect("同仓工作树必须被接受");
+        assert_eq!(
+            plan.cwd,
+            std::fs::canonicalize(&worktree).expect("canonical"),
+            "cwd 必须是规范化后的工作树路径"
+        );
+    }
+
+    /// 团队根本身是工作树时，同仓的姊妹工作树仍被接受（团队根的仓库身份要能推出来）。
+    #[test]
+    fn a_team_root_that_is_itself_a_worktree_accepts_its_siblings() {
+        let tmp = tempdir();
+        let (checkout, wt_a) = fake_repo(tmp.path(), "repo", "wt-a");
+        add_worktree(&checkout, tmp.path(), "repo", "wt-b");
+        let sibling = tmp.path().join("repo-wt-b");
+        let member = TeamMember {
+            workspace: Workspace::Worktree {
+                path: sibling.clone(),
+            },
+            ..fixture_member(W1, TEAM)
+        };
+
+        let plan =
+            plan_for_team(&team_at(&wt_a), &tmp, &member, 0).expect("同仓姊妹工作树必须被接受");
+        assert_eq!(
+            plan.cwd,
+            std::fs::canonicalize(&sibling).expect("canonical")
+        );
+    }
+
+    /// 同仓的主 checkout 也是一个合法的成员工作区（它就是 `.git` 是目录的那一棵树）。
+    #[test]
+    fn the_main_checkout_of_the_same_repository_is_accepted() {
+        let tmp = tempdir();
+        let (checkout, wt_a) = fake_repo(tmp.path(), "repo", "wt-a");
+        let member = TeamMember {
+            workspace: Workspace::Worktree {
+                path: checkout.clone(),
+            },
+            ..fixture_member(W1, TEAM)
+        };
+
+        let plan =
+            plan_for_team(&team_at(&wt_a), &tmp, &member, 0).expect("主 checkout 必须被接受");
+        assert_eq!(
+            plan.cwd,
+            std::fs::canonicalize(&checkout).expect("canonical")
+        );
+    }
+
+    /// 红线 8：另一个仓库的工作树一律拒绝（否则等于给成员一个任意的 cwd）。
+    #[test]
+    fn a_worktree_of_another_repository_is_rejected() {
+        let tmp = tempdir();
+        let (checkout, _) = fake_repo(tmp.path(), "repo", "wt-a");
+        let (_, foreign) = fake_repo(tmp.path(), "other", "wt-b");
+        let member = TeamMember {
+            workspace: Workspace::Worktree { path: foreign },
+            ..fixture_member(W1, TEAM)
+        };
+
+        let err = plan_for_team(&team_at(&checkout), &tmp, &member, 0)
+            .expect_err("异仓的工作树必须被拒绝");
+        assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains("not a worktree of this team's repository")
+                || err.to_string().contains("nor a worktree"),
+            "{err}"
+        );
+    }
+
+    /// 团队根之外的普通目录（不是任何工作树）⇒ 拒绝（团队根里仍是允许面）。
+    #[test]
+    fn a_plain_directory_outside_the_team_root_is_rejected() {
         let team_tmp = tempdir();
+        let (checkout, _) = fake_repo(team_tmp.path(), "repo", "wt-a");
         let outside_tmp = tempdir();
         let member = TeamMember {
             workspace: Workspace::Worktree {
@@ -1778,9 +2005,31 @@ mod tests {
             ..fixture_member(W1, TEAM)
         };
 
-        let err = plan_for(&team_tmp, &member).expect_err("团队根之外的 worktree 必须被拒绝");
+        let err = plan_for_team(&team_at(&checkout), &team_tmp, &member, 0)
+            .expect_err("团队根之外的普通目录必须被拒绝");
         assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
-        assert!(err.to_string().contains("outside the team root"), "{err}");
+        assert!(
+            err.to_string()
+                .contains("nor a worktree of this team's repository")
+                || err.to_string().contains("nor a worktree"),
+            "{err}"
+        );
+    }
+
+    /// 团队根不是 git 仓库时，外部 worktree 无法被证明归属 ⇒ 明确拒绝（不静默放行）。
+    #[test]
+    fn an_outside_worktree_needs_a_git_team_root() {
+        let tmp = tempdir();
+        let (_, worktree) = fake_repo(tmp.path(), "repo", "wt-a");
+        let plain_root = tempdir();
+        let member = TeamMember {
+            workspace: Workspace::Worktree { path: worktree },
+            ..fixture_member(W1, TEAM)
+        };
+
+        let err = plan_for(&plain_root, &member).expect_err("非 git 团队根 + 外部路径");
+        assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
+        assert!(err.to_string().contains("not a git working tree"), "{err}");
     }
 
     /// 不存在的 worktree 路径 → `InvalidInput`（不静默回退到团队根）。
@@ -2465,6 +2714,34 @@ mod tests {
             vec!["refresh".to_owned()],
             "凭证刷新必须在失败判断之前"
         );
+    }
+
+    /// 关闭**不删**工作树，并在诚实面里逐条点名（P4 / R3.7：不静默删除）。
+    ///
+    /// 这条钉住一个保守取舍：删除需要「这棵树是团队建的」这个事实，今天没有列可查 ——
+    /// 猜着删等于把用户自己 `git worktree add` 出来的树一起删掉。所以关闭一律保留，
+    /// 但必须**说**出来（`kept for manual review`）。
+    #[tokio::test]
+    async fn closing_keeps_member_worktrees_and_names_them() {
+        let manager = seeded_manager();
+        let tmp = tempdir();
+        let wt = tmp.path().join("member-wt");
+        std::fs::create_dir(&wt).expect("mkdir worktree");
+
+        let team = manager.team(TEAM).expect("team");
+        let members = vec![TeamMember {
+            workspace: Workspace::Worktree { path: wt.clone() },
+            ..fixture_member(W1, TEAM)
+        }];
+        let notes = close_notes(&manager, true, true, &members, &team);
+
+        let named: Vec<&String> = notes
+            .iter()
+            .filter(|note| note.contains("worktree kept for manual review"))
+            .collect();
+        assert_eq!(named.len(), 1, "每个工作树恰好一条：{:?}", notes);
+        assert!(named[0].contains(&wt.display().to_string()), "{}", named[0]);
+        assert!(wt.is_dir(), "关闭不得删除工作树");
     }
 
     /// 关闭的诚实面里必须有一条「进程是**异步**退出的」。

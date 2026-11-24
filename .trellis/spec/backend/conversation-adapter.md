@@ -699,3 +699,21 @@ pub struct Session {
 // Gemini CLI: ~/.gemini/tmp/*/chats/*.json（纯 JSON）
 // OpenCode: ~/.local/share/opencode/opencode.db（SQLite）
 ```
+
+## 会话归属：团队成员的标记在**命令层**求交（2026-11-24）
+
+History 里「这条会话是某个团队成员跑出来的」这个事实，**不能**在扫描期得到：会话文件里没有
+「我是谁的成员」，它写在团队域的成员行上（`TeamMember.agent_session_id`）。
+
+- **判据**：`(agentId, nativeSessionId)` **成对精确相等**。只比原生 id 会把另一个 CLI 下同名
+  id 误标 —— 不同 CLI 的会话命名空间互不相干。
+- **落点**：`list_conversations`（命令层 = 组合根）。会话域不认识团队域，团队域也不该镜像会话
+  清单（红线 17）；两边各拿一半，标记在组合根拼上。与 `WorkspaceSession` 之于团队域同一条纪律。
+- **不做前端 join**：`SessionView` 刻意不暴露原生会话 id，且 History 里大多数会话没有 live 条目
+  （进程早退了）—— 前端 join 只能标出「正在跑的」，恰好漏掉最需要区分的那些。
+- **关闭的团队仍然标**：`team_close` 归档成员行但行仍在（`agent_session_id` 也还在），
+  用户重开之前想回头读的历史因此仍可辨。
+- **`ConversationMeta.team_member` 是 `#[serde(default)]`**：旧磁盘索引没有该字段时按普通会话读，
+  而不是让整份索引解析失败（fail-open 到「不标」，不是 fail-closed 到「坏索引」）。
+- 前端把它当**分组**而不是过滤器：`partitionTeamMembers()` 拆出后追加 `Team members` 组，
+  空集合时分组与今天逐字一致（回归锚点）。

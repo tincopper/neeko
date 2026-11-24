@@ -179,6 +179,19 @@ const ConversationItem: React.FC<ConversationItemProps> = React.memo(
             </span>
           ) : null}
           <span className="truncate">{agent?.name ?? meta.agentId}</span>
+          {/*
+            「这条会话是团队成员的」必须**行内可见**：标记只在这一行出现一次，
+            不靠颜色或 hover（红线 14 同族：能力 / 归属声明要在可见面上）。
+          */}
+          {meta.teamMember === true ? (
+            <span
+              className="shrink-0 rounded-sm border border-accent-purple/40 px-1 text-[10px] uppercase tracking-wide text-accent-purple"
+              aria-label="Team member session"
+              title="This session ran as a team member"
+            >
+              Team
+            </span>
+          ) : null}
           {meta.messageCount > 0 ? (
             <>
               <span className="text-text-muted shrink-0">·</span>

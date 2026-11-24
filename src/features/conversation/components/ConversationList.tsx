@@ -3,7 +3,12 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { AgentConfig } from '@/features/agent/types';
 
 import type { ConversationMeta } from '../types';
-import { groupConversationsByDate } from '../utils/groupByDate';
+import {
+  groupConversationsByDate,
+  partitionTeamMembers,
+  TEAM_MEMBERS_GROUP_KEY,
+  TEAM_MEMBERS_GROUP_LABEL,
+} from '../utils/groupByDate';
 
 import ConversationItem from './ConversationItem';
 import ConversationListSkeleton from './ConversationListSkeleton';
@@ -65,7 +70,16 @@ const ConversationList: React.FC<ConversationListProps> = React.memo(
       [onResume],
     );
 
-    const groups = useMemo(() => groupConversationsByDate(conversations), [conversations]);
+    const groups = useMemo(() => {
+      const { mine, team } = partitionTeamMembers(conversations);
+      const grouped = groupConversationsByDate(mine);
+      // 团队成员会话排在最后：追加一个分组而不是塞回按日期分的那几个里 ——
+      // 「可见但不混排」。没有成员会话时 `team` 为空，分组与今天逐字一致。
+      if (team.length > 0) {
+        grouped.push({ key: TEAM_MEMBERS_GROUP_KEY, label: TEAM_MEMBERS_GROUP_LABEL, items: team });
+      }
+      return grouped;
+    }, [conversations]);
 
     const sentinelRef = useRef<HTMLDivElement | null>(null);
 

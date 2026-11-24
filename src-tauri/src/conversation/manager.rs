@@ -1330,6 +1330,8 @@ fn build_conversation_meta(
         tags: Vec::new(),
         supports_resume,
         delete_support: adapter.delete_support(),
+        // 标记由**命令层**求交后填（`mark_team_member_sessions`）；扫描期不知道归属。
+        team_member: false,
     }
 }
 
@@ -3869,6 +3871,7 @@ mod tests {
                 tags: Vec::new(),
                 supports_resume: false,
                 delete_support: SessionDeleteSupport::Unsupported,
+                team_member: false,
             };
             manager.cache.lock().unwrap().insert(id, meta);
             manager
