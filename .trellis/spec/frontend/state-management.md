@@ -2712,3 +2712,34 @@ interface TeamTaskTabData  { kind: 'team-task';  teamId: string; taskId: string;
    `attachLiveSession`（探活 + 关分离态），`terminalCache` 依 `attached` **不拥有**该进程。
    不要用「让 tab 自己持一个后端 session id」的老接管写法：那会在关 tab 时误杀团队会话
    （红线 17 的那类第二真相源）。
+
+## 场景：Run/Debug 启动前的保存门（2026-11-24）
+
+### 1. Scope / Trigger
+
+- Trigger：编辑器 tab 有脏缓冲区时点 Run/Debug，构建与运行读取的是磁盘内容 —— 未保存的编辑
+  会被静默跳过，表现成「还在跑旧代码」。
+- Scope：`src/features/editor/store/saveDirtyFiles.ts`、`shared/contexts/RunPreflightContext.tsx`、
+  `features/runner/hooks/useRunActions.ts`、`features/runner/components/{DebugRunButton,DebugPanel}.tsx`、
+  `shared/store/taskStore.ts`。
+
+### 2. Contracts
+
+1. **保存判定唯一实现在 editor 域**：`saveDirtyFilesForWorkspace(session)` 从
+   `editorStore.tabs[session.key]` 取快照，只处理该 Workspace 的 dirty file tab；命名、可写、
+   非 untitled / readOnly / binary / oversized。写入使用 tab 自身携带的 `WorkspaceSession` 与
+   `filePath`，不从「当前激活视图」重拼地址。
+2. **失败即阻断，不得继续运行旧代码**：untitled / read-only / 写盘失败 / 写盘期间缓冲被再次编辑
+   （`buffer-changed`）都返回失败；UI 在创建 Task 会话或 DAP 会话**之前** return。写盘期间用户继续
+   编辑时不把新内容误标 clean：保留新 buffer 为 dirty 并阻断本次启动。
+3. **同 Workspace 串行/合并**：模块级 in-flight Promise 按 `WorkspaceSession#key` 合并同一批保存，
+   完成后删除；不得把它当 dirty 状态镜像（dirty 事实仍只读 `editorStore`）。
+4. **跨入口只注入一个动作**：`RunPreflightContext` 由 `useAppShellData` 把
+   `fileView.saveDirtyFiles` 注入 `AppProviders`；gutter（`FileEditor → useRunActions`）、TitleBar
+   Debug、DebugPanel Rerun 都消费同一个动作。runner 的语言模块与 debug store 不 import editor。
+5. **动作绑定发起时的 Workspace**：`TestActionContext.workspace` 在点击时捕获；`runCwdOf` 用它
+   派生 cwd，`TaskStore.runTask` 接受 `options.workspace` 并据此定位项目与运行根，避免保存/DAP
+   等待期间切换到另一个 worktree 后把任务或构建重定向到新单元。保存完成后再核对 active Workspace，
+   已变化则 fail closed。
+6. **不代管手动保存**：Ctrl/Cmd+S、Save As、关闭确认仍是原路径；本门只自动保存在 Run/Debug
+   启动时需要落盘的 dirty 命名文件。
