@@ -149,7 +149,7 @@ chat 侧同一条规则：先 `register` 再起事件泵。
 「改状态 + 只有真变了才 `emit_changed`」的收尾收在 `live_sessions::notify_if_changed`
 （`events.rs`）：`app` 为 `None`（退出清理 / 测试）时只做转移不发事件。
 
-调用它的入口只有五处，各自负责一类**转移**：
+调用它的入口只有六处，各自负责一类**转移**：
 
 | 入口 | 归属 | 转移 |
 | --- | --- | --- |
@@ -158,6 +158,7 @@ chat 侧同一条规则：先 `register` 再起事件泵。
 | `pty::exit_and_notify` | 生产者 | 进程自己退出（落终止态 + 注销） |
 | `lifecycle::close_and_notify` | 注册表域 | 关 tab（只标 `Stopped`，**保留**条目） |
 | `lifecycle::unregister_and_notify` | 注册表域 | 注销（= 删除侧栏行）|
+| `lifecycle::move_unit_and_notify` | 注册表域 | 单元改名（条目改指新地址 + 改写持久化行，幂等）|
 | `chat::register_and_notify` | 生产者 | chat 登记 / 续聊 |
 
 **为什么 `close_*` / `unregister_*` 不在 `wiring::pty`**：它们是「注册表 + 事件」的知识，
@@ -177,7 +178,7 @@ chat 侧同一条规则：先 `register` 再起事件泵。
 | --- | --- | --- |
 | 用户关 tab（`TerminalRouter::close_session`） | `lifecycle::close_and_notify`：只 `apply(Stopped)`，**不注销** | 那一行留着，状态点变 stopped，点击可恢复 |
 | 进程自己退出（`pty::exit_and_notify`） | `apply(exit_signal)` + `unregister` | 行消失 |
-| 销毁单元 / 清 tab 空间（`lifecycle::unregister_and_notify`） | 注销 | 行消失 |
+| 销毁单元 / 清 tab 空间（`app::session_lifecycle::delete_unit_sessions`） | 先关 tab 空间（前端 `closeAllEditorTabs`）→ 归属门 → 逐条 `delete_session`（结束进程 → `lifecycle::unregister_and_notify`） | 行消失 |
 | 用户删除侧栏行（`app::session_lifecycle::delete_live_session`） | 结束进程（按归属分派）→ `lifecycle::unregister_and_notify` | 行消失 |
 
 `on_exit` 因此多一条前置判据：**条目已经是 `Stopped` 就说明这次退出是主动关闭的尾巴**，
@@ -223,7 +224,36 @@ chat 侧同一条规则：先 `register` 再起事件泵。
 持久化行回填为 `Stopped`（**不**建 tab、**不**起进程、**不** emit）；用户点击那一行才走本节
 的恢复链路。用户显式删除 / 进程结束时 `unregister` 会删掉行，所以「消失的会话」不会在下次
 启动时复活。应用退出时 `begin_shutdown` 抑制删除（否则退出 = 清空侧栏）。
-单元被删除时行不会被回收，只是不再被渲染（没有单元行就没有子列表）。
+
+**删除单元（linked worktree）会把该单元的条目一起收掉**（2026-11-23）—— 这一行曾经的写法是
+「单元被删除时行不会被回收，只是不再被渲染」，实测后果是孤儿：`workspaceKey` 指向一个已不存在
+的路径、活进程仍在该目录里跑、持久化行下次启动原样恢复成同一批孤儿。现在的契约：
+
+- 入口 `app::session_lifecycle::delete_unit_sessions(workspace)`。它按
+  `entry.workspace.key() == workspace.key()` 取**该单元的全部条目**（不是前端的 `isListedSession`
+  口径：未命名 / 无输入 / 已停止的同样清），逐条复用 `delete_session` —— 不写第二份终止逻辑；
+- **归属门在最前**：单元里任一条是 `TeamMember` ⇒ 整体 `AppError::Conflict`（文案指向团队面板），
+  **一条都不动**。部分删除比不删更糟：团队侧只剩「member offline」，与 CLI 自己崩了无法区分；
+- 顺序由前端一处保证（`features/live-sessions/utils/sessionRowActions.ts` 的 `deleteUnitSessions`）：
+  关 tab 空间 → 拆条目 → **再** `git worktree remove`。`remove_worktree` 保持一行不改（`git/commands/`
+  的「写命令必须 status 收口」判据依赖它在那里）；
+- **幂等**：空单元返回 `0`，不 bump 不 emit。
+
+**改名 ≠ 销毁：会话跟着搬**（2026-11-23 二轮修订）。路径是单元身份的尾段，`git worktree move`
+之后旧 key 的条目与 tab 空间都再也挂不上任何行 —— 但用户要的是「改名后 agent 继续跑」，不是
+把它拆掉。契约（第一轮曾按删除口径处理，已废止）：
+
+- 后端 `Registry::move_unit(from, to)` 把该单元的条目改指新地址（`entry.workspace` 一改，
+  `ResumeCursor::from_entry` 投影出的 `project_id` / `worktree_path` 就跟着走），落盘在锁外；
+  `from == to` / 空单元 ⇒ `0`，不 bump。成员会话一并搬（仍在同一棵树里；写门照旧跳过落库）；
+- 通知只此一份：`lifecycle::move_unit_and_notify`（`notify_if_changed` 的调用入口表 +1 行）；
+- 命令 `app::unit_rename::move_unit(workspace, new_path)`（组合根编排）用
+  `CheckoutPath::resolve_async` 归一，搬会话条目，并**顺手把团队的 `workspace_worktree` 改指新地址**
+  （团队域零依赖会话域，反之亦然 ⇒ 两半只能在组合根一起做），返回**后端铸造**的新身份串
+  （前端不得用派生串当身份）；团队侧失败只 `log::warn!`（次要事实，不回滚已成功的会话搬家）；
+- 顺序由前端一处保证（`sessionRowActions.ts` 的 `moveUnitSessions`）：`git worktree move` **先**
+  到位 → 再调 IPC 搬条目 → `moveWorkspaceTabs` 搬 tab 空间与终端缓存（两张表少搬一半都是僵尸形态）。
+  迁移失败时按删除口径 best-effort 收尾再把错误上抛 —— 绝不留旧 key 的孤儿。
 
 #### 三种关闭选择：后台运行 / 退出进程 / 取消
 

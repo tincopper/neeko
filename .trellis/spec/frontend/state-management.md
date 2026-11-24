@@ -2365,6 +2365,42 @@ hasUserInput && isNamedSession &&
 
 单元角标与子列表同源（`sessionsByUnit` 是唯一分组入口，过滤在那里做），不会一个有一个没有。
 
+**删掉 / 改名一个单元时的收口清单（2026-11-23）**：该单元的 tab 空间与会话条目必须一起处理，两条
+手势的语义不同（删除 = 拆，改名 = 搬），但都不允许分头写顺序：
+
+**删除** —— 唯一实现 `features/live-sessions/utils/sessionRowActions.ts` 的 `deleteUnitSessions`
+（经 `features/live-sessions` 门面导出）：
+
+1. `closeAllEditorTabs(workspace.key)` —— 关 tab + 销毁 PTY 缓存 + 清 `editorStore.tabs[key]`；
+2. `invoke('delete_unit_sessions', { workspace })` —— 后端归属门 → 逐条结束进程 + 摘条目 +
+   删持久化行（返回真正删掉的条数）。
+
+本地侧栏（`useWorktreeListActions.performRemove`）与 WSL/SSH 侧栏
+（`useConnectionWorktreeActions.remove`）都在 `git worktree remove` **之前** await 它；拆除失败
+（含单元里还有团队成员会话的 `Conflict`）即中止：不删树、不作废槽位、不动激活态。
+
+**改名** —— 会话**不拆**（agent 还在跑），而是搬到新地址；唯一实现是 `moveUnitSessions`：
+
+1. `renameWorktree(...)` **先**把树移到新路径（反向会在即将不存在的旧路径上归一）；
+2. `invoke('move_unit', { workspace, newPath })` —— 后端归一 + 把条目改指新地址（含持久化行），
+   **同时**把团队的 `workspace_worktree` 一并改指（组合根 `app::unit_rename` 编排两半），
+   返回**后端铸造**的 canonical 身份串；
+3. `moveWorkspaceTabs(oldKey, next.key)` —— `rekeyTerminalsForSession`（三后端 × cache / 重建回调 /
+   wrapper 共 9 张表按前缀改键）+ `editorStore.moveTabSpace`（`tabs` / `editorLayout` 换键，
+   每条 tab 的 `scope.session` 改指新地址，旧键的 `navigateGoal` 清掉）。
+
+两步都得做：只搬 tab ⇒ 视图重建时按新 key 查不到终端缓存 ⇒ **新建 PTY**（旧进程泄漏、会话被复制
+一份）；只搬缓存 ⇒ tab 不可达。迁移失败时 `moveUnitSessions` 按删除口径 best-effort 收尾再上抛，
+**绝不留旧 key 的孤儿**（旧 key 的条目与 tab 都再也挂不上任何行）。激活态只在成功后写后端
+canonical（前端派生串不得当身份，红线 8/12）。
+
+**失败也不得跳过的收尾**：`renameWorktree` 成功之后树**已经改名**，所以迁移失败的 catch 里仍要
+槽位作废（`invalidateStatus(oldKey)`）+ 激活态回落主仓（`clearActiveWorkspace`，**不猜** canonical）+
+刷新列表 —— 只有 `renameWorktree` **本身**失败才是「什么都不动」（树没动，会话与 tab 全部原样）。
+
+**为什么顺序不能反过来**：删除时先删条目会让 tab 的关闭路径再去关一批已不存在的进程；改名时先搬
+会话，归一算出来的 «新地址» 还不能代表一棵已存在的树（`git worktree move` 尚未发生）。
+
 ### 成员会话不归单元，团队行是**团队派生**的（2026-11-17）
 
 `isListedSession` 回答的是「有没有真标题 / 用户用没用过」，**不是**「归谁管」。接上团队域之后

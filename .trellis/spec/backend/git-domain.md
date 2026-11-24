@@ -501,6 +501,21 @@ watcher**——不主动通知，快照停留在写前状态，读接口把陈�
 那个组合根。接线因此由 `tools/guards/checks/check_workspace_identity.py` 的「写命令必须收口」判据
 钉住（扫描 `git/commands/`，改变 status 的 operation 后必须出现三个收口函数之一）。
 
+**删除单元还得先拆它的 live sessions**（2026-11-23）：`remove_worktree` 只删树，**不**结束/摘除
+该单元的会话 —— 删完条目仍指向一个已不存在的路径（活进程还在那棵已删除的树里跑，持久化行下次启动
+原样复活）。因此调用方必须在 `remove_worktree` **之前**先 `app::session_lifecycle::delete_unit_sessions`
+（唯一实现：前端 `features/live-sessions` 的 `deleteUnitSessions`，顺序 = 关 tab 空间 → 拆条目 → 删树）。
+**`rename_worktree` 反过来：树先到位，再搬会话**（2026-11-23 二轮修订）：路径就是单元身份的尾段，
+改名后旧 key 的条目与 tab 空间都再也挂不上任何一行（侧栏按 key 等值分组），但用户要的是
+「改名后 agent 继续跑」—— 因此 `rename_worktree` **之后**调
+`app::unit_rename::move_unit`（组合根：`Registry::move_unit` 把 `project_id` / `worktree_path`
+改写成新地址，同时 `TeamManager::retarget_workspace` 把团队的 `workspace_worktree` 一并改指；
+返回后端铸造的身份串），前端再 `moveWorkspaceTabs` 把 tab 空间与终端缓存换到新 key；
+迁移失败则按删除口径收尾，绝不留旧 key 的孤儿。
+这层编排刻意**不**塞进 `remove_worktree` / `rename_worktree` 命令体：那会让 git 命令依赖
+live-sessions / 终端 / chat 三个域，而 `check_workspace_identity` 的写命令判据也只扫 `git/commands/`
+—— 把命令搬走等于让这道门静默失效。
+
 **测试**：`check_and_wait_confirms_recalc_landed_after_write`（等待返回时 emit 已冲刷）、
 `check_and_wait_returns_true_without_emit_when_unchanged`（无变化不误判超时）、
 `poke_status_worker_and_wait_confirms_fresh_snapshot_after_write`（manager 级快照已更新）、
