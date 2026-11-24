@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { EditorSplitLayout, Tab } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import type { ComposerDocJson } from '@/shared/types/tab';
+import { tabSpaceKeyOf } from '@/shared/utils/tabIdentity';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import {
@@ -12,7 +13,7 @@ import {
   unregisterTabCleanup,
   useEditorStore,
 } from '../editorStore';
-import { selectOrderedTabIds } from '../editorTabSelectors';
+import { selectActiveTabId, selectOrderedTabIds } from '../editorTabSelectors';
 
 /** 测试身份源 + tab 空间键（addTab 现从 tab.scope 推导键；主仓 → `'p1\0'`）。 */
 const mkSession = (projectId: string) => WorkspaceSession.of(projectId, null);
@@ -782,6 +783,89 @@ describe('editorStore.navigateGoal — cleared when its target tab is removed', 
     useEditorStore.getState().setNavigateGoal({ tabKey: 'p2', tabId: 'X', line: 1, col: 0 });
 
     useEditorStore.getState().clearProjectTabs(SPACE);
+
+    expect(useEditorStore.getState().navigateGoal?.tabKey).toBe('p2');
+  });
+});
+
+describe('editorStore.moveTabSpace — 单元改名：整份 tab 空间跟着搬', () => {
+  // 旧 / 新单元地址（同一项目的两个执行上下文：linked worktree 改名）。
+  const OLD = WorkspaceSession.of('p1', '/wt/old');
+  const NEW = WorkspaceSession.of('p1', '/wt/new');
+
+  function wtTab(id: string, session = OLD): Tab {
+    return {
+      id,
+      scope: { kind: 'workspace', session },
+      title: id,
+      data: { kind: 'file', filePath: id, fileName: id, content: '', isDirty: false },
+    };
+  }
+
+  beforeEach(() => {
+    useEditorStore.setState({ tabs: {}, editorLayout: {}, navigateGoal: null });
+  });
+
+  it('tabs / editorLayout 换到新键，每条 tab 的 scope.session 改指新地址', () => {
+    useEditorStore.getState().addTab(wtTab('A'));
+    useEditorStore.getState().addTab(wtTab('B'));
+    useEditorStore.getState().splitRight(OLD.key, 'B');
+    useEditorStore.getState().setNavigateGoal({ tabKey: OLD.key, tabId: 'A', line: 3, col: 0 });
+
+    useEditorStore.getState().moveTabSpace(OLD.key, NEW.key);
+
+    const state = useEditorStore.getState();
+    expect(state.tabs[OLD.key]).toBeUndefined();
+    expect(state.editorLayout[OLD.key]).toBeUndefined();
+    const moved = state.tabs[NEW.key]?.tabs ?? [];
+    expect(moved.map((t) => t.id)).toEqual(['A', 'B']);
+    // 地址跟着改：否则 `tabSpaceKeyOf` 仍推导出旧键，tab 下一次操作就落回一个空空间。
+    expect(
+      moved.map((t) => (t.scope.kind === 'workspace' ? tabSpaceKeyOf(t.scope) : null)),
+    ).toEqual([NEW.key, NEW.key]);
+    expect(state.editorLayout[NEW.key]?.groups.right.tabIds).toEqual(['B']);
+    expect(state.editorLayout[NEW.key]?.isSplit).toBe(true);
+    // 意图导航挂在旧键上 ⇒ 已不可兑现。
+    expect(state.navigateGoal).toBeNull();
+  });
+
+  it('from === to ⇒ 原样返回（不产生新对象，不惊动订阅）', () => {
+    useEditorStore.getState().addTab(wtTab('A'));
+    const before = useEditorStore.getState().tabs;
+
+    useEditorStore.getState().moveTabSpace(OLD.key, OLD.key);
+
+    expect(useEditorStore.getState().tabs).toBe(before);
+  });
+
+  it('该键不存在 ⇒ 原样返回', () => {
+    const before = useEditorStore.getState().tabs;
+
+    useEditorStore.getState().moveTabSpace(OLD.key, NEW.key);
+
+    expect(useEditorStore.getState().tabs).toBe(before);
+  });
+
+  it('目标空间已有残留 tab ⇒ 合并注册表（目标在前），并把搬来的 id 补进可达组', () => {
+    useEditorStore.getState().addTab(wtTab('A'));
+    useEditorStore.getState().addTab(wtTab('B', NEW));
+
+    useEditorStore.getState().moveTabSpace(OLD.key, NEW.key);
+
+    const state = useEditorStore.getState();
+    expect(state.tabs[NEW.key]?.tabs.map((t) => t.id)).toEqual(['B', 'A']);
+    // 可达性优先于分屏细节：搬来的 A 必须出现在某个组里（否则渲染不出来）。
+    const layout = state.editorLayout[NEW.key];
+    const layoutIds = [...layout.groups.left.tabIds, ...layout.groups.right.tabIds];
+    expect(layoutIds).toContain('A');
+    expect(selectActiveTabId(state, NEW.key)).not.toBeNull();
+  });
+
+  it('其它空间的 goal 不被误清', () => {
+    useEditorStore.getState().addTab(wtTab('A'));
+    useEditorStore.getState().setNavigateGoal({ tabKey: 'p2', tabId: 'X', line: 1, col: 0 });
+
+    useEditorStore.getState().moveTabSpace(OLD.key, NEW.key);
 
     expect(useEditorStore.getState().navigateGoal?.tabKey).toBe('p2');
   });

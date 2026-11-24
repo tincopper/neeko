@@ -91,6 +91,12 @@ pub const EVENT_CLOSE_TEAM: &str = "close_team";
 /// 与关闭类事件同族（团队级的账），但**不是**生命周期的一部分：名字不参与任何判据。
 pub const EVENT_RENAME_TEAM: &str = "rename_team";
 
+/// 审计事件类别：团队的工作区身份跟着 worktree 改名换了一段（`旧路径 → 新路径`）。
+///
+/// 与 [`EVENT_RENAME_TEAM`] 同族（团队级的账），但**不是**生命周期事件：地址不参与任何
+/// 状态迁移，只影响下一次为该队起成员时解析哪个根。
+pub const EVENT_RETARGET_WORKSPACE: &str = "retarget_workspace";
+
 /// 审计事件类别：启动归位（把上一个进程的运行态改成事实）。
 ///
 /// 与关闭类事件**分开**：重启不是用户动作，混进 `close_*` 会让「谁关掉了这个成员」
@@ -1963,6 +1969,62 @@ impl TeamManager {
             None,
             Some(format!("name: `{previous}` → `{next}`")),
         )
+    }
+
+    /// worktree 改名：把所有「工作区身份 == `from`」的团队改指 `to`。返回改了几行。
+    ///
+    /// 匹配判据是**逐字相等**（两侧都是 `CheckoutPath::identity()` 字符串：建队时用 `repo`
+    /// 身份落库、工作树行也产出身份渲染），这里**不做**路径归一 —— 红线 12：归一只有一个
+    /// 出口（`CheckoutPath::resolve`），第二份归一就是第二个身份。
+    ///
+    /// 纪律与 [`Self::rename_team`] 一致：库先写、镜像后改、再写审计；[`Self::lock_writing`]
+    /// 的 `Drop` 照旧推代数并发一次脉冲（前端团队列表因此自动刷新）。
+    ///
+    /// 幂等：`from == to` / 无命中 ⇒ `0`（无命中仍会因写锁而推一次代数与脉冲 —— 那是
+    /// [`Self::lock_writing`] 的结构事实，不是本方法的额外语义）。
+    ///
+    /// # 为什么不校验工作树归属
+    ///
+    /// 这里的地址是**旧**地址：调用时目录已经改名完成，旧路径已不存在，任何
+    /// 「这个路径真是一棵树吗」的校验都会以「路径不存在」失败 —— 那会把一次已成功的
+    /// 改名变成半途而废。归属校验在团队**创建**时做一次（`start_team_session` 的
+    /// `resolve_workspace_target`），这里只做同一次重命名的后半段（由组合根编排）。
+    pub fn retarget_workspace(&self, from: &Path, to: &Path) -> Result<usize, AppError> {
+        if from == to {
+            return Ok(0);
+        }
+        let mut inner = self.lock_writing();
+        let team_ids: Vec<String> = inner
+            .teams
+            .values()
+            .filter(|team| team.workspace_worktree.as_deref() == Some(from))
+            .map(|team| team.id.clone())
+            .collect();
+        if team_ids.is_empty() {
+            return Ok(0);
+        }
+        for team_id in &team_ids {
+            let Some(mut team) = inner.teams.get(team_id).cloned() else {
+                continue;
+            };
+            team.workspace_worktree = Some(to.to_path_buf());
+            // 库先写、镜像后改（与本文件其它写路径同一纪律）。
+            self.store.upsert_team(&team)?;
+            inner.teams.insert(team.id.clone(), team.clone());
+            self.audit(
+                &mut inner,
+                &team.id,
+                crate::agent::team::resume::LOCAL_ACTOR,
+                EVENT_RETARGET_WORKSPACE,
+                None,
+                Some(format!(
+                    "workspace: `{}` → `{}`",
+                    from.display(),
+                    to.display()
+                )),
+            )?;
+        }
+        Ok(team_ids.len())
     }
 
     /// 归档一名成员（**调用方已持锁**）：`Offline` + `sealed_at` 落定 + 凭证作废 + 在飞任务回
@@ -4306,6 +4368,159 @@ Q",
         manager.rename_team(TEAM, &name).unwrap();
 
         assert_eq!(manager.events(TEAM).unwrap().len(), events_before);
+    }
+
+    /// worktree 改名：只有**注册在那一棵树**的团队改指新地址，别的单元一行不动。
+    ///
+    /// 匹配判据是逐字相等（两侧都是 `CheckoutPath::identity()` 字符串）：这里**不做**路径归一
+    /// —— 归一只有一个出口（红线 12），而两侧本来就都是身份渲染。
+    #[test]
+    fn retarget_workspace_moves_only_the_teams_in_that_worktree() {
+        let from = root().join("wt-a");
+        let sibling = root().join("wt-b");
+        let to = root().join("wt-renamed");
+        let manager = TeamManager::new(TeamStore::open_in_memory().unwrap());
+        manager
+            .create_team(Team {
+                workspace_worktree: Some(from.clone()),
+                ..team(TEAM)
+            })
+            .unwrap();
+        manager
+            .create_team(Team {
+                workspace_worktree: Some(sibling.clone()),
+                ..team("tm_2")
+            })
+            .unwrap();
+
+        let moved = manager.retarget_workspace(&from, &to).unwrap();
+
+        assert_eq!(moved, 1, "只有 `from` 那一个团队命中");
+        assert_eq!(
+            manager.team(TEAM).unwrap().workspace_worktree,
+            Some(to),
+            "命中的团队改指新地址"
+        );
+        assert_eq!(
+            manager.team("tm_2").unwrap().workspace_worktree,
+            Some(sibling),
+            "兄弟单元的团队一行不动"
+        );
+    }
+
+    /// 一行改动 = 恰好一次脉冲 + 一条 `retarget_workspace` 审计。
+    ///
+    /// 两条一起断言：只改镜像 ⇒ 重启后地址回去；忘发脉冲 ⇒ 前端团队列表停在一个指向
+    /// 旧路径的地址上（而面板看不出任何异常）。
+    #[test]
+    fn retarget_workspace_emits_exactly_one_pulse_and_an_audit_row() {
+        use crate::agent::team::fixtures::RecordingNotifier;
+
+        let from = root().join("wt-a");
+        let to = root().join("wt-renamed");
+        let manager = TeamManager::new(TeamStore::open_in_memory().unwrap());
+        manager
+            .create_team(Team {
+                workspace_worktree: Some(from.clone()),
+                ..team(TEAM)
+            })
+            .unwrap();
+        let recorder = Arc::new(RecordingNotifier::new());
+        manager.set_notifier(recorder.clone());
+        let before = manager.epoch();
+
+        manager.retarget_workspace(&from, &to).unwrap();
+
+        assert_eq!(recorder.pulses().len(), 1, "写路径恰好一次脉冲");
+        assert!(manager.epoch() > before, "代数必须被推过");
+
+        let events = manager.events(TEAM).unwrap();
+        let retargeted = events
+            .iter()
+            .find(|event| event.kind == EVENT_RETARGET_WORKSPACE)
+            .expect("改地址要留一条审计（旧的注册地址 → 新的）");
+        assert_eq!(retargeted.actor, crate::agent::team::resume::LOCAL_ACTOR);
+        assert!(
+            retargeted.detail.as_deref().is_some_and(|detail| {
+                detail.contains(&from.display().to_string())
+                    && detail.contains(&to.display().to_string())
+            }),
+            "审计要点名旧路径与新路径：{:?}",
+            retargeted.detail,
+        );
+    }
+
+    /// 幂等 + 落库：同参再调一次返回 0；重启（同一份库）读回来**就是**新地址。
+    ///
+    /// 只改内存镜像的实现会在这里绿着返回 0 —— 所以「读回来」这一步不可省。
+    #[test]
+    fn retarget_workspace_is_idempotent_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("neeko.db");
+        let from = root().join("wt-a");
+        let to = root().join("wt-renamed");
+
+        {
+            let manager = TeamManager::new(TeamStore::open(&db).unwrap());
+            manager
+                .create_team(Team {
+                    workspace_worktree: Some(from.clone()),
+                    ..team(TEAM)
+                })
+                .unwrap();
+            assert_eq!(manager.retarget_workspace(&from, &to).unwrap(), 1);
+            assert_eq!(
+                manager.retarget_workspace(&from, &to).unwrap(),
+                0,
+                "第二次已经没有人停在旧地址上"
+            );
+            assert_eq!(
+                manager.retarget_workspace(&to, &to).unwrap(),
+                0,
+                "同参（`from == to`）也是 0"
+            );
+        }
+
+        let reloaded = TeamManager::load(
+            TeamStore::open(&db).unwrap(),
+            crate::common::paths::app_dir(),
+        )
+        .unwrap();
+        assert_eq!(
+            reloaded.team(TEAM).unwrap().workspace_worktree,
+            Some(to),
+            "持久化行必须跟着改（否则重启后又指回不存在的目录）"
+        );
+    }
+
+    /// 没有团队停在 `from` 上 ⇒ 0，且不写审计（团队列表只是白推一次代数）。
+    #[test]
+    fn retarget_workspace_without_a_match_moves_nothing() {
+        let home = root().join("wt-a");
+        let manager = TeamManager::new(TeamStore::open_in_memory().unwrap());
+        manager
+            .create_team(Team {
+                workspace_worktree: Some(home.clone()),
+                ..team(TEAM)
+            })
+            .unwrap();
+        let events_before = manager.events(TEAM).unwrap().len();
+
+        let moved = manager
+            .retarget_workspace(&root().join("wt-other"), &root().join("wt-renamed"))
+            .unwrap();
+
+        assert_eq!(moved, 0);
+        assert_eq!(
+            manager.team(TEAM).unwrap().workspace_worktree,
+            Some(home),
+            "没命中的团队一行不动"
+        );
+        assert_eq!(
+            manager.events(TEAM).unwrap().len(),
+            events_before,
+            "没有改动就没有审计"
+        );
     }
 
     /// 三个计数与板上的行一致，且**不改**代数（读路径）。

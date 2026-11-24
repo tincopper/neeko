@@ -117,3 +117,42 @@ export function renameLiveSessionTitle(sessionId: string, title: string): Promis
 export function deleteLiveSession(sessionId: string): Promise<boolean> {
   return invoke<boolean>('delete_live_session', { sessionId });
 }
+
+/**
+ * 拆除一个单元（= 一个 `WorkspaceSession` 执行地址）的**全部** live sessions。
+ *
+ * 返回真正删掉的条数；空单元返回 `0`（幂等，不 bump 版本、不 emit）。
+ *
+ * 参数取地址对象而不是 `(projectId, worktreePath)` 两散参：单元归属判据就是地址本身
+ * —— 两个分量可以独立缺失 / 错配，而 key 只有一个表示（同 `WorkspaceSession` 的既有形状）。
+ *
+ * 后端**先做归属门**：单元里只要有一条团队成员会话，整个调用 `Conflict`，一条都不动。
+ * 因此这里的拒绝是「什么都没发生」，调用方据此中止后续的 `remove_worktree`。
+ *
+ * 前置条件与 [`deleteLiveSession`] 同源：调用方必须先关掉该单元的 tab 空间
+ * （`closeAllEditorTabs`），否则 tab 的关闭路径会去关一批已不存在的进程。唯一满足它的
+ * 地方是 `utils/sessionRowActions.ts` 的 `deleteUnitSessions`。
+ */
+export function deleteUnitLiveSessions(workspace: WorkspaceSession): Promise<number> {
+  return invoke<number>('delete_unit_sessions', { workspace });
+}
+
+/**
+ * 单元改名：把该单元名下的全部会话搬到**新地址**，返回**后端铸造**的新身份串。
+ *
+ * 改名换的是单元身份（`WorkspaceKey` = 项目 + 路径）：不搬的话旧 key 下的条目再也挂不上
+ * 任何行（侧栏按 key 等值分组），持久化行下次启动原样恢复成同一批孤儿。
+ *
+ * 这一条命令搬的不只是会话：**同一事务里团队的注册地址（`workspace_worktree`）也跟着改指
+ * 新路径**（组合根 `app::unit_rename` 编排两半）—— 否则下次为该队起成员会去解析一个已经
+ * 不存在的目录。所以 wire 名是 `move_unit` 而不是「搬会话」。
+ *
+ * 返回的字符串是**归一后的 canonical 身份**（后端 `CheckoutPath` 铸造）—— 调用方拿它当激活态
+ * 与新 tab 空间键。前端正则派生的新路径与它在符号链接根上不同形，不得直接当身份用（红线 8/12）。
+ *
+ * 失败（项目不存在 / 路径非法）原样上抛：调用方据此走「按删除口径拆掉」的回落分支，
+ * 而不是留下一份旧 key 的孤儿。
+ */
+export function moveUnit(workspace: WorkspaceSession, newPath: string): Promise<string> {
+  return invoke<string>('move_unit', { workspace, newPath });
+}

@@ -19,6 +19,7 @@ use std::time::Duration;
 use chrono::Utc;
 
 use crate::agent::chat::session_store::{ResumeCursor, SessionStore};
+use crate::common::git::WorkspaceSession;
 use crate::live_sessions::cursor::dedupe_restorable;
 use crate::live_sessions::entry::{SessionEntry, SessionState, TitleSource};
 use crate::live_sessions::state::{reduce, Signal};
@@ -411,6 +412,50 @@ impl Registry {
         // 附属资源回收走注入端口；adopt 失败时上面已提前 return，旧资源仍在。
         self.history.on_adopt(from_session_id, into_session_id);
         true
+    }
+
+    /// 把某单元的全部会话搬到另一个单元地址（worktree 改名后调用），返回搬动的条数。
+    ///
+    /// # 为什么需要它
+    ///
+    /// 单元身份 = `WorkspaceKey` = 项目 + **路径**。改名换了路径，于是所有以 key 为索引的
+    /// 状态同时失效：侧栏按 key 等值分组（那一行再也挂不上任何会话），持久化行的
+    /// `worktree_path` 仍指旧路径（重启后原样复活成孤儿）。本方法是「搬会话」的唯一实现。
+    ///
+    /// # 契约
+    ///
+    /// - 地址必须已是**身份形态**（`PartialEq` 按分量逐字比较，不做路径归一）；
+    /// - `from == to` 或该单元没有条目 ⇒ `0`，**不 bump**（幂等）；
+    /// - 团队成员会话一并搬（它们仍在同一棵树里）；写门（`ResumeCursor::from_entry`）
+    ///   照旧跳过落库 —— 与 `.trellis/spec/backend/agent-chat-transports.md` 同一条。
+    ///
+    /// 锁内只改 map（模块不变量 4），落盘在锁外：`save_cursor` 的 `ON CONFLICT DO UPDATE`
+    /// 已含 `project_id` / `worktree_path`，因此持久化行会跟着走。
+    pub fn move_unit(&self, from: &WorkspaceSession, to: &WorkspaceSession) -> usize {
+        if from == to {
+            return 0;
+        }
+        let moved: Vec<String> = {
+            let mut sessions = self.guard();
+            let mut moved = Vec::new();
+            for entry in sessions.values_mut() {
+                if entry.workspace == *from {
+                    entry.workspace = to.clone();
+                    moved.push(entry.session_id.clone());
+                }
+            }
+            moved
+        };
+        if moved.is_empty() {
+            return 0;
+        }
+        self.bump();
+        // 落盘在锁外，逐条经闸门重新投影（与 `adopt` 同口径：写者之间不互相覆盖）。
+        let _gate = self.guard_gate();
+        for session_id in &moved {
+            self.write_entry(session_id);
+        }
+        moved.len()
     }
 
     /// 记录 agent 侧的原生会话 id（hook 上报携带）。返回「是否真的写了」。

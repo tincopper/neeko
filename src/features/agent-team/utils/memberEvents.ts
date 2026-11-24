@@ -26,6 +26,7 @@ const KIND_TEXT: Record<string, string> = {
   close_begin: 'Tearing down',
   close_team: 'Team closed',
   close_member: 'Member archived',
+  retarget_workspace: 'Workspace moved',
 };
 
 /** 类别 → 人读文案（未知类别原样返回，见文件头）。 */

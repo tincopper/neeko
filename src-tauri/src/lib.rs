@@ -137,6 +137,8 @@ macro_rules! neeko_invoke_handler {
             $crate::live_sessions::commands::live_session_resume_command,
             $crate::live_sessions::commands::adopt_live_session,
             $crate::app::session_lifecycle::delete_live_session,
+            $crate::app::session_lifecycle::delete_unit_sessions,
+            $crate::app::unit_rename::move_unit,
             // ── agent ────────────────────────────────────────────────────────
             $crate::agent::commands::list_agents,
             $crate::agent::commands::get_agent,

@@ -26,7 +26,7 @@ import type {
 import { emitTabActivated } from '@/shared/utils/editorActivity';
 import { tabSpaceKeyOf } from '@/shared/utils/tabIdentity';
 import { MAX_TERMINAL_TABS } from '@/shared/utils/terminalTabTitle';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
 
 import { selectActiveTabId } from './editorTabSelectors';
 import { resolveTabSurface } from './tabSurfacePolicy';
@@ -428,6 +428,21 @@ interface EditorStoreState {
    */
   renameTab: (projectId: string, oldTabId: string, newTabId: string) => void;
   clearProjectTabs: (projectId: string) => void;
+  /**
+   * 单元改名：把整个 tab 空间（注册表 + 布局 + tab 自身地址）
+   * 从 `fromKey` 搬到 `toKey`（单个 `set`，不出现双空间帧）。
+   *
+   * 为什么需要：单元身份 = `WorkspaceKey` = 项目 + 路径。改名换了路径，于是
+   * `tabs[key]` / `editorLayout[key]` / 每条 tab 的 `scope.session` 同时失效 ——
+   * 少搬任何一件都是僵尸形态（store 里说在新单元、tab 仍挂旧 key ⇒ 不可达）。
+   *
+   * - `fromKey === toKey` / 该键无注册表 ⇒ 原样返回（不产生新对象）；
+   * - tab 的 `scope.session` 一并改指新地址 —— 否则 `tabSpaceKeyOf` 仍推导出旧键；
+   * - 目标空间已有残留（退化路径）时合并注册表（目标在前），只出现在其中一份布局里的 id
+   *   补进左组：**可达性优先于分屏细节**；
+   * - 旧键上的意图导航无法兑现 ⇒ 清掉。
+   */
+  moveTabSpace: (fromKey: string, toKey: string) => void;
 
   splitRight: (tabKey: string, tabId: string) => void;
   moveToRight: (tabKey: string, tabId: string) => void;
@@ -489,6 +504,30 @@ function dropNavigateGoalFor(
   if (!goal || goal.tabKey !== tabKey) return null;
   if (tabId !== undefined && goal.tabId !== tabId) return null;
   return { navigateGoal: null };
+}
+
+/**
+ * 布局里出现过的**全部** tab id（五个列表：pinned / 左 / 右 / 两个停靠槽）。
+ *
+ * 只给 `moveTabSpace` 的合并分支用：判断「这条 tab 是否已有归宿」不能只看 groups，
+ * 否则 pinned / 停靠上的 tab 会被当成缺失而重复补进左组（同一 tab 双归属 ⇒ 双挂载）。
+ */
+function layoutTabIds(layout: EditorSplitLayout): string[] {
+  return [
+    ...layout.pinnedTabIds,
+    ...layout.groups.left.tabIds,
+    ...layout.groups.right.tabIds,
+    ...layout.docked.left.tabIds,
+    ...layout.docked.right.tabIds,
+  ];
+}
+
+/** 没有布局的 tab 空间（会话恢复出来的情况）：全部落左组，首条为前台。 */
+function defaultLayoutFor(tabs: readonly Tab[]): EditorSplitLayout {
+  const layout = createDefaultEditorLayout();
+  layout.groups.left.tabIds = tabs.map((tab) => tab.id);
+  layout.groups.left.activeTabId = tabs[0]?.id ?? null;
+  return layout;
 }
 
 export const useEditorStore = create<EditorStoreState>((set) => ({
@@ -985,6 +1024,64 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
       }
     }
   },
+
+  moveTabSpace: (fromKey, toKey) =>
+    set((state) => {
+      if (fromKey === toKey) return state;
+      const fromTabs = state.tabs[fromKey];
+      if (!fromTabs) return state;
+
+      // tab 自身地址必须一起改：`tabSpaceKeyOf(scope)` 是 store 键的唯一推导源，
+      // scope 留在旧地址就会让下一次 addTab / 清理落回一个已经空掉的空间。
+      const targetSession = WorkspaceSession.fromKey(toKey);
+      if (!targetSession) {
+        console.warn('[editorStore] moveTabSpace: target key is not a workspace key', toKey);
+      }
+      const movedTabs: Tab[] = fromTabs.tabs.map((tab) =>
+        tab.scope.kind === 'workspace' && targetSession
+          ? { ...tab, scope: { kind: 'workspace', session: targetSession } }
+          : tab,
+      );
+
+      const existing = state.tabs[toKey];
+      const nextTabs: Record<string, ProjectTabs> = { ...state.tabs };
+      delete nextTabs[fromKey];
+      nextTabs[toKey] = existing ? { tabs: [...existing.tabs, ...movedTabs] } : { tabs: movedTabs };
+
+      const movedLayout = state.editorLayout[fromKey] ?? defaultLayoutFor(movedTabs);
+      const nextLayouts: Record<string, EditorSplitLayout> = { ...state.editorLayout };
+      delete nextLayouts[fromKey];
+      const targetLayout = state.editorLayout[toKey];
+      if (!targetLayout) {
+        // 主路径：整份布局换键（分屏 / 前端 / 比例 / pinned / 停靠全部保留）。
+        nextLayouts[toKey] = movedLayout;
+      } else {
+        // 退化路径（目标键上已有残留空间）：只补可达性 —— 搬来的 id 若在目标布局里没有任何
+        // 归宿，就追加进左组（**可达性优先于分屏细节**：那一份布局的左右分布不保证保留）。
+        const present = new Set(layoutTabIds(targetLayout));
+        const missing = layoutTabIds(movedLayout).filter((id) => !present.has(id));
+        const leftIds = [...targetLayout.groups.left.tabIds, ...missing];
+        const leftActive = targetLayout.groups.left.activeTabId;
+        nextLayouts[toKey] = {
+          ...targetLayout,
+          groups: {
+            ...targetLayout.groups,
+            left: {
+              tabIds: leftIds,
+              activeTabId:
+                leftActive && leftIds.includes(leftActive) ? leftActive : (leftIds[0] ?? null),
+            },
+          },
+        };
+      }
+
+      return {
+        tabs: nextTabs,
+        editorLayout: nextLayouts,
+        // 旧键上的意图导航已不可兑现（重开同文件时会被陈旧目标「换弹」跳转）。
+        ...dropNavigateGoalFor(state, fromKey),
+      };
+    }),
 
   splitRight: (tabKey, tabId) =>
     set((state) => {

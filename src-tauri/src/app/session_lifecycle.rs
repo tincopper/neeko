@@ -29,13 +29,23 @@
 //! 会让 tab 的关闭路径再去关一个已不存在的进程。顺序由前端负责，见
 //! `features/live-sessions/hooks/useSessionRowActions.ts` 与
 //! `.trellis/spec/backend/agent-chat-transports.md`「删除」一节。
+//!
+//! # 单元级拆除
+//!
+//! [`delete_unit_sessions`] 是「一个执行地址（`WorkspaceSession`）下的全部会话」的入口：
+//! 按 `workspace.key()` 取条目（**不看**前端可见性），先过归属门，再逐条复用
+//! [`delete_session`]。它服务于「删除 linked worktree 前先拆会话」：顺序（关 tab 空间 →
+//! 拆条目 → `git worktree remove`）由前端的唯一实现 `deleteUnitSessions` 保证；
+//! `git/commands/worktree.rs` 的 `remove_worktree` 一行不改（那道「写命令必须 status 收口」
+//! 判据依赖它留在原处）。
 
 use crate::agent::chat::events::SessionRequest;
 use crate::agent::chat::manager::AgentChatManager;
 use crate::app_state::AppStateWrapper;
 use crate::common::error::AppError;
+use crate::common::git::WorkspaceSession;
 use crate::live_sessions::lifecycle::unregister_and_notify;
-use crate::live_sessions::Registry;
+use crate::live_sessions::{Registry, SessionAttribution};
 use crate::terminal::TerminalRouter;
 
 /// 删除一条会话：**结束进程（若还活着）→ 摘掉注册表条目**。
@@ -101,6 +111,86 @@ const fn team_member_refusal() -> &'static str {
     "This session belongs to a team member. Close it from the Team panel instead."
 }
 
+/// 拆除一个单元的全部 live sessions：**结束进程（若还活着）→ 摘掉注册表条目**。
+///
+/// 返回真正删掉的条数（幂等：空单元返回 `Ok(0)`，不 bump 版本、不 emit）。
+///
+/// 参数取**地址对象**（`WorkspaceSession`）而不是 `(project_id, worktree_path)` 两散参：
+/// 单元归属判据就是地址本身 —— 两个分量可以独立缺失 / 错配，而 key 只有一个表示
+/// （同 `.trellis/spec/backend/agent-chat-transports.md` §0.1）。
+///
+/// 命令层只做拆参数与透传（红线 6）。
+#[tauri::command]
+pub async fn delete_unit_sessions(
+    workspace: WorkspaceSession,
+    state: tauri::State<'_, AppStateWrapper>,
+    app_handle: tauri::AppHandle,
+) -> Result<u32, AppError> {
+    delete_unit_sessions_in(
+        &state.live_sessions,
+        &state.terminal_router,
+        &state.agent_chat_manager,
+        Some(&app_handle),
+        &workspace,
+    )
+    .await
+}
+
+/// 单元拆除的编排本体（依赖注入，可脱离 `AppStateWrapper` 直测）。
+///
+/// 四步，**顺序不可换**：
+///
+/// 1. 从快照里按 `entry.workspace.key() == workspace.key()` 取**该单元的全部**条目 ——
+///    不是前端侧栏的 `isListedSession` 口径：未命名 / 无输入 / 已停止的条目同样要清，
+///    否则它们会在持久化库里，或下一次快照里复活。
+/// 2. **归属门在任何删除动作之前**：单元里任一条是团队成员会话 ⇒ 整体 `Conflict`，
+///    一条都不动（部分删除比不删更糟 —— 团队侧只剩「member offline」，与 CLI 自己崩了
+///    无法区分）。成员的生命周期只由团队域结束，侧栏不是第二条入口。
+/// 3. 逐条复用 [`delete_session`]（**不写第二份终止逻辑**）：归属探测 → 生产者自己的
+///    终止入口 → `unregister_and_notify`（摘条目 + 删持久化行）。
+/// 4. 累计**真正删掉**的条数返回；单条返回 `Err` 时中止并上抛（吞错误是禁区）。
+///
+/// 前端的前置条件是「先关掉该单元的 tab 空间」（`closeAllEditorTabs`）：反过来（先删条目）
+/// 会让 tab 的关闭路径再去关一个已不存在的进程。顺序由调用方负责，唯一实现见
+/// `features/live-sessions/utils/sessionRowActions.ts` 的 `deleteUnitSessions`。
+pub(crate) async fn delete_unit_sessions_in(
+    registry: &Registry,
+    terminal_router: &TerminalRouter,
+    chat: &AgentChatManager,
+    app: Option<&tauri::AppHandle>,
+    workspace: &WorkspaceSession,
+) -> Result<u32, AppError> {
+    let key = workspace.key();
+    let entries: Vec<_> = registry
+        .snapshot()
+        .into_iter()
+        .filter(|entry| entry.workspace.key() == key)
+        .collect();
+
+    if entries
+        .iter()
+        .any(|entry| matches!(entry.attribution, SessionAttribution::TeamMember { .. }))
+    {
+        return Err(AppError::Conflict(unit_team_member_refusal().to_string()));
+    }
+
+    let mut removed = 0u32;
+    for entry in &entries {
+        if delete_session(registry, terminal_router, chat, app, &entry.session_id).await? {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// 拒绝拆除「还有团队成员会话」的单元时的文案。
+///
+/// 与 [`team_member_refusal`] 并列但**措辞不同**：那条说的是「这一条会话删不掉」，
+/// 这条说的是「这棵树里还有成员会话 —— 先去团队面板把该团队关掉」。
+const fn unit_team_member_refusal() -> &'static str {
+    "This workspace still hosts team-member sessions. Close the team from the Team panel first."
+}
+
 /// 让拥有这个 id 的生产者停掉它。**两个探测都不命中 ⇒ 什么都不做**。
 ///
 /// 探测顺序固定（终端在前）：一个 id 不可能同时是 PTY 会话与 chat 会话，
@@ -144,6 +234,9 @@ mod tests {
         registry: Registry,
         router: TerminalRouter,
         chat: AgentChatManager,
+        /// 持久化后端：`delete_unit_sessions_leaves_the_persistent_rows_empty` 要用它
+        /// 造一个「重启视角」的注册表（同一份库）。
+        store: Arc<SqliteSessionStore>,
     }
 
     fn fixture() -> Fixture {
@@ -154,8 +247,40 @@ mod tests {
         Fixture {
             registry,
             router,
-            chat: AgentChatManager::with_store(store),
+            chat: AgentChatManager::with_store(store.clone()),
+            store,
         }
+    }
+
+    /// linked worktree 单元 —— 与主仓是**两个**执行上下文（地址是身份，不是字符串前缀）。
+    fn worktree_unit() -> WorkspaceSession {
+        WorkspaceSession::of("p1", Some("/proj-wt".into()))
+    }
+
+    /// 在某单元登记一条终端会话（`has_user_input = true` ⇒ 同时写穿持久化行）。
+    fn registered_in(registry: &Registry, session_id: &str, workspace: WorkspaceSession) {
+        registry.register(
+            SessionEntry::new(
+                session_id,
+                SessionKind::Terminal,
+                None,
+                workspace,
+                "/proj-wt",
+            )
+            .with_state(SessionState::Running)
+            .with_user_input(true),
+        );
+    }
+
+    /// 该单元的全部条目 id（排序后，便于与期望集合逐字比较）。
+    fn ids(registry: &Registry) -> Vec<String> {
+        let mut ids: Vec<String> = registry
+            .snapshot()
+            .into_iter()
+            .map(|entry| entry.session_id)
+            .collect();
+        ids.sort();
+        ids
     }
 
     fn registered(registry: &Registry, session_id: &str, kind: SessionKind) {
@@ -255,6 +380,115 @@ mod tests {
             .expect("terminal 会话可删"));
         assert!(!f.router.owns_terminal_session("t1"), "关闭后归属必须释放");
         assert!(f.registry.entry("t1").is_none());
+    }
+
+    /// 拆除**该单元**的全部会话，兄弟单元（主仓）一条不动。
+    ///
+    /// 口径是注册表的 `workspace.key()`（不是前端的 `isListedSession`）：未命名 / 无输入 /
+    /// 已停止的条目同样要清，否则它们会在库里或后续快照里复活。
+    #[tokio::test]
+    async fn delete_unit_sessions_clears_only_that_unit() {
+        let f = fixture();
+        registered(&f.registry, "main-1", SessionKind::Terminal);
+        registered_in(&f.registry, "wt-1", worktree_unit());
+        registered_in(&f.registry, "wt-2", worktree_unit());
+
+        let removed =
+            delete_unit_sessions_in(&f.registry, &f.router, &f.chat, None, &worktree_unit())
+                .await
+                .expect("拆除一个单元不是错误");
+
+        assert_eq!(removed, 2, "两条都属于该单元");
+        assert_eq!(
+            ids(&f.registry),
+            vec!["main-1".to_string()],
+            "兄弟单元的会话必须完好"
+        );
+    }
+
+    /// 单元里只要有一条**团队成员**会话 ⇒ 整体拒绝：一条都不动。
+    ///
+    /// 部分删除比不删更糟 —— 团队侧只剩「member offline」，与 CLI 自己崩了无法区分。
+    #[tokio::test]
+    async fn delete_unit_sessions_refuses_when_a_team_member_lives_there() {
+        let f = fixture();
+        registered_in(&f.registry, "wt-user", worktree_unit());
+        f.registry.register(
+            SessionEntry::new(
+                "wt-member",
+                SessionKind::Terminal,
+                Some("pi".into()),
+                worktree_unit(),
+                "/proj-wt",
+            )
+            .with_state(SessionState::Running)
+            .with_user_input(true)
+            .with_attribution(crate::live_sessions::SessionAttribution::TeamMember {
+                team_id: "tm_1".into(),
+                member_id: "w1@tm_1".into(),
+            }),
+        );
+        let before = f.registry.version();
+
+        let err = delete_unit_sessions_in(&f.registry, &f.router, &f.chat, None, &worktree_unit())
+            .await
+            .expect_err("单元里还有成员会话时必须整体拒绝");
+        assert!(
+            matches!(err, AppError::Conflict(_)),
+            "拒绝必须是 Conflict（可读的业务冲突），实际：{err:?}"
+        );
+        assert!(
+            err.to_string().contains("Team panel"),
+            "文案要指向真正可行的入口：{err}"
+        );
+
+        assert_eq!(
+            ids(&f.registry),
+            vec!["wt-member".to_string(), "wt-user".to_string()],
+            "一条都不能动（含用户自己的那条）"
+        );
+        assert_eq!(f.registry.version(), before, "拒绝不是一次可见变更");
+    }
+
+    /// 持久化行同样被摘掉：重启（同一份库的新注册表）不再恢复孤儿行。
+    #[tokio::test]
+    async fn delete_unit_sessions_leaves_the_persistent_rows_empty() {
+        let f = fixture();
+        registered_in(&f.registry, "main-1", WorkspaceSession::of("p1", None));
+        registered_in(&f.registry, "wt-1", worktree_unit());
+        registered_in(&f.registry, "wt-2", worktree_unit());
+
+        // 前置：三条都真的写穿了持久化行 —— 否则删除后的「只剩 1」会空跑变绿。
+        assert_eq!(
+            Registry::new(f.store.clone()).restore_from_store(),
+            3,
+            "登记应写穿三条持久化行"
+        );
+
+        delete_unit_sessions_in(&f.registry, &f.router, &f.chat, None, &worktree_unit())
+            .await
+            .expect("拆除一个单元不是错误");
+
+        // 重启视角：同一份库 → 新注册表。只剩主仓那条。
+        let restored = Registry::new(f.store.clone()).restore_from_store();
+        assert_eq!(restored, 1, "被拆除单元的持久化行不得在重启后复活");
+    }
+
+    /// 空单元是幂等 no-op：返回 0、不 bump 版本。
+    #[tokio::test]
+    async fn delete_unit_sessions_on_an_empty_unit_is_zero() {
+        let f = fixture();
+        registered(&f.registry, "main-1", SessionKind::Terminal);
+        let before = f.registry.version();
+
+        let removed =
+            delete_unit_sessions_in(&f.registry, &f.router, &f.chat, None, &worktree_unit())
+                .await
+                .expect("空单元不是错误");
+
+        assert_eq!(removed, 0);
+        assert_eq!(f.registry.version(), before, "no-op 不得 bump 版本");
+        assert!(f.registry.entry("main-1").is_some(), "兄弟单元不受影响");
     }
 
     /// 团队成员会话：侧栏删除**必须判负**，且一步都不能动 ——

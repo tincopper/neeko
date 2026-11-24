@@ -1,11 +1,17 @@
 import { useCloseConfirmStore } from '@/features/editor/store/closeConfirmStore';
-import { closeEditorTab } from '@/features/terminal';
+import { closeAllEditorTabs, closeEditorTab, moveWorkspaceTabs } from '@/features/terminal';
 import { sessionTab } from '@/shared/selectors/liveSessionSelectors';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { reportFrontendError } from '@/shared/utils/errorReporting';
+import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import { deleteLiveSession, renameLiveSessionTitle } from '../api/liveSessionsApi';
+import {
+  deleteLiveSession,
+  deleteUnitLiveSessions,
+  moveUnit as moveUnitCommand,
+  renameLiveSessionTitle,
+} from '../api/liveSessionsApi';
 
 /**
  * 侧栏会话行的两项**动作**（改名 / 删除）—— 无 React，可直测。
@@ -62,4 +68,60 @@ export async function deleteSession(session: SessionView): Promise<boolean> {
     reportFrontendError('live-sessions.delete', err),
   );
   return true;
+}
+
+/**
+ * 拆除一个单元的**全部**会话（删除 worktree / 回收无人单元时用）。
+ *
+ * 顺序固定，**与 [`deleteSession`] 同一口径**：
+ *
+ * 1. `closeAllEditorTabs(workspace.key)` —— 关掉该 tab 空间的每个 tab，销毁它们的 PTY
+ *    缓存，并清掉 `editorStore.tabs[key]`（这一步同时**替掉**了只做一半的
+ *    `cleanupTerminalsForTabKey`：会话删掉后那一排 tab 只是死面板）；
+ * 2. `deleteUnitLiveSessions(workspace)` —— 后端按归属门逐条结束进程 + 摘条目 + 删持久化行。
+ *
+ * 反过来（先删条目）会让 tab 的关闭路径再去关一批已不存在的进程。错误**不吞**：调用方
+ * （删 worktree 的两条路径）必须能在成员会话拒绝时中止后续动作。
+ *
+ * 跨 feature 的调用方只经 `features/live-sessions` 门面导入本函数。
+ *
+ * @returns 后端真正删掉的条数（前端不重算）。
+ */
+export async function deleteUnitSessions(workspace: WorkspaceSession): Promise<number> {
+  closeAllEditorTabs(workspace.key);
+  return deleteUnitLiveSessions(workspace);
+}
+
+/**
+ * 单元改名：**会话跟着搬**（不是拆掉）—— 后端把条目改指新地址，前端把 tab 空间与终端
+ * 缓存换到新 key。返回**后端铸造**的新地址（后续用它当激活态 / 新 tab 空间键）。
+ *
+ * 为什么必须一次调用而不是「先删后建」：改名后 agent 还在跑，拆掉就是用户丢一轮工作。
+ *
+ * 那一次 IPC（`moveUnit`）在组合根里是**两半**：会话条目搬迁 + 团队的注册地址
+ * （`workspace_worktree`）改指新路径。前端不需要知道第二半的存在，也没有第二半的补偿动作。
+ *
+ * 失败时的回落是**拆除**而不是什么都不做：归一 / 搬家失败意味着旧 key 下的条目再也挂不上
+ * 任何行（同删除制造的那种孤儿），所以按删除口径收尾（best-effort，不掩盖原始错误）
+ * 再把错误上抛。注意调用时机：本函数在 `git worktree move` **成功之后**才被调用 ——
+ * 失败时树已经改名完成，所以调用方的收尾（槽位作废 / 激活态 / 列表刷新）不得因此跳过。
+ *
+ * `moveWorkspaceTabs` 必须在 IPC **成功之后**才执行：失败分支已经把会话与 tab 一起拆掉了。
+ *
+ * 跨 feature 的调用方只经 `features/live-sessions` 门面导入本函数。
+ */
+export async function moveUnit(
+  workspace: WorkspaceSession,
+  newPath: string,
+): Promise<WorkspaceSession> {
+  let next: WorkspaceSession;
+  try {
+    const canonical = await moveUnitCommand(workspace, newPath);
+    next = WorkspaceSession.of(workspace.projectId, canonical);
+  } catch (err) {
+    await deleteUnitSessions(workspace).catch(() => undefined);
+    throw err;
+  }
+  moveWorkspaceTabs(workspace.key, next.key);
+  return next;
 }

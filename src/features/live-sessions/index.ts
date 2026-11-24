@@ -15,3 +15,17 @@ export { default as UnitSessionList } from './components/UnitSessionList';
 export { default as ProjectTeamEntries } from './components/ProjectTeamEntries';
 export { useActivateSession } from './hooks/useActivateSession';
 export { useLiveSessionsBridge } from './hooks/useLiveSessionsBridge';
+/**
+ * 拆除一个单元的全部会话（关 tab 空间 → 后端结束进程并摘条目）。
+ *
+ * 跨 feature 的唯一入口（删 worktree 的两条路径都调它）：完成顺序与 `deleteSession`
+ * 同一口径，调用方**只能**在 `remove_worktree` **之前** await 它（失败即中止删树）。
+ */
+export { deleteUnitSessions } from './utils/sessionRowActions';
+/**
+ * 单元改名：会话跟着搬（后端改指新地址 + 团队注册地址一并改指）+ tab 空间与终端缓存换到新 key。
+ *
+ * 调用方只能在 `rename_worktree` **之后** await 它（树先到位才能真正归一），并用返回的
+ * canonical 地址更新激活态；失败分支已按删除口径收口并上抛，调用方不得再动树。
+ */
+export { moveUnit } from './utils/sessionRowActions';

@@ -14,6 +14,7 @@
 //! | --- | --- | --- |
 //! | [`close_and_notify`] | `apply(Stopped)`，**保留**条目 | 行留着（「点回来」的入口） |
 //! | [`unregister_and_notify`] | `unregister`（摘条目 + 删持久化行） | 行消失 |
+//! | [`move_unit_and_notify`] | `move_unit`（条目改指新地址 + 改写持久化行） | 行留在同一个位置、同一个进程 |
 //!
 //! 进程怎么结束不在这里 —— 那是各生产者自己的知识（终端路由 / chat 管理器），
 //! 组合根按归属把它们接起来（见 `app::session_lifecycle`）。
@@ -25,6 +26,7 @@
 
 use tauri::AppHandle;
 
+use crate::common::git::WorkspaceSession;
 use crate::live_sessions::notify_if_changed;
 use crate::live_sessions::registry::Registry;
 use crate::live_sessions::state::Signal;
@@ -57,6 +59,25 @@ pub fn unregister_and_notify(
 ) -> bool {
     let removed = registry.unregister(session_id);
     notify_if_changed(app, registry.version(), removed)
+}
+
+/// 单元改名：把该单元的全部会话搬到新地址并通知一次。返回搬动的条数。
+///
+/// 这是「改名后会话跟着走」的唯一收尾入口。不搬的后果与删除后不摘条目同形：
+/// 旧 key 的条目再也挂不上任何行（侧栏按 `workspaceKey` 等值分组）、持久化行下次启动
+/// 恢复成同一批孤儿。转移本体在 [`Registry::move_unit`]（幂等：`from == to` 或空单元 ⇒ 0，
+/// 不 bump 也不 emit），本函数只负责「变了才通知」这一件事。
+///
+/// `app` 为 `None` 的调用方（测试）只做转移不发事件。
+pub fn move_unit_and_notify(
+    registry: &Registry,
+    app: Option<&AppHandle>,
+    from: &WorkspaceSession,
+    to: &WorkspaceSession,
+) -> usize {
+    let moved = registry.move_unit(from, to);
+    let _ = notify_if_changed(app, registry.version(), moved > 0);
+    moved
 }
 
 #[cfg(test)]
@@ -122,6 +143,45 @@ mod tests {
             "重复删除是 no-op"
         );
         assert_eq!(registry.version(), after, "no-op 不得 bump 版本");
+    }
+
+    /// 单元改名：一次搬家只 bump 一次版本（侧栏靠版本号拉快照，搬 N 条不该刷 N 次）。
+    #[test]
+    fn moving_a_unit_bumps_the_version_once() {
+        let registry = fresh_registry();
+        let from = WorkspaceSession::of("p1", Some("/wt/old".into()));
+        let to = WorkspaceSession::of("p1", Some("/wt/new".into()));
+        for session_id in ["wt-1", "wt-2"] {
+            registry.register(
+                SessionEntry::new(
+                    session_id,
+                    SessionKind::Terminal,
+                    None,
+                    from.clone(),
+                    "/wt/old",
+                )
+                .with_state(SessionState::Running)
+                .with_user_input(true),
+            );
+        }
+        let before = registry.version();
+
+        assert_eq!(move_unit_and_notify(&registry, None, &from, &to), 2);
+        assert_eq!(registry.version(), before + 1, "搬 N 条 = 一次可见变更");
+        assert!(
+            registry
+                .snapshot()
+                .iter()
+                .all(|entry| entry.workspace == to),
+            "全部条目改指新地址"
+        );
+
+        assert_eq!(
+            move_unit_and_notify(&registry, None, &from, &to),
+            0,
+            "幂等：旧地址已经空了"
+        );
+        assert_eq!(registry.version(), before + 1, "no-op 不得再 bump");
     }
 
     /// 未知会话：两个入口都返回 `false`，不得凭空建条目、不得 bump。

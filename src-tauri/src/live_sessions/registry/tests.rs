@@ -314,6 +314,110 @@ fn engaging_without_a_title_is_idempotent_and_drops_unknown_sessions() {
 ///
 /// 不继承的话，新会话要等用户敲第一条输入才会被侧栏列出 —— 表现是「点了恢复，
 /// 那一行反而消失了」。
+/// 单元改名：只搬**该单元**的条目，兄弟单元（主仓）一条不动。
+#[test]
+fn move_unit_moves_only_that_unit() {
+    let (registry, _store) = registry();
+    let old = WorkspaceSession::of("p1", Some("/wt/old".into()));
+    let new = WorkspaceSession::of("p1", Some("/wt/new".into()));
+    registry.register(terminal_entry("wt-1", "/wt/old"));
+    registry.register(terminal_entry("wt-2", "/wt/old"));
+    registry.register(entry("main-1", "/proj"));
+    let before = registry.version();
+
+    assert_eq!(registry.move_unit(&old, &new), 2);
+    assert_eq!(registry.version(), before + 1, "一次搬家 = 一次可见变更");
+
+    let keys_in_unit = |session: &WorkspaceSession| -> Vec<String> {
+        let mut ids: Vec<String> = registry
+            .snapshot()
+            .into_iter()
+            .filter(|entry| entry.workspace == *session)
+            .map(|entry| entry.session_id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(keys_in_unit(&old), Vec::<String>::new(), "旧地址必须清空");
+    assert_eq!(
+        keys_in_unit(&new),
+        vec!["wt-1".to_string(), "wt-2".to_string()]
+    );
+    assert_eq!(
+        keys_in_unit(&WorkspaceSession::of("p1", None)),
+        vec!["main-1".to_string()],
+        "兄弟单元不受影响"
+    );
+}
+
+/// `from == to` 是幂等 no-op：不搬、不 bump（改名手势可能重放）。
+#[test]
+fn move_unit_is_a_no_op_when_the_address_is_unchanged() {
+    let (registry, _store) = registry();
+    registry.register(terminal_entry("wt-1", "/wt/old"));
+    let unit = WorkspaceSession::of("p1", Some("/wt/old".into()));
+    let before = registry.version();
+
+    assert_eq!(registry.move_unit(&unit, &unit), 0);
+    assert_eq!(registry.version(), before, "no-op 不得 bump 版本");
+    assert!(registry.entry("wt-1").is_some());
+}
+
+/// 空单元同样返回 0 且不 bump（与删除口径一致：幂等）。
+#[test]
+fn move_unit_on_a_unit_without_sessions_is_zero() {
+    let (registry, _store) = registry();
+    registry.register(entry("main-1", "/proj"));
+    let before = registry.version();
+
+    assert_eq!(
+        registry.move_unit(
+            &WorkspaceSession::of("p1", Some("/wt/absent".into())),
+            &WorkspaceSession::of("p1", Some("/wt/new".into())),
+        ),
+        0
+    );
+    assert_eq!(registry.version(), before, "no-op 不得 bump 版本");
+}
+
+/// 持久化行跟着搬：重启（同一份库的新注册表）里只有新地址的条目。
+///
+/// 不搬的话，`session_cursors.worktree_path` 仍指旧路径 —— 侧栏按 key 等值分组，
+/// 那些行从此挂不上任何单元（重启后原样复活成孤儿）。
+#[test]
+fn move_unit_rewrites_the_persisted_rows() {
+    let store = Arc::new(
+        crate::agent::chat::session_store::SqliteSessionStore::open_in_memory()
+            .expect("in-memory session store"),
+    );
+    let registry = Registry::new(store.clone());
+    let old = WorkspaceSession::of("p1", Some("/wt/old".into()));
+    let new = WorkspaceSession::of("p1", Some("/wt/new".into()));
+    registry.register(terminal_entry("wt-1", "/wt/old"));
+    registry.register(terminal_entry("wt-2", "/wt/old"));
+
+    // 前置：两行真的写穿了库 —— 否则「只剩新地址」会空跑变绿。
+    assert_eq!(
+        Registry::new(store.clone()).restore_from_store(),
+        2,
+        "登记应写穿两条持久化行"
+    );
+
+    assert_eq!(registry.move_unit(&old, &new), 2);
+
+    let restarted = Registry::new(store);
+    assert_eq!(restarted.restore_from_store(), 2);
+    let restored = restarted.snapshot();
+    assert!(
+        restored.iter().all(|entry| entry.workspace == new),
+        "持久化行必须改写到新地址（否则重启后成为孤儿行）: {restored:?}"
+    );
+    assert!(
+        restored.iter().all(|entry| entry.workspace != old),
+        "旧地址一条都不能留"
+    );
+}
+
 #[test]
 fn adopt_moves_identity_from_a_stopped_session() {
     let (registry, store) = registry();

@@ -11,6 +11,7 @@
 //! | 默认 Tag Group 存在性 | `library::boot` |
 //! | 关闭标签页 vs 关闭窗口的判别 | `platform::close_tab` |
 //! | 删除会话：跨两个生产者的终止编排 | [`session_lifecycle`]（本目录，编排） |
+//! | 单元改名：会话条目 + 团队注册地址一起改指 | [`unit_rename`]（本目录，编排） |
 //!
 //! 因此本目录只允许出现「按什么顺序调用谁」与「失败策略」两类代码。
 //! 「怎么结束一条会话」仍各自留在生产者里（终端路由 / chat 管理器），
@@ -21,6 +22,7 @@ mod close;
 pub mod commands;
 mod member_sessions;
 pub mod session_lifecycle;
+pub mod unit_rename;
 
 mod team_executor;
 mod team_notifier;

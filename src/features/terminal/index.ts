@@ -28,6 +28,7 @@ export {
   cleanupTerminalsForTabKey,
   closeEditorTab,
   closeAllEditorTabs,
+  moveWorkspaceTabs,
 } from './components/terminalTabCleanup';
 export {
   foregroundTerminalTab,

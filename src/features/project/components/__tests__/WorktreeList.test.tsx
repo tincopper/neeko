@@ -25,7 +25,8 @@ const api = vi.hoisted(() => ({
   getWorkspaceStatus: vi.fn(),
   isWorktreeDirty: vi.fn(),
   closeTerminalSession: vi.fn(),
-  cleanupTerminalsForTabKey: vi.fn(),
+  deleteUnitSessions: vi.fn(),
+  moveUnit: vi.fn(),
 }));
 
 vi.mock('@/features/git/api/gitApi', () => ({
@@ -39,10 +40,11 @@ vi.mock('@/features/git/api/gitApi', () => ({
 vi.mock('@/features/terminal/api/terminalApi', () => ({
   closeTerminalSession: api.closeTerminalSession,
 }));
-vi.mock('@/features/terminal', () => ({
-  // 删除工作树时回收该 tab 空间下的全部 PTY：唯一入口是终端域自己的清理函数
-  //（手拼 `${projectId}:wt:${path}` 只是前缀，查不到真实的 4 段键）。
-  cleanupTerminalsForTabKey: api.cleanupTerminalsForTabKey,
+// 会话拆除只堵门面那一层：`UnitSessionList` 等真实导出必须保留（行展开即见会话子列表）。
+vi.mock('@/features/live-sessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/live-sessions')>()),
+  deleteUnitSessions: api.deleteUnitSessions,
+  moveUnit: api.moveUnit,
 }));
 
 import WorktreeList from '../WorktreeList';
@@ -73,14 +75,16 @@ function seedActiveUnit() {
   useProjectStore.getState().applyStatus(snapshot());
 }
 
-function renderList() {
+function renderList(
+  onShowToast: (message: string, type?: 'info' | 'error') => void = () => undefined,
+) {
   return render(
     <WorktreeList
       worktrees={worktrees}
       projectId={PROJECT_ID}
       onRefreshGit={vi.fn()}
       onOpenWorktreeTerminal={() => undefined}
-      onShowToast={() => undefined}
+      onShowToast={onShowToast}
     />,
     // 行展开后是会话子列表（`UnitSessionList`）—— 它需要项目动作上下文（切项目）。
     { wrapper: createProjectActionsWrapper() },
@@ -97,12 +101,19 @@ beforeEach(() => {
   __resetTeamListStoreForTests();
   useGitStore.setState({ aheadBehind: {} });
   api.removeWorktree.mockResolvedValue(undefined);
+  api.deleteUnitSessions.mockReset().mockResolvedValue(2);
   api.deleteBranch.mockResolvedValue(undefined);
   api.renameWorktree.mockResolvedValue(undefined);
   // 归一默认原样返回（本地无符号链接形态差的常见情形）；单个用例可覆盖成异形态
   api.canonicalWorktreePath.mockImplementation((_projectId: string, path: string) =>
     Promise.resolve(path),
   );
+  // 改名迁移：默认把同一个新路径铸成地址（真实实现会返回后端 canonical 身份串）。
+  api.moveUnit
+    .mockReset()
+    .mockImplementation((unit, path: string) =>
+      Promise.resolve(WorkspaceSession.of(unit.projectId, path)),
+    );
   api.isWorktreeDirty.mockResolvedValue(false);
   api.closeTerminalSession.mockResolvedValue(undefined);
   // 列表不再为未挂载单元按需拉 status（那个 chip 的数据源已随 G4 失效并删除）；
@@ -220,11 +231,40 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     await waitFor(() => expect(api.removeWorktree).toHaveBeenCalledWith(PROJECT_ID, WT_PATH));
     await waitFor(() => expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined());
     expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBeNull();
-    // PTY 回收走终端域的 tab 空间入口：真实缓存键是 `{tabKey}:{tabId}:{paneId}`，
-    // 手拼 `${projectId}:wt:${path}` 两段式查不到任何条目（PTY 会一直挂着）。
-    expect(api.cleanupTerminalsForTabKey).toHaveBeenCalledWith(
-      WorkspaceSession.of('p1', WT_PATH ?? null).key,
+  });
+
+  it('先拆该单元的会话（含关掉它的 tab 空间），再删树', async () => {
+    seedActiveUnit();
+
+    renderList();
+    await clickRemoveAndConfirm(userEvent.setup());
+
+    await waitFor(() => expect(api.deleteUnitSessions).toHaveBeenCalledTimes(1));
+    // 地址对象是唯一入参：单元归属判据就是地址本身，不是两个可独立错配的散参。
+    expect(api.deleteUnitSessions).toHaveBeenCalledWith(
+      WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
     );
+    expect(api.deleteUnitSessions.mock.invocationCallOrder[0]).toBeLessThan(
+      api.removeWorktree.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+    );
+  });
+
+  it('会话拆除失败（单元里还有团队成员会话）⇒ 不删树、槽位仍在、toast 报错', async () => {
+    seedActiveUnit();
+    const onShowToast = vi.fn();
+    api.deleteUnitSessions.mockRejectedValue(
+      new Error('This workspace still hosts team-member sessions.'),
+    );
+
+    renderList(onShowToast);
+    await clickRemoveAndConfirm(userEvent.setup());
+
+    await waitFor(() => expect(onShowToast).toHaveBeenCalled());
+    expect(onShowToast.mock.calls[0]?.[1]).toBe('error');
+    expect(String(onShowToast.mock.calls[0]?.[0])).toContain('team-member sessions');
+    expect(api.removeWorktree).not.toHaveBeenCalled();
+    expect(useProjectStore.getState().statuses[WT_KEY]).toBeDefined();
+    expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBe(WT_PATH);
   });
 
   it('删除命令失败时不作废槽位（工作树还在，数据仍然有效）', async () => {
@@ -243,7 +283,7 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     seedActiveUnit();
     // 后端 canonical 形态与前端派生串不同（macOS 符号链接根的常态）：激活态必须写后端形态
     const canonicalNewPath = '/private/repo/.worktrees/renamed';
-    api.canonicalWorktreePath.mockResolvedValue(canonicalNewPath);
+    api.moveUnit.mockResolvedValue(WorkspaceSession.of(PROJECT_ID, canonicalNewPath));
 
     const user = userEvent.setup();
     renderList();
@@ -262,15 +302,21 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     expect(oldPath).toBe(WT_PATH);
     expect(newPath).toBe('/repo/.worktrees/renamed');
     await waitFor(() =>
-      expect(api.canonicalWorktreePath).toHaveBeenCalledWith(PROJECT_ID, newPath),
+      expect(api.moveUnit).toHaveBeenCalledWith(
+        WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
+        newPath,
+      ),
     );
     await waitFor(() => expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined());
     expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBe(canonicalNewPath);
   });
 
-  it('改名后 canonical 归一失败时激活态回落主仓（宁可回落，不留第二种身份表示）', async () => {
+  /**
+   * 改名换的是单元身份，但**会话不拆**（agent 继续跑）：后端改指新地址，前端连带搬 tab 空间。
+   * 顺序不变量：树先到位（`renameWorktree`）→ 再归一 + 搬会话（反向会在即将不存在的旧路径上归一）。
+   */
+  it('改名后迁移会话：moveUnit 收到旧 unit + 新路径，且 renameWorktree 先于它', async () => {
     seedActiveUnit();
-    api.canonicalWorktreePath.mockRejectedValue(new Error('path is gone'));
 
     const user = userEvent.setup();
     renderList();
@@ -280,9 +326,57 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     await user.type(input, 'renamed');
     await user.keyboard('{Enter}');
 
-    await waitFor(() => expect(api.canonicalWorktreePath).toHaveBeenCalled());
-    await waitFor(() =>
-      expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBeNull(),
+    await waitFor(() => expect(api.moveUnit).toHaveBeenCalled());
+    expect(api.moveUnit).toHaveBeenCalledWith(
+      WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
+      '/repo/.worktrees/renamed',
     );
+    expect(api.renameWorktree.mock.invocationCallOrder[0]).toBeLessThan(
+      api.moveUnit.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+    );
+    // 改名不是销毁：不走删除通道（那条会结束 agent 进程）。
+    expect(api.deleteUnitSessions).not.toHaveBeenCalled();
+  });
+
+  it('迁移失败 ⇒ toast 报错，槽位作废 + 激活态回落主仓（树已改名，收尾不得跳过）', async () => {
+    seedActiveUnit();
+    const onShowToast = vi.fn();
+    api.moveUnit.mockRejectedValue(new Error('path is gone'));
+
+    const user = userEvent.setup();
+    renderList(onShowToast);
+    await user.dblClick(screen.getByTitle('Double-click to rename'));
+    const input = screen.getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'renamed');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(onShowToast).toHaveBeenCalled());
+    expect(onShowToast.mock.calls[0]?.[1]).toBe('error');
+    expect(String(onShowToast.mock.calls[0]?.[0])).toContain('path is gone');
+    // 旧身份已不存在（树真的改名了）：槽位作废、激活态回落主仓。
+    // 没拿到后端铸造的 canonical ⇒ 绝不把前端派生串写成身份（红线 8/12）。
+    await waitFor(() => expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined());
+    expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBeNull();
+  });
+
+  it('改名命令失败（树没动）⇒ 不迁移会话，槽位与激活态原样', async () => {
+    seedActiveUnit();
+    const onShowToast = vi.fn();
+    api.renameWorktree.mockRejectedValue(new Error('busy'));
+
+    const user = userEvent.setup();
+    renderList(onShowToast);
+    await user.dblClick(screen.getByTitle('Double-click to rename'));
+    const input = screen.getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'renamed');
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(onShowToast).toHaveBeenCalled());
+    expect(onShowToast.mock.calls[0]?.[1]).toBe('error');
+    expect(api.moveUnit).not.toHaveBeenCalled();
+    expect(useProjectStore.getState().statuses[WT_KEY]).toBeDefined();
+    expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBe(WT_PATH);
   });
 });

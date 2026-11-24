@@ -378,6 +378,74 @@ function destroyTerminalsByPrefix(prefix: string, options: { keepSession?: boole
   }
 }
 
+/**
+ * 把一张 `Map` 里键以前缀 `fromPrefix` 开头的条目改键到 `toPrefix`（其余分量原样保留）。
+ *
+ * **先收集再写**：边遍历边 `set` 会在目标键落在同一前缀下时重复处理，也会让 JS Map
+ * 的迭代行为变成隐式契约。冲突（目标键已存在）交给调用方的 `onConflict`：这里不替它决定
+ * 「覆盖还是丢弃」—— 正常路径不可能发生，只有 `console.warn` 一次才有诊断价值。
+ */
+function rekeyTable<T>(
+  table: Map<string, T>,
+  fromPrefix: string,
+  toPrefix: string,
+  onConflict: (key: string) => void,
+): void {
+  const moves: Array<{ from: string; to: string; value: T }> = [];
+  for (const [key, value] of table) {
+    if (!key.startsWith(fromPrefix)) continue;
+    const nextKey = `${toPrefix}${key.slice(fromPrefix.length)}`;
+    if (table.has(nextKey)) {
+      onConflict(nextKey);
+      continue;
+    }
+    moves.push({ from: key, to: nextKey, value });
+  }
+  for (const { from, to, value } of moves) {
+    table.delete(from);
+    table.set(to, value);
+  }
+}
+
+/**
+ * 单元改名：把该单元的终端缓存键搬到新 key（tab / pane 分量不变）。
+ *
+ * 键 = `session.key` + 地址层的段分隔符 + `tabId` + 分隔符 + `paneId`（分隔符只活在地址层）。
+ * 路径是 `session.key` 的尾段 ⇒ 改名换的只是**键前缀**。
+ * 不搬的后果不是「少一个 tab」而是**新建 PTY**：视图重建时按新 key 查不到条目，旧进程变成
+ * 看不见的泄漏，agent 会话被复制一份（用户视角是「改名后多出一个会话」）。
+ *
+ * 三张表 × 三个后端（cache / 重建回调 / wrapper）全部要搬 —— 漏一张就是一个「永远不自愈」
+ * 或缺 wrapper 的 pane。前缀由 `terminalAddressPrefix` 唯一铸造（本层不拼分隔符）。
+ */
+export function rekeyTerminalsForSession(from: WorkspaceSession, to: WorkspaceSession): void {
+  const fromPrefix = terminalAddressPrefix(from);
+  const toPrefix = terminalAddressPrefix(to);
+  if (fromPrefix === toPrefix) return;
+
+  let warned = false;
+  const onConflict = (key: string): void => {
+    if (warned) return;
+    warned = true;
+    console.warn(
+      `[Terminal] rekey: target key already exists, keeping it: ${terminalKeyLabel(key)}`,
+    );
+  };
+  const rekeyBackend = <T, R, W>(
+    cache: Map<string, T>,
+    rebuild: Map<string, R>,
+    wrappers: Map<string, W>,
+  ): void => {
+    rekeyTable(cache, fromPrefix, toPrefix, onConflict);
+    rekeyTable(rebuild, fromPrefix, toPrefix, onConflict);
+    rekeyTable(wrappers, fromPrefix, toPrefix, onConflict);
+  };
+
+  rekeyBackend(terminalCache, terminalRebuildCallbacks, terminalWrapperRefs);
+  rekeyBackend(wslTerminalCache, wslRebuildCallbacks, wslWrapperRefs);
+  rekeyBackend(remoteTerminalCache, remoteRebuildCallbacks, remoteWrapperRefs);
+}
+
 /** ③ 面：销毁该 session 下全部终端（删 worktree / 清 tab 空间）。 */
 export function destroyTerminalsForSession(session: WorkspaceSession): void {
   destroyTerminalsByPrefix(terminalAddressPrefix(session));
