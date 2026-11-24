@@ -62,6 +62,7 @@ export const JAVA: LanguageModule = {
       moduleRoot: javaRoot,
       filePath: ctx.filePath,
       io,
+      workspace: ctx.workspace,
       onCompileStart: (command) =>
         io.notify({
           type: 'info',
@@ -91,6 +92,7 @@ export const JAVA: LanguageModule = {
       moduleRoot: javaRoot,
       filePath: ctx.filePath,
       io,
+      workspace: ctx.workspace,
       onCompileStart: (command) =>
         io.notify({ type: 'info', title: 'Java Run', message: `Rebuilding artifacts: ${command}` }),
     });

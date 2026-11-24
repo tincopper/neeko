@@ -294,6 +294,7 @@ export function useAppShellData(): UseAppShellDataResult {
     customThemes,
     saveConfig,
     showToast,
+    saveDirtyFiles: fileView.saveDirtyFiles,
     agents,
     loading,
     handleRemoveProject,

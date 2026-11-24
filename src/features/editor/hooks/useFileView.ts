@@ -1,8 +1,10 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useActiveWorkspaceSession } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+
+import { prepareWorkspaceForRun } from '../store/saveDirtyFiles';
 
 import { useFileViewTabOps } from './useFileViewTabOps';
 
@@ -53,8 +55,14 @@ export function useFileView() {
     setError,
   });
 
+  const saveDirtyFiles = useCallback(
+    (workspace: WorkspaceSession) => prepareWorkspaceForRun(workspace),
+    [],
+  );
+
   return {
     error,
+    saveDirtyFiles,
     openFile,
     closeTab,
     activateTab,

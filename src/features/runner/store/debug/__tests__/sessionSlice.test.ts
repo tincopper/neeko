@@ -73,6 +73,22 @@ describe('sessionSlice.lastLaunch（D6：只增不丢）', () => {
     expect(dapStartSessionConfig).toHaveBeenCalled();
   });
 
+  it('捕获发起时的单元根：loadConfigs 期间切 worktree 不改道', async () => {
+    useWorkspaceStore.getState().setActiveWorkspace('p1', null);
+    useDebugStore.setState({
+      configs: [],
+      selectedConfigName: '',
+      loadConfigs: (async () => {
+        useWorkspaceStore.getState().setActiveWorkspace('p1', '/repo/.worktrees/other');
+        useDebugStore.setState({ configs: [CFG], selectedConfigName: 'cfg' });
+      }) as never,
+    });
+
+    await useDebugStore.getState().start('p1');
+
+    expect(dapStartSession).toHaveBeenCalledWith('p1', null, 'cfg', undefined);
+  });
+
   it('失败启动不覆盖既有 intent', async () => {
     dapStartSession.mockRejectedValue(new Error('boom'));
     useDebugStore.setState({

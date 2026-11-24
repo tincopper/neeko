@@ -141,6 +141,7 @@ export interface EnsureJavaArtifactsArgs {
   wait?: (ms: number) => Promise<void>;
   /** 覆盖用例名链（`@Nested` 已在调用方解析时传入完整选择器类名）；缺省 = 用文件推导。 */
   selectorClassName?: string;
+  workspace?: import('@/shared/utils/workspaceRef').WorkspaceSession;
 }
 
 export interface EnsureJavaArtifactsResult {
@@ -218,7 +219,12 @@ export async function ensureJavaArtifacts(
   onCompileStart?.(command);
   let build;
   try {
-    build = await io.runBuild({ projectId: ctx.projectId, command, cwd: moduleRoot });
+    build = await io.runBuild({
+      projectId: ctx.projectId,
+      command,
+      cwd: moduleRoot,
+      workspace: args.workspace,
+    });
   } catch (e) {
     return {
       ok: false,

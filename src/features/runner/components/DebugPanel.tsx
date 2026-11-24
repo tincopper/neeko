@@ -2,7 +2,9 @@ import React, { useCallback, useMemo } from 'react';
 
 import { cn } from '@/lib/utils';
 import { X } from '@/shared/components/icons';
+import { useRunPreflight } from '@/shared/contexts';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { Island } from '@/ui/Island';
 
 import { useDragResize } from '../hooks/useDragResize';
@@ -52,6 +54,7 @@ function DebugPanel() {
   const control = useDebugStore((s) => s.control);
   const stop = useDebugStore((s) => s.stop);
   const rerun = useDebugStore((s) => s.rerun);
+  const saveDirtyFiles = useRunPreflight();
   const lastLaunch = useDebugStore((s) => s.lastLaunch);
   const isLaunching = useDebugStore((s) => s.isLaunching);
   const setBreakpointsMuted = useDebugStore((s) => s.setBreakpointsMuted);
@@ -112,12 +115,18 @@ function DebugPanel() {
         return;
       }
       if (action === 'rerun') {
-        if (projectId) void rerun(projectId);
+        if (projectId) {
+          const workspace = activeWorkspaceSession(projectId);
+          void saveDirtyFiles(workspace).then((saved) => {
+            if (!saved || activeWorkspaceSession(projectId).key !== workspace.key) return;
+            void rerun(projectId);
+          });
+        }
         return;
       }
       void control(action);
     },
-    [control, stop, rerun, projectId],
+    [control, stop, rerun, projectId, saveDirtyFiles],
   );
 
   if (!panelOpen) return null;

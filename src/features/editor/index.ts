@@ -64,3 +64,5 @@ export { EditorProvider, useEditorContext } from '@/shared/contexts';
 export type { EditorContextValue } from '@/shared/contexts';
 export { FileActionsProvider, useFileActionsContext } from './FileActionsContext';
 export type { FileActionsContextValue } from './FileActionsContext';
+export { prepareWorkspaceForRun, saveDirtyFilesForWorkspace } from './store/saveDirtyFiles';
+export type { SaveDirtyFilesResult } from './store/saveDirtyFiles';

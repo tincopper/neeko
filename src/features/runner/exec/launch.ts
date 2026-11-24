@@ -13,6 +13,7 @@
  */
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useTaskStore } from '@/shared/store/taskStore';
+import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 
 import { capabilitiesFor, runnerFor } from '../languages';
 import type { LanguageOverlay } from '../languages/contract';
@@ -41,6 +42,10 @@ async function launchRun(
     overlay: lsp ?? undefined,
     io: langIo,
   });
+  if (ctx.workspace && activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) {
+    useTestResultsStore.getState().invalidateFile(ctx.projectId, ctx.filePath);
+    return;
+  }
   if (!plan) {
     // 阻断（语言模块已发通知）：结束 running 占位，避免 gutter 永久进行中
     useTestResultsStore.getState().invalidateFile(ctx.projectId, ctx.filePath);
@@ -48,6 +53,7 @@ async function launchRun(
   }
   let output = '';
   const runId = useTaskStore.getState().runTask(plan.command, plan.configId, {
+    workspace: ctx.workspace,
     cwd: plan.cwd,
     onOutput: (chunk) => {
       if (output.length < MAX_CAPTURED_OUTPUT_CHARS) output += chunk;
@@ -97,7 +103,9 @@ export function runMain(
       io: langIo,
     });
     if (!plan) return; // 阻断（通知已发；main 无 gutter 状态，无需清占位）
+    if (ctx.workspace && activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
     useTaskStore.getState().runTask(plan.command, plan.configId, {
+      workspace: ctx.workspace,
       cwd: plan.cwd,
       onOutput: () => {},
     });
@@ -105,24 +113,42 @@ export function runMain(
 }
 
 /** Run 单一分发入口（测试用例与 main 共用）：test → runTestCase；main → runMain。 */
-export function runTarget(target: RunTarget, ctx: TestActionContext): void {
-  if (target.kind === 'test') {
-    runTestCase(target.testCase, ctx, target.overlay ?? null);
-  } else {
-    runMain(target.entry, ctx, target.overlay ?? null);
-  }
+export function runTarget(
+  target: RunTarget,
+  ctx: TestActionContext,
+  beforeStart: (workspace: NonNullable<TestActionContext['workspace']>) => Promise<boolean>,
+): void {
+  void (async () => {
+    const workspace = ctx.workspace;
+    if (!workspace || !(await beforeStart(workspace))) return;
+    if (activeWorkspaceSession(ctx.projectId).key !== workspace.key) return;
+    if (target.kind === 'test') {
+      runTestCase(target.testCase, ctx, target.overlay ?? null);
+    } else {
+      runMain(target.entry, ctx, target.overlay ?? null);
+    }
+  })();
 }
 
 /**
  * Debug：pending 开面板 → 交语言模块（native：lldb/dlv；attach：Java jdwp）。
  * 无 Debug 能力的语言（如 TS）直接返回（UI 已隐藏按钮，防御兜底，非失败路径）。
  */
-export function debugTarget(target: RunTarget, ctx: TestActionContext): void {
+export function debugTarget(
+  target: RunTarget,
+  ctx: TestActionContext,
+  beforeStart: (workspace: NonNullable<TestActionContext['workspace']>) => Promise<boolean>,
+): void {
   const lang = targetLang(target);
   const runner = runnerFor(lang);
-  if (!capabilitiesFor(lang).debug || !runner.planDebug) return;
-  // Debug 的唯一前门：在这里认领归属，一处覆盖全部语言（失败证据的后续 pushConsole 才能盖对戳）。
-  useDebugStore.getState().claimConsole(ctx.projectId);
-  useDebugStore.getState().openPanel('console');
-  void runner.planDebug({ ctx, target, io: langIo });
+  const planDebug = runner.planDebug;
+  if (!capabilitiesFor(lang).debug || !planDebug) return;
+  void (async () => {
+    if (!ctx.workspace || !(await beforeStart(ctx.workspace))) return;
+    if (activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
+    // Debug 的唯一前门：在这里认领归属，一处覆盖全部语言（失败证据的后续 pushConsole 才能盖对戳）。
+    useDebugStore.getState().claimConsole(ctx.projectId);
+    useDebugStore.getState().openPanel('console');
+    await planDebug({ ctx, target, io: langIo });
+  })();
 }

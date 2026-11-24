@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Square, ChevronDown, Bug } from '@/shared/components/icons';
+import { useRunPreflight } from '@/shared/contexts';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { selectActiveTab } from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -35,6 +36,7 @@ function DebugRunButton() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState<LaunchConfig | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const saveDirtyFiles = useRunPreflight();
 
   const activeProject = useProjectStore((s) => s.activeProject);
   const projectId = activeProject?.id ?? null;
@@ -106,12 +108,15 @@ function DebugRunButton() {
       return;
     }
     try {
+      const workspace = activeWorkspaceSession(projectId);
+      if (!(await saveDirtyFiles(workspace))) return;
+      if (activeWorkspaceSession(projectId).key !== workspace.key) return;
       const currentFile = getActiveEditorFile(projectId);
       await start(projectId, currentFile);
     } catch {
       // error in store + console
     }
-  }, [projectId, isActive, stop, start, clearError]);
+  }, [projectId, isActive, stop, start, clearError, saveDirtyFiles]);
 
   const handleSelect = useCallback(
     (name: string) => {
@@ -127,21 +132,28 @@ function DebugRunButton() {
       setDropdownOpen(false);
       clearError();
       try {
+        const workspace = activeWorkspaceSession(projectId);
+        if (!(await saveDirtyFiles(workspace))) return;
+        if (activeWorkspaceSession(projectId).key !== workspace.key) return;
         await debugEntry(projectId, entry, getActiveEditorFile(projectId));
       } catch {
         // stored
       }
     },
-    [projectId, debugEntry, clearError],
+    [projectId, debugEntry, clearError, saveDirtyFiles],
   );
 
   const handleRunEntry = useCallback(
-    (e: React.MouseEvent, entry: EntryPoint) => {
+    async (e: React.MouseEvent, entry: EntryPoint) => {
       e.stopPropagation();
       setDropdownOpen(false);
+      if (!projectId) return;
+      const workspace = activeWorkspaceSession(projectId);
+      if (!(await saveDirtyFiles(workspace))) return;
+      if (activeWorkspaceSession(projectId).key !== workspace.key) return;
       runEntry(entry);
     },
-    [runEntry],
+    [projectId, runEntry, saveDirtyFiles],
   );
 
   const handleOpenAdd = useCallback(() => {

@@ -266,6 +266,7 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
     moduleRoot: javaRoot,
     filePath: ctx.filePath,
     io: langIo,
+    workspace: ctx.workspace,
     onCompileStart: (command) => debug.pushConsole('sys', `Rebuilding artifacts: ${command}`),
   });
   if (!gate.ok) {

@@ -14,8 +14,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { ContextMenuItem } from '@/shared/components/ContextMenu';
 import { Bug, Play } from '@/shared/components/icons';
+import { notify } from '@/shared/store/notificationStore';
 import { useOverlayStore } from '@/shared/store/overlayStore';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
+import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { debugTarget, runTarget } from '../exec/launch';
 import { runnerFor } from '../languages';
@@ -38,17 +40,48 @@ interface UseRunActionsParams {
   projectId: ProjectId;
   filePath: string;
   projectPath: string | null;
+  workspace?: WorkspaceSession;
+  saveDirtyFiles: (workspace: WorkspaceSession) => Promise<boolean>;
 }
 
 /** 稳定回调（gutter marker 的 eq 依赖回调引用），供 runCodelens 扩展注入。 */
-export function useRunActions({ projectId, filePath, projectPath }: UseRunActionsParams) {
+export function useRunActions({
+  projectId,
+  filePath,
+  projectPath,
+  workspace,
+  saveDirtyFiles,
+}: UseRunActionsParams) {
+  const beforeStart = saveDirtyFiles;
+
+  const capturedWorkspace = workspace ?? activeWorkspaceSession(projectId);
   const handleRun = useCallback(
-    (target: RunTarget) => runTarget(target, { projectId, filePath, projectPath }),
-    [projectId, filePath, projectPath],
+    (target: RunTarget) => {
+      if (activeWorkspaceSession(projectId).key !== capturedWorkspace.key) {
+        notify('Workspace changed. Run again in the active workspace.', 'error');
+        return;
+      }
+      runTarget(
+        target,
+        { projectId, filePath, projectPath, workspace: capturedWorkspace },
+        beforeStart,
+      );
+    },
+    [projectId, filePath, projectPath, capturedWorkspace, beforeStart],
   );
   const handleDebug = useCallback(
-    (target: RunTarget) => debugTarget(target, { projectId, filePath, projectPath }),
-    [projectId, filePath, projectPath],
+    (target: RunTarget) => {
+      if (activeWorkspaceSession(projectId).key !== capturedWorkspace.key) {
+        notify('Workspace changed. Debug again in the active workspace.', 'error');
+        return;
+      }
+      debugTarget(
+        target,
+        { projectId, filePath, projectPath, workspace: capturedWorkspace },
+        beforeStart,
+      );
+    },
+    [projectId, filePath, projectPath, capturedWorkspace, beforeStart],
   );
 
   // 菜单（Rust/Go/Java 用例与 main 共用同一浮层；TS 直跑不进菜单）：按 kind 分流文案与动作

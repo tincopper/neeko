@@ -28,6 +28,7 @@ function makeData(): AppShellData {
     customThemes: [],
     saveConfig: fn,
     showToast: fn,
+    saveDirtyFiles: vi.fn().mockResolvedValue(true),
     agents: [{ id: 'a1', name: 'A1', command: 'cmd' }] as AppShellData['agents'],
     loading: false,
     handleRemoveProject: fn,
@@ -130,6 +131,7 @@ describe('buildAppShellValues', () => {
     expect(fileActionsValue.onFileSave).toBe(data.fileView.saveFile);
     expect(fileActionsValue.onFileSaveTab).toBe(data.fileView.saveTabById);
     expect(fileActionsValue.onFileContentChange).toBe(data.fileView.updateTabContent);
+
     // 文件树的加载/刷新/展开均不再经 context 转发：owner + loader 由
     // useFileTreeSync 直接从 store 与 fileApi 构造并供给 FilesPanel。
   });
@@ -213,6 +215,7 @@ describe('buildAppShellValues', () => {
     expect(appProvidersProps.appValue.loading).toBe(false);
     expect(appProvidersProps.appValue.showToast).toBe(data.showToast);
     expect(appProvidersProps.appValue.saveConfig).toBe(data.saveConfig);
+    expect(appProvidersProps.runPreflight).toBe(data.saveDirtyFiles);
     expect(appProvidersProps.appValue.ideCommandOverrides).toEqual({ vscode: 'code' });
     expect(appProvidersProps.projectActionsValue).toBe(projectActionsValue);
     expect(appProvidersProps.fileActionsValue).toBe(fileActionsValue);

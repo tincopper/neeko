@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { AppProvider } from '@/shared/contexts';
+import { AppProvider, RunPreflightProvider } from '@/shared/contexts';
 
 export type ToastFn = (message: string, type?: 'info' | 'error') => void;
 
@@ -11,20 +11,22 @@ export type ToastFn = (message: string, type?: 'info' | 'error') => void;
 export function createAppProviderWrapper(showToast: ToastFn = () => {}) {
   return function AppProviderWrapper({ children }: { children: ReactNode }) {
     return (
-      <AppProvider
-        value={{
-          config: {} as never,
-          customThemes: [],
-          agents: [],
-          agentInstalledMap: {},
-          loading: false,
-          ideCommandOverrides: {},
-          showToast,
-          saveConfig: async () => {},
-        }}
-      >
-        {children}
-      </AppProvider>
+      <RunPreflightProvider value={async () => true}>
+        <AppProvider
+          value={{
+            config: {} as never,
+            customThemes: [],
+            agents: [],
+            agentInstalledMap: {},
+            loading: false,
+            ideCommandOverrides: {},
+            showToast,
+            saveConfig: async () => {},
+          }}
+        >
+          {children}
+        </AppProvider>
+      </RunPreflightProvider>
     );
   };
 }

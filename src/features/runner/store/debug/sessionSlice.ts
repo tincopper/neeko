@@ -138,6 +138,8 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     start: async (projectId, currentFile) => {
       // 互斥位 check 必须最先（resetSession 之前）：并发双链时不得误清在途链的会话状态。
       if (get().isLaunching) return;
+      // 启动单元根在入参时捕获：loadConfigs 返回前用户可能切 worktree，运行必须与保存门同单元。
+      const workspaceRoot = activeWorkspaceRoot(projectId);
       get().claimConsole(projectId);
       // Fresh session: clear previous console output for this project (do not append across runs).
       resetSession();
@@ -163,7 +165,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       set({ isLaunching: true });
       try {
         await launchSession(projectId, config, () =>
-          dapStartSession(projectId, activeWorkspaceRoot(projectId), name, currentFile),
+          dapStartSession(projectId, workspaceRoot, name, currentFile),
         );
         recordLaunch(projectId, config);
       } finally {
@@ -175,6 +177,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       // 单一 chokepoint：所有启动链（含 rerun 重放、Java attach 经此）在此 check+set；
       // check 在 resetSession 之前，且认领必须先于 reset（reset 只清本项目行）。
       if (get().isLaunching) return;
+      const workspaceRoot = activeWorkspaceRoot(projectId);
       get().claimConsole(projectId);
       if (opts?.reset !== false) resetSession();
       set({ isLaunching: true });
@@ -182,8 +185,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         await launchSession(
           projectId,
           config,
-          opts?.starter ??
-            (() => dapStartSessionConfig(projectId, activeWorkspaceRoot(projectId), config)),
+          opts?.starter ?? (() => dapStartSessionConfig(projectId, workspaceRoot, config)),
         );
         // starter 闭包透传（Java attach 重放一致，D7）。
         recordLaunch(projectId, config, opts?.starter);

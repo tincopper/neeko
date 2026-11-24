@@ -78,7 +78,9 @@ export const langIo: LangIo = {
       // 执行单元根由本门面派生（语言模块不感知 worktree）：后端用它做 cwd 的
       // containment 基准。`null` = 主仓单元（后端收敛成项目根）。
       // 复用命令式唯一派生点，不在语言 IO 层重复调 `selectActiveCheckoutPath`。
-      worktreePath: activeWorkspaceRoot(spec.projectId),
+      worktreePath: spec.workspace
+        ? spec.workspace.worktreePath
+        : activeWorkspaceRoot(spec.projectId),
       command: spec.command,
       cwd: spec.cwd,
     }),

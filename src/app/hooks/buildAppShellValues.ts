@@ -5,7 +5,7 @@ import AppProviders from '@/app/AppProviders';
 import type { FileActionsContextValue } from '@/features/editor/FileActionsContext';
 import type { ConnectionProjectContextValue } from '@/features/project';
 import type { ProjectActionsContextValue } from '@/features/project/ProjectContext';
-import { AppProvider, type EditorContextValue } from '@/shared/contexts';
+import { AppProvider, type EditorContextValue, type RunPreflight } from '@/shared/contexts';
 
 type AppProvidersProps = Omit<React.ComponentProps<typeof AppProviders>, 'children'>;
 type AppModalsProps = React.ComponentProps<typeof AppModals>;
@@ -26,6 +26,7 @@ export interface AppShellData {
   customThemes: AppValue['customThemes'];
   saveConfig: AppValue['saveConfig'];
   showToast: AppValue['showToast'];
+  saveDirtyFiles: RunPreflight;
   agents: AppValue['agents'];
   loading: AppValue['loading'];
   // project actions
@@ -116,6 +117,7 @@ export function buildAppShellValues(data: AppShellData) {
     customThemes,
     saveConfig,
     showToast,
+    saveDirtyFiles,
     agents,
     loading,
     handleRemoveProject,
@@ -270,6 +272,7 @@ export function buildAppShellValues(data: AppShellData) {
     fileActionsValue,
     connectionProjectValue,
     editorValue,
+    runPreflight: saveDirtyFiles,
   };
 
   const appModalsProps: AppModalsProps = {

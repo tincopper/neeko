@@ -3,6 +3,7 @@ import React, { useMemo, useRef, useState } from 'react';
 
 import { useRunActions } from '@/features/runner';
 import ContextMenu from '@/shared/components/ContextMenu';
+import { useRunPreflight } from '@/shared/contexts';
 import type { AppTheme, FileTab } from '@/shared/types';
 import { sourceIdentityOf } from '@/shared/utils/fileRef';
 
@@ -167,10 +168,13 @@ function FileEditor({
 
   // 可运行动作（TS 点击直跑 → Task Console；Rust/Go/Java 测试用例与 main 入口
   // 点击弹 Run/Debug 下拉菜单 → Run 走 Task Console / Debug 走 DAP 会话）
+  const saveDirtyFiles = useRunPreflight();
   const { handleRun, menu, menuItems, openMenu, closeMenu } = useRunActions({
     projectId: tab.workspace.projectId,
     filePath: tab.filePath,
     projectPath,
+    workspace: tab.workspace,
+    saveDirtyFiles,
   });
   // 统一 gutter 单列：断点红点常驻 + 可运行 play 标记叠加（测试用例与 main 共用）。
   const bpGutterExt = useUnifiedGutterExtension({

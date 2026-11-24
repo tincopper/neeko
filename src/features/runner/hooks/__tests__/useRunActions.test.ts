@@ -12,6 +12,7 @@ const mockOpenDebugPanel = vi.hoisted(() => vi.fn());
 const mockPushConsole = vi.hoisted(() => vi.fn());
 const mockInvoke = vi.hoisted(() => vi.fn());
 const mockHomeDir = vi.hoisted(() => vi.fn());
+const mockBeforeStart = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: mockHomeDir }));
 vi.mock('@/features/task/taskRunner', async (importOriginal) => {
@@ -92,6 +93,7 @@ import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useTaskStore } from '@/shared/store/taskStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
+import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { benchmarkDebugLabel, benchmarkRunLabel } from '../../languages/go/labels';
 import { mainDebugLabel, mainRunLabel } from '../../languages/labels';
@@ -99,6 +101,7 @@ import { useRunActions } from '../useRunActions';
 
 describe('useRunActions', () => {
   beforeEach(() => {
+    mockBeforeStart.mockReset().mockResolvedValue(true);
     mockStart.mockReset();
     mockStartWithConfig.mockReset();
     mockStartJavaAttach.mockReset();
@@ -159,6 +162,7 @@ describe('useRunActions', () => {
     it('should_launch_vitest_command_via_task_console', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/a.test.ts',
           projectPath: '/tmp/proj',
@@ -187,6 +191,7 @@ describe('useRunActions', () => {
       useWorkspaceStore.getState().setActiveWorkspace('proj-1', '/tmp/proj/.worktrees/fix-1');
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -210,6 +215,7 @@ describe('useRunActions', () => {
     it('should_launch_go_test_via_task_console_with_anchored_run_and_json', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -237,6 +243,7 @@ describe('useRunActions', () => {
     it('should_launch_junit_launcher_via_task_console_for_java_cases', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -272,6 +279,7 @@ describe('useRunActions', () => {
       mockInvoke.mockResolvedValue(false);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -307,6 +315,7 @@ describe('useRunActions', () => {
       // path、test=false 目标、名称未对齐）→ 必须显式告警并附命令，而不是只清 running。
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -345,6 +354,7 @@ describe('useRunActions', () => {
       // 若解析器不收口，matched=0 会被 P0 的零命中告警误判为「过滤器/target 不覆盖」。
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -391,6 +401,7 @@ describe('useRunActions', () => {
       // 编译失败（exit != 0）已有 Task Console 错误输出 → 不重复告警
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -418,6 +429,7 @@ describe('useRunActions', () => {
     it('should_begin_run_before_spawn_and_land_libtest_result_on_exit', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -460,6 +472,7 @@ describe('useRunActions', () => {
     it('should_land_failed_status_with_stdout_summary_and_drop_non_matching_events', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -499,6 +512,7 @@ describe('useRunActions', () => {
     it('should_clear_running_state_when_output_has_no_libtest_events', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -557,6 +571,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/a.test.ts',
           projectPath: '/tmp/proj',
@@ -592,6 +607,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/a.test.ts',
           projectPath: '/tmp/proj',
@@ -610,6 +626,7 @@ describe('useRunActions', () => {
       mockStart.mockRejectedValue(new Error('spawn failed'));
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -629,6 +646,7 @@ describe('useRunActions', () => {
     it('should_land_go_test2json_status_on_exit_for_go_cases', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -673,6 +691,7 @@ describe('useRunActions', () => {
       // 即完成一次动态发现；父级状态仍按源码 fn 名对齐，子测试事件不污染 cases。
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -714,6 +733,7 @@ describe('useRunActions', () => {
     it('Go 子测试发现：benchmark 目标不产出子测试（b.Run 归 P2 基准语义，不在本期范围）', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -746,6 +766,7 @@ describe('useRunActions', () => {
     it('should_clear_go_running_state_when_output_has_no_test2json_events', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -798,6 +819,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -862,6 +884,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -907,6 +930,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -932,6 +956,7 @@ describe('useRunActions', () => {
     it('Go：go run 包目录进 Task Console', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'cmd/agent/main.go',
           projectPath: '/tmp/proj',
@@ -954,6 +979,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: '/tmp/proj/cmd/agent/main.go',
           projectPath: '/tmp/proj',
@@ -970,6 +996,7 @@ describe('useRunActions', () => {
     it('Rust：cargo run 进 Task Console（cwd = run 根）', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/main.rs',
           projectPath: '/tmp/proj',
@@ -986,6 +1013,7 @@ describe('useRunActions', () => {
     it('Java：java -cp target 输出 + FQCN 进 Task Console', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/main/java/com/example/App.java',
           projectPath: '/tmp/proj',
@@ -1012,6 +1040,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/main/java/com/example/App.java',
           projectPath: '/tmp/proj',
@@ -1042,6 +1071,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'cmd/agent/main.go',
           projectPath: '/tmp/proj',
@@ -1076,6 +1106,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: '/tmp/proj/cmd/agent/main.go',
           projectPath: '/tmp/proj',
@@ -1119,6 +1150,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: '/tmp/proj/cmd/agent/main.go',
           projectPath: '/tmp/proj',
@@ -1157,6 +1189,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/main.rs',
           projectPath: '/tmp/proj',
@@ -1180,6 +1213,7 @@ describe('useRunActions', () => {
     it('Java：编译产物预检通过 → startJavaAttach（jdwp 命令）', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/main/java/com/example/App.java',
           projectPath: '/tmp/proj',
@@ -1210,6 +1244,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/main/java/com/example/App.java',
           projectPath: '/tmp/proj',
@@ -1246,7 +1281,14 @@ describe('useRunActions', () => {
     };
 
     const renderDebugHook = (filePath = 'src/lib.rs') =>
-      renderHook(() => useRunActions({ projectId: 'proj-1', filePath, projectPath: '/tmp/proj' }));
+      renderHook(() =>
+        useRunActions({
+          saveDirtyFiles: mockBeforeStart,
+          projectId: 'proj-1',
+          filePath,
+          projectPath: '/tmp/proj',
+        }),
+      );
 
     const notifiedWith = (part: string) =>
       useNotificationStore.getState().notifications.some((n) => n.message.includes(part));
@@ -1311,6 +1353,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src-tauri/src/agent/chat/adapter/serve.rs',
           projectPath: '/tmp/proj',
@@ -1360,6 +1403,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src-tauri/src/lib.rs',
           projectPath: '/tmp/proj',
@@ -1533,6 +1577,7 @@ describe('useRunActions', () => {
     it('should_ignore_debug_for_ts_cases', async () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/a.test.ts',
           projectPath: '/tmp/proj',
@@ -1559,6 +1604,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -1609,6 +1655,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -1637,6 +1684,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: '/tmp/proj/pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -1665,6 +1713,7 @@ describe('useRunActions', () => {
     const renderJavaDebugHook = () =>
       renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -1763,6 +1812,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'learning-algorithm/src/main/java/com/tomgs/algorithm/base/BaseTest.java',
           projectPath: '/tmp/proj',
@@ -1868,6 +1918,7 @@ describe('useRunActions', () => {
       });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/test/java/com/example/CalculatorTest.java',
           projectPath: '/tmp/proj',
@@ -1899,6 +1950,7 @@ describe('useRunActions', () => {
     it('openMenu_stores_case_with_click_position_and_reports_overlay_open', () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -1916,6 +1968,7 @@ describe('useRunActions', () => {
     it('menu_shows_run_and_debug_labeled_with_test_name_for_rust_cases', () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -1939,6 +1992,7 @@ describe('useRunActions', () => {
     it('menu_labels_follow_the_opened_case_name', () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -1966,6 +2020,7 @@ describe('useRunActions', () => {
       );
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -2001,6 +2056,7 @@ describe('useRunActions', () => {
     it('main 入口复用同一菜单：Run/Debug 带描述文案', () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'cmd/agent/main.go',
           projectPath: '/tmp/proj',
@@ -2035,6 +2091,7 @@ describe('useRunActions', () => {
         ]);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2078,6 +2135,7 @@ describe('useRunActions', () => {
 
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2121,6 +2179,7 @@ describe('useRunActions', () => {
 
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2148,6 +2207,7 @@ describe('useRunActions', () => {
         .recordSubtests('proj-1', 'pkg/math/add_test.go', 'TestTable', ['TestTable/with.dot']);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2179,6 +2239,7 @@ describe('useRunActions', () => {
       useTestResultsStore.setState({ files: {}, versions: {} });
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2204,6 +2265,7 @@ describe('useRunActions', () => {
         .recordSubtests('proj-1', 'src/lib.rs', 'parse_simple', ['parse_simple/x']);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -2233,6 +2295,7 @@ describe('useRunActions', () => {
         ]);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2270,6 +2333,7 @@ describe('useRunActions', () => {
         .recordSubtests('proj-1', 'pkg/math/add_test.go', 'TestTable', ['TestTable/zero']);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2299,6 +2363,7 @@ describe('useRunActions', () => {
         .recordSubtests('proj-1', 'pkg/math/add_test.go', 'T', ['T/outer', 'T/outer/inner']);
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'pkg/math/add_test.go',
           projectPath: '/tmp/proj',
@@ -2325,6 +2390,7 @@ describe('useRunActions', () => {
     it('closeMenu_clears_state_and_releases_overlay', () => {
       const { result } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -2348,6 +2414,7 @@ describe('useRunActions', () => {
     it('releases_overlay_on_unmount_while_menu_open', () => {
       const { result, unmount } = renderHook(() =>
         useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
           filePath: 'src/lib.rs',
           projectPath: '/tmp/proj',
@@ -2399,6 +2466,7 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
         projectId: 'proj-1',
         filePath: 'pkg/math/add_test.go',
         projectPath: '/tmp/proj',
+        saveDirtyFiles: mockBeforeStart,
       }),
     );
 
@@ -2441,5 +2509,73 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
       "Test 'TestTable/zero'",
       "Debug 'Test TestTable/zero'",
     ]);
+  });
+
+  describe('Run/Debug preflight（保存失败必须阻断启动）', () => {
+    it('save 返回 false → Run 不创建任务会话', async () => {
+      mockBeforeStart.mockResolvedValue(false);
+      const { result } = renderHook(() =>
+        useRunActions({
+          projectId: 'proj-1',
+          filePath: 'src/a.test.ts',
+          projectPath: '/tmp/proj',
+          saveDirtyFiles: mockBeforeStart,
+        }),
+      );
+
+      const startsBefore = mockStart.mock.calls.length;
+      act(() =>
+        result.current.handleRun({ kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } }),
+      );
+
+      await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
+      expect(mockStart.mock.calls.length).toBe(startsBefore);
+    });
+
+    it('发起后切换 Workspace → 不启动并提示', () => {
+      const { result } = renderHook(() =>
+        useRunActions({
+          projectId: 'proj-1',
+          filePath: 'src/a.ts',
+          projectPath: '/tmp/proj',
+          workspace: WorkspaceSession.of('proj-1', null),
+          saveDirtyFiles: mockBeforeStart,
+        }),
+      );
+      useWorkspaceStore.getState().setActiveWorkspace('proj-1', '/repo/.worktrees/other');
+      const savesBefore = mockBeforeStart.mock.calls.length;
+      const startsBefore = mockStart.mock.calls.length;
+
+      act(() => result.current.handleRun({ kind: 'main' }));
+
+      expect(mockBeforeStart.mock.calls.length).toBe(savesBefore);
+      expect(mockStart.mock.calls.length).toBe(startsBefore);
+      expect(useNotificationStore.getState().notifications.at(-1)?.message).toContain(
+        'Workspace changed',
+      );
+    });
+
+    it('save 返回 false → Debug 不进入无头构建', async () => {
+      mockBeforeStart.mockResolvedValue(false);
+      const { result } = renderHook(() =>
+        useRunActions({
+          projectId: 'proj-1',
+          filePath: 'pkg/math/add_test.go',
+          projectPath: '/tmp/proj',
+          saveDirtyFiles: mockBeforeStart,
+        }),
+      );
+
+      act(() =>
+        result.current.handleDebug({
+          kind: 'test',
+          testCase: { name: 'TestAdd', line: 3, lang: 'go' },
+        }),
+      );
+
+      await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
+      expect(mockInvoke.mock.calls.filter((c) => c[0] === 'debug_build_test_binary')).toEqual([]);
+      expect(mockStartWithConfig).not.toHaveBeenCalled();
+    });
   });
 });

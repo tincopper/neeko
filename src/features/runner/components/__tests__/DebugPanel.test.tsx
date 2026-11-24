@@ -1,11 +1,13 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/shared/contexts/AppContext', () => ({
   useAppContext: () => ({ config: {} }),
 }));
 
+import { RunPreflightProvider } from '@/shared/contexts/RunPreflightContext';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 
 import DebugPanel from '../../components/DebugPanel';
 import { useDebugStore } from '../../store/debugStore';
@@ -55,6 +57,8 @@ function switchActiveProject(projectId: string) {
 
 beforeEach(() => {
   seed();
+  useWorkspaceStore.setState({ byProject: {} });
+  useWorkspaceStore.getState().setActiveWorkspace('p1', null);
 });
 
 describe('DebugPanel Console 页签 — 归属按项目，而非会话', () => {
@@ -123,5 +127,49 @@ describe('DebugPanel Console 页签 — 归属按项目，而非会话', () => {
 
     expect(screen.queryByText('A failed')).not.toBeInTheDocument();
     expect(screen.getByText('No debug output yet for this project')).toBeInTheDocument();
+  });
+});
+
+describe('DebugPanel Rerun — 保存门与单元一致性', () => {
+  function renderWithPreflight(save: (workspace: unknown) => Promise<boolean>, replay: () => void) {
+    useDebugStore.setState({
+      lastLaunch: { projectId: 'p1' as never, label: 'cfg', replay },
+      isLaunching: false,
+    });
+    render(
+      <RunPreflightProvider value={save as never}>
+        <DebugPanel />
+      </RunPreflightProvider>,
+    );
+    fireEvent.click(screen.getByTitle(/^Rerun/));
+  }
+
+  it('保存失败时不重放启动链', async () => {
+    const replay = vi.fn();
+    const save = vi.fn(async () => false);
+    renderWithPreflight(save, replay);
+
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(replay).not.toHaveBeenCalled();
+  });
+
+  it('保存成功后重放上一次启动', async () => {
+    const replay = vi.fn();
+    const save = vi.fn(async () => true);
+    renderWithPreflight(save, replay);
+
+    await waitFor(() => expect(replay).toHaveBeenCalledTimes(1));
+  });
+
+  it('保存期间切换单元则放弃重放', async () => {
+    const replay = vi.fn();
+    const save = vi.fn(async () => {
+      useWorkspaceStore.getState().setActiveWorkspace('p1', '/repo/.worktrees/other');
+      return true;
+    });
+    renderWithPreflight(save, replay);
+
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(replay).not.toHaveBeenCalled();
   });
 });

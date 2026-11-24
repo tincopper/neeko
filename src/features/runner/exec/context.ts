@@ -6,7 +6,7 @@ import {
   selectActiveCheckoutPath,
   useWorkspaceStore,
 } from '@/shared/store/workspaceStore';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
+import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 /** Run/Debug 动作上下文（editor tab + 项目根）。 */
 export interface TestActionContext {
@@ -15,6 +15,8 @@ export interface TestActionContext {
   filePath: string;
   /** 项目根绝对路径（worktree 未激活时的 cwd 兜底）。 */
   projectPath: string | null;
+  /** Workspace captured when the action was requested; prevents a later workspace switch retargeting it. */
+  workspace?: WorkspaceSession;
 }
 
 /** 运行输出累计上限（libtest JSON 行与 vitest 报告体量有限，防极端无界拼接）。 */
@@ -37,5 +39,6 @@ export function activeWorkspaceRoot(projectId: ProjectId): string | null {
 /** 运行当前生效的工作目录：该项目的当前 Workspace 根（主仓回落项目根）。
  *  经 `activeWorkspaceRootOf` 单一 mint 派生（与任务侧同源）。 */
 export function runCwdOf(ctx: TestActionContext): string {
+  if (ctx.workspace) return ctx.workspace.worktreePath ?? ctx.projectPath ?? '';
   return activeWorkspaceRootOf(ctx.projectId, ctx.projectPath ?? '') ?? '';
 }

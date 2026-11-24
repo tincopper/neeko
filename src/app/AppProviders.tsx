@@ -5,7 +5,12 @@ import { FileActionsProvider } from '@/features/editor/FileActionsContext';
 import { ConnectionProjectProvider } from '@/features/project';
 import { ProjectActionsProvider } from '@/features/project/ProjectContext';
 import { DockRegistryProvider } from '@/layout';
-import { AppProvider, EditorProvider, TerminalInsertProvider } from '@/shared/contexts';
+import {
+  AppProvider,
+  EditorProvider,
+  RunPreflightProvider,
+  TerminalInsertProvider,
+} from '@/shared/contexts';
 
 import ComposeProviders from './utils/ComposeProviders';
 
@@ -21,6 +26,7 @@ interface AppProvidersProps {
   fileActionsValue: FileActionsProviderValue;
   connectionProjectValue: ConnectionProjectProviderValue;
   editorValue: EditorProviderValue;
+  runPreflight: ComponentProps<typeof RunPreflightProvider>['value'];
   children: ReactNode;
 }
 
@@ -30,6 +36,7 @@ function AppProviders({
   fileActionsValue,
   connectionProjectValue,
   editorValue,
+  runPreflight,
   children,
 }: AppProvidersProps) {
   return (
@@ -44,6 +51,7 @@ function AppProviders({
         <FileActionsProvider key="file-actions" value={fileActionsValue} />,
         <ConnectionProjectProvider key="connection-project" value={connectionProjectValue} />,
         <EditorProvider key="editor" value={editorValue} />,
+        <RunPreflightProvider key="run-preflight" value={runPreflight} />,
         // 纯装配型 Provider（无依赖，逻辑平级）：终端/agent 输入能力 + dock 面板 registry
         <TerminalInsertProvider key="terminal-insert" />,
         <DockRegistryProvider key="dock-registry" registry={dockPanelRegistry} />,

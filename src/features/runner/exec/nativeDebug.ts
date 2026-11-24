@@ -9,6 +9,7 @@
  * 编排层不做 IO：构建经 `languages/io` 的 [`langIo`]（唯一 IO 边界），语言 hook 也不直接触 Tauri。
  */
 import { useDebugStore } from '@/features/runner/store/debugStore';
+import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 
 import { langIo } from '../languages/io';
 import type { RunTarget } from '../runTarget';
@@ -55,7 +56,12 @@ export async function runNativeBuild(
   cwd: string,
 ): Promise<NativeDebugBuild> {
   try {
-    const result = await langIo.runBuild({ projectId: ctx.projectId, command, cwd });
+    const result = await langIo.runBuild({
+      projectId: ctx.projectId,
+      command,
+      cwd,
+      workspace: ctx.workspace,
+    });
     return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
@@ -118,6 +124,13 @@ export async function runNativeDebug(
     return;
   }
   const cwd = runCwdOf(ctx);
+  if (ctx.workspace && activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) {
+    failDebugSession({
+      projectId: ctx.projectId,
+      message: 'Workspace changed during debug build; debug not started.',
+    });
+    return;
+  }
   try {
     await useDebugStore
       .getState()

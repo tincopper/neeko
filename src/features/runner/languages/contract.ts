@@ -20,7 +20,7 @@
  * 依赖方向：`languages/<lang>/` → 本文件（+ `syntax/` 工具箱 + `exec/` 通用原语）；
  * 反向依赖（通用层直导某语言目录）由护栏测试钉死。
  */
-import type { ProjectId } from '@/shared/utils/workspaceRef';
+import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import type { TestActionContext } from '../exec/context';
 import type { RunTarget } from '../runTarget';
@@ -144,6 +144,7 @@ export interface LangIo {
     projectId: ProjectId;
     command: string;
     cwd: string;
+    workspace?: WorkspaceSession;
   }): Promise<{ exitCode: number; stdout: string; stderr: string }>;
   /** 用户通知（语言模块的失败/指引出口）。 */
   notify(n: { type: 'error' | 'warning' | 'info'; title: string; message: string }): void;

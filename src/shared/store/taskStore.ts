@@ -31,7 +31,9 @@ import { workspaceRootOf } from '@/shared/utils/workspaceRef';
 
 /** Optional cwd override + output/exit observers for programmatic runs (editor test Run/Debug). */
 export interface RunTaskOptions {
-  /** cwd 覆盖（语言 runner 的模块子目录，须落在运行根之内）；缺省 = 激活 Workspace 的运行根。 */
+  /** Workspace captured when this launch was requested; otherwise use the active workspace. */
+  workspace?: WorkspaceSession;
+  /** cwd 覆盖（语言 runner 的模块子目录，须落在运行根之内）；缺省 = Workspace 的运行根。 */
   cwd?: string;
   onOutput?: (chunk: string) => void;
   onExit?: (exitCode: number) => void;
@@ -434,16 +436,24 @@ export const useTaskStore = create<TaskStoreState>((rawSet, get) => {
     },
 
     runTask: (command: string, configId: string, options?: RunTaskOptions) => {
-      const activeProject = useProjectStore.getState().activeProject;
-      if (!activeProject) {
+      const projectState = useProjectStore.getState();
+      const activeProject = projectState.activeProject;
+      const projectId = options?.workspace?.projectId ?? activeProject?.id;
+      if (!projectId) {
         console.error('No active project to run task in');
         return null;
       }
 
-      const projectId = activeProject.id;
-      // 运行根由 Workspace 身份派生（worktree 视图下不得用项目根）。
-      const workspace = activeWorkspaceSession(projectId);
-      const projectPath = workspaceRootOf(workspace.key, activeProject.path || '');
+      const project =
+        projectState.projects?.find((item) => item.id === projectId) ??
+        (activeProject?.id === projectId ? activeProject : undefined);
+      if (!project) {
+        console.error(`No project found for task workspace: ${projectId}`);
+        return null;
+      }
+      // 运行根由被捕获的 Workspace 身份派生；异步 preflight 期间切换 workspace 不得重定向进程。
+      const workspace = options?.workspace ?? activeWorkspaceSession(projectId);
+      const projectPath = workspaceRootOf(workspace.key, project.path || '');
 
       const name = resolveTaskName(get, configId, command);
       const sessions = get().consoleSessions;
