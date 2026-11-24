@@ -1745,3 +1745,50 @@ Session summary was not supplied.
 
 - AC2 待人工：280px 下典型场景内容高度相对现状下降 ≥40%（jsdom 无布局引擎，需开面板对照原型）
 - C 档 R11（任务板退为中央 tab）默认不做，需另开裁决
+
+
+## Session 496: team-container-sidebar: 团队升为项目层容器（7 轮迭代 + 回填）
+<!-- trellis-session: v=2 fp=49f326808c32c4a8 -->
+
+**Date**: 2026-11-24
+**Task**: team-container-sidebar: 团队升为项目层容器（7 轮迭代 + 回填）
+**Branch**: `main`
+
+### Summary
+
+侧栏把团队从「单元下的会话行」升为项目下的容器行：成员会话按 attribution 跨单元归属挂到团队下；团队行复用 SessionRow kind='team' 与单元行同构；被团队占用且冗余的工作树不再列地点行。
+
+### Main Changes
+
+- 新增 teamRosterStore（展开才拉、按队缓存、脉冲标 stale）+ memberSessionsByTeam selector
+- ProjectTeamEntries 适配层挂 provider 与 useTeamEntryActions，ProjectTeamList 保持团队域
+- TeamMarker / UnitTeamMarker / unitBadge / extraChildCount 全部删除，改行首 Users 图标
+- 当前行判据收成 teamRowSelection::currentTeamIdOf 一份；activeTeam 带 projectId 让跨项目串高亮不可表达
+- useTeamFreeWorktrees：隐藏 = 冗余（有我的会话或就是当前单元则保留），主仓永不过滤
+- spec：state-management.md「团队是跨单元容器，不是地点」+ team-domain.md 同一条
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `395b38cb` | feat(agent-team): cache team rosters per team behind the team pulse |
+| `bcb1b197` | refactor(live-sessions): group member sessions by team and keep unit rows lit |
+| `3ad0d70b` | feat(shared): add a team row shape to SessionRow |
+| `ef5ea074` | feat(team-sidebar): render teams as project-level container rows |
+| `0a00f61a` | docs(spec): record container rows and the single current-row derivation |
+| `9749d08f` | chore(trellis): record the team container sidebar task |
+| `12108a3c` | chore(merge): land the team container sidebar and team work on main |
+
+### Testing
+
+- [OK] vitest agent-team + live-sessions + shared/selectors + project + connection ⇒ 90 files / 894 tests 全绿
+- [OK] pnpm check:quick 全绿（PRD 的 Check 阶段另修了花名册在脉冲落在在飞请求期间永久停版的缺陷）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 成员独立 workspace：后端 execution::workspace_cwd 仍要求成员路径在团队根内（execution.rs:400），放开后成员行下加空间子项
+- 届时 useTeamFreeWorktrees 的判据从「团队的树」扩成「团队 ∪ 成员的树」
