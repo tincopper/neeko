@@ -1702,3 +1702,46 @@ Session summary was not supplied.
 ### Next Steps
 
 - 可选后续：历史遗留的孤儿条目可按单元跑一次 deleteUnitSessions 清扫；成员自带 worktree（成员空间）到来时复用同两条入口
+
+
+## Session 495: team-panel-density: A+B 落地（头部两行 / 花名册单行 / 任务板扁平分组）
+<!-- trellis-session: v=2 fp=9c7f31f25d9bc248 -->
+
+**Date**: 2026-11-24
+**Task**: team-panel-density: A+B 落地（头部两行 / 花名册单行 / 任务板扁平分组）
+**Branch**: `main`
+
+### Summary
+
+面板密度优化 A+B+B+ 三档全部落地：头部折成两行并把关闭/恢复/改名/刷新收进 ⋯ 菜单；花名册行缩成两行卡片（persona 回行内、动作改图标）；任务板扁平分组 + 空列汇总 + 可折叠任务区。
+
+### Main Changes
+
+- TeamHeaderMenu 复用 useTeamDestructives / useTeamResumePanel / useTeamRename，不产生第二套关闭/恢复/改名
+- memberChips 增加 memberRowMeta（行内最小元信息），workspaceLabel 增加 nonDefaultWorkspaceLabel（shared ⇒ 不渲染）
+- TaskCardRow 的 showState 按列判（column.states.length > 1）；TeamTaskSection 从 TeamView 抽出以过 300 行红线
+- spec：component-guidelines.md「团队面板密度契约」+ team-domain.md 的 C 档两处承载
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3ff71d46` | feat(agent-team): fold the team header into two lines with a menu |
+| `23bd7ec2` | feat(agent-team): slim roster rows down to a two-line card |
+| `2a24f7fb` | feat(agent-team): compact the task board and cut card noise |
+| `82f09e86` | docs(spec): record the team panel density contract |
+| `fb298779` | chore(trellis): update team panel density task notes |
+
+### Testing
+
+- [OK] vitest agent-team + live-sessions + shared/selectors + project + connection ⇒ 90 files / 894 tests 全绿
+- [OK] pnpm check:quick 15/15 护栏通过（含 lint_fe / component_size / ui_style_tokens）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- AC2 待人工：280px 下典型场景内容高度相对现状下降 ≥40%（jsdom 无布局引擎，需开面板对照原型）
+- C 档 R11（任务板退为中央 tab）默认不做，需另开裁决
