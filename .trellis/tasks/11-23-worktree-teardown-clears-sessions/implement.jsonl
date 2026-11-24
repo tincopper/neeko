@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "关 tab / 注销 / 删除三条转移的唯一入口与顺序契约（delete_session 编排、成员归属门）"}
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "worktree 删除的幂等契约、单元身份先解析、写命令 status 收口与护栏覆盖范围"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "单元槽位作废 / 激活态回落不变量，删除单元后的派生层口径"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "域动作层 hook 的职责边界（视图态 vs 域事务）"}

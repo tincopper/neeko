@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "测试写法与门禁频次"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Rust 侧测试与收口判据"}

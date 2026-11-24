@@ -1558,3 +1558,119 @@ Session summary was not supplied.
 ### Next Steps
 
 - 真机四入口验收由用户逐步确认；TaskConsoleOutput 渲染指纹问题（output.length 当 diff 指纹会漏显示/错位拼接）待单独任务
+
+
+## Session 490: 删除 worktree 前先拆该单元的 live sessions
+<!-- trellis-session: v=2 fp=afc53b2f7a2f37d3 -->
+
+**Date**: 2026-11-23
+**Task**: 删除 worktree 前先拆该单元的 live sessions
+**Branch**: `main`
+
+### Summary
+
+新增 app::session_lifecycle::delete_unit_sessions：按 workspaceKey 取该单元全部 live sessions，先过成员归属门（Conflict，一条不动），再逐条复用 delete_session；前端 deleteUnitSessions（关 tab 空间 → IPC）成为删树/删单元的唯一拆除入口，本地与 WSL/SSH 两侧栏都在 remove_worktree 之前 await 它。
+
+### Main Changes
+
+- src-tauri/src/app/session_lifecycle.rs: delete_unit_sessions_in + 命令 + unit_team_member_refusal + 4 条单测；src-tauri/src/lib.rs 注册；src/features/live-sessions/{api,live-sessionsApi|utils/sessionRowActions|index} 新增 deleteUnitLiveSessions / deleteUnitSessions；useWorktreeListActions 与 useConnectionWorktreeActions 接线；WorktreeList.test 改为门面 mock + 顺序断言 + 失败中止用例；新增 useConnectionWorktreeActions.test.ts；spec: agent-chat-transports（销毁单元那行改为有实现）、state-management（单元删除收口清单）、git-domain（§10 补删除单元顺序与为何不塞进 remove_worktree）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test delete_unit_sessions（4 passed）· cargo clippy -D warnings（OK）· pnpm check:quick（27/27 通过）· vitest: WorktreeList / sessionRowActions / connection 全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 可选后续：rename_worktree 的同类孤儿（改名后旧 key 的会话）另开任务；历史遗留孤儿条目可按单元跑一次 delete_unit_sessions 清扫
+
+
+## Session 491: worktree 改名同样先拆该单元的会话（R4'）
+<!-- trellis-session: v=2 fp=1b3f29d9db391d03 -->
+
+**Date**: 2026-11-23
+**Task**: worktree 改名同样先拆该单元的会话（R4'）
+**Branch**: `main`
+
+### Summary
+
+路径是 WorkspaceKey 的尾段 ⇒ 改名后旧 key 的会话条目与 tab 空间都再也挂不上任何行（与删除同一类孤儿）。把删除的顺序复制到改名：await deleteUnitSessions(oldUnit) → renameWorktree/remove，本地与 WSL/SSH 两侧栏同源；本地侧 ended>0 时输出 info toast（改名无确认弹窗，销毁必须可见）。成员会话冲突 ⇒ 改名中止。不做跨单元会话迁移（tab 空间 + PTY 缓存键 + 注册表 re-key + 持久化行四件同时改才自洽），已登记为设计取舍。
+
+### Main Changes
+
+- useWorktreeListActions.rename / useConnectionWorktreeActions.rename 改 async 并前置 deleteUnitSessions；WorktreeList.test 与 useConnectionWorktreeActions.test 各补「顺序」+「拆除失败即不改名」；spec: state-management（收口清单扩到改名 + 为什么）、agent-chat-transports、git-domain §10；prd 新增 R4'/AC6 与非目标改为「会话跨单元迁移不做」
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] vitest: WorktreeList 16 + useConnectionWorktreeActions 4 全绿 · pnpm check:quick 27/27 通过
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 492: worktree 改名改为会话跟着搬（R4' 二轮）
+<!-- trellis-session: v=2 fp=260c995ebaf0a519 -->
+
+**Date**: 2026-11-23
+**Task**: worktree 改名改为会话跟着搬（R4' 二轮）
+**Branch**: `main`
+
+### Summary
+
+一版的「改名先拆会话」被用户否掉：改名后 agent 不该被杀。二版把四份以 WorkspaceKey 为索引的状态一起搬：Registry::move_unit（条目改指新地址 + 持久化行跟着走，一次 bump）、命令 move_unit_sessions（CheckoutPath 归一，返回后端铸造身份）、前端 moveWorkspaceTabs（rekeyTerminalsForSession 搬三后端 × cache/rebuild/wrapper 九张表 + editorStore.moveTabSpace 搬 tabs/editorLayout 并改写每条 tab 的 scope.session）。顺序：worktree move 先到位 → 再归一搬会话。迁移失败按删除口径收尾但不得跳过槽位/激活态/刷新（树已改名）。
+
+### Main Changes
+
+- src-tauri/src/live_sessions/{registry::move_unit, lifecycle::move_unit_and_notify, commands::move_unit_sessions} + lib.rs 注册 + 5 条 Rust 测试；src/features/terminal/components/{terminalCache::rekeyTerminalsForSession, terminalTabCleanup::moveWorkspaceTabs}；src/shared/store/editorStore::moveTabSpace（含退化合并 layoutTabIds/defaultLayoutFor + navigateGoal 清理）；live-sessions api/util 新增 moveUnitSessions；两个 hook 的 rename 改成「树先到位 → 搬会话」，本地侧失败仍作废槽位 + 回落主仓 + 刷新；spec 三处同步（通知入口表 +1、git-domain 改名顺序反向、state-management 删除=拆/改名=搬）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test move_unit / live_sessions（4 + 149 passed）· clippy -D warnings OK · vitest 5 文件 113 passed · pnpm check:quick 29/29 通过
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 493: 团队 workspace_worktree 跟随 worktree 改名（三轮）
+<!-- trellis-session: v=2 fp=e962f2909ede2bc9 -->
+
+**Date**: 2026-11-24
+**Task**: 团队 workspace_worktree 跟随 worktree 改名（三轮）
+**Branch**: `main`
+
+### Summary
+
+第三个缺口做掉：worktree 改名后团队的注册地址也改指新路径。落点选组合根 app::unit_rename::move_unit（live_sessions 零依赖 agent::team，反之亦然，两半只有在同时认得两边的地方才能一起做）——会话搬家成功后调 TeamManager::retarget_workspace；团队侧失败只 log::warn（不让次要事实回滚已成功的会话搬家）。团队侧 retarget 走既有 lock_writing 纪律（库先写→镜像后改→EVENT_RETARGET_WORKSPACE 审计），WriteGuard 的 Drop 照旧推代数 + 一次脉冲，前端团队列表自动刷新。
+
+### Main Changes
+
+- src-tauri: 新 app/unit_rename.rs（命令 move_unit，替代 live_sessions::commands::move_unit_sessions）+ app/mod.rs + lib.rs 注册；agent/team/manager.rs 新增 EVENT_RETARGET_WORKSPACE 与 retarget_workspace（逐字匹配 workspace_worktree，幂等）+ 4 条单测；前端 liveSessionsApi.moveUnit / sessionRowActions.moveUnit / 门面导出与两个 hook 改名，memberEvents.KIND_TEXT 补 retarget_workspace: 'Workspace moved'；spec: team-domain §2.6 第 6 条、agent-chat-transports、git-domain、state-management 同步新入口名与团队半步
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test retarget_workspace（4 passed）· agent::team（507 passed）· live_sessions（149 passed）· clippy -D warnings OK · vitest（51 文件 / 496 条）· pnpm check:quick 28/28 通过
+
+### Status
+
+[OK] **Completed**
