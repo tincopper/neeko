@@ -1674,3 +1674,31 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 494: worktree 身份变更不再留下孤儿会话（删除拆 / 改名搬 / 团队跟随）
+<!-- trellis-session: v=2 fp=29660c32cb7f7888 -->
+
+**Date**: 2026-11-24
+**Task**: worktree 身份变更不再留下孤儿会话（删除拆 / 改名搬 / 团队跟随）
+**Branch**: `main`
+
+### Summary
+
+删除 linked worktree 时该单元的 live sessions 既不结束进程也不摘条目（worktree 先消失，条目指向不存在的路径，重启复活）；改名则是旧 key 再也渲染不出条目与 tab。三轮补齐同一契约：① 删除先按单元拆会话再删树（成员会话整体拒绝）；② 改名把会话条目 / 持久化行 / tab 空间 / 终端缓存一起搬到新地址；③ 团队 workspace_worktree 跟随改名。编排落在组合根（app::session_lifecycle / app::unit_rename），remove_worktree 一行不改以保住 check_workspace_identity 的写命令收口判据。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a197b86a` | feat(worktree): keep a unit's sessions when it is removed or renamed |
+| `beb2f47d` | docs(spec): record the unit teardown, rename and team retarget contracts |
+| `72da8296` | chore(trellis): record the worktree teardown task |
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 可选后续：历史遗留的孤儿条目可按单元跑一次 deleteUnitSessions 清扫；成员自带 worktree（成员空间）到来时复用同两条入口

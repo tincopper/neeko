@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-9.md`
-- **Total Sessions**: 493
+- **Total Sessions**: 494
 - **Last Active**: 2026-11-24
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-9.md` | ~1676 | Active |
+| `journal-9.md` | ~1704 | Active |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
 | `journal-6.md` | ~2069 | Archived |
@@ -37,6 +37,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 494 | 2026-11-24 | worktree 身份变更不再留下孤儿会话（删除拆 / 改名搬 / 团队跟随） | `a197b86a`, `beb2f47d`, `72da8296` | `main` |
 | 493 | 2026-11-24 | 团队 workspace_worktree 跟随 worktree 改名（三轮） | - | `main` |
 | 492 | 2026-11-23 | worktree 改名改为会话跟着搬（R4' 二轮） | - | `main` |
 | 491 | 2026-11-23 | worktree 改名同样先拆该单元的会话（R4'） | - | `main` |
