@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"检查没有新增 dirty 镜像，且保存范围按 Workspace 身份隔离"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"检查 editor/runner 导入门面与跨 feature seam"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"检查保存成功/失败/并发/阻断行为测试"}
+{"file":".trellis/tasks/11-24-save-before-run-debug/design.md","reason":"按设计检查单 tab 地址、错误分类与 in-flight 协调"}

@@ -1,0 +1,9 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"运行入口读取 Workspace 与 editor 状态的单源约束"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"runner/debug API 与跨 feature 公开面的边界"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"语言 runner 与异步启动失败测试规范"}
+{"file":".trellis/spec/backend/dap-domain.md","reason":"DAP session、执行单元与构建失败短路契约"}
+{"file":".trellis/spec/backend/command-execution.md","reason":"preLaunchTask 与 build 进程必须走统一执行接口"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Run/Debug 构建与保存前置单点复用"}
+{"file":".trellis/tasks/11-24-automatic-compile-run-debug/design.md","reason":"父任务 preflight 顺序、范围矩阵和失败矩阵"}
+{"file":".trellis/tasks/archive/2026-09/09-04-editor-test-run-buttons/design/test-run-debug.md","reason":"现有 native Debug 无头构建与载体分离基线"}
+{"file":".trellis/tasks/archive/2026-11/11-22-java-artifact-guard/design.md","reason":"Java artifact gate 的唯一判定与一次编译契约"}

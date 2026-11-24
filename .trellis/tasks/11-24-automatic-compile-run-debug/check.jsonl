@@ -1,0 +1,7 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"检查 dirty tab 单一事实源、Workspace 分槽与跨域状态一致性"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"检查 editor/runner 门面与跨 feature 导入是否合规"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"检查保存失败、并发、顺序和阻断路径测试是否充分"}
+{"file":".trellis/spec/backend/dap-domain.md","reason":"检查 DAP 启动前构建、preLaunchTask 和会话不泄漏契约"}
+{"file":".trellis/spec/backend/command-execution.md","reason":"检查新增/复用构建调用是否仍经统一执行接口"}
+{"file":".trellis/spec/guides/invariant-enforcement.md","reason":"检查保存门与构建门是否有可执行测试证据而非仅文档承诺"}
+{"file":".trellis/tasks/11-24-automatic-compile-run-debug/design.md","reason":"按跨子任务设计检查顺序、范围矩阵、并发和失败矩阵一致性"}

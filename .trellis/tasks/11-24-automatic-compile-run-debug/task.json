@@ -1,0 +1,29 @@
+{
+  "id": "automatic-compile-run-debug",
+  "name": "automatic-compile-run-debug",
+  "title": "Automatic compile before run and debug",
+  "description": "Ensure edited source is compiled before launching run/debug workflows so stale binaries are not executed; research IDE conventions and define expected behavior.",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-11-24",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "11-24-save-before-run-debug",
+    "11-24-run-debug-build-freshness"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

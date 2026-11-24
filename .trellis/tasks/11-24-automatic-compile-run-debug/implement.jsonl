@@ -1,0 +1,12 @@
+{"file":".trellis/spec/frontend/index.md","reason":"前端分层与 editor/runner 公开边界，保存服务与启动前置的归属依据"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"命令式 store 快照、动作 hook 与跨域编排约束"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"editorStore 是 dirty tab 唯一事实源，WorkspaceKey 分槽与禁止影子副本"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"editor/runner 跨 feature API 与门面导入规则"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"保存 helper、runner preflight 与异步失败路径的测试分层"}
+{"file":".trellis/spec/unit-test/mock-strategies.md","reason":"LangIo 和文件写入替身的注入策略"}
+{"file":".trellis/spec/backend/command-execution.md","reason":"DAP preLaunchTask 与构建命令执行边界"}
+{"file":".trellis/spec/backend/dap-domain.md","reason":"DAP 启动、执行单元和构建失败短路契约"}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Run/Debug 共用保存/构建前置，避免两条链路漂移"}
+{"file":".trellis/tasks/archive/2026-09/09-04-editor-test-run-buttons/design/test-run-debug.md","reason":"现有 Run/Debug 描述统一、构建与载体分离设计基线"}
+{"file":".trellis/tasks/archive/2026-11/11-22-java-artifact-guard/design.md","reason":"Java Run/Debug 共用 artifact gate 与构建失败短路基线"}
+{"file":".trellis/tasks/archive/2026-10/10-08-worktree-run-debug/design.md","reason":"Workspace/worktree 根身份与 runner/DAP 透传约束"}
