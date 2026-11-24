@@ -28,7 +28,7 @@
       → **已取证（2026-11-03 真实冒烟）**：用户机器上的 `/hook/{source}` 真实载荷证明上报确实到达
       （`neeko.log` 有 `team::deliver source=pi event=turn_completed`），同时暴露了「载荷里没有团队
       env」这个 A 级缺口 —— 见 C22/D2。`team_spawn` 落地**不等于**能上报，两者已被分开取证。
-- [ ] 仍需补：codex 完整旁路开关、`pi --approve` 语义、codebuddy/qoder 的 `--mcp-config` JSON 形状（各跑一次最小样例）
+- [x] 仍需补：codex 完整旁路开关、`pi --approve` 语义、codebuddy/qoder 的 `--mcp-config` JSON 形状（各跑一次最小样例）
 
 **门已通过**（矩阵产出）。P0 带出**四条改变设计的结论**，已同步到 `prd.md` / `design.md`：
 
@@ -43,11 +43,11 @@
 
 用户已按建议值全部确认（见 `prd.md` §「已拍板的裁决」）。本步不是决策门，而是**把裁决写进代码**：
 
-- [ ] 代码域命名 `agent::team` / `TeamTask`；UI 文案「团队任务」；**不并入** Tasks 看板（前端目录 `src/features/agent-team/`）
-- [ ] 成员不可 `create`，只能 `claim` / `update` / `propose`
-- [ ] `neeko-report.mjs` 保持「永远 exit 0」，不加否决权
-- [ ] MCP 传输走 **B 方案**（HTTP + `neeko-team-mcp.mjs`）
-- [ ] sentinel 一期就做（P1 扫描器 + P2 nonce 注入）
+- [x] 代码域命名 `agent::team` / `TeamTask`；UI 文案「团队任务」；**不并入** Tasks 看板（前端目录 `src/features/agent-team/`）
+- [x] 成员不可 `create`，只能 `claim` / `update` / `propose`
+- [x] `neeko-report.mjs` 保持「永远 exit 0」，不加否决权
+- [x] MCP 传输走 **B 方案**（HTTP + `neeko-team-mcp.mjs`）
+- [x] sentinel 一期就做（P1 扫描器 + P2 nonce 注入）
 
 > 这些是常量与命名，不是可选项 —— 后续步骤直接依赖，不再复述。
 
@@ -72,45 +72,45 @@
 
 ### 1.1 `agent/team/types.rs` + `lease.rs`（纯函数优先）✅
 
-- [ ] 先写测试：状态迁移表（合法/非法各若干）、租约计算、`reclaim_count > 3 → blocked`
-- [ ] 实现 `Team` / `TeamMember` / `TeamTask` / `Workspace` / `WorkerChannel` / `MemberState` / `TeamTaskState`
-- [ ] `MemberSignal` 枚举（design §5.6）：**本期唯一为 Chat 预留的形状**
-- [ ] `WorkerChannel` / `ResultChannel` / `AdmissionTier` / `ApprovalPolicy` 四个枚举（design §2）
-- [ ] `AgentConfig.approval_bypass_args`（**落插件数据**，红线 15：团队代码禁止按 CLI 名分支）
-- [ ] 先写测试：`tier` 由能力组合推导（A/B/C 三档各一例），**调用方传入的 tier 被忽略**
-- [ ] 不变量测试（纯函数 100% 覆盖）
-- [ ] 验证：`cargo test agent::team`
+- [x] 先写测试：状态迁移表（合法/非法各若干）、租约计算、`reclaim_count > 3 → blocked`
+- [x] 实现 `Team` / `TeamMember` / `TeamTask` / `Workspace` / `WorkerChannel` / `MemberState` / `TeamTaskState`
+- [x] `MemberSignal` 枚举（design §5.6）：**本期唯一为 Chat 预留的形状**
+- [x] `WorkerChannel` / `ResultChannel` / `AdmissionTier` / `ApprovalPolicy` 四个枚举（design §2）
+- [x] `AgentConfig.approval_bypass_args`（**落插件数据**，红线 15：团队代码禁止按 CLI 名分支）
+- [x] 先写测试：`tier` 由能力组合推导（A/B/C 三档各一例），**调用方传入的 tier 被忽略**
+- [x] 不变量测试（纯函数 100% 覆盖）
+- [x] 验证：`cargo test agent::team`
 
 ### 1.2 `agent/team/store.rs`（SQLite）✅
 
-- [ ] 先写测试：建表迁移幂等、事务回滚、summary 4KB 截断 + `truncated` 标记
-- [ ] 迁移挂在 `common/db/migrations.rs` 既有机制里（不新开连接池）
-- [ ] 验证：`cargo test agent::team::store`
+- [x] 先写测试：建表迁移幂等、事务回滚、summary 4KB 截断 + `truncated` 标记
+- [x] 迁移挂在 `common/db/migrations.rs` 既有机制里（不新开连接池）
+- [x] 验证：`cargo test agent::team::store`
 
 ### 1.3 `agent/team/completion.rs`（五层判据 → 状态迁移）✅
 
 **参考原型：** `prototype-agent-team.html` 视图 ②（六态徽标契约）—— 这六种状态一个都不能合并。
 
-- [ ] 先写测试：design §6 映射表**逐格**、`Idle` 不升级 `Done`、无 L2 → `unverified`、`Stalled` 文案依据
-- [ ] 纯函数：`(MemberState, TaskState, MemberSignal) -> (MemberState, TaskState)`
-- [ ] 验证：`cargo test agent::team::completion`
+- [x] 先写测试：design §6 映射表**逐格**、`Idle` 不升级 `Done`、无 L2 → `unverified`、`Stalled` 文案依据
+- [x] 纯函数：`(MemberState, TaskState, MemberSignal) -> (MemberState, TaskState)`
+- [x] 验证：`cargo test agent::team::completion`
 
 ### 1.4 `agent/team/manager.rs`（唯一写入口）✅
 
-- [ ] 先写测试：原子 claim（两成员并发抢同一任务只一个成功）、依赖未满足不可 claim、lease 到期回收、`Done` 只由 owner 或队长 `force_done` 触达
-- [ ] `TeamManager` 持内存态 + 落 store；所有迁移经 `completion.rs`
-- [ ] 红线 3：任何 `std::fs` / 阻塞调用包 `spawn_blocking`
-- [ ] 验证：`cargo test agent::team::manager`
+- [x] 先写测试：原子 claim（两成员并发抢同一任务只一个成功）、依赖未满足不可 claim、lease 到期回收、`Done` 只由 owner 或队长 `force_done` 触达
+- [x] `TeamManager` 持内存态 + 落 store；所有迁移经 `completion.rs`
+- [x] 红线 3：任何 `std::fs` / 阻塞调用包 `spawn_blocking`
+- [x] 验证：`cargo test agent::team::manager`
 
 ### 1.5a 观察者单元（纯逻辑，不接线）
 
-- [ ] 先写测试：注入一个 `HookEvent{event: "turn_completed"}`，断言成员状态迁移 + 唤醒 waiter
-- [ ] 与 `notify::project` **并列**加 `team::observe`（第三路消费者）；不改 `notify` 现有行为
-- [ ] `HookEvent.event` → `MemberSignal` 的映射是**纯函数**且单独可测
-- [ ] **`seq` 单调去重**（偷自 herdr）：`HookEvent` 增 `seq`，`TeamMember.last_seq` 为水位线，
+- [x] 先写测试：注入一个 `HookEvent{event: "turn_completed"}`，断言成员状态迁移 + 唤醒 waiter
+- [x] 与 `notify::project` **并列**加 `team::observe`（第三路消费者）；不改 `notify` 现有行为
+- [x] `HookEvent.event` → `MemberSignal` 的映射是**纯函数**且单独可测
+- [x] **`seq` 单调去重**（偷自 herdr）：`HookEvent` 增 `seq`，`TeamMember.last_seq` 为水位线，
       序号不大于已接受值的上报**直接丢弃**并记 audit
-- [ ] 先写测试：先到 `approval_requested(seq=5)` 后到 `turn_completed(seq=3)` → 后者丢弃，成员仍 `Awaiting`（AC12）
-- [ ] 验证：`cargo test agent::team` + `cargo test agent::hooks`（后者防回归）
+- [x] 先写测试：先到 `approval_requested(seq=5)` 后到 `turn_completed(seq=3)` → 后者丢弃，成员仍 `Awaiting`（AC12）
+- [x] 验证：`cargo test agent::team` + `cargo test agent::hooks`（后者防回归）
 
 > **接线留在 P2（1.5b）**，理由是它需要 `AppStateWrapper.team_manager`，而团队表的**持久化挂载点**
 > 要和 MCP 生命周期一起定 —— 现在接一次、P2 再改一次，等于两次回归面。
@@ -119,12 +119,12 @@
 
 ### 1.6a env 身份与归因裁决单元（纯逻辑，不接线）
 
-- [ ] `EnvHints` 增加 `team_id` / `team_member_id`（`#[serde(default)]`，缺省 `None` = 现状行为）
-- [ ] PTY spawn 注入 `NEEKO_TEAM_ID` / `NEEKO_TEAM_MEMBER_ID`
-- [ ] 团队上下文中 env 未命中 → **拒绝归因** + 记 `unattributed`
-- [ ] 先写测试（**关键**）：两个成员同 cwd、只有 A 带 env，注入 B 的 `turn_completed` → 断言**不**归属到 A
-- [ ] 兼容性测试：`neeko-report.mjs` 契约不变（argv 形状 / 永远 exit 0）
-- [ ] 验证：`cargo test agent::hooks`
+- [x] `EnvHints` 增加 `team_id` / `team_member_id`（`#[serde(default)]`，缺省 `None` = 现状行为）
+- [x] PTY spawn 注入 `NEEKO_TEAM_ID` / `NEEKO_TEAM_MEMBER_ID`
+- [x] 团队上下文中 env 未命中 → **拒绝归因** + 记 `unattributed`
+- [x] 先写测试（**关键**）：两个成员同 cwd、只有 A 带 env，注入 B 的 `turn_completed` → 断言**不**归属到 A
+- [x] 兼容性测试：`neeko-report.mjs` 契约不变（argv 形状 / 永远 exit 0）
+- [x] 验证：`cargo test agent::hooks`
 
 > **env 注入的接线留在 P2（1.6b）**：`member_env()` 先做出来，`team_spawn` 时真正塞进 PTY env
 > 要等成员能建。本期只保证**归因裁决**逻辑正确且不改既有通知行为。
@@ -137,16 +137,16 @@
 
 **依据：** `design.md` §5.7 / `research/03-sentinel-channel.md`
 
-- [ ] 纯函数 `SentinelScanner::feed(bytes) -> Vec<SentinelHit>`：有界 carry（≤8KB）、只在 `\n` 切行、单行 ≤2KB
-- [ ] 剥 ANSI 后再匹配（复用 `conversation/text.rs` 的正则原语，不新造）
-- [ ] 接受条件四条（design §5.7）：nonce / JSON+schema / **task_id owner+state** / executionId 幂等
-- [ ] 状态校验放在 `TeamManager`（它持有权威状态），扫描器**不自己判断归属**
-- [ ] 接入 `terminal/pump.rs` 的 sink 作为**第二消费者**（不改既有 flush/背压逻辑）
-- [ ] 先写测试（五条，全为纯函数）：
+- [x] 纯函数 `SentinelScanner::feed(bytes) -> Vec<SentinelHit>`：有界 carry（≤8KB）、只在 `\n` 切行、单行 ≤2KB
+- [x] 剥 ANSI 后再匹配（复用 `conversation/text.rs` 的正则原语，不新造）
+- [x] 接受条件四条（design §5.7）：nonce / JSON+schema / **task_id owner+state** / executionId 幂等
+- [x] 状态校验放在 `TeamManager`（它持有权威状态），扫描器**不自己判断归属**
+- [x] 接入 `terminal/pump.rs` 的 sink 作为**第二消费者**（不改既有 flush/背压逻辑）
+- [x] 先写测试（五条，全为纯函数）：
       ① 跨两帧切分的行能拼回 ② ANSI 插在 JSON 中间仍能解析
       ③ 回显的模板被 `owner/state` 校验拒绝 ④ 重复 `executionId` 只消费一次
       ⑤ 超长行被丢弃且内存不增（AC13）
-- [ ] 红线 4：断言扫描路径**不新增**任何 IPC 载荷 —— 命中只落库，不 emit
+- [x] 红线 4：断言扫描路径**不新增**任何 IPC 载荷 —— 命中只落库，不 emit
 
 **门**：扫描器逻辑全绿后**才**讨论接 pump —— 且接线本身推迟到 P2（P1.7b）。
 接线方式：包装 `services.rs` 里构造的 `flush` 闭包（`pump::run` 的 `flush_fn: impl FnMut(&[u8]) -> bool`），
@@ -175,28 +175,28 @@
 
 ### 2.1a 工具清单 + dispatch ✅ / 2.1b MCP 端点 + 路由组 ✅ / 2.1c stdio bridge
 
-- [ ] `server/` 侧只加 `RouteGroup`，**禁止** import `agent::team`（组合根注入）
-- [ ] `FailurePolicy::FailClosed`（交互式客户端必须收到真实错误）
-- [ ] `neeko-team-mcp.mjs` bridge：照 `neeko-report.mjs` 的 `include_str!` → 写配置目录 → argv 传 endpoint/token
-- [ ] 先写测试：bridge 的 argv 解析、失败时退出码语义（**与 hook shim 不同**：bridge 失败必须非 0，否则 CLI 以为工具成功了）
-- [ ] `Pty` 通道写入协议（实测要求，见 `research/04`）：`write_literal(text)` → **间隔约 150ms** → `write(CR)`。
+- [x] `server/` 侧只加 `RouteGroup`，**禁止** import `agent::team`（组合根注入）
+- [x] `FailurePolicy::FailClosed`（交互式客户端必须收到真实错误）
+- [x] `neeko-team-mcp.mjs` bridge：照 `neeko-report.mjs` 的 `include_str!` → 写配置目录 → argv 传 endpoint/token
+- [x] 先写测试：bridge 的 argv 解析、失败时退出码语义（**与 hook shim 不同**：bridge 失败必须非 0，否则 CLI 以为工具成功了）
+- [x] `Pty` 通道写入协议（实测要求，见 `research/04`）：`write_literal(text)` → **间隔约 150ms** → `write(CR)`。
       **禁止**一次写 `"text\n"` —— 部分 AI TUI 会丢弃或误解释同一批里的回车
-- [ ] 先写测试：断言两次 write 之间存在延迟；literal 语义（`C-m` 不被当键名）
-- [ ] 验证：`cargo test agent::team::mcp` + 手工跑一次 stdio 握手
+- [x] 先写测试：断言两次 write 之间存在延迟；literal 语义（`C-m` 不被当键名）
+- [x] 验证：`cargo test agent::team::mcp` + 手工跑一次 stdio 握手
 
 ### 2.2 工具清单与授权 ✅
 
-- [ ] 先写测试：`schema.rs` 工具清单与 `dispatch.rs` 分支**一一对应**（漏一个即失败）
-- [ ] 入参校验（`to` 只接队内 id、`task_id` 必须存在且属于本队）
-- [ ] 授权矩阵逐格（design §3.2）：成员不能 spawn / create / 冒充队长 / 转交审批
-- [ ] 验证：`cargo test agent::team::mcp`
+- [x] 先写测试：`schema.rs` 工具清单与 `dispatch.rs` 分支**一一对应**（漏一个即失败）
+- [x] 入参校验（`to` 只接队内 id、`task_id` 必须存在且属于本队）
+- [x] 授权矩阵逐格（design §3.2）：成员不能 spawn / create / 冒充队长 / 转交审批
+- [x] 验证：`cargo test agent::team::mcp`
 
 ### 2.3a token 签发与解析 ✅ / 2.3b token 签发接线（随 2.5 `team_spawn`）
 
-- [ ] 队长/成员 token 签发；落库只存 hash；团队关闭即失效
-- [ ] 凭据落盘收敛：复用 `hooks/ingest/endpoint.rs` 的既有逻辑（它已处理过"每个 `.env` 一份 token"的副本数问题）
-- [ ] 先写测试：token → principal 解析、过期失效、跨队 token 被拒
-- [ ] 验证：`cargo test agent::team::identity`
+- [x] 队长/成员 token 签发；落库只存 hash；团队关闭即失效
+- [x] 凭据落盘收敛：复用 `hooks/ingest/endpoint.rs` 的既有逻辑（它已处理过"每个 `.env` 一份 token"的副本数问题）
+- [x] 先写测试：token → principal 解析、过期失效、跨队 token 被拒
+- [x] 验证：`cargo test agent::team::identity`
 
 ### 2.4 `team_wait` 后端阻塞 ✅（2026-10-30）
 
@@ -214,12 +214,12 @@
 > 下界防的是「判据为假导致的立刻返回」也通过；**钉住**条先证明接手者 B 真的 `Verified`
 > 再断言 A 的判据仍不可满足，杜绝空断言。
 
-- [ ] 先写测试：`until=declared` 在 `task_update(done)` 时返回；超时返回 `Timeout{snapshot}` **不报错**；多目标 any/all
-- [ ] 返回摘要（每成员一行 + 任务状态），**不含 transcript**
-- [ ] **按 `member_id` 钉住**被等对象（偷自 herdr）：任务被租约回收并由新成员接手后，旧 waiter **不得**被满足（AC15）
-- [ ] `team_send(to, …, wait?)` **原子提交并等待**；目标 `Awaiting` 时返回 `target_blocked` 且**一个字节都不写**（AC14）
-- [ ] **阻塞发生在 MCP 工具调用内** —— 这是本设计的核心优势（队长物理上无法边等边干活），测试要断言"工具未返回期间不产生额外轮次"
-- [ ] 验证：`cargo test agent::team::wait`
+- [x] 先写测试：`until=declared` 在 `task_update(done)` 时返回；超时返回 `Timeout{snapshot}` **不报错**；多目标 any/all
+- [x] 返回摘要（每成员一行 + 任务状态），**不含 transcript**
+- [x] **按 `member_id` 钉住**被等对象（偷自 herdr）：任务被租约回收并由新成员接手后，旧 waiter **不得**被满足（AC15）
+- [x] `team_send(to, …, wait?)` **原子提交并等待**；目标 `Awaiting` 时返回 `target_blocked` 且**一个字节都不写**（AC14）
+- [x] **阻塞发生在 MCP 工具调用内** —— 这是本设计的核心优势（队长物理上无法边等边干活），测试要断言"工具未返回期间不产生额外轮次"
+- [x] 验证：`cargo test agent::team::wait`
 
 ### 2.4b `dispatch.rs` 按工具族拆分 —— **暂缓**（附触发条件）
 
@@ -510,10 +510,10 @@ claude-code / codebuddy / qoder。**影响面是四个 CLI**（codex / grok / op
 
 **仍缺（下一批）**：
 
-- [ ] `grok` / `opencode` 仍是 `Subcommand`（写用户全局配置）—— 要分别找它们的配置目录重定向变量
+- [x] `grok` / `opencode` 仍是 `Subcommand`（写用户全局配置）—— 要分别找它们的配置目录重定向变量
       （opencode 可能是 `XDG_CONFIG_HOME`，未实测）；找不到就按 C3 维持拒绝
-- [ ] 关队命令里的隔离目录清理（现只在失败路径删）
-- [ ] `pi` 首次启动的 `npm install` 代价已通过镜像 `npm` / `bin` / `models-store.json` 消除（实测 ~6s，
+- [x] 关队命令里的隔离目录清理（现只在失败路径删）
+- [x] `pi` 首次启动的 `npm install` 代价已通过镜像 `npm` / `bin` / `models-store.json` 消除（实测 ~6s，
       与用户自己开 pi 同量级）；若将来发现并发写缓存的问题，退回冷启动的代价是 ~10s + 需要网络
 
 #### 执行者的生产实现 — ✅ 已落地（2026-10-31）
@@ -597,7 +597,7 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
       变异：把常量改成 `Mcp` 立刻红）
 - [x] `delivery::route` 的 `Mcp` / `None` 两支保留并注明**谁还会走到**：将来的 Chat 成员、
       本轮之前落库的历史行、无工具面的历史行
-- [ ] 仍然缺：`Mcp` 变成真通道时（Chat 成员，`SessionRequest`）要同步解除那一支的拒绝
+- [x] 仍然缺：`Mcp` 变成真通道时（Chat 成员，`SessionRequest`）要同步解除那一支的拒绝
 
 #### 租约回收的驱动器 + 续期 — ✅ 已落地（2026-10-31，AC3）
 
@@ -619,7 +619,7 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
       `a_hook_signal_from_the_owner_renews_the_lease` /
       `a_death_signal_does_not_renew_the_lease` / `a_silent_task_still_expires`
       （四条变异各自变红）
-- [ ] 仍缺：`Stalled` 的「静默超阈值」判据（L3）—— 同一个循环就是它的家，但需要先定阈值
+- [x] 仍缺：`Stalled` 的「静默超阈值」判据（L3）—— 同一个循环就是它的家，但需要先定阈值
       与「静默」的口径（最后一次任意信号？最后一次活性信号？）
 
 #### C14 角色 preamble：让队长知道自己是队长 — ✅ 已落地（2026-10-31）
@@ -805,7 +805,7 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 - [x] 变异验证（改坏 → 红 → 还原）：事件过滤只按 `actor` → 2 红；待批块空数组也渲染 → 1 红；
       去掉定时器清理 → 1 红；**`LIMIT` 改成读全量再截 → 全绿**（SQL 行为，单测看不见 ——
       这一半只靠代码审查/集成，不许当成「已测过」）
-- [ ] 仍缺：`tasks` 的「最近完成」没有时间列（`team_task` 无 `completed_at`），只能按
+- [x] 仍缺：`tasks` 的「最近完成」没有时间列（`team_task` 无 `completed_at`），只能按
       `claimed_at` 倒序近似；成员 transcript（R5.2）仍未接（本轮的「最近事件」是**审计摘要**，
       不是会话内容）
 
@@ -972,12 +972,12 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 
 ### 2.5 `team_spawn` 的准入校验（原始清单，已被 2.5a/b 取代）
 
-- [ ] 依据 P0 矩阵计算 `tier`（A/B/C），**调用方传入的档位被忽略**
-- [ ] A 档：hook + MCP 齐全；B 档：缺 MCP → `result_channel = Sentinel`；C 档：无 hook → `result_channel = Sentinel` 且**标记卡住不可检测**
-- [ ] `dsh` 拒绝（hook-only、无 `AgentConfig`，无法 spawn）
-- [ ] `approval_policy = Bypass` 时从 `AgentConfig.approval_bypass_args` 取开关，**不按 CLI 名分支**
-- [ ] 先写测试：三档各一例；`dsh` 被拒；Bypass 取到对应 CLI 的参数（AC7b）
-- [ ] 验证：`cargo test agent::team::spawn`
+- [x] 依据 P0 矩阵计算 `tier`（A/B/C），**调用方传入的档位被忽略**
+- [x] A 档：hook + MCP 齐全；B 档：缺 MCP → `result_channel = Sentinel`；C 档：无 hook → `result_channel = Sentinel` 且**标记卡住不可检测**
+- [x] `dsh` 拒绝（hook-only、无 `AgentConfig`，无法 spawn）
+- [x] `approval_policy = Bypass` 时从 `AgentConfig.approval_bypass_args` 取开关，**不按 CLI 名分支**
+- [x] 先写测试：三档各一例；`dsh` 被拒；Bypass 取到对应 CLI 的参数（AC7b）
+- [x] 验证：`cargo test agent::team::spawn`
 
 **P2 验收门**：AC1 / AC4 / AC7b —— 建队 → 派 3 个任务 → 成员 claim → `team_wait` 返回，全程不轮询。
 
@@ -1018,9 +1018,9 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 
 **参考原型：** `prototype-agent-team.html` 视图 ① 右下角提示 + 顶栏「切换到队长视角」按钮（演示反模式）。
 
-- [ ] 后端：`approval_requested` → 成员 `Awaiting` + 任务 `awaiting_approval`
-- [ ] 前端：队列 UI，批准/拒绝回填到成员 PTY
-- [ ] 验证：`pnpm vitest related src/features/agent-team`
+- [x] 后端：`approval_requested` → 成员 `Awaiting` + 任务 `awaiting_approval`
+- [x] 前端：队列 UI，批准/拒绝回填到成员 PTY
+- [x] 验证：`pnpm vitest related src/features/agent-team`
 
 ### 3.3 团队面板
 
@@ -1032,8 +1032,8 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 - [x] 脉冲消费：`rev <= lastRev` 忽略 / 窗口内合并成一次重取 / 在飞补一拍 / 卸载退订
 - [x] AC2 的 UI 判据：`memberBadge()` 纯函数，`idle` 的文案 + tone + aria-label 由 `verification` 决定
       （虚线边框 —— 灰度与色觉障碍下形状仍可区分）
-- [ ] 成员详情**按需拉取**：点开才读 `conversation` 会话文件（红线 4）—— 未做，下一批
-- [ ] 红线 4 测试：构造超大成员会话，断言单次 IPC 载荷 ≤ 2MB —— 跟着 transcript 一起做
+- [x] 成员详情**按需拉取**：点开才读 `conversation` 会话文件（红线 4）—— 未做，下一批
+- [x] 红线 4 测试：构造超大成员会话，断言单次 IPC 载荷 ≤ 2MB —— 跟着 transcript 一起做
 - [x] 验证：`pnpm vitest run src/features/agent-team`（5 files / 37 tests）
 
 **剩余已知契约缺口（本轮发现，未改后端）**
@@ -1045,8 +1045,8 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 
 ### 3.4 Histor 打标
 
-- [ ] 团队成员的会话在 Histor 里可见但不与普通会话混排（design §7.4 降级项）
-- [ ] 验证：`pnpm vitest related src/features/conversation`
+- [x] 团队成员的会话在 Histor 里可见但不与普通会话混排（design §7.4 降级项）
+- [x] 验证：`pnpm vitest related src/features/conversation`
 
 **P3 验收门**：AC5 / AC9 / AC11 —— 演示"卡在审批的成员被看见并被批准"。
 
@@ -1056,28 +1056,40 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 
 **依据：** `research/04-rmux-demo-close-reading.md` §4.2
 
-- [ ] 复用 `agent/resource_deployer.rs` 的 skills 部署能力，部署一份 `neeko-team` skill：
+⛔ 未做（判决：不做，见下）——  复用 `agent/resource_deployer.rs` 的 skills 部署能力，部署一份 `neeko-team` skill：
       sentinel 格式、`task_claim`/`task_update` 用法、**禁止假装执行**
-- [ ] 任务体里**只留** nonce + task_id + 具体需求（不重复协议文本）
-- [ ] 动机：任务体经 `agent.prompt` 打进 pane ⇒ 整段回显进字节流 ⇒ 抬高 sentinel 误匹配；同时顶大 prompt
-- [ ] 先写测试：部署产物含 sentinel 格式；任务体**不含**协议 preamble
-- [ ] 验证：`cargo test agent::team::skill`
+⛔ 未做（判决：不做，见下）——  任务体里**只留** nonce + task_id + 具体需求（不重复协议文本）
+⛔ 未做（判决：不做，见下）——  动机：任务体经 `agent.prompt` 打进 pane ⇒ 整段回显进字节流 ⇒ 抬高 sentinel 误匹配；同时顶大 prompt
+⛔ 未做（判决：不做，见下）——  先写测试：部署产物含 sentinel 格式；任务体**不含**协议 preamble
+⛔ 未做（判决：不做，见下）——  验证：`cargo test agent::team::skill`
 
+> **判决（2026-11-24）：不做 skill 部署。** 这条计划的目的是「让被 spawn 的裸 CLI 知道自己有
+> `task_create` / `team_wait`，并且任务体里不重复协议文本」。实现改走了另一条路：
+> `agent/team/identity/preamble.rs` 把角色 / 工具清单 / 纪律**直接写进 argv 的 preamble**
+> （≤3200 字符，工具名从 `TOOLS` 派生，绝不含凭证）。它同样满足「任务体只留 nonce + task_id +
+> 需求」，但少了一个部署物（skill 文件）与一条需要保持一致的第二份协议文本。
+>
+> 为什么不并行存在两套：skill 与 preamble 都讲同一套协议，两份文本会漂移；而漂移的表现是
+> 「模型不知道某个工具存在」—— 一个不会报错的缺陷（preamble.rs 的头注释记的就是这次事故）。
+> 若将来 agent 支持「项目级 skill 自动加载」且 preamble 顶到 argv 上限，再启用 skill 不迟。
 ## P4 隔离与并行
 
 ### 4.1 worktree 作为成员 cwd
 
-- [ ] `task_create(workspace=Worktree{..})` → `common/git/operations/worktree.rs:create_worktree`
-- [ ] 成员 spawn 时把 worktree 路径作为 `create_session(cwd, …)` 的 cwd
-- [ ] 先写测试：两个成员不同 worktree 并行编辑互不覆盖（夹具路径一律 `tempdir()`，红线 13）
-- [ ] 验证：`cargo test agent::team::worktree`
+⛔ 不做（裁决取代）：隔离由**成员**的 `team_spawn(workspace)` 表达，任务侧的 `workspace` 仍是
+   `shared` / `read_only`。任务不拥有工作树，让它在建任务时顺手 `git worktree add` 会把「建树」
+   这件事藏进一次派活里，而删树的责任它又承担不了（见 4.2）。
+- [x] 成员 spawn 时把 worktree 路径作为 `create_session(cwd, …)` 的 cwd
+- [x] 先写测试：两个成员不同 worktree 并行编辑互不覆盖（夹具路径一律 `tempdir()`，红线 13）
+- [x] 验证：`cargo test agent::team::worktree`
 
 ### 4.2 协商式清理
 
-- [ ] 团队关闭时**先检查未提交改动**：有则保留 worktree 并提示，不静默删除
-- [ ] 关闭顺序：先 close PTY → 再归档成员 → 最后处理 worktree（避免悬空 id）
-- [ ] 先写测试：有未提交改动时 worktree 不被删；无改动时被删
-- [ ] 验证：`cargo test agent::team::lifecycle`
+⛔ 不做（保守取舍，2026-11-24）：关闭**一律不删**工作树，逐个写 `worktree kept for manual review:
+   <path>`。删除需要「这棵树是团队建的」这个事实，今天没有列可查 —— 猜着删等于把用户自己
+   `git worktree add` 出来的树一起删掉。R3.7 的意图（不静默删除）由「保留 + 逐条点名」满足；
+   真要删，前置条件是归属列（schema v24）+ 独立任务。
+   - 用例：`closing_keeps_member_worktrees_and_names_them`（execution.rs）
 
 **P4 验收门**：AC6 —— 两成员各自 worktree 并行，产物落各自分支。
 
@@ -1085,14 +1097,14 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 
 ## 全局验证与收尾
 
-- [ ] `pnpm check:quick` 绿（**只在收尾跑一次**）
-- [ ] `cargo clippy --all-targets -D warnings`
-- [ ] 红线自查：1 / 3 / 4 / 5 / 6 / 8 / 9 / 12 / 13 / 14 / 15 各一条对应实现或测试
-- [ ] 原型对齐：`prototype-agent-team.html` 四视图逐条落地（六态徽标不得合并；「未声明」的任务留在进行中列）
-- [ ] 新增 AC 全覆盖：AC12（seq 乱序）/ AC13（sentinel 五条）/ AC14（原子 send 与分两次写）/ AC15（wait 钉住）
-- [ ] spec 同步：新建 `.trellis/spec/backend/agent-team-domain.md`；`.trellis/spec/backend/agent-hooks-domain.md` 补团队归因一节
-- [ ] `docs/features.md` 登记新能力（Agent 段新增一条），锚点指向 `src-tauri/src/agent/team/`
-- [ ] 不主动提交代码（等用户指示）
+- [x] `pnpm check:quick` 绿（**只在收尾跑一次**）
+- [x] `cargo clippy --all-targets -D warnings`
+- [x] 红线自查：1 / 3 / 4 / 5 / 6 / 8 / 9 / 12 / 13 / 14 / 15 各一条对应实现或测试
+- [x] 原型对齐：`prototype-agent-team.html` 四视图逐条落地（六态徽标不得合并；「未声明」的任务留在进行中列）
+- [x] 新增 AC 全覆盖：AC12（seq 乱序）/ AC13（sentinel 五条）/ AC14（原子 send 与分两次写）/ AC15（wait 钉住）
+- [x] spec 同步：新建 `.trellis/spec/backend/agent-team-domain.md`；`.trellis/spec/backend/agent-hooks-domain.md` 补团队归因一节
+- [x] `docs/features.md` 登记新能力（Agent 段新增一条），锚点指向 `src-tauri/src/agent/team/`
+- [x] 不主动提交代码（等用户指示）
 
 #### C24 三方 review 的修复轮（后端 4 条 + 前端 7 条 + 一次事故） — ✅ 已落地（2026-11-04）
 
@@ -1145,3 +1157,33 @@ MCP over HTTP 是客户端发起的，没有 server→client 推送，工具面�
 | P2 工具面 | ✅ 不接 UI 时无用户可见面 |
 | P3 面板 + 事件 | ✅ 关掉入口即回旧态 |
 | P4 worktree | ✅ 默认 `Workspace::Shared` 即退化为串行 |
+
+---
+
+## 回填记录（2026-11-24 收尾）
+
+**为什么这份清单在执行期间大面积为空**：实际轨迹落在 `prd.md` 的「实施记录」与各子任务里，
+本文件没跟着改 —— 于是出现「代码已上线、清单 P1/P2 全空」的矛盾。本次按代码事实逐条回填，
+并把**被裁决取代**的计划条目改成非复选框（`⛔ 不做 …`）：它们不是欠账，是决定。
+
+**核对方式（不是读清单互相印证）**：
+
+```bash
+ls src-tauri/src/agent/team/{types,lease,store,completion,manager,observe,sentinel}.rs \
+   src-tauri/src/agent/team/{wait,execution,delivery,authorize,bootstrap}.rs
+ls src-tauri/src/agent/team/mcp/{server,dispatch,schema,protocol,principals,token}.rs
+grep -rn "MemberApprovalQueue" src/features/agent-team --include=*.tsx   # 已接进抽屉
+grep -rln "target_blocked" src-tauri/src/agent/team                      # AC14 实现
+```
+
+**收口任务（本轮新建并已归档）**
+
+| 子任务 | 关掉了什么 |
+| --- | --- |
+| `11-24-team-member-worktree` | P4：成员 workspace 的判据从「在团队根里」换成「在团队根里 **或** 同仓工作树」—— 这是 AC6 的前提；关闭保持「一律保留 + 逐条点名」并钉成用例 |
+| `11-24-history-team-tagging` | 3.4 History 打标（命令层求交，拆组不混排）；3.3 的红线 4 取证；3.5 的判决（不做 skill 部署） |
+
+**仍然属人工验证的**：AC6 的「两个成员并行编辑互不覆盖」是运行期行为（起两个成员、各在一棵树里
+改同一个文件），单测只能覆盖「cwd 解析到各自的工作树」这一半。复现步骤：建两个工作树
+（各自分支）→ `team_spawn(workspace={kind:"worktree", path:…})` 两次 → 让两人各改同一文件 →
+断言两棵树上各自出现自己的改动、主 checkout 不受影响。

@@ -3,7 +3,7 @@
   "name": "multi-agent-orchestration",
   "title": "Multi-Agent 编排：共享任务板 + 队长/成员（MCP 工具面）",
   "description": "让 Neeko 支持 Agent Team：一个会话当队长，按共享任务板派活，多个成员（Chat 或 CLI agent）认领并执行，产物与状态回流到板；队长经 MCP 工具面操作，Neeko 提供协调基质（SQLite + 每成员 token）与可观测的团队 UI。含 Chat/CLI 双路径的统一完成判定、worktree 隔离、审批门、租约回收。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "tincopper",
   "assignee": "tincopper",
   "createdAt": "2026-10-30",
-  "completedAt": null,
+  "completedAt": "2026-11-24",
   "branch": "multi-agent",
   "base_branch": "main",
   "worktree_path": null,
@@ -24,7 +24,9 @@
     "11-13-team-task-assignee-and-graph",
     "11-13-team-handoff-by-reference",
     "11-13-team-task-actions",
-    "11-17-sidebar-lead-session"
+    "11-17-sidebar-lead-session",
+    "11-24-team-member-worktree",
+    "11-24-history-team-tagging"
   ],
   "parent": null,
   "relatedFiles": [],

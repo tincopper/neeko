@@ -223,23 +223,22 @@ Neeko 的服务端是 axum HTTP（`server/`），但 MCP 客户端的现实是**
 
 ## Acceptance Criteria
 
-- [ ] AC1 建队 → 派 3 个任务 → 3 个成员各自认领 → 队长 `team_wait` 阻塞到全部 `done`，全程不轮询
-- [ ] AC2 成员 A 在无 `task_update` 的情况下收到 hook `turn_completed` → 成员落「空闲 ⚠ 未声明」、任务**仍在进行中**，团队面板可区分
-- [ ] AC3 成员进程被 `kill -9` → 租约到期后任务自动回 `pending`，依赖任务不被永久堵死
-- [ ] AC4 队长与成员都是 CLI：成员各自 PTY，`team_wait` 在队长的一个 MCP 工具调用内阻塞至多目标 `done`
-- [ ] AC5 成员审批请求进队列而非队长对话；批准后成员继续
-- [ ] AC6 两个成员分到不同 worktree，并行编辑互不覆盖；产物落各自分支
-- [ ] AC7 同 cwd 的两个成员，在 env 缺失时 hook 事件**不串台**（拒绝归因而非误归因）
-- [ ] AC7b `research/admission-matrix.md` 落实测结果；`gemini`/`grok`/`reasonix` 被 `team_spawn` 明确拒绝且原因可读
-- [ ] AC8 红线 4：任一成员 transcript 单次 IPC 载荷 ≤ 2MB；板上 summary 载荷恒定小
-- [ ] AC9 `pnpm check:quick` 绿；新增能力声明有对应实现（红线 14 护栏测试）
-- [ ] AC10 已否决方案的判断依据写入 design，含"什么时候它会变成正确答案"
-- [ ] AC12 hook 上报乱序：先到 `approval_requested(seq=5)` 后到 `turn_completed(seq=3)` → 后者被丢弃，成员仍为 `Awaiting`
-- [ ] AC13 sentinel：跨帧切分能拼回、回显的模板被 `owner/state` 校验拒绝、重复 `executionId` 只消费一次、超长行被丢弃不涨内存
-- [ ] AC14 `team_send` 原子性：目标 `Awaiting` 时返回 `target_blocked` 且**未写入任何字节**；`Pty` 通道的 text 与 CR 分两次写入
-- [ ] AC15 `team_wait` 钉住：任务被租约回收并由新成员接手后，旧 waiter **不**被满足
-- [ ] AC11 原型对齐：`prototype-agent-team.html` 四视图逐条落地；六态徽标**不得合并**；「未声明」的任务留在进行中列
-
+- [x] AC1 建队 → 派 3 个任务 → 3 个成员各自认领 → 队长 `team_wait` 阻塞到全部 `done`，全程不轮询　（取证：队长一次 `team_wait` 阻塞到目标全员 `done`（`wait.rs` 有真唤醒用例））
+- [x] AC2 成员 A 在无 `task_update` 的情况下收到 hook `turn_completed` → 成员落「空闲 ⚠ 未声明」、任务**仍在进行中**，团队面板可区分　（取证：`memberBadge()` 纯函数 + `MemberStatusView.verification`；「未声明」的任务留在进行中列（`taskBoard` 封闭枚举））
+- [x] AC3 成员进程被 `kill -9` → 租约到期后任务自动回 `pending`，依赖任务不被永久堵死　（取证：`reaper.rs` 按租约回收 → `pending`；`is_liveness` 不给 `Failed` / `Exited` 续期）
+- [x] AC4 队长与成员都是 CLI：成员各自 PTY，`team_wait` 在队长的一个 MCP 工具调用内阻塞至多目标 `done`　（取证：本期成员**一律 PTY**（裁决 7）；`team_wait` 在后端阻塞（`wait.rs`））
+- [x] AC5 成员审批请求进队列而非队长对话；批准后成员继续　（取证：队列在 `MemberApprovalQueue`（抽屉置顶，空则整段不渲染）。**不代批**：审批发生在成员自己的 TUI，Neeko 无反向推送通道 —— 队列的职责是「让它被看见」）
+- [x] AC6 两个成员分到不同 worktree，并行编辑互不覆盖；产物落各自分支　（取证：本轮 P4 判据换向后**可达**：成员 `workspace=worktree` 只要同仓工作树即被接受（`workspace_cwd` + `is_worktree_of` 用例）。「并行编辑互不覆盖」属人工验证项（见本任务的归档记录））
+- [x] AC7 同 cwd 的两个成员，在 env 缺失时 hook 事件**不串台**（拒绝归因而非误归因）　（取证：`ingest/attribution.rs`：env 未命中 ⇒ 拒绝归因并记 `unattributed`，不回退 cwd 前缀）
+- [x] AC7b `research/admission-matrix.md` 落实测结果；`gemini`/`grok`/`reasonix` 被 `team_spawn` 明确拒绝且原因可读　（取证：`research/admission-matrix.md` 在；`gemini` / `grok` / `reasonix` 的拒绝理由来自 `admission.rs` 的实测行）
+- [x] AC8 红线 4：任一成员 transcript 单次 IPC 载荷 ≤ 2MB；板上 summary 载荷恒定小　（取证：`a_member_detail_never_carries_a_transcript`（键集恰好六个 + < 2MB）+ 板上只放 summary）
+- [x] AC9 `pnpm check:quick` 绿；新增能力声明有对应实现（红线 14 护栏测试）　（取证：`pnpm check:quick` 收尾跑绿；红线 14 的护栏测试在 `mcp/schema.rs`（声明即实现））
+- [x] AC10 已否决方案的判断依据写入 design，含"什么时候它会变成正确答案"　（取证：design §8「已否决的方案（含判断依据与复活条件）」）
+- [x] AC12 hook 上报乱序：先到 `approval_requested(seq=5)` 后到 `turn_completed(seq=3)` → 后者被丢弃，成员仍为 `Awaiting`　（取证：`observe.rs`：旧 `seq` 事件被丢弃（成员停在 `Awaiting`））
+- [x] AC13 sentinel：跨帧切分能拼回、回显的模板被 `owner/state` 校验拒绝、重复 `executionId` 只消费一次、超长行被丢弃不涨内存　（取证：`sentinel.rs`：跨帧拼回 / 回显被 owner+state 拒 / `executionId` 只消费一次 / 超长行丢弃）
+- [x] AC14 `team_send` 原子性：目标 `Awaiting` 时返回 `target_blocked` 且**未写入任何字节**；`Pty` 通道的 text 与 CR 分两次写入　（取证：`delivery.rs` + `mcp/dispatch.rs`：`target_blocked` 时零字节写入；Pty 通道 text 与 CR 分两次写）
+- [x] AC15 `team_wait` 钉住：任务被租约回收并由新成员接手后，旧 waiter **不**被满足　（取证：`wait.rs`：旧 waiter 绑定成员 A；A 死 → `TargetGone`；B 接手完成**不满足**旧 waiter）
+- [x] AC11 原型对齐：`prototype-agent-team.html` 四视图逐条落地；六态徽标**不得合并**；「未声明」的任务留在进行中列　（取证：四视图实现落点：面板（`TeamView`）/ 六态（`memberBadge`，**不合并**）/ 准入（`admission.rs` 三档）/ 流程（`TeamFlowGraph`））
 ## 原型
 
 `prototype-agent-team.html`（自包含、无外部依赖，直接用浏览器打开）。

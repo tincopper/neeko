@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/team-domain.md", "reason": "团队域红线与既有契约（成员 workspace / 关闭语义）"}
+{"file": "src-tauri/AGENTS.md", "reason": "Rust 侧红线与命令层/并发/导入约束"}
