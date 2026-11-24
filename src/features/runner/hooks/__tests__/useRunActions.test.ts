@@ -1720,6 +1720,24 @@ describe('useRunActions', () => {
         }),
       );
 
+    it('save 失败 → 不进入 Java attach，也不打开 pending 面板', async () => {
+      mockBeforeStart.mockResolvedValue(false);
+      const { result } = renderJavaDebugHook();
+      const attachBefore = mockStartJavaAttach.mock.calls.length;
+      const panelBefore = mockOpenDebugPanel.mock.calls.length;
+
+      act(() =>
+        result.current.handleDebug({
+          kind: 'test',
+          testCase: { name: 'testAdd', line: 4, lang: 'java' },
+        }),
+      );
+
+      await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
+      expect(mockStartJavaAttach.mock.calls.length).toBe(attachBefore);
+      expect(mockOpenDebugPanel.mock.calls.length).toBe(panelBefore);
+    });
+
     it('should_call_startJavaAttach_with_jdwp_command_after_pending_panel', async () => {
       const { result } = renderJavaDebugHook();
 

@@ -81,3 +81,37 @@ pub async fn run_pre_launch_task(target: &ExecTarget, task: &str) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pre_launch_task_skips_blank_script() {
+        assert!(run_pre_launch_task(&ExecTarget::Local, "   ").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn pre_launch_task_returns_ok_on_success() {
+        assert!(
+            run_pre_launch_task(&ExecTarget::Local, "echo neeko-pre-launch-ok")
+                .await
+                .is_ok()
+        );
+    }
+
+    #[cfg(unix)]
+    const BOOM_SCRIPT: &str = "echo boom >&2; exit 3";
+    #[cfg(windows)]
+    const BOOM_SCRIPT: &str = "echo boom 1>&2 & exit /b 3";
+
+    #[tokio::test]
+    async fn pre_launch_task_reports_exit_code_and_stderr() {
+        let err = run_pre_launch_task(&ExecTarget::Local, BOOM_SCRIPT)
+            .await
+            .expect_err("non-zero preLaunchTask must fail the launch");
+        let msg = err.to_string();
+        assert!(msg.contains("preLaunchTask exited 3"), "{msg}");
+        assert!(msg.contains("boom"), "{msg}");
+    }
+}

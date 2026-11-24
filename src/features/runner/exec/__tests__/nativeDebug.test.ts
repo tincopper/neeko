@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
@@ -78,6 +78,51 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
     expect(s.panelOpen).toBe(true);
     expect(s.panelTab).toBe('console');
     expect(useNotificationStore.getState().notifications[0].message).toContain('Build failed');
+  });
+
+  it('产物缺失：报错且不启动 DAP', async () => {
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue();
+    await runNativeDebug(
+      {
+        ...hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
+        parse: () => ({ ok: false, error: 'binary_not_found' }),
+      },
+      target,
+      ctx,
+    );
+
+    expect(useDebugStore.getState().error).toContain('No unique test binary');
+    expect(useDebugStore.getState().panelTab).toBe('console');
+    expect(start).not.toHaveBeenCalled();
+    start.mockRestore();
+  });
+
+  it('产物歧义：报错且不启动 DAP', async () => {
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue();
+    await runNativeDebug(
+      {
+        ...hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
+        parse: () => ({ ok: false, error: 'binary_ambiguous' }),
+      },
+      target,
+      ctx,
+    );
+
+    expect(useDebugStore.getState().error).toContain('Multiple test binaries');
+    expect(start).not.toHaveBeenCalled();
+    start.mockRestore();
+  });
+
+  it('构建成功且产物唯一：只启动一次 DAP', async () => {
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue();
+    await runNativeDebug(
+      hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
+      target,
+      ctx,
+    );
+
+    expect(start).toHaveBeenCalledTimes(1);
+    start.mockRestore();
   });
 
   it('构建无法启动（抛错）：错误进 console，不只弹通知', async () => {
