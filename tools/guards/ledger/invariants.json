@@ -772,6 +772,28 @@
         }
       ],
       "red_line": 4
+    },
+    {
+      "id": "search-scope-excludes-build-outputs",
+      "title": "全仓搜索必须排除构建产物与依赖目录（rg 默认尊重 .gitignore；grep 必须 --include + 限界源码子树）",
+      "tier": "guard",
+      "enforcement": [
+        {
+          "kind": "guard",
+          "ref": "check_search_scope_excludes_build_outputs",
+          "note": "判据只覆盖**文档代码块**里的范本（会被逐个会话照抄）：grep 递归 + 仓库根作用域且无 --include/--exclude-dir，或 find 以仓库根为起点且无 -path/-prune/-maxdepth。执行者当次搜索是否守规则无法静态判定（见 prose 条）"
+        },
+        {
+          "kind": "test",
+          "ref": "tools/guards/tests/test_check_search_scope_excludes_build_outputs.py",
+          "note": "护栏自测：正例（rg / --include / -maxdepth / src 单树）、反例（grep -r . / src/ src-tauri/ / --recursive / find .）、例外不泄漏（标记只免除紧邻上一行）、扫描集为空必须 ERROR 而非 PASS"
+        },
+        {
+          "kind": "prose",
+          "reason": "「AI/人当次执行搜索时是否给了限界」取决于运行时命令行，静态扫描看不到（命令不进仓库）。兜底：neeko-check 维度 B「搜索/脚本卫生」逐次审查 + 长任务包 timeout 让「慢」变成显式失败；事故复盘（26 分钟无输出）写在 docs/best-practices/general.md §6"
+        }
+      ],
+      "red_line": null
     }
   ]
 }

@@ -97,8 +97,11 @@ Skip this step if your change is confined to a single layer.
 
 - [ ] Searched for existing similar code before creating new?
   ```bash
-  grep -r "pattern" src/
+  rg "pattern" src/            # rg 默认尊重 .gitignore（不扫 target/ 与 node_modules/）
+  # 必须用 grep 时：grep -rn "pattern" src/ --include=*.ts --include=*.tsx
   ```
+  ⚠️ 禁止 `grep -r "pattern" .` 或 `src/ src-tauri/`（`src-tauri/target/` 32.8 万文件 / 198 GB，
+  单次可跑 26 分钟）。判据：`docs/best-practices/general.md` §6。
 - [ ] If the same value repeats, does it represent one stable concept whose callers must change together? Extract only then — two literals that merely happen to match today should stay separate.
 - [ ] After batch modification, all occurrences updated?
 

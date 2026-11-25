@@ -138,9 +138,9 @@ Tauri Event 字符串（如 `terminal-output-{id}`、`git-status-diff`）禁止�
 
 ## 业界最佳实践（React / Rust 通用底线）
 
-> 供 `neeko-check` 审核时对齐。业界通用最佳实践独立成文件、按需扩展，索引见
-> [`docs/best-practices/index.md`](docs/best-practices/index.md)（含 React / Rust / 通用工程实践）。
-> 与项目特有规范（`.trellis/spec/`）互补，涉及项目特有时直接链接到对应 spec 文件。
+> 供 `neeko-check` 对齐。索引：[`docs/best-practices/index.md`](docs/best-practices/index.md)。
+> **全仓搜索必须排除构建产物**（`rg` 默认尊重 `.gitignore`；`grep -r` 必须 `--include` + 限界源码子树）
+> 全文在 [`general.md`](docs/best-practices/general.md) §6 —— 本仓 `src-tauri/target/` 有 32.8 万文件。
 
 ## Important Files
 

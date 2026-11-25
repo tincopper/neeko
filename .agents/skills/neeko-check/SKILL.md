@@ -140,6 +140,7 @@ disable-model-invocation: true
 - **React**：类型安全（禁 `any`）、组件 ≤300 行、数据流收拢到 hooks / Zustand、副作用清理（`listen` 必须 `unlisten`）、渲染性能（`useMemo` / `useCallback` / `React.memo`）、key 稳定性、受控组件。
 - **Rust**：错误处理（`thiserror` + `?` 传导、禁吞错）、所有权与借用（避免滥用 `.clone()`）、命名与文档、并发（避免跨 `await` 持锁、阻塞 I/O 隔离）、类型驱动（`enum` + `match` 编译期分派）。
 - **通用**：可读性、魔法数字提取常量、DRY / KISS / YAGNI、无死代码。
+- **搜索/脚本卫生**：全仓递归搜索必须排除构建产物与依赖目录（用 `rg`，或 `grep -r` + `--include` + 限界源码子树）；`grep -r <pat> .` / `src/ src-tauri/` 是违规（`target/` 32.8 万文件，单次可跑 26 分钟）。全文：[`general.md`](../../../docs/best-practices/general.md) §6。
 
 ## 维度 C：架构设计（根 `AGENTS.md` 架构基本原则）
 

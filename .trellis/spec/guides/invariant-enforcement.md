@@ -127,3 +127,32 @@
 就说明它会静默通过。回归测试：
 `tools/guards/tests/test_runner.py::GateExecutionTest::test_nonzero_exit_without_output_is_still_a_violation`、
 `tools/guards/tests/test_contract.py::VerdictTest::test_violated_requires_at_least_one_finding`。
+
+---
+
+## 判例：可判定的那一半与不可判定的那一半（2026-11-25）
+
+> 规则：「全仓搜索必须排除构建产物与依赖目录」（`docs/best-practices/general.md` §6）。
+
+这条规则同时存在两半，分档**不同**，值得作为「不要把整条规则判给同一档」的样本：
+
+| 那一半 | 能否静态判定 | 落点 |
+| --- | --- | --- |
+| **文档把错误写法当范本教出去**（`grep -r "<x>" .`） | ✅ 可判 | `guard`：`check_search_scope_excludes_build_outputs`（扫 `*.md` 围栏代码块） |
+| **执行者当次搜索是否给了限界** | ❌ 命令行不进仓库 | `prose`（写明理由 + neeko-check 维度 B 复审兜底） |
+
+**为什么不能因为「执行面不可判」就把整条规则降为 prose**：不可判的那一半只是规则的一半。
+另一半（范本）不但可判，而且**危害更大** —— 文档示例会被逐个会话照抄，一个错误范本的
+影响面是「此后每一次会话」，而一次错误的即席搜索只影响那一次。实测本仓三处「修改前先搜索」
+的范本原本全是 `grep -r "<x>" .`，规则与示例自相矛盾。
+
+**设计细节（可迁移）**：
+
+1. **只判围栏代码块**。散文里必须能写「不要用 `grep -rn <pat> .`」—— 把反例文本也判违规，
+   等于逼作者删掉「这是错的」这句话，规则会因此失去可读性。
+2. **反例标记只免除紧邻上一行**，不免除整个代码块。否则一句注释就能绕过判据
+   （用例 `test_exemption_does_not_leak_to_the_whole_block` 钉住这条）。
+3. **`src/` 单独列出为合法**：它不含构建产物。判据的语义是「作用域是否包含构建产物」，
+   不是「是否用了递归」—— 把 `src/` 也判违规会让规则退化成形式主义。
+4. **扫描集为空必须 `ERROR` 而非 `PASS`**：`SCAN_PATTERNS` 失效时护栏什么都没查，
+   「全绿」是最危险的假象（与 `check_script_references` 同一处理）。

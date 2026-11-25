@@ -20,12 +20,17 @@
 ### 第一步：先搜索
 
 ```bash
-# 搜索相似的函数名
-grep -r "functionName" .
+# 搜索相似的函数名（rg 默认尊重 .gitignore —— node_modules/ 与 src-tauri/target/ 不会被扫）
+rg "functionName"
 
 # 搜索相似的逻辑
-grep -r "keyword" .
+rg "keyword"
 ```
+
+> **不要用 `grep -r <pat> .`**：它会扫进 `src-tauri/target/`（32.8 万文件 / 198 GB）与
+> `node_modules/`，同一次核查从秒级变成分钟级。必须用 `grep` 时限定源码子树与扩展名：
+> `grep -rn "pat" src/ --include=*.ts`。判据与全部反例见
+> [`docs/best-practices/general.md`](../../../docs/best-practices/general.md) §6。
 
 ### 第二步：问自己这些问题
 

@@ -72,11 +72,15 @@
 > **修改任何值之前，务必先搜索！**
 
 ```bash
-# 搜索你即将修改的值
-grep -r "value_to_change" .
+# 搜索你即将修改的值（rg 默认尊重 .gitignore，不扫 node_modules/ 与 src-tauri/target/）
+rg "value_to_change"
 ```
 
 这个简单的习惯能预防大多数「忘了更新 X」的 bug。
+
+> ⚠️ **不要用 `grep -r "..." .`**：本仓 `src-tauri/target/` 有 32.8 万文件 / 198 GB，
+> 一次全盘 `grep` 可跑 26 分钟且无任何中间输出。规则与正确写法：
+> [`docs/best-practices/general.md`](../../../docs/best-practices/general.md) §6。
 
 ---
 
