@@ -75,7 +75,10 @@
     font-size: 0.875em;
   }
 
-  /* Code blocks */
+  /* Code blocks —— 外框只由 `.md-code-block`（FencedCodeBlock 的 header + 代码区）提供。
+   * 基础 `pre` 规则的边框/底色保留给**裸 HTML `<pre>`**（rehype-raw 允许内联 HTML）；
+   * 围栏代码块的 `pre` 由 `.md-code-block pre` 重置为无框无底，避免「外框 + 内框」两层。
+   */
   .markdown-preview pre {
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
@@ -83,6 +86,13 @@
     padding: 1em;
     overflow-x: auto;
     margin-bottom: 1em;
+  }
+  .markdown-preview .md-code-block pre {
+    background: none;
+    border: none;
+    border-radius: 0;
+    margin-bottom: 0;
+    padding: 0.75em 1em;
   }
   .markdown-preview pre code {
     background: none;

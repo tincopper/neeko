@@ -1,6 +1,16 @@
 import { Check, Copy } from 'lucide-react';
 import plantumlEncoder from 'plantuml-encoder';
-import React, { useState, useEffect, useRef, useCallback, useId, useMemo } from 'react';
+import React, {
+  Children,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useId,
+  useMemo,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeRaw from 'rehype-raw';
@@ -171,28 +181,30 @@ function FencedCodeBlock({ lang, code, codeClassName, children }: FencedCodeBloc
     }
   }, [code, copyToClipboard, flash]);
 
+  // 版式契约：**只有一个外框**。语言标签与复制按钮共处 header 行（header 与代码区是兄弟），
+  // 代码区不再自带边框/底色 —— 否则语言标签在框外、代码区在框内，视觉上是两层框。
   return (
-    <div className="group relative my-4">
-      {lang ? (
-        <span className="absolute top-0 left-0 translate-y-[-100%] px-2 py-0.5 text-[10px] uppercase tracking-wider text-text-muted bg-bg-tertiary rounded-t">
+    <div className="md-code-block group my-4 rounded-md border border-border bg-bg-secondary overflow-hidden">
+      <div className="md-code-head flex items-center justify-between gap-2 h-7 px-2.5 border-b border-border bg-bg-tertiary">
+        <span className="md-code-lang text-[11px] leading-none text-text-muted font-mono truncate">
           {lang}
         </span>
-      ) : null}
-      <pre className="relative">
         <button
           type="button"
           onClick={handleCopy}
           aria-label={copied ? 'Copied' : 'Copy code'}
           title={copied ? 'Copied' : 'Copy code'}
           className={cn(
-            'absolute top-2 right-2 w-6 h-6 inline-flex items-center justify-center rounded-md',
-            'opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity',
+            'shrink-0 w-5 h-5 inline-flex items-center justify-center rounded',
+            'opacity-60 group-hover:opacity-100 focus:opacity-100 transition-opacity',
             'text-text-muted hover:text-text-primary hover:bg-bg-hover',
             copied && 'text-accent-green opacity-100',
           )}
         >
-          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
         </button>
+      </div>
+      <pre>
         <code className={codeClassName}>{children}</code>
       </pre>
     </div>
@@ -212,10 +224,19 @@ function MarkdownPreviewImpl({
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, rehypeHighlight]}
         components={{
-          code({ className: codeClassName, children, ...props }) {
-            const match = /language-(\w+)/.exec(codeClassName || '');
-            const lang = match?.[1];
-            const codeString = extractCodeText(children).replace(/\n$/, '');
+          // 围栏代码块统一由 `pre` 承接：react-markdown 恒产出 `pre > code`，
+          // 若在 `code` 里换成带外框的组件，就会得到 `pre > div(框) > pre > code` ——
+          // 外层 `pre` 的边框/底色与内层框叠成两层（用户截图反馈的「外部多一个框」）。
+          // 因此 `code` 只负责行内代码，`pre` 负责围栏块（与 agent-chat/MessageContent 同分工）。
+          pre({ children }) {
+            const first = Children.toArray(children)[0];
+            if (!first || typeof first !== 'object' || !('props' in first)) {
+              return <pre>{children}</pre>;
+            }
+            const child = first as ReactElement<{ children?: ReactNode; className?: string }>;
+            const codeClassName = child.props?.className;
+            const lang = /language-(\w+)/.exec(String(codeClassName ?? ''))?.[1];
+            const codeString = extractCodeText(child.props?.children).replace(/\n$/, '');
 
             if (lang === 'mermaid') {
               return <MermaidBlock code={codeString} theme={theme} />;
@@ -238,19 +259,26 @@ function MarkdownPreviewImpl({
               );
             }
 
-            if (lang) {
+            if (!lang) {
               return (
-                <FencedCodeBlock lang={lang} code={codeString} codeClassName={codeClassName}>
-                  {children}
+                <FencedCodeBlock lang="text" code={codeString} codeClassName={codeClassName}>
+                  {child.props?.children}
                 </FencedCodeBlock>
               );
             }
 
             return (
-              <code className={codeClassName} {...props}>
-                {children}
-              </code>
+              <FencedCodeBlock lang={lang} code={codeString} codeClassName={codeClassName}>
+                {child.props?.children}
+              </FencedCodeBlock>
             );
+          },
+          code({ className: codeClassName, children }) {
+            // 行内代码：围栏块已由 `pre` 接管，这里只落裸 `<code>`（选择器见
+            // markdown.css 的 `code:not(pre code)`，护栏 styles/__tests__/themeTokens.test.ts）。
+            // 刻意**不**透传其余 props：react-markdown 会把 mdast `node` 放进 props，
+            // 展开到 DOM 会得到 `node="[object Object]"` 这个属性。
+            return <code className={codeClassName}>{children}</code>;
           },
           img({ src, alt }) {
             return <MarkdownImage src={src} alt={alt} basePath={basePath} />;
