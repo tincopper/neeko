@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 502
+- **Total Sessions**: 503
 - **Last Active**: 2026-11-25
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~47 | Active |
+| `journal-10.md` | ~82 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 503 | 2026-11-25 | 底部面板单槽互斥 + 按项目记忆；全仓搜索排除构建产物 | `9c42812a`, `86492884` | `main` |
 | 502 | 2026-11-25 | Debug 工具栏快捷键（IDEA 键位 + 平台化提示） | `76243e48` | `main` |
 | 501 | 2026-11-25 | Debug 多会话落地 + 评审修复 + 任务归档 | `a22dd5c1`, `16100aae` | `feature/debug-console-multisession` |
 | 500 | 2026-11-25 | Debug 多会话评审修复：四个单源点 + spec 同步 | - | `feature/debug-console-multisession` |

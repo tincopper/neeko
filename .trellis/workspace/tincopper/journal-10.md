@@ -45,3 +45,38 @@ Debug 面板 7 个调试动作支持键盘快捷键，按 IDEA 键位并做平�
 
 - 真机体验已由用户确认（F9/F8 手感无问题）。
 - 本地 main 领先 origin/main 24 个提交，未推送。
+
+
+## Session 503: 底部面板单槽互斥 + 按项目记忆；全仓搜索排除构建产物
+<!-- trellis-session: v=2 fp=7c0f0a03f55f0be6 -->
+
+**Date**: 2026-11-25
+**Task**: 底部面板单槽互斥 + 按项目记忆；全仓搜索排除构建产物
+**Branch**: `main`
+
+### Summary
+
+底部三面板收敛为 bottomPanelStore 单槽占用（互斥结构化 + per-project 记忆），PanelHost 成为唯一渲染闸门；删除三布尔与 closer 注册机制。另修一次 26 分钟无输出的全仓 grep，落成规则 + 机器护栏。
+
+### Main Changes
+
+- src/shared/store/bottomPanelStore.ts 新增；PanelHost/三面板/三状态栏 item 改造；删除 bottomPanelExclusive.ts 与 withExclusiveDebugPanel
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9c42812a` | fix(panels): make bottom panels a single-slot owner with per-project memory |
+| `86492884` | docs(guards): forbid repo-wide search from scanning build outputs |
+
+### Testing
+
+- [OK] 全量前端 864 文件 / 8106 用例通过；check:quick 43 条护栏通过；三次变异验证（去过滤/隐藏 problems/去 id 守卫）均红
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 实测验证：项目 A 开 console → 切 B 应无面板；A 开 console 后点 Problems 应只剩 Problems
