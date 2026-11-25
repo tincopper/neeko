@@ -2,24 +2,28 @@ import { useEffect } from 'react';
 
 import { useProjectStore } from '@/shared/store/projectStore';
 
-import { isLiveSession } from '../store/debug/shared';
+import { isLiveDebugSession, sessionsForProject } from '../store/debug/sessionSelectors';
 import { useDebugStore } from '../store/debugStore';
 
 /**
- * 项目切换时释放旧项目会话：终止其后端进程并标记 terminated（静默，不打开面板）。
+ * 项目切换时释放旧项目全部 live Debug session。
  *
- * 配套 #14 的显示层屏蔽：显示层负责「不显示别项目的会话」，本 hook 负责「切走即终止
- * 旧会话」——避免旧项目调试进程在后台继续运行、其 DAP 事件持续累积进全局 store。
- * 挂载点须常驻（DebugRunButton 挂载于 title bar）。
+ * 历史 record 保留在前端，便于用户返回项目后查看终态上下文；只有后端 live 资源被逐条停止。
  */
 export function useDebugSessionLifecycle() {
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
 
   useEffect(() => {
-    const st = useDebugStore.getState();
-    const session = st.session;
-    if (session && session.projectId !== activeProjectId && isLiveSession(session)) {
-      void st.stopSilent();
+    const state = useDebugStore.getState();
+    const oldProjectIds = new Set(
+      Object.values(state.sessionsById)
+        .map((record) => record.info.projectId)
+        .filter((projectId) => projectId !== activeProjectId),
+    );
+    for (const projectId of oldProjectIds) {
+      if (sessionsForProject(state, projectId).some((record) => isLiveDebugSession(record.info))) {
+        void state.stopSilent(projectId);
+      }
     }
   }, [activeProjectId]);
 }

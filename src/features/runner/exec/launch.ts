@@ -53,6 +53,8 @@ async function launchRun(
   }
   let output = '';
   const runId = useTaskStore.getState().runTask(plan.command, plan.configId, {
+    // 会话名由语言模块产出（与 Debug 同一套），避免 Task Console 回退成整行命令。
+    name: plan.label,
     workspace: ctx.workspace,
     cwd: plan.cwd,
     onOutput: (chunk) => {
@@ -105,6 +107,7 @@ export function runMain(
     if (!plan) return; // 阻断（通知已发；main 无 gutter 状态，无需清占位）
     if (ctx.workspace && activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
     useTaskStore.getState().runTask(plan.command, plan.configId, {
+      name: plan.label,
       workspace: ctx.workspace,
       cwd: plan.cwd,
       onOutput: () => {},
@@ -146,8 +149,8 @@ export function debugTarget(
   void (async () => {
     if (!ctx.workspace || !(await beforeStart(ctx.workspace))) return;
     if (activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
-    // Debug 的唯一前门：在这里认领归属，一处覆盖全部语言（失败证据的后续 pushConsole 才能盖对戳）。
-    useDebugStore.getState().claimConsole(ctx.projectId);
+    // Debug 的唯一前门：开面板并建好 pending bucket（归属由每次 pushConsoleFor 显式给出）。
+    useDebugStore.getState().beginLaunch(ctx.projectId);
     useDebugStore.getState().openPanel('console');
     await planDebug({ ctx, target, io: langIo });
   })();

@@ -18,15 +18,17 @@ import {
   goDebugBinaryRelPath,
   goTestRunPattern,
 } from './commands';
+import { goMainSessionLabel, goSessionScope, goTestSessionLabel } from './names';
 import { goPkgDir } from './pkg';
 
 /** 合成 main Debug launch 配置：program = 预编译 main 二进制，args = []。 */
 export function goMainDebugLaunchConfig(
   program: string,
   workspaceRoot: string,
+  scope?: string,
 ): NativeDebugLaunchConfig {
   return {
-    name: 'Debug main',
+    name: goMainSessionLabel('Debug', scope),
     type: 'go',
     request: 'launch',
     program,
@@ -47,10 +49,11 @@ export function goTestDebugLaunchConfig(
   testCase: TestCaseInfo,
   program: string,
   workspaceRoot: string,
+  scope?: string,
 ): NativeDebugLaunchConfig {
   const isBenchmark = testCase.variant === 'benchmark';
   return {
-    name: `${isBenchmark ? 'Debug benchmark' : 'Debug test'}: ${testCase.name}`,
+    name: goTestSessionLabel('Debug', testCase, scope),
     type: 'go',
     request: 'launch',
     program,
@@ -74,15 +77,21 @@ export const GO_DEBUG_HOOKS: NativeDebugHooks = {
   async build(target, ctx) {
     const cwd = runCwdOf(ctx);
     const goPkg = await goPkgDir(ctx.filePath, cwd, langIo.fileExists);
+    // 包目录进会话名：不同包里的同名用例（`TestAdd`）才能区分。
+    const sessionScope = goSessionScope(goPkg);
     if (target.kind === 'test') {
       const outRelPath = goDebugBinaryRelPath(target.testCase.name);
       const command = buildGoDebugBuildCommand(goPkg, outRelPath);
       const build = await runNativeBuild(ctx, command, cwd);
-      return { ...build, programPath: resolveBinaryPath(outRelPath, cwd) };
+      return { ...build, programPath: resolveBinaryPath(outRelPath, cwd), sessionScope };
     }
     const command = buildGoMainDebugBuildCommand(goPkg);
     const build = await runNativeBuild(ctx, command, cwd);
-    return { ...build, programPath: resolveBinaryPath(goDebugBinaryRelPath('main'), cwd) };
+    return {
+      ...build,
+      programPath: resolveBinaryPath(goDebugBinaryRelPath('main'), cwd),
+      sessionScope,
+    };
   },
 
   // 产物路径在 build 阶段已确定（`-o` 显式），parse 直取。
@@ -91,8 +100,8 @@ export const GO_DEBUG_HOOKS: NativeDebugHooks = {
       ? { ok: true as const, path: build.programPath }
       : { ok: false, error: 'binary_not_found' },
 
-  launchConfig: (target, program, cwd) =>
+  launchConfig: (target, program, cwd, scope) =>
     target.kind === 'test'
-      ? goTestDebugLaunchConfig(target.testCase, program, cwd)
-      : goMainDebugLaunchConfig(program, cwd),
+      ? goTestDebugLaunchConfig(target.testCase, program, cwd, scope)
+      : goMainDebugLaunchConfig(program, cwd, scope),
 };

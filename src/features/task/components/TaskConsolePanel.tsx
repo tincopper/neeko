@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import { Square, Terminal, X } from '@/shared/components/icons';
 import { useAppContext } from '@/shared/contexts/AppContext';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { fullSessionLabel, shortSessionLabel } from '@/shared/utils/sessionLabel';
 import { resolveTerminalType } from '@/shared/utils/terminal';
 import { Island } from '@/ui/Island';
 
@@ -155,7 +156,9 @@ function TaskConsolePanel() {
                     role="tab"
                     tabIndex={0}
                     className={cn(
-                      'group flex items-center gap-1.5 h-full px-2 max-w-[160px] cursor-pointer border-b-2 shrink-0',
+                      // 宽度随内容增长，但**有上限**：会话名已带语言作用域
+                      //（`Run test: pkg/math.TestAdd`），160px 会把名字截成无法区分的前缀。
+                      'group flex items-center gap-1.5 h-full px-2 max-w-[320px] cursor-pointer border-b-2 shrink-0',
                       isActive
                         ? 'border-accent-blue text-text-primary bg-bg-hover/40'
                         : 'border-transparent text-text-secondary hover:text-text-primary hover:bg-bg-hover/30',
@@ -167,7 +170,9 @@ function TaskConsolePanel() {
                         setActiveConsoleId(s.id);
                       }
                     }}
-                    title={`${s.name}\n${s.command}`}
+                    // 悬停给**完整会话名**（tab 只放短名，长名在这里才能读全）；
+                    // 执行命令不放进标题 —— 输出首屏 header 已打印 `> command`。
+                    title={fullSessionLabel(s.name)}
                     data-testid={`task-console-tab-${s.id}`}
                   >
                     <span
@@ -180,7 +185,13 @@ function TaskConsolePanel() {
                             : 'bg-text-muted',
                       )}
                     />
-                    <span className="truncate text-[calc(var(--font-size)-1px)]">{s.name}</span>
+                    {/* 与 Debug 徽标同一套短名投影（`ArrayTest#test1` / `TestAdd`）：
+                        tab 只有一行，全称会把相邻 tab 挤开；全名在 title 里。
+                        `min-w-0` 是省略号生效的前提 —— flex 子项默认 min-width:auto，
+                        不加就会撑破容器、被硬裁而不是显示 `…`。 */}
+                    <span className="truncate min-w-0 text-[calc(var(--font-size)-1px)]">
+                      {shortSessionLabel(s.name)}
+                    </span>
                     <button
                       type="button"
                       className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-text-muted hover:text-text-primary"

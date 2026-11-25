@@ -90,21 +90,19 @@ export function dapStopSession(sessionId: string): Promise<void> {
   return invoke('dap_stop_session', { sessionId });
 }
 
-export function dapGetSession(projectId: ProjectId): Promise<DapSessionInfo | null> {
-  return invoke<DapSessionInfo | null>('dap_get_session', { projectId });
+export function dapListSessions(projectId: ProjectId): Promise<DapSessionInfo[]> {
+  return invoke<DapSessionInfo[]>('dap_list_sessions', { projectId });
 }
 
 export function dapSetBreakpoints(
   projectId: ProjectId,
   filePath: string,
   breakpoints: BreakpointEntry[],
-  sessionId?: string | null,
 ): Promise<BreakpointSpec[]> {
   return invoke<BreakpointSpec[]>('dap_set_breakpoints', {
     projectId,
     filePath,
     breakpoints,
-    sessionId: sessionId ?? null,
   });
 }
 

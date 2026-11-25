@@ -72,23 +72,6 @@ impl SessionRegistry {
         self.sessions.lock().await.remove(session_id)
     }
 
-    /// 取出并移除某项目的**全部**会话。
-    ///
-    /// 两趟遍历（先收 id 再 remove）是 stable `HashMap` 的硬约束：`retain` 只给
-    /// `&mut V`，无法把条目移出去；`extract_if` 尚未稳定。会话数量是个位数，
-    /// 两趟 O(n) 无实际代价。
-    pub(crate) async fn take_project(&self, project_id: &str) -> Vec<ManagedSession> {
-        let mut sessions = self.sessions.lock().await;
-        let ids: Vec<String> = sessions
-            .iter()
-            .filter(|(_, m)| m.session.project_id == project_id)
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.into_iter()
-            .filter_map(|id| sessions.remove(&id))
-            .collect()
-    }
-
     /// 按 id 取会话句柄（**只拿 Arc，不 await 会话方法**）。
     pub(crate) async fn get(&self, session_id: &str) -> Option<Arc<DapSession>> {
         self.sessions
@@ -98,21 +81,13 @@ impl SessionRegistry {
             .map(|m| Arc::clone(&m.session))
     }
 
-    /// 项目的活动会话句柄（mute 即时下发等场景）。
-    pub(crate) async fn first_for_project(&self, project_id: &str) -> Option<Arc<DapSession>> {
-        let sessions = self.sessions.lock().await;
-        sessions
-            .values()
-            .find(|m| m.session.project_id == project_id)
-            .map(|m| Arc::clone(&m.session))
-    }
-
-    /// 全部会话句柄快照（调用方放锁后再 `await info()` 等会话方法）。
-    pub(crate) async fn snapshot(&self) -> Vec<Arc<DapSession>> {
+    /// 项目的会话句柄快照（调用方放锁后再 `await` 会话方法）。
+    pub(crate) async fn snapshot_for_project(&self, project_id: &str) -> Vec<Arc<DapSession>> {
         self.sessions
             .lock()
             .await
             .values()
+            .filter(|m| m.session.project_id == project_id)
             .map(|m| Arc::clone(&m.session))
             .collect()
     }
@@ -131,6 +106,7 @@ mod tests {
             RecordingSink::new(),
             project_id.to_string(),
             "/proj".to_string(),
+            crate::common::executor::factory::ExecTarget::Local,
             go_launch_config("Go"),
             Vec::new(),
         )
@@ -139,7 +115,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn insert_then_get_and_first_for_project() {
+    async fn insert_then_get_and_snapshot_for_project() {
         let registry = SessionRegistry::new();
         let adapter = FakeAdapter::start().await;
         let s = session(&adapter, "p1").await;
@@ -148,16 +124,11 @@ mod tests {
 
         assert!(registry.get(&id).await.is_some());
         assert!(registry.get("missing").await.is_none());
-        assert_eq!(
-            registry
-                .first_for_project("p1")
-                .await
-                .expect("project session")
-                .session_id,
-            id
-        );
-        assert!(registry.first_for_project("p2").await.is_none());
-        assert_eq!(registry.snapshot().await.len(), 1);
+        let project_sessions = registry.snapshot_for_project("p1").await;
+        assert_eq!(project_sessions.len(), 1);
+        assert_eq!(project_sessions[0].session_id, id);
+        assert!(registry.snapshot_for_project("p2").await.is_empty());
+        assert_eq!(registry.snapshot_for_project("p1").await.len(), 1);
     }
 
     /// `take` 移出后 `get` 必须为空（重复停止 → `NotFound` 的前提），
@@ -182,9 +153,9 @@ mod tests {
         );
     }
 
-    /// `take_project` 只动目标项目，且一次取走该项目全部会话。
+    /// 按 id 停止只动目标 session，同项目/其他项目的其余会话不受影响。
     #[tokio::test]
-    async fn take_project_removes_only_that_project() {
+    async fn take_only_removes_the_target_session() {
         let registry = SessionRegistry::new();
         let a1 = FakeAdapter::start().await;
         let a2 = FakeAdapter::start().await;
@@ -201,19 +172,13 @@ mod tests {
         registry.insert(p1b, None).await;
         registry.insert(p2, None).await;
 
-        let taken = registry.take_project("p1").await;
-        assert_eq!(taken.len(), 2, "同一项目多条会话必须一次取走");
+        let taken = registry.take(&id1a).await.expect("target session");
         assert!(registry.get(&id1a).await.is_none());
-        assert!(registry.get(&id1b).await.is_none());
-        assert!(
-            registry.get(&id2).await.is_some(),
-            "其他项目的会话不得被误删"
-        );
+        assert!(registry.get(&id1b).await.is_some());
+        assert!(registry.get(&id2).await.is_some());
 
-        for entry in taken {
-            entry.shutdown().await;
-        }
-        assert_eq!(registry.snapshot().await.len(), 1);
-        assert!(registry.take_project("nope").await.is_empty());
+        taken.shutdown().await;
+        assert!(registry.snapshot_for_project("p1").await.len() == 1);
+        assert!(registry.take("missing").await.is_none());
     }
 }

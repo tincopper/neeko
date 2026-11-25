@@ -31,6 +31,14 @@ import { workspaceRootOf } from '@/shared/utils/workspaceRef';
 
 /** Optional cwd override + output/exit observers for programmatic runs (editor test Run/Debug). */
 export interface RunTaskOptions {
+  /**
+   * 会话显示名（如 `Run test: pkg.TestAdd`）。
+   *
+   * 程序化运行（编辑器 gutter 的 Run）**没有**对应的 task 配置，`resolveTaskName` 找不到
+   * 配置就只能回退成整行 shell 命令 —— 那正是「Run 标签显示命令行」的成因。
+   * 名字由语言模块产出（`languages/<lang>/names.ts`，与 Debug 同一套），本层只消费。
+   */
+  name?: string;
   /** Workspace captured when this launch was requested; otherwise use the active workspace. */
   workspace?: WorkspaceSession;
   /** cwd 覆盖（语言 runner 的模块子目录，须落在运行根之内）；缺省 = Workspace 的运行根。 */
@@ -172,8 +180,14 @@ function filterDiscovered(discovered: DiscoveredTask[], configs: TaskConfig[]): 
   return discovered.filter((d) => !saved.has(d.id));
 }
 
-function resolveTaskName(get: () => TaskStoreState, configId: string, command: string): string {
+function resolveTaskName(
+  get: () => TaskStoreState,
+  configId: string,
+  command: string,
+  explicit?: string,
+): string {
   return (
+    explicit ??
     get().configs.find((c) => c.id === configId)?.name ??
     get().discovered.find((d) => d.id === configId)?.name ??
     command
@@ -455,7 +469,7 @@ export const useTaskStore = create<TaskStoreState>((rawSet, get) => {
       const workspace = options?.workspace ?? activeWorkspaceSession(projectId);
       const projectPath = workspaceRootOf(workspace.key, project.path || '');
 
-      const name = resolveTaskName(get, configId, command);
+      const name = resolveTaskName(get, configId, command, options?.name);
       const sessions = get().consoleSessions;
 
       // Same task already running → focus its console tab (do not spawn a second process)

@@ -40,12 +40,17 @@ function hooks(build: NativeDebugHooks['build']): NativeDebugHooks {
   };
 }
 
+const diagnostics = () => useDebugStore.getState().projectDiagnostics.p1 ?? [];
+const errorLines = () =>
+  diagnostics()
+    .filter((line) => line.kind === 'err')
+    .map((line) => line.text);
+
 beforeEach(() => {
   useDebugStore.setState({
-    consoleLines: [],
-    consoleProjectId: null,
-    error: null,
-    errorProjectId: null,
+    projectDiagnostics: {},
+    projectErrors: {},
+    pendingLaunchLinesByProject: {},
     panelOpen: false,
     panelTab: 'session',
   });
@@ -67,21 +72,19 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
 
     const s = useDebugStore.getState();
     // 构建开始时的 sys 行保留在缓冲里；失败证据是随后的 err 行（尾部 = stderr 原文）。
-    const errLines = s.consoleLines.filter((l) => l.kind === 'err').map((l) => l.text);
-    expect(errLines).toEqual([
+    expect(errorLines()).toEqual([
       '# go-demo/interview',
       'interview/interview_test.go:131:14: conversion from int to string yields a string of one rune, not a string of digits',
     ]);
-    expect(s.consoleLines.every((l) => l.projectId === P1)).toBe(true);
-    expect(s.error).toContain('Build failed; debug not started');
-    expect(s.errorProjectId).toBe(P1);
+    expect(diagnostics().every((line) => line.projectId === P1)).toBe(true);
+    expect(s.projectErrors.p1).toContain('Build failed; debug not started');
     expect(s.panelOpen).toBe(true);
     expect(s.panelTab).toBe('console');
     expect(useNotificationStore.getState().notifications[0].message).toContain('Build failed');
   });
 
   it('产物缺失：报错且不启动 DAP', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue();
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
     await runNativeDebug(
       {
         ...hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
@@ -91,14 +94,14 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
       ctx,
     );
 
-    expect(useDebugStore.getState().error).toContain('No unique test binary');
+    expect(useDebugStore.getState().projectErrors.p1).toContain('No unique test binary');
     expect(useDebugStore.getState().panelTab).toBe('console');
     expect(start).not.toHaveBeenCalled();
     start.mockRestore();
   });
 
   it('产物歧义：报错且不启动 DAP', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue();
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
     await runNativeDebug(
       {
         ...hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
@@ -108,13 +111,13 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
       ctx,
     );
 
-    expect(useDebugStore.getState().error).toContain('Multiple test binaries');
+    expect(useDebugStore.getState().projectErrors.p1).toContain('Multiple test binaries');
     expect(start).not.toHaveBeenCalled();
     start.mockRestore();
   });
 
   it('构建成功且产物唯一：只启动一次 DAP', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue();
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
     await runNativeDebug(
       hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
       target,
@@ -134,10 +137,8 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
       ctx,
     );
 
-    const s = useDebugStore.getState();
-    const errLines = s.consoleLines.filter((l) => l.kind === 'err').map((l) => l.text);
-    expect(errLines).toEqual(['Headless build failed: go not found']);
-    expect(s.error).toContain('Headless build failed');
-    expect(s.panelTab).toBe('console');
+    expect(errorLines()).toEqual(['Headless build failed: go not found']);
+    expect(useDebugStore.getState().projectErrors.p1).toContain('Headless build failed');
+    expect(useDebugStore.getState().panelTab).toBe('console');
   });
 });

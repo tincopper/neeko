@@ -85,7 +85,7 @@ pub struct JavaDebugTarget {
     pub command: String,
     /// 运行目录（模块根）；空值拒绝。
     pub cwd: String,
-    /// 会话显示名中的用例名（`Debug test: <name>`）。
+    /// 会话显示名（由前端语言模块产出，含包/类前缀；后端原样用作 `config.name`）。
     pub test_name: String,
     /// debuggee 运行时 classpath 条目（前端 `buildJavaClasspathEntries` 产物）：
     /// 随 attach 载荷的 `sourcePaths` 送达 host，供其解析第三方库 / JDK 源码。
@@ -531,7 +531,7 @@ pub struct JavaJdtlsTarget {
     pub probe_class: String,
     /// 运行目录（模块根）。
     pub cwd: String,
-    /// 会话显示名中的用例名。
+    /// 会话显示名（前端语言模块产出的完整 `Debug test: …` / `Debug main: …` 文案）。
     pub test_name: String,
     /// DAP `mainClass`（测试为 Console Launcher，应用调试为目标 main 类）。
     pub main_class: String,

@@ -13,6 +13,7 @@ import { defaultLabels } from '../labels';
 
 import { buildTsRunCommand } from './commands';
 import { discoverTsTests } from './discover';
+import { tsTestSessionLabel } from './names';
 import { readTsResults } from './results';
 
 /** TS/JS 测试文件命名：`*.test.*` / `*.spec.*`（本语言专属，不含其它语言后缀）。 */
@@ -40,6 +41,7 @@ export const TS: LanguageModule = {
       cwd: runRoot,
       command: buildTsRunCommand(testCase, ctx.filePath, runRoot),
       configId: buildTestConfigId('run', testCase, ctx.filePath),
+      label: tsTestSessionLabel('Run', testCase, ctx.filePath),
     };
   },
 

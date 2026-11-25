@@ -26,6 +26,15 @@ use crate::AppError;
 
 static NEXT_SESSION: AtomicI64 = AtomicI64::new(1);
 
+/// 会话身份：项目 id 与执行单元根（adapter workspace / IPC `projectPath`）。
+///
+/// 收进结构体避免 `start_with` 参数持续膨胀（clippy `too_many_arguments`），
+/// 也让「一次会话属于哪个项目/单元」在调用点显式化。
+pub(crate) struct SessionScope {
+    pub(crate) project_id: String,
+    pub(crate) project_path: String,
+}
+
 /// A DAP debug session bound to a single adapter process.
 pub struct DapSession {
     /// Unique session identifier.
@@ -51,6 +60,8 @@ pub struct DapSession {
     /// 同时是断点源路径等**语言专属**翻译的路由键（见 `LanguageBackend`）：manager 据此
     /// 反查编排后端，不在各调用点硬编码语言名。
     kind: AdapterKind,
+    /// 创建会话时解析出的执行环境；实时断点翻译必须复用它，不能按 project 根猜测。
+    execution_target: ExecTarget,
 }
 
 /// Bridges DAP client events to session methods via `Weak` (breaks init cycle).
@@ -132,8 +143,11 @@ impl DapSession {
             io,
             Some(guard),
             sink,
-            project_id,
-            project_path,
+            SessionScope {
+                project_id,
+                project_path,
+            },
+            target,
             config,
             breakpoints,
         )
@@ -152,6 +166,7 @@ impl DapSession {
         sink: Arc<dyn DapEventSink>,
         project_id: String,
         project_path: String,
+        target: ExecTarget,
         config: LaunchConfig,
         breakpoints: Vec<BreakpointSpec>,
     ) -> Result<Arc<Self>, AppError> {
@@ -160,8 +175,11 @@ impl DapSession {
             io,
             None,
             sink,
-            project_id,
-            project_path,
+            SessionScope {
+                project_id,
+                project_path,
+            },
+            target,
             config,
             breakpoints,
         )
@@ -174,11 +192,15 @@ impl DapSession {
         io: DapIo,
         guard: Option<ProcessGuard>,
         sink: Arc<dyn DapEventSink>,
-        project_id: String,
-        project_path: String,
+        scope: SessionScope,
+        target: ExecTarget,
         config: LaunchConfig,
         breakpoints: Vec<BreakpointSpec>,
     ) -> Result<Arc<Self>, AppError> {
+        let SessionScope {
+            project_id,
+            project_path,
+        } = scope;
         let plugin = adapter::plugin_for(&config.type_)?;
         let stderr_buf = Arc::clone(&io.stderr_buf);
         let mut proc_out_rx = io.proc_out_rx;
@@ -203,6 +225,7 @@ impl DapSession {
                 stopped_waiters: Mutex::new(Vec::new()),
                 terminated_emitted: AtomicBool::new(false),
                 kind: plugin.kind(),
+                execution_target: target.clone(),
                 sink: Arc::clone(&sink),
             }
         });
@@ -758,6 +781,17 @@ impl DapSession {
     #[must_use]
     pub const fn kind(&self) -> AdapterKind {
         self.kind
+    }
+
+    /// Return the execution environment captured when this session was created.
+    #[must_use]
+    pub const fn execution_target(&self) -> &ExecTarget {
+        &self.execution_target
+    }
+
+    /// Whether this session has not reached its terminal state.
+    pub async fn is_live(&self) -> bool {
+        *self.status.lock().await != SessionStatus::Terminated
     }
 
     /// 会话当前是否停在断点/异常上（`stopped`）。

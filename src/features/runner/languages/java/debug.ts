@@ -38,6 +38,7 @@ import {
   resolveJavaRunRoot,
 } from './env';
 import { javaIo } from './io';
+import { javaMainSessionLabel, javaTestSessionLabel } from './names';
 import {
   enrichJavaTestCase,
   fetchJavaSymbols,
@@ -152,7 +153,7 @@ async function debugJavaViaJdtls(
   let probeClass = fqcn;
   let mainClass = fqcn;
   let args: string[] = [];
-  let testName = 'main';
+  let testName = javaMainSessionLabel('Debug', ctx.filePath);
   let launcherJar: string | null = null;
 
   // ── launch 前不变式 ①：模块根 / 聚合根（避免 classpath 静默取错）─────────
@@ -166,7 +167,7 @@ async function debugJavaViaJdtls(
     if (backend === 'auto') {
       if (await confirmHostFallback(buildProblem)) {
         useJavaDebugStore.getState().markHostFallback(ctx.projectId);
-        useJavaDebugStore.getState().setBackendLabel('host (fallback)');
+        useJavaDebugStore.getState().setBackendLabel(ctx.projectId, 'host (fallback)');
         return false;
       }
     }
@@ -197,7 +198,8 @@ async function debugJavaViaJdtls(
     probeClass = javaClassName(fqcn, testCase);
     args = buildJavaLauncherArgs(testCase, ctx.filePath, javaRoot);
     mainClass = JUNIT_CONSOLE_LAUNCHER_MAIN_CLASS;
-    testName = testCase.name;
+    // 会话显示名带包/类：仅凭方法名无法区分不同类里的同名用例。
+    testName = javaTestSessionLabel('Debug', ctx.filePath, testCase);
     launcherJar = launcherPath;
   }
 
@@ -210,6 +212,8 @@ async function debugJavaViaJdtls(
     launcherJar,
     // 候选而已：后端会交给 jdt.ls 验证；不成立时退回按类解析（绝不传猜值当结论）。
     projectName: javaProjectNameCandidate(modulePom, javaRoot),
+    // 会话发起源：切换会话时若还没有停点帧，用它把编辑器带回发起调试的文件。
+    originSource: ctx.filePath,
   };
   const result = await useJavaDebugStore.getState().startJavaDebug(ctx.projectId, jdtlsTarget);
   // undefined = 被在途启动链拦截（评审 P3 互斥）——视同无事发生。
@@ -231,7 +235,7 @@ async function debugJavaViaJdtls(
             : `java-debug plugin installed, but the JDTLS backend is still unavailable: ${
                 retry.kind === 'unavailable' ? retry.message : 'unknown reason'
               }`;
-        useDebugStore.getState().pushConsole('sys', note);
+        useDebugStore.getState().pushConsoleFor(ctx.projectId, 'sys', note);
         debugNotifyInfo(note);
         return true;
       } catch (e) {
@@ -243,7 +247,7 @@ async function debugJavaViaJdtls(
       // 用户**显式**确认的降级：记住（仅本项目会话）+ 标注为 fallback。
       if (await confirmHostFallback(result.message)) {
         useJavaDebugStore.getState().markHostFallback(ctx.projectId);
-        useJavaDebugStore.getState().setBackendLabel('host (fallback)');
+        useJavaDebugStore.getState().setBackendLabel(ctx.projectId, 'host (fallback)');
         return false;
       }
       return true;
@@ -255,7 +259,7 @@ async function debugJavaViaJdtls(
 export async function debugJava(target: RunTarget, ctx: TestActionContext): Promise<void> {
   const debug = useDebugStore.getState();
   // 本入口自己推出的行（如 `Compiling test classes once: …`）必须有归属：不依赖前门先认领。
-  debug.claimConsole(ctx.projectId);
+  debug.beginLaunch(ctx.projectId);
   const cwd = runCwdOf(ctx);
   const javaRoot = await resolveJavaRunRoot(cwd, ctx.filePath, langIo);
   // 产物可信性闸门（与 Run 同一入口）：过期/桩/缺失 → Maven 一次性自愈或阻断。
@@ -267,7 +271,8 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
     filePath: ctx.filePath,
     io: langIo,
     workspace: ctx.workspace,
-    onCompileStart: (command) => debug.pushConsole('sys', `Rebuilding artifacts: ${command}`),
+    onCompileStart: (command) =>
+      debug.pushConsoleFor(ctx.projectId, 'sys', `Rebuilding artifacts: ${command}`),
   });
   if (!gate.ok) {
     failDebugSession({
@@ -290,10 +295,15 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
   useJavaDebugStore
     .getState()
     .setBackendLabel(
+      ctx.projectId,
       useJavaDebugStore.getState().isHostFallback(ctx.projectId) ? 'host (fallback)' : 'host',
     );
   if (target.kind === 'test') {
-    debug.pushConsole('sys', 'Starting Java test JVM (jdwp suspended, waiting for attach)…');
+    debug.pushConsoleFor(
+      ctx.projectId,
+      'sys',
+      'Starting Java test JVM (jdwp suspended, waiting for attach)…',
+    );
     const javaEnv = await prepareJavaRun(ctx, javaRoot, langIo);
     if (!javaEnv) return;
     const env = await javaCommandEnv(javaRoot, javaEnv, ctx.projectId, langIo);
@@ -304,15 +314,20 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
     // 才能定位依赖 jar 的 sources / JDK src.zip（详见 JavaAdapter/Host 注释）。
     const classpath = buildJavaClasspathEntries(javaRoot, env.deps, env.separator);
     try {
+      const sessionLabel = javaTestSessionLabel('Debug', ctx.filePath, testCase);
       await useJavaDebugStore
         .getState()
-        .startJavaAttach(ctx.projectId, command, javaRoot, testCase.name, classpath);
+        .startJavaAttach(ctx.projectId, command, javaRoot, sessionLabel, classpath, ctx.filePath);
     } catch {
       // launchSession 错误路径已处理（console + 通知），此处不重复
     }
     return;
   }
-  debug.pushConsole('sys', 'Starting Java app JVM (jdwp suspended, waiting for attach)…');
+  debug.pushConsoleFor(
+    ctx.projectId,
+    'sys',
+    'Starting Java app JVM (jdwp suspended, waiting for attach)…',
+  );
   const javaEnv = await prepareJavaMainRun(ctx, javaRoot, langIo);
   const env = await javaCommandEnv(javaRoot, javaEnv, ctx.projectId, langIo);
   const command = buildMainJavaDebugCommand(ctx.filePath, javaRoot, env);
@@ -320,7 +335,14 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
   try {
     await useJavaDebugStore
       .getState()
-      .startJavaAttach(ctx.projectId, command, javaRoot, 'main', classpath);
+      .startJavaAttach(
+        ctx.projectId,
+        command,
+        javaRoot,
+        javaMainSessionLabel('Debug', ctx.filePath),
+        classpath,
+        ctx.filePath,
+      );
   } catch {
     // launchSession 错误路径已处理（console + 通知），此处不重复
   }

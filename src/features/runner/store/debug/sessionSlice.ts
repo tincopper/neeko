@@ -1,229 +1,146 @@
 import { useTaskStore } from '@/shared/store/taskStore';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import {
-  dapCheckAdapter,
   dapControl,
   dapStartSession,
   dapStartSessionConfig,
   dapStopSession,
 } from '../../api/debugApi';
 import { activeWorkspaceRoot } from '../../exec/context';
-import type { DapSessionInfo, EntryPoint, LaunchConfig } from '../../types';
-import { languageHooks } from '../languageHooks';
+import { mainSessionLabel } from '../../languages/sessionName';
 
-import {
-  endedSessionPatch,
-  isLiveSession,
-  notifyError,
-  resetSessionPatch,
-  sessionFailurePatch,
-} from './shared';
+import { activeTargetId, createSessionLaunch, targetId } from './sessionLaunch';
+import { resetSessionRecord } from './sessionRecord';
+import { selectedSessionIdForProject } from './sessionSelectors';
+import { endedSessionRecord, isLiveSession, notifyError, patchSessionRecord } from './shared';
 import type { DebugSessionSlice, DebugSliceCreator } from './types';
-/**
- * 会话生命周期：启动 / 附加 / 停止 / 控制 / 复位 / 面板级错误。
- *
- * 「要不要起会话」的**语言差异**全部经 `languageHooks()` 中转（adapter 存在性门控、安装指引），
- * 本 slice 不含任何语言字面量。
- */
+
 export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, get) => {
-  const resetSession = () => set(resetSessionPatch(get()));
-
-  /** Adapter check + session launch + panel/console wiring, shared by `start` (named config)
-   *  and `startWithConfig` (synthetic config from editor test debug). Rethrows on failure. */
-  const launchSession = async (
-    projectId: ProjectId,
-    config: LaunchConfig,
-    start: () => Promise<DapSessionInfo>,
-  ) => {
-    try {
-      // 语言差异经注册表中转：adapter 存在性门控与安装指引都归语言模块（未登记 type 走通用文案）。
-      const languageHook = languageHooks()?.adapterHookFor(config.type) ?? null;
-      const skipAdapterGate =
-        (await languageHook?.debugHooks?.skipAdapterGate?.(config.type)) ?? false;
-      const available = skipAdapterGate || (await dapCheckAdapter(projectId, config.type));
-      if (!available) {
-        const hint =
-          languageHook?.debugHooks?.adapterHint() ??
-          'Install lldb-dap (LLVM) or codelldb and ensure it is on PATH';
-        const msg = `Debug adapter for type "${config.type}" not found. ${hint}`;
-        set(sessionFailurePatch(projectId, msg));
-        get().pushConsole('err', msg);
-        notifyError(msg);
-        throw new Error(msg);
-      }
-      if (config.preLaunchTask?.trim()) {
-        get().pushConsole('sys', `preLaunchTask: ${config.preLaunchTask}`);
-      }
-      get().pushConsole('sys', `Starting: ${config.name}…`);
-      set({ panelOpen: true, panelTab: 'console', consoleProjectId: projectId });
-      const session = await start();
-      set({ session, panelOpen: true, panelTab: 'session' });
-      get().pushConsole('sys', `Started: ${session.configName} (${session.status})`);
-      // No toast — Debug panel / status bar icon already show session state.
-      // Handshake waits for entry stop when possible — load stack/highlight immediately.
-      if (session.status === 'stopped' || session.status === 'starting') {
-        void get().refreshStackAndVars();
-      }
-    } catch (e) {
-      const msg = String(e).replace(/^Error:\s*/, '');
-      set({
-        ...sessionFailurePatch(projectId, msg),
-        // 启动失败 ⇒ 会话不存在 ⇒ 无有效停点：代际必须作废，否则在途旧链仍会被判为「当前」。
-        generation: null,
-        session: get().session
-          ? { ...get().session!, status: 'terminated', statusMessage: msg }
-          : {
-              sessionId: '',
-              projectId,
-              projectPath: '',
-              configName: config.name,
-              status: 'terminated',
-              statusMessage: msg,
-            },
-      });
-      // Multi-line DAP build errors → console
-      for (const line of msg.split('\n')) {
-        if (line.trim()) get().pushConsole('err', line);
-      }
-      notifyError(msg.length > 200 ? `${msg.slice(0, 200)}…` : msg);
-      throw e;
-    }
-  };
-  /** 成功启动后记录 Rerun 意图（**唯一写入点**）：快照 config 避引用漂移、`starter` 闭包透传、失败不覆盖。 */
-  const recordLaunch = (
-    projectId: ProjectId,
-    config: LaunchConfig,
-    starter?: () => Promise<DapSessionInfo>,
-  ) => {
-    const configSnapshot = { ...config };
-    set({
-      lastLaunch: {
-        projectId,
-        label: config.name,
-        replay: () =>
-          get().startWithConfig(
-            projectId,
-            configSnapshot,
-            starter ? { starter, reset: true } : { reset: true },
-          ),
-      },
-    });
-  };
-
+  const { registerSession, selectSession, launchSession, setIntent } = createSessionLaunch(
+    (patch) => set(patch),
+    get,
+  );
   return {
-    session: null,
-    error: null,
-    errorProjectId: null,
-    lastLaunch: null,
-    isLaunching: false,
-
-    clearError: () => set({ error: null, errorProjectId: null }),
-
-    setLastLaunch: (intent) => set({ lastLaunch: intent }),
-
-    /** Rerun：带相同意图重放启动链；互斥位由被重放的链自行 check+set+finally，本函数只 check。 */
-    rerun: async (projectId) => {
-      const { lastLaunch, isLaunching } = get();
-      if (!lastLaunch || lastLaunch.projectId !== projectId || isLaunching) return;
-      // 先认领再重放：后续 pushConsole 才能盖对戳。
-      get().claimConsole(projectId);
-      await lastLaunch.replay();
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    launchingProjects: {},
+    selectSession,
+    registerSession,
+    sessionForId: (sessionId) => get().sessionsById[sessionId] ?? null,
+    lastLaunchFor: (sessionId) => get().sessionsById[sessionId]?.lastLaunch ?? null,
+    setLaunchingFor: (projectId, value) =>
+      set({
+        launchingProjects: { ...get().launchingProjects, [projectId]: value },
+      }),
+    setLastLaunch: (intent, sessionId) => {
+      const id =
+        sessionId ?? (intent ? selectedSessionIdForProject(get(), intent.projectId) : null);
+      if (id && get().sessionsById[id]) set(patchSessionRecord(get(), id, { lastLaunch: intent }));
     },
-
-    setLaunching: (value) => set({ isLaunching: value }),
-
-    resetSession,
-
+    rerun: async (projectId, sessionId) => {
+      const id = targetId(get(), projectId, sessionId);
+      const intent = id ? get().sessionsById[id]?.lastLaunch : null;
+      if (!intent || intent.projectId !== projectId || get().launchingProjects[projectId]) return;
+      await intent.replay();
+    },
+    resetSession: (sessionId) => {
+      const id = activeTargetId(get(), sessionId);
+      const record = id ? get().sessionsById[id] : null;
+      if (!id || !record) return;
+      set({
+        sessionsById: { ...get().sessionsById, [id]: resetSessionRecord(record) },
+      });
+    },
     start: async (projectId, currentFile) => {
-      // 互斥位 check 必须最先（resetSession 之前）：并发双链时不得误清在途链的会话状态。
-      if (get().isLaunching) return;
-      // 启动单元根在入参时捕获：loadConfigs 返回前用户可能切 worktree，运行必须与保存门同单元。
+      if (get().launchingProjects[projectId]) return;
       const workspaceRoot = activeWorkspaceRoot(projectId);
-      get().claimConsole(projectId);
-      // Fresh session: clear previous console output for this project (do not append across runs).
-      resetSession();
-      let name = get().selectedConfigName;
-      let config = get().configs.find((c) => c.name === name);
-
-      if (!config) {
-        await get().loadConfigs(projectId);
-        name = get().selectedConfigName;
-        config = get().configs.find((c) => c.name === name);
-      }
-      if (!config) {
-        const msg =
-          'No launch configuration or entry point found. Add a config or ensure the project has a Go/Rust main.';
-        set(sessionFailurePatch(projectId, msg));
-        get().pushConsole('err', msg);
-        notifyError(msg);
-        throw new Error(msg);
-      }
-
-      // isLaunching 互斥覆盖全部启动入口（评审 P3）：start / startWithConfig / rerun 共用，
-      // 防 config 区与工具栏并发启动双链。
-      set({ isLaunching: true });
+      get().beginLaunch(projectId);
+      get().setLaunchingFor(projectId, true);
       try {
-        await launchSession(projectId, config, () =>
-          dapStartSession(projectId, workspaceRoot, name, currentFile),
+        const name = get().selectedConfigName;
+        let config = get().configs.find((entry) => entry.name === name);
+        if (!config) {
+          await get().loadConfigs(projectId);
+          config = get().configs.find((entry) => entry.name === get().selectedConfigName);
+        }
+        if (!config) throw new Error('No launch configuration or entry point found.');
+        const info = await launchSession(projectId, config, () =>
+          dapStartSession(projectId, workspaceRoot, config!.name, currentFile),
         );
-        recordLaunch(projectId, config);
+        setIntent(info.sessionId, config);
+      } catch (error) {
+        const message = String(error).replace(/^Error:\s*/, '');
+        get().pushLaunchConsole(projectId, 'err', message);
+        get().failLaunch(projectId);
+        set({
+          projectErrors: { ...get().projectErrors, [projectId]: message },
+          panelOpen: true,
+          panelTab: 'console',
+        });
+        throw error;
       } finally {
-        set({ isLaunching: false });
+        get().setLaunchingFor(projectId, false);
       }
     },
-
     startWithConfig: async (projectId, config, opts) => {
-      // 单一 chokepoint：所有启动链（含 rerun 重放、Java attach 经此）在此 check+set；
-      // check 在 resetSession 之前，且认领必须先于 reset（reset 只清本项目行）。
-      if (get().isLaunching) return;
+      if (get().launchingProjects[projectId]) return null;
       const workspaceRoot = activeWorkspaceRoot(projectId);
-      get().claimConsole(projectId);
-      if (opts?.reset !== false) resetSession();
-      set({ isLaunching: true });
+      if (opts?.reset !== false) get().beginLaunch(projectId);
+      get().setLaunchingFor(projectId, true);
       try {
-        await launchSession(
+        const info = await launchSession(
           projectId,
           config,
           opts?.starter ?? (() => dapStartSessionConfig(projectId, workspaceRoot, config)),
+          opts?.originSource,
         );
-        // starter 闭包透传（Java attach 重放一致，D7）。
-        recordLaunch(projectId, config, opts?.starter);
+        setIntent(info.sessionId, config, opts?.starter);
+        return info;
       } finally {
-        set({ isLaunching: false });
+        get().setLaunchingFor(projectId, false);
       }
     },
-
-    attachSession: (session) => {
-      // 面板互斥由 store 级中间件承担（`set` 里 panelOpen=true 即触发）。
-      set({
-        session,
-        panelOpen: true,
-        panelTab: 'session',
-        error: null,
-        errorProjectId: null,
-        consoleProjectId: session.projectId,
-      });
-      // 握手会尽量等到入口停住；立即回填栈/高亮（与 startWithConfig 收尾一致）。
-      void get().refreshStackAndVars();
+    attachSession: (info, originSource) => {
+      registerSession(info, true, originSource);
+      if (info.status === 'stopped' || info.status === 'starting')
+        void get().refreshStackAndVars(info.sessionId);
     },
-
     setPanelError: (projectId, message) => {
-      if (message === null) {
-        set({ error: null, errorProjectId: null });
-        return;
-      }
-      set(
-        projectId
-          ? sessionFailurePatch(projectId, message)
-          : { error: message, errorProjectId: null, panelOpen: true, panelTab: 'console' },
+      if (!projectId) return;
+      const projectErrors = { ...get().projectErrors };
+      if (message) projectErrors[projectId] = message;
+      else delete projectErrors[projectId];
+      set({
+        projectErrors,
+        ...(message ? { panelOpen: true, panelTab: 'console' } : {}),
+      });
+    },
+    stopSilent: async (projectId) => {
+      const records = Object.values(get().sessionsById).filter(
+        (record) =>
+          (!projectId || record.info.projectId === projectId) && isLiveSession(record.info),
+      );
+      await Promise.all(
+        records.map(async (record) => {
+          try {
+            await dapStopSession(record.info.sessionId);
+          } catch (error) {
+            get().pushSessionConsole(record.info.sessionId, 'err', String(error));
+          }
+          const current = get().sessionsById[record.info.sessionId];
+          if (current)
+            set({
+              sessionsById: {
+                ...get().sessionsById,
+                [record.info.sessionId]: endedSessionRecord(current, current, 'Stopped'),
+              },
+            });
+        }),
       );
     },
-
-    debugEntry: async (projectId, entry: EntryPoint, currentFile) => {
-      const existing = get().configs.find((c) => c.name === entry.configName);
-      if (!existing) {
-        const config: LaunchConfig = {
+    debugEntry: async (projectId, entry, currentFile) => {
+      if (!get().configs.some((config) => config.name === entry.configName)) {
+        await get().addConfig(projectId, {
           name: entry.configName,
           type: entry.adapterType,
           request: 'launch',
@@ -233,67 +150,52 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           mode: entry.mode ?? null,
           preLaunchTask: entry.preLaunchTask ?? null,
           stopOnEntry: false,
-        };
-        try {
-          await get().addConfig(projectId, config);
-        } catch {
-          // may already exist under race — reselect
-          set({ selectedConfigName: entry.configName });
-        }
-      } else {
-        set({ selectedConfigName: entry.configName });
-      }
+        });
+      } else set({ selectedConfigName: entry.configName });
       await get().start(projectId, currentFile);
     },
-
-    runEntry: (entry) => {
-      get().pushConsole('sys', `Run: ${entry.runCommand}`);
-      useTaskStore.getState().runTask(entry.runCommand, `entry-run:${entry.id}`);
-    },
-
-    stop: async () => {
-      const sid = get().session?.sessionId;
-      if (sid) {
-        try {
-          await dapStopSession(sid);
-          get().pushConsole('sys', 'Session stopped');
-        } catch (e) {
-          get().pushConsole('err', String(e));
-        }
-      }
-      set({
-        ...endedSessionPatch(get().session, get(), 'Stopped'),
-        panelOpen: true,
-        panelTab: 'console',
+    runEntry: (projectId, entry) => {
+      get().pushConsoleFor(projectId, 'sys', `Run: ${entry.runCommand}`);
+      // 会话名与 Debug 同形；缺了它 Task Console 会回退成整行 shell 命令。
+      useTaskStore.getState().runTask(entry.runCommand, `entry-run:${entry.id}`, {
+        name: mainSessionLabel('Run', entry.name),
       });
     },
-
-    control: async (action) => {
-      const sid = get().session?.sessionId;
-      if (!sid || !isLiveSession(get().session)) return;
+    stop: async (sessionId) => {
+      // 缺参 = title bar 的 Stop：目标是**当前激活项目**的选中 session（唯一解析点）。
+      const id = activeTargetId(get(), sessionId);
+      if (!id) return;
       try {
-        await dapControl(sid, action);
-      } catch (e) {
-        const msg = String(e);
-        const projectId = get().session?.projectId ?? null;
-        set({ error: msg, errorProjectId: projectId, panelOpen: true, panelTab: 'console' });
-        get().pushConsole('err', msg);
-        notifyError(msg);
+        await dapStopSession(id);
+      } catch (error) {
+        get().pushSessionConsole(id, 'err', String(error));
+      }
+      const current = get().sessionsById[id];
+      if (current)
+        set({
+          sessionsById: {
+            ...get().sessionsById,
+            [id]: endedSessionRecord(current, current, 'Stopped'),
+          },
+        });
+    },
+    control: async (action, sessionId) => {
+      // 同上：不得回退到「任意项目的第一个选择」（那会把控制发给别的项目的会话）。
+      const id = activeTargetId(get(), sessionId);
+      const record = id ? get().sessionsById[id] : null;
+      if (!id || !record || !isLiveSession(record.info)) return;
+      try {
+        await dapControl(id, action);
+      } catch (error) {
+        const message = String(error);
+        set(patchSessionRecord(get(), id, { error: message }));
+        get().pushSessionConsole(id, 'err', message);
+        notifyError(message);
       }
     },
-
-    /** 项目切换时静默释放旧项目会话：终止后端会话、标记 terminated，但不打开面板。 */
-    stopSilent: async () => {
-      const session = get().session;
-      const sid = session?.sessionId;
-      if (sid) {
-        try {
-          await dapStopSession(sid);
-        } catch (e) {
-          get().pushConsole('err', String(e));
-        }
-      }
-      set({ ...endedSessionPatch(session, get(), 'Stopped') });
+    clearError: (sessionId) => {
+      const id = activeTargetId(get(), sessionId);
+      if (id) set(patchSessionRecord(get(), id, { error: null }));
     },
   };
 };

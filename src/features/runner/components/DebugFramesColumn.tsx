@@ -1,10 +1,12 @@
 import React, { useCallback } from 'react';
+import { useShallow } from 'zustand/shallow';
 
 import { cn } from '@/lib/utils';
 import { useScrollMemory } from '@/shared/hooks/useScrollMemory';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { buildScrollKey } from '@/shared/utils/scrollMemory';
 
+import { selectedSessionForProject } from '../store/debug/sessionSelectors';
 import { useDebugStore } from '../store/debugStore';
 import type { StackFrameDto } from '../types';
 
@@ -17,14 +19,17 @@ interface DebugFramesColumnProps {
 
 /** Call stack column — subscribes to frames/selection itself. */
 function DebugFramesColumn({ width, onResizeStart }: DebugFramesColumnProps) {
-  const frames = useDebugStore((s) => s.frames);
-  const selectedFrameId = useDebugStore((s) => s.selectedFrameId);
-  const selectFrame = useDebugStore((s) => s.selectFrame);
-  const session = useDebugStore((s) => s.session);
-  const live = !!session && session.status !== 'terminated' && session.status !== 'ended';
-
   // 滚动记忆：面板关闭重开 / 内部 tab 互切后恢复帧列表位置；按项目隔离。
   const projectId = useProjectStore((s) => s.activeProject?.id ?? null);
+  const { record, selectFrame } = useDebugStore(
+    useShallow((state) => ({
+      record: selectedSessionForProject(state, projectId),
+      selectFrame: state.selectFrame,
+    })),
+  );
+  const frames = record?.frames ?? [];
+  const selectedFrameId = record?.selectedFrameId ?? null;
+  const live = !!record && record.info.status !== 'terminated' && record.info.status !== 'ended';
   const scrollRef = useScrollMemory<HTMLDivElement>(
     buildScrollKey('panel.debug.frames', projectId),
   );
@@ -33,9 +38,9 @@ function DebugFramesColumn({ width, onResizeStart }: DebugFramesColumnProps) {
   // 都由此驱动 —— 与自动停点走**同一条路径**，不再依赖「手动点击恰好没有竞态」。
   const handleFrameClick = useCallback(
     async (frame: StackFrameDto) => {
-      await selectFrame(frame.id);
+      if (record) await selectFrame(frame.id, record.info.sessionId);
     },
-    [selectFrame],
+    [record, selectFrame],
   );
 
   return (

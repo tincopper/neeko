@@ -28,15 +28,12 @@ import type {
 import { useDebugStore } from './debugStore';
 
 interface JavaDebugState {
-  /**
-   * 当前 Java 调试后端标注（`jdtls` / `host` / `host (fallback)`）；非 Java 会话为 `null`。
-   *
-   * 由调用方在启动时设置（B' / A / 用户确认降级），供 DebugPanel 副标题与「求值是否可用」的 UI
-   * 判定使用 —— **不自动换引擎**，这里只反映**实际**走了哪条路。
-   */
-  backendLabel: JavaBackendLabel | null;
-  /** 本次会话是否已因「零用例」报错过（防重复终止 / 重复通知）。 */
-  zeroTestReported: boolean;
+  /** Java 后端能力标签按 DAP session 身份保存。 */
+  backendLabelBySession: Record<string, JavaBackendLabel>;
+  /** 零用例终态闩锁按 DAP session 身份保存。 */
+  zeroTestReportedBySession: Record<string, true>;
+  /** 尚未拿到 DAP session ID 的 Java 启动能力标签。 */
+  pendingBackendLabelByProject: Record<string, JavaBackendLabel>;
   /**
    * 用户**显式确认**过降级到 host 的项目（仅内存 = 仅本项目会话）。
    *
@@ -44,17 +41,20 @@ interface JavaDebugState {
    * （design §2.5：一次临时选择不应固化成长期配置）。
    */
   hostFallbackProjects: string[];
-  /** 设置后端标注（`null` 清除）。 */
-  setBackendLabel: (label: JavaBackendLabel | null) => void;
+  /** 设置 pending project 标签，拿到 session ID 后立即绑定到该 session。 */
+  setBackendLabel: (projectId: ProjectId, label: JavaBackendLabel | null) => void;
+  backendLabelForSession: (sessionId: string | null) => JavaBackendLabel | null;
+  bindSessionBackend: (projectId: ProjectId, sessionId: string, label?: JavaBackendLabel) => void;
   /** 记住/清除「本项目已确认降级到 host」。 */
   markHostFallback: (projectId: ProjectId) => void;
   clearHostFallback: (projectId: ProjectId) => void;
   /** 本项目是否已确认降级（供 dispatch 跳过 B' 探测）。 */
   isHostFallback: (projectId: ProjectId) => boolean;
-  /** 新会话开始：复位本会话的记忆（标注 + 零命中闩锁）。 */
-  resetSession: () => void;
-  /** 「零用例即终止」的闩锁（同一会话只报一次）。 */
-  markZeroTestReported: () => void;
+  /** 移除单个 session 的语言态；不影响其他 Java session。 */
+  resetSession: (sessionId?: string) => void;
+  /** 「零用例即终止」的 session-local 闩锁。 */
+  hasZeroTestReported: (sessionId: string) => boolean;
+  markZeroTestReported: (sessionId: string) => void;
   /**
    * Java attach-first（J3）：后端单条命令 spawn 测试 JVM（jdwp suspend=y）→ 解析端口 →
    * JavaAdapter attach 会话。`command` 为 `buildJavaDebugCommand` 产物；`classpath` 供 host
@@ -64,8 +64,11 @@ interface JavaDebugState {
     projectId: ProjectId,
     command: string,
     cwd: string,
-    testName: string,
+    /** 完整会话显示名（含包/类前缀；由语言模块产出）。 */
+    sessionLabel: string,
     classpath: string[],
+    /** 会话发起源文件（点 Debug 的那个文件）；切换会话时用作无帧回退目标。 */
+    originSource?: string | null,
   ) => Promise<void>;
   /**
    * B'（JDTLS 后端）：能力探测 → 直连 JDTLS 内 DAP 端口 → `launch`（三态原样返回）。
@@ -85,11 +88,34 @@ function notify(type: 'info' | 'error', message: string) {
 }
 
 export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
-  backendLabel: null,
-  zeroTestReported: false,
+  backendLabelBySession: {},
+  zeroTestReportedBySession: {},
+  pendingBackendLabelByProject: {},
   hostFallbackProjects: [],
 
-  setBackendLabel: (label) => set({ backendLabel: label }),
+  setBackendLabel: (projectId, label) =>
+    set((state) => {
+      const pendingBackendLabelByProject = { ...state.pendingBackendLabelByProject };
+      if (label === null) delete pendingBackendLabelByProject[projectId];
+      else pendingBackendLabelByProject[projectId] = label;
+      return { pendingBackendLabelByProject };
+    }),
+
+  backendLabelForSession: (sessionId) =>
+    sessionId ? (get().backendLabelBySession[sessionId] ?? null) : null,
+
+  bindSessionBackend: (projectId, sessionId, explicitLabel) =>
+    set((state) => {
+      const label = explicitLabel ?? state.pendingBackendLabelByProject[projectId];
+      const pendingBackendLabelByProject = { ...state.pendingBackendLabelByProject };
+      delete pendingBackendLabelByProject[projectId];
+      return {
+        backendLabelBySession: label
+          ? { ...state.backendLabelBySession, [sessionId]: label }
+          : state.backendLabelBySession,
+        pendingBackendLabelByProject,
+      };
+    }),
 
   markHostFallback: (projectId) =>
     set((state) => ({
@@ -105,81 +131,99 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
 
   isHostFallback: (projectId) => get().hostFallbackProjects.includes(projectId),
 
-  resetSession: () => set({ backendLabel: null, zeroTestReported: false }),
+  resetSession: (sessionId) => {
+    if (!sessionId) return;
+    set((state) => {
+      const backendLabelBySession = { ...state.backendLabelBySession };
+      const zeroTestReportedBySession = { ...state.zeroTestReportedBySession };
+      delete backendLabelBySession[sessionId];
+      delete zeroTestReportedBySession[sessionId];
+      return { backendLabelBySession, zeroTestReportedBySession };
+    });
+  },
 
-  markZeroTestReported: () => set({ zeroTestReported: true }),
+  hasZeroTestReported: (sessionId) => !!get().zeroTestReportedBySession[sessionId],
 
-  startJavaAttach: async (projectId, command, cwd, testName, classpath) => {
+  markZeroTestReported: (sessionId) =>
+    set((state) => ({
+      zeroTestReportedBySession: { ...state.zeroTestReportedBySession, [sessionId]: true },
+    })),
+
+  startJavaAttach: async (projectId, command, cwd, sessionLabel, classpath, originSource) => {
     const debug = useDebugStore.getState();
-    // 先认领归属：resetSession 只清本项目行，认领晚了会清错项目的历史。
-    debug.claimConsole(projectId);
-    // 进入新会话前复位（与 `start` / `startWithConfig` / `startJavaDebug` 一致），
-    // 随后回显真实执行命令（reset 之后推，否则被清空；用户可复制复现排查）。
-    debug.resetSession();
-    get().resetSession();
-    debug.pushConsole('sys', `$ ${command}`);
+    debug.beginLaunch(projectId);
+    debug.pushLaunchConsole(projectId, 'sys', `$ ${command}`);
     const config: LaunchConfig = {
-      name: `Debug test: ${testName}`,
+      name: sessionLabel,
       type: 'java',
       request: 'attach',
       cwd,
       stopOnEntry: false,
     };
     // `reset: false`：本方法已自行复位（顺序见上），避免 store 再次清空刚回显的命令。
-    await debug.startWithConfig(projectId, config, {
+    get().setBackendLabel(projectId, get().isHostFallback(projectId) ? 'host (fallback)' : 'host');
+    const session = await debug.startWithConfig(projectId, config, {
       reset: false,
+      originSource,
       starter: () =>
         debugJavaAttach(projectId, activeWorkspaceRoot(projectId), {
           command,
           cwd,
-          testName,
+          testName: sessionLabel,
           classpath,
         }),
     });
-    // 登记 Rerun 意图（重放 = 重新走 attach 链，与 launch 一致，评审 P4）。
-    // 必须在 startWithConfig 成功之后覆盖其通用登记：重放要带 Java 侧复位 + 回显。
-    useDebugStore.getState().setLastLaunch({
-      projectId,
-      label: config.name,
-      replay: () => get().startJavaAttach(projectId, command, cwd, testName, classpath),
-    });
+    if (!session) return;
+    get().bindSessionBackend(projectId, session.sessionId);
+    debug.completeLaunch(projectId, session.sessionId);
+    useDebugStore.getState().setLastLaunch(
+      {
+        projectId,
+        label: config.name,
+        replay: () =>
+          get().startJavaAttach(projectId, command, cwd, sessionLabel, classpath, originSource),
+      },
+      session.sessionId,
+    );
   },
 
   startJavaDebug: async (projectId, target) => {
     // 互斥位：JDTLS 是独立链（不经过 startWithConfig），自行 check+set+finally（评审 P3）。
-    if (useDebugStore.getState().isLaunching) return;
-    useDebugStore.getState().setLaunching(true);
+    if (useDebugStore.getState().launchingProjects[projectId]) return;
+    useDebugStore.getState().setLaunchingFor(projectId, true);
     try {
       const debug = useDebugStore.getState();
-      // 先认领归属：resetSession 只清本项目行，认领晚了会清错项目的历史。
-      debug.claimConsole(projectId);
-      // 与其它入口一致：进入新会话前重置本会话状态。漏掉它会有两个实证后果：`zeroTestReported`
-      // 永不复位（「0 用例即终止」的不变式只生效一次）、Console 跨次累积。重置必须在 pushConsole
-      // 之前，否则回显被清掉。
-      debug.resetSession();
-      get().resetSession();
-      debug.pushConsole('sys', `JDTLS backend: probing ${target.probeClass} …`);
+      debug.beginLaunch(projectId);
+      debug.pushLaunchConsole(projectId, 'sys', `JDTLS backend: probing ${target.probeClass} …`);
       const result = await debugJavaStart(projectId, activeWorkspaceRoot(projectId), target);
       if (result.kind === 'session') {
         const session: DapSessionInfo = result.session;
-        debug.attachSession(session);
-        set({ backendLabel: 'jdtls' });
-        debug.pushConsole('sys', `Started: ${session.configName} (${session.status})`);
+        debug.attachSession(session, target.originSource ?? null);
+        get().bindSessionBackend(projectId, session.sessionId, 'jdtls');
+        debug.completeLaunch(projectId, session.sessionId);
+        debug.pushSessionConsole(
+          session.sessionId,
+          'sys',
+          `Started: ${session.configName} (${session.status})`,
+        );
         // 登记 Rerun 意图（重放 = 重新走 JDTLS 链；仅成功启动后登记，失败不覆盖）。
-        useDebugStore.getState().setLastLaunch({
-          projectId,
-          label: target.testName,
-          replay: async () => {
-            await get().startJavaDebug(projectId, target);
+        useDebugStore.getState().setLastLaunch(
+          {
+            projectId,
+            label: target.testName,
+            replay: async () => {
+              await get().startJavaDebug(projectId, target);
+            },
           },
-        });
+          session.sessionId,
+        );
         return result;
       }
       if (result.kind === 'warming') {
         // 探测**立即返回**（无挂起调用 → 无可取消的 loading）；重试 = 再点一次 Debug。
         const msg = `JDTLS backend is warming up: ${result.detail}. Click Debug again to retry.`;
         notify('info', msg);
-        debug.pushConsole('sys', msg);
+        debug.pushLaunchConsole(projectId, 'sys', msg);
         debug.openPanel('console');
         return result;
       }
@@ -191,7 +235,7 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
       failDebugSession({ projectId, message: msg });
       return result;
     } finally {
-      useDebugStore.getState().setLaunching(false);
+      useDebugStore.getState().setLaunchingFor(projectId, false);
     }
   },
 }));

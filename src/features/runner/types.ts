@@ -112,7 +112,7 @@ export interface JavaJdtlsTarget {
   probeClass: string;
   /** 运行目录（模块根）。 */
   cwd: string;
-  /** 会话显示名中的用例名。 */
+  /** 会话显示名（含包/类前缀；由语言模块产出的完整 `Debug test: …` 文案）。 */
   testName: string;
   /** DAP `mainClass`。 */
   mainClass: string;
@@ -122,6 +122,8 @@ export interface JavaJdtlsTarget {
   launcherJar?: string | null;
   /** 多模块消歧用；省略时后端按项目目录名推导。 */
   projectName?: string | null;
+  /** 会话发起源文件（编辑器里点 Debug 的那个文件）；切换会话时用作无帧回退目标。 */
+  originSource?: string | null;
 }
 
 /**

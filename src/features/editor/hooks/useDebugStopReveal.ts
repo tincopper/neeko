@@ -28,9 +28,14 @@ export interface DebugStopRevealParams {
   viewEpoch: number;
 }
 
-/** 本视图上一次放置的记录。`seq` 是「事件键」：位置值相同也可能是新事件。 */
+/**
+ * 本视图上一次放置的记录。
+ *
+ * `key` 是「事件键」：`identity#seq` —— 位置值相同也可能是新事件（循环里重复命中同一行），
+ * 而切换 Debug session 时 `seq` 可能恰好相同、身份不同，只比 seq 会漏掉这次切换。
+ */
 interface PlacedCaret {
-  seq: number;
+  key: string;
   line: number;
 }
 
@@ -83,7 +88,8 @@ export function useDebugStopReveal({
 
     // 分支 2：是否新事件 + 光标是否仍在我们放的位置（用户接管的惰性判定）。
     const placed = placedRef.current;
-    const isNewEvent = placed?.seq !== stop.seq;
+    const eventKey = `${stop.identity}#${stop.seq}`;
+    const isNewEvent = placed?.key !== eventKey;
     const sel = view.state.selection.main;
     const caretUntouched =
       placed != null && sel.empty && view.state.doc.lineAt(sel.head).number === placed.line;
@@ -106,7 +112,7 @@ export function useDebugStopReveal({
     if (!resolveDocPos(view, stop.line, stop.column)) return;
 
     if (applyNavigateCaret(view, stop.line, stop.column, { rememberPrevCaret: true })) {
-      placedRef.current = { seq: stop.seq, line: stop.line };
+      placedRef.current = { key: eventKey, line: stop.line };
     }
   }, [stop, targetLine, viewEpoch, editorViewRef]);
 }

@@ -15,6 +15,7 @@ import { buildGoMainRunCommand, buildGoRunCommand } from './commands';
 import { GO_DEBUG_HOOKS } from './debug';
 import { discoverGoMains, discoverGoTests } from './discover';
 import { goLabels } from './labels';
+import { goMainSessionLabel, goSessionScope, goTestSessionLabel } from './names';
 import { goCaseOverlays, goSubtestsOf } from './overlays';
 import { goPkgDir } from './pkg';
 import { readGoResults } from './results';
@@ -40,6 +41,8 @@ export const GO: LanguageModule = {
       cwd: runRoot,
       command: buildGoRunCommand(testCase, goPkg),
       configId: buildTestConfigId('run', testCase, ctx.filePath),
+      // 与 Debug 同名同源（包目录进名，同名用例才能区分）。
+      label: goTestSessionLabel('Run', testCase, goSessionScope(goPkg)),
     };
   },
 
@@ -49,6 +52,7 @@ export const GO: LanguageModule = {
       cwd: runRoot,
       command: buildGoMainRunCommand(goPkg),
       configId: `main:go:${ctx.filePath}`,
+      label: goMainSessionLabel('Run', goSessionScope(goPkg)),
     };
   },
 

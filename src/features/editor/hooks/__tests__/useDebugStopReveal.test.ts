@@ -39,16 +39,39 @@ function sessionWith(status: string): DapSessionInfo {
 }
 
 /** 一次停点：位置 + 严格单调的序号（序号是编辑器侧的「事件键」）。 */
+let seededSessionId = '';
+
 function seedStop(identity: string, line: number, seq = 1, status = 'stopped'): void {
+  useDebugStore.setState({ sessionsById: {}, selectedSessionIdByProject: {} });
+  const record = useDebugStore.getState().registerSession(sessionWith(status));
+  seededSessionId = record.info.sessionId;
   useDebugStore.setState({
-    session: sessionWith(status),
-    location: { identity, line, column: 0 },
-    locationSeq: seq,
+    sessionsById: {
+      ...useDebugStore.getState().sessionsById,
+      [seededSessionId]: {
+        ...record,
+        location: { identity, line, column: 0 },
+        locationSeq: seq,
+      },
+    },
   });
 }
 
 function clearStop(seq = 2, status = 'terminated'): void {
-  useDebugStore.setState({ session: sessionWith(status), location: null, locationSeq: seq });
+  const state = useDebugStore.getState();
+  const record = state.sessionsById[seededSessionId];
+  if (!record) return;
+  useDebugStore.setState({
+    sessionsById: {
+      ...state.sessionsById,
+      [seededSessionId]: {
+        ...record,
+        info: { ...record.info, status },
+        location: null,
+        locationSeq: seq,
+      },
+    },
+  });
 }
 
 function renderReveal(
@@ -87,7 +110,8 @@ function flashLines(view: EditorView): number[] {
 
 beforeEach(() => {
   resetOutOfRangeWarnForTests(); // 越界告警去重是模块级记忆，用例之间必须隔离
-  useDebugStore.setState({ session: null, location: null, locationSeq: 0, generation: null });
+  seededSessionId = '';
+  useDebugStore.setState({ sessionsById: {}, selectedSessionIdByProject: {} });
   useProjectStore.setState({
     activeProjectId: 'p1',
     activeProject: { id: 'p1', path: '/repo' } as never,

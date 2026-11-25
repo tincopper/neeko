@@ -118,21 +118,13 @@ pub async fn dap_stop_session(
     state.dap_manager.stop_session(&session_id).await
 }
 
-/// Get the active DAP session for a project.
-#[tauri::command]
-pub async fn dap_get_session(
-    project_id: String,
-    state: State<'_, AppStateWrapper>,
-) -> Result<Option<DapSessionInfo>, AppError> {
-    Ok(state.dap_manager.active_for_project(&project_id).await)
-}
-
-/// List all active DAP sessions.
+/// List live DAP sessions belonging to one project.
 #[tauri::command]
 pub async fn dap_list_sessions(
+    project_id: String,
     state: State<'_, AppStateWrapper>,
 ) -> Result<Vec<DapSessionInfo>, AppError> {
-    Ok(state.dap_manager.list_sessions().await)
+    Ok(state.dap_manager.list_sessions(&project_id).await)
 }
 
 /// Set breakpoints for a file.
@@ -141,18 +133,11 @@ pub async fn dap_set_breakpoints(
     project_id: String,
     file_path: String,
     breakpoints: Vec<BreakpointLine>,
-    session_id: Option<String>,
     state: State<'_, AppStateWrapper>,
 ) -> Result<Vec<BreakpointSpec>, AppError> {
     state
         .dap_manager
-        .set_breakpoints(
-            &state,
-            &project_id,
-            &file_path,
-            breakpoints,
-            session_id.as_deref(),
-        )
+        .set_breakpoints(&state, &project_id, &file_path, breakpoints)
         .await
 }
 

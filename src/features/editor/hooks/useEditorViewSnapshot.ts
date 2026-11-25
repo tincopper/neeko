@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { isSessionVisibleFor } from '@/features/runner';
 import {
+  selectedSessionForProject,
   breakpointSyncKey,
   toVisualEntries,
   useDebugStore,
@@ -165,12 +166,13 @@ export function useEditorViewSnapshot({
       view.dispatch({ effects: bpSyncEffect(visualEntries) });
       // Re-apply debug current-line if we stopped before the editor mounted.
       const dbg = useDebugStore.getState();
-      const snapshotSession = dbg.session;
-      // 快照恢复只属于本 tab 项目的会话：跨项目残留停点不得在别的项目编辑器上画线（#14）。
+      const snapshotRecord = selectedSessionForProject(dbg, tab.workspace.projectId);
+      const snapshotSession = snapshotRecord?.info ?? null;
+      // 快照恢复只属于本 tab 项目的选中会话：跨项目残留停点不得在别的项目编辑器上画线（#14）。
       const snapshotVisible = isSessionVisibleFor(snapshotSession, tab.workspace.projectId);
       const hl = resolveDebugHighlightLine(
         absFilePath,
-        snapshotVisible ? dbg.location : null,
+        snapshotVisible ? (snapshotRecord?.location ?? null) : null,
         snapshotVisible ? (snapshotSession?.status ?? null) : null,
       );
       applyDebugCurrentLine(view, hl);

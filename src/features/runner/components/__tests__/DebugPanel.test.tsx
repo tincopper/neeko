@@ -14,7 +14,7 @@ import { useDebugStore } from '../../store/debugStore';
 import type { ConsoleLine } from '../../types';
 
 function line(id: string, text: string, projectId: string | null): ConsoleLine {
-  return { id, kind: 'err', text, projectId } as ConsoleLine;
+  return { id, kind: 'out', text, projectId } as ConsoleLine;
 }
 
 interface SeedOptions {
@@ -31,19 +31,35 @@ function seed({ activeProjectId = 'p1', sessionProjectId = null, lines = [] }: S
   useDebugStore.setState({
     panelOpen: true,
     panelTab: 'console',
-    session: sessionProjectId
-      ? {
-          sessionId: 's1',
-          projectId: sessionProjectId as never,
-          projectPath: '/proj',
-          configName: 'cfg',
-          status: 'stopped',
-        }
-      : null,
-    consoleLines: lines,
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    projectDiagnostics: sessionProjectId
+      ? {}
+      : lines.reduce<Record<string, ConsoleLine[]>>((groups, item) => {
+          const projectId = item.projectId ?? activeProjectId;
+          groups[projectId] = [...(groups[projectId] ?? []), item];
+          return groups;
+        }, {}),
     error: null,
     errorProjectId: null,
   });
+
+  if (sessionProjectId) {
+    const info = {
+      sessionId: 's1',
+      projectId: sessionProjectId as never,
+      projectPath: '/proj',
+      configName: 'cfg',
+      status: 'stopped' as const,
+    };
+    const record = useDebugStore.getState().registerSession(info);
+    useDebugStore.setState({
+      sessionsById: {
+        ...useDebugStore.getState().sessionsById,
+        [info.sessionId]: { ...record, consoleLines: lines },
+      },
+    });
+  }
 }
 
 function switchActiveProject(projectId: string) {
@@ -68,7 +84,7 @@ describe('DebugPanel Console 页签 — 归属按项目，而非会话', () => {
     });
     render(<DebugPanel />);
 
-    expect(screen.getByText(/conversion from int to string/)).toBeInTheDocument();
+    expect(screen.getAllByText(/conversion from int to string/).length).toBeGreaterThan(0);
     expect(screen.queryByText('No debug output yet for this project')).not.toBeInTheDocument();
   });
 
@@ -78,22 +94,22 @@ describe('DebugPanel Console 页签 — 归属按项目，而非会话', () => {
 
     expect(screen.queryByText(/B project failure/)).not.toBeInTheDocument();
     expect(screen.getByText('No debug output yet for this project')).toBeInTheDocument();
-    // 不删除别的项目的行：切回仍要能看到。
-    expect(useDebugStore.getState().consoleLines).toHaveLength(1);
+    // 不删除别的项目诊断：切回仍要能看到。
+    expect(useDebugStore.getState().projectDiagnostics.p2).toHaveLength(1);
   });
 
   it('切到项目 B 再切回 A：A 的历史行仍在并被渲染（换项目零清空）', () => {
     seed({ activeProjectId: 'p1', lines: [line('c1', 'A failed', 'p1')] });
     render(<DebugPanel />);
-    expect(screen.getByText('A failed')).toBeInTheDocument();
+    expect(screen.getAllByText('A failed').length).toBeGreaterThan(0);
 
     switchActiveProject('p2');
     expect(screen.queryByText('A failed')).not.toBeInTheDocument();
     expect(screen.getByText('No debug output yet for this project')).toBeInTheDocument();
 
     switchActiveProject('p1');
-    expect(screen.getByText('A failed')).toBeInTheDocument();
-    expect(useDebugStore.getState().consoleLines.map((l) => l.text)).toEqual(['A failed']);
+    expect(screen.getAllByText('A failed').length).toBeGreaterThan(0);
+    expect(useDebugStore.getState().projectDiagnostics.p1.map((l) => l.text)).toEqual(['A failed']);
   });
 
   it('当前项目无行 → 空态文案说明「本项目还没有输出」，不暗示等待会话', () => {
@@ -132,9 +148,22 @@ describe('DebugPanel Console 页签 — 归属按项目，而非会话', () => {
 
 describe('DebugPanel Rerun — 保存门与单元一致性', () => {
   function renderWithPreflight(save: (workspace: unknown) => Promise<boolean>, replay: () => void) {
+    const info = {
+      sessionId: 'rerun-session',
+      projectId: 'p1' as never,
+      projectPath: '/proj',
+      configName: 'cfg',
+      status: 'stopped' as const,
+    };
+    const record = useDebugStore.getState().registerSession(info);
     useDebugStore.setState({
-      lastLaunch: { projectId: 'p1' as never, label: 'cfg', replay },
-      isLaunching: false,
+      sessionsById: {
+        ...useDebugStore.getState().sessionsById,
+        [info.sessionId]: {
+          ...record,
+          lastLaunch: { projectId: 'p1' as never, label: 'cfg', replay },
+        },
+      },
     });
     render(
       <RunPreflightProvider value={save as never}>
