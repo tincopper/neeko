@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLspStore } from '@/features/lsp/store/lspStore';
 import type { LspDiagnostic } from '@/features/lsp/types';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { ProblemsItem } from '../items/ProblemsItem';
 
@@ -13,6 +15,11 @@ const projectState: { activeProject: { id: string; path: string } | null } = {
 vi.mock('@/shared/store/projectStore', () => ({
   useProjectStore: (selector: (s: typeof projectState) => unknown) => selector(projectState),
 }));
+
+const P1 = 'p1' as ProjectId;
+
+/** 当前底部槽位占用者（生产同一 selector）。 */
+const slotOwner = () => selectBottomPanelOwner(useBottomPanelStore.getState(), P1);
 
 function diag(severity: number | null): LspDiagnostic {
   return {
@@ -26,10 +33,8 @@ function diag(severity: number | null): LspDiagnostic {
 describe('ProblemsItem', () => {
   beforeEach(() => {
     projectState.activeProject = { id: 'p1', path: '/proj' };
-    useLspStore.setState({
-      diagnosticsByProject: {},
-      problemsPanelOpen: false,
-    });
+    useLspStore.setState({ diagnosticsByProject: {} });
+    useBottomPanelStore.setState({ ownerByProject: {} });
   });
 
   it('renders nothing without an active project', () => {
@@ -56,11 +61,26 @@ describe('ProblemsItem', () => {
     expect(item).toHaveTextContent('2');
   });
 
-  it('click toggles the problems panel open state in the store', () => {
+  it('click toggles the bottom slot for this project (not a lsp-domain flag)', () => {
     render(<ProblemsItem />);
     fireEvent.click(screen.getByTestId('problems-item'));
-    expect(useLspStore.getState().problemsPanelOpen).toBe(true);
+    expect(slotOwner()).toBe('problems');
     fireEvent.click(screen.getByTestId('problems-item'));
-    expect(useLspStore.getState().problemsPanelOpen).toBe(false);
+    expect(slotOwner()).toBeNull();
+  });
+
+  it('高亮只反映本项目是否占用槽位（别的项目占着不算）', () => {
+    useBottomPanelStore.setState({ ownerByProject: { ['p2']: 'problems' } });
+    render(<ProblemsItem />);
+    // 高亮判据 = 本项目占用；别的项目占用不得点亮本项目的入口
+    expect(slotOwner()).toBeNull();
+    expect(screen.getByTestId('problems-item')).not.toHaveClass('text-text-primary');
+  });
+
+  it('点击接管槽位：从别的面板切到 problems（互斥由槽位保证）', () => {
+    useBottomPanelStore.setState({ ownerByProject: { [P1]: 'task-console' } });
+    render(<ProblemsItem />);
+    fireEvent.click(screen.getByTestId('problems-item'));
+    expect(slotOwner()).toBe('problems');
   });
 });

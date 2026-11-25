@@ -72,11 +72,8 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         const message = String(error).replace(/^Error:\s*/, '');
         get().pushLaunchConsole(projectId, 'err', message);
         get().failLaunch(projectId);
-        set({
-          projectErrors: { ...get().projectErrors, [projectId]: message },
-          panelOpen: true,
-          panelTab: 'console',
-        });
+        set({ projectErrors: { ...get().projectErrors, [projectId]: message } });
+        get().openPanel(projectId, 'console');
         throw error;
       } finally {
         get().setLaunchingFor(projectId, false);
@@ -110,10 +107,8 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       const projectErrors = { ...get().projectErrors };
       if (message) projectErrors[projectId] = message;
       else delete projectErrors[projectId];
-      set({
-        projectErrors,
-        ...(message ? { panelOpen: true, panelTab: 'console' } : {}),
-      });
+      set({ projectErrors });
+      if (message) get().openPanel(projectId, 'console');
     },
     stopSilent: async (projectId) => {
       const records = Object.values(get().sessionsById).filter(

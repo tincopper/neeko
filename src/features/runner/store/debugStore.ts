@@ -1,12 +1,9 @@
 import { create } from 'zustand';
 
-import { registerDebugPanelCloser } from '@/shared/utils/bottomPanelExclusive';
-
 import { createBreakpointSlice } from './debug/breakpointSlice';
 import { createConfigSlice } from './debug/configSlice';
 import { createConsoleSlice } from './debug/consoleSlice';
 import { createEventsSlice } from './debug/eventsSlice';
-import { withExclusiveDebugPanel } from './debug/middleware';
 import { createPanelSlice } from './debug/panelSlice';
 import { createSessionSlice } from './debug/sessionSlice';
 import { createStackSlice } from './debug/stackSlice';
@@ -26,25 +23,19 @@ import { createVariableSlice } from './debug/variableSlice';
  *   breakpoint 断点集合
  *   events    DAP 事件 → 各 slice 投影（无自身 state）
  *
- * 依赖方向：`debug/types.ts`（叶子）→ `debug/shared.ts` → 各 slice → `debug/middleware.ts` → 本文件。
- * 「开面板即关 Task Console」是不变式，落在中间件里（只有一处实现），不下沉到各 slice。
+ * 依赖方向：`debug/types.ts`（叶子）→ `debug/shared.ts` → 各 slice → 本文件。
+ * 面板可见性不在这里：它归 `shared/store/bottomPanelStore` 的项目级槽位（互斥由结构保证）。
  */
-export const useDebugStore = create<DebugStore>()(
-  withExclusiveDebugPanel((...a) => ({
-    ...createPanelSlice(...a),
-    ...createConsoleSlice(...a),
-    ...createConfigSlice(...a),
-    ...createSessionSlice(...a),
-    ...createStackSlice(...a),
-    ...createVariableSlice(...a),
-    ...createBreakpointSlice(...a),
-    ...createEventsSlice(...a),
-  })),
-);
-
-registerDebugPanelCloser(() => {
-  useDebugStore.setState({ panelOpen: false });
-});
+export const useDebugStore = create<DebugStore>()((...a) => ({
+  ...createPanelSlice(...a),
+  ...createConsoleSlice(...a),
+  ...createConfigSlice(...a),
+  ...createSessionSlice(...a),
+  ...createStackSlice(...a),
+  ...createVariableSlice(...a),
+  ...createBreakpointSlice(...a),
+  ...createEventsSlice(...a),
+}));
 
 export {
   EMPTY_BP_ENTRIES,

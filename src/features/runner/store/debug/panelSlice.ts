@@ -1,22 +1,29 @@
+import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
+
 import type { DebugPanelSlice, DebugSliceCreator } from './types';
 
-/** 面板可见性与页签：纯 UI 状态，无外部依赖。 */
-export const createPanelSlice: DebugSliceCreator<DebugPanelSlice> = (set, get) => ({
-  panelOpen: false,
+/**
+ * 面板页签 + 底部槽位动作。
+ *
+ * 可见性不在这里存：它是 `bottomPanelStore` 的项目级槽位（`'debug'`），Debug store 只做
+ * 「把槽位交给我」的转发。这样 console / debug / problems 的互斥只有一处表示，
+ * 也不存在「两个面板同时可见」的可表达状态。
+ */
+export const createPanelSlice: DebugSliceCreator<DebugPanelSlice> = (set) => ({
   panelTab: 'console',
-
-  setPanelOpen: (open) => set({ panelOpen: open }),
 
   setPanelTab: (tab) => set({ panelTab: tab }),
 
-  openPanel: (tab) =>
-    set({
-      panelOpen: true,
-      ...(tab ? { panelTab: tab } : {}),
-    }),
+  openPanel: (projectId, tab) => {
+    if (tab) set({ panelTab: tab });
+    useBottomPanelStore.getState().openPanel(projectId, 'debug');
+  },
 
-  togglePanel: () => {
-    const next = !get().panelOpen;
-    set({ panelOpen: next });
+  closePanel: (projectId) => {
+    useBottomPanelStore.getState().closePanel(projectId, 'debug');
+  },
+
+  togglePanel: (projectId) => {
+    useBottomPanelStore.getState().togglePanel(projectId, 'debug');
   },
 });

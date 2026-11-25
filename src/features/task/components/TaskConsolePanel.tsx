@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils';
 import { Square, Terminal, X } from '@/shared/components/icons';
 import { useAppContext } from '@/shared/contexts/AppContext';
+import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { fullSessionLabel, shortSessionLabel } from '@/shared/utils/sessionLabel';
 import { resolveTerminalType } from '@/shared/utils/terminal';
@@ -46,11 +47,14 @@ function writeStored(key: string, value: number) {
   }
 }
 
+/**
+ * Console 面板。可见性由 `bottomPanelStore` 的槽位决定 —— `PanelHost` 只在**本项目占用
+ * console** 时挂载本组件，因此这里没有 `if (!open) return null`（挂载即可见）。
+ */
 function TaskConsolePanel() {
-  const panelOpen = useTaskStore((s) => s.consolePanelOpen);
   const allSessions = useTaskStore((s) => s.consoleSessions);
   const activeConsoleId = useTaskStore((s) => s.activeConsoleId);
-  const setConsolePanelOpen = useTaskStore((s) => s.setConsolePanelOpen);
+  const closeBottomPanel = useBottomPanelStore((s) => s.closePanel);
   const setActiveConsoleId = useTaskStore((s) => s.setActiveConsoleId);
   const closeConsoleSession = useTaskStore((s) => s.closeConsoleSession);
   const stopTask = useTaskStore((s) => s.stopTask);
@@ -83,14 +87,14 @@ function TaskConsolePanel() {
 
   // Poll LSP logs while the active Console tab is an LSP session.
   useEffect(() => {
-    if (!panelOpen || !active || active.source !== 'lsp') return;
+    if (!active || active.source !== 'lsp') return;
     const id = active.id;
     void refreshLspLogConsole(id);
     const timer = window.setInterval(() => {
       void refreshLspLogConsole(id);
     }, LSP_LOG_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [panelOpen, active, refreshLspLogConsole]);
+  }, [active, refreshLspLogConsole]);
 
   const startPanelResize = useCallback(
     (e: React.MouseEvent) => {
@@ -114,8 +118,6 @@ function TaskConsolePanel() {
     },
     [panelHeight],
   );
-
-  if (!panelOpen) return null;
 
   return (
     <div className="shrink-0 mx-11 px-px pb-0.5" data-testid="task-console-panel">
@@ -228,7 +230,9 @@ function TaskConsolePanel() {
             type="button"
             className="shrink-0 p-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer"
             title="Hide console"
-            onClick={() => setConsolePanelOpen(false)}
+            onClick={() => {
+              if (activeProject) closeBottomPanel(activeProject.id, 'task-console');
+            }}
             data-testid="task-console-hide"
           >
             <X size={14} />

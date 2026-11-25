@@ -141,6 +141,10 @@ export function MyFeatureItem() {
    色值用 `bg-accent-green/red/yellow`，运行中加 `animate-pulse`
    （`ConsoleItem`/`DebugItem` 范本）。
 4. **激活态**：面板展开时按钮 `text-text-primary`，hover 同色。
+   **底部面板开关类 item 的「展开」判据是槽位占用**（`selectBottomPanelOwner(state, activeProjectId) === '<id>'`），
+   不是某个 feature store 的布尔：可见性归 `shared/store/bottomPanelStore`，按项目记忆，
+   互斥由结构保证。点击走 `togglePanel(activeProjectId, '<id>')`。详见
+   `state-management.md`「底部固定面板单槽占用 + 按项目记忆」。
 5. **弹窗**：必须 portal 到 `document.body`（bar 高 `h-4`，z-index 层级
    复杂，非 portal 必被裁剪/遮挡）；定位用
    `getBoundingClientRect()` 上弹公式 `bottom = innerHeight - rect.top + 4`

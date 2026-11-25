@@ -94,8 +94,10 @@ export const createEventsSlice: DebugSliceCreator<DebugEventsSlice> = (set, get)
               void get().stop(id);
               notifyError(verdict.message);
             }
-            if (output.category === 'stdout' || output.category === 'stderr')
-              set({ panelOpen: true, panelTab: 'console' });
+            if (output.category === 'stdout' || output.category === 'stderr') {
+              const owner = get().sessionsById[id]?.info.projectId;
+              if (owner) get().openPanel(owner, 'console');
+            }
           } else if (payload.kind === 'session') {
             const status = (payload.body as { status?: string })?.status;
             if (status) updateStatus(id, status);

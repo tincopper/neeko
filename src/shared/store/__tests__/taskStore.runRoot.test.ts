@@ -35,11 +35,6 @@ vi.mock('@/shared/store/projectStore', () => ({
   },
 }));
 
-vi.mock('@/shared/utils/bottomPanelExclusive', () => ({
-  exclusiveOpenTaskConsole: vi.fn(),
-  registerTaskConsoleCloser: vi.fn(),
-}));
-
 vi.mock('@/features/task/api/taskApi', () => ({
   getTaskConfigs: vi.fn().mockResolvedValue([]),
   saveTaskConfig: vi.fn(),
@@ -83,7 +78,6 @@ describe('taskStore.runTask — run root derived from Workspace identity', () =>
       discovered: [],
       discovering: false,
       selectedConfigId: null,
-      consolePanelOpen: false,
       consoleSessions: [],
       activeConsoleId: null,
     });

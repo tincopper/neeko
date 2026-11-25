@@ -360,4 +360,15 @@ describe('selectors — 消费端唯一读取口', () => {
     expect(mod.selectHasStatus(state, WT_A)).toBe(true);
     expect(mod.selectHasStatus(state, WT_B)).toBe(false);
   });
+  it('selectProjectIdByPath 由项目根反查身份，未命中返回 null（不猜）', () => {
+    const p1 = createProject({ id: 'p1' as never, path: '/proj/one' });
+    const p2 = createProject({ id: 'p2' as never, path: '/proj/two' });
+    const state = { projects: [p1, p2] } as never;
+
+    expect(mod.selectProjectIdByPath(state, '/proj/one')).toBe('p1');
+    expect(mod.selectProjectIdByPath(state, '/proj/two')).toBe('p2');
+    // 未登记路径 / 空值 ⇒ null（调用方 no-op，而不是回落到某个项目）
+    expect(mod.selectProjectIdByPath(state, '/proj/unknown')).toBeNull();
+    expect(mod.selectProjectIdByPath(state, null)).toBeNull();
+  });
 });

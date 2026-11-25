@@ -1,13 +1,16 @@
 import { cn } from '@/lib/utils';
 import { Terminal } from '@/shared/components/icons';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useTaskStore } from '@/shared/store/taskStore';
 
-/** 右簇：任务控制台开关（含运行中/失败徽标）。 */
+/** 右簇：任务控制台开关（含运行中/失败徽标）。高亮 = 本项目正占用底部槽位的 console。 */
 export function ConsoleItem() {
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
-  const consolePanelOpen = useTaskStore((s) => s.consolePanelOpen);
-  const toggleConsolePanel = useTaskStore((s) => s.toggleConsolePanel);
+  const consolePanelOpen = useBottomPanelStore(
+    (s) => selectBottomPanelOwner(s, activeProjectId) === 'task-console',
+  );
+  const toggleConsolePanel = useBottomPanelStore((s) => s.togglePanel);
   const consoleSessions = useTaskStore((s) => s.consoleSessions);
   const activeConsoleId = useTaskStore((s) => s.activeConsoleId);
 
@@ -33,7 +36,7 @@ export function ConsoleItem() {
             ? 'Hide task console'
             : 'Show task console'
       }
-      onClick={() => toggleConsolePanel()}
+      onClick={() => toggleConsolePanel(activeProjectId, 'task-console')}
     >
       <span className="relative inline-flex">
         <Terminal size={12} className="shrink-0" />

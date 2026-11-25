@@ -18,13 +18,19 @@ import type {
 
 import type { StopGeneration } from './stopGeneration';
 
+/**
+ * Debug 面板**内部**状态：页签。可见性不属于这里 —— 它归 `shared/store/bottomPanelStore`
+ * 的槽位（`'debug'`），按项目记忆，互斥由槽位结构保证。
+ */
 export interface DebugPanelSlice {
-  panelOpen: boolean;
   panelTab: DebugPanelTab;
-  setPanelOpen: (open: boolean) => void;
-  openPanel: (tab?: DebugPanelTab) => void;
-  togglePanel: () => void;
   setPanelTab: (tab: DebugPanelTab) => void;
+  /** 确保态：让 `projectId` 的底部槽位占用 debug（幂等；console/problems 自动让位）。 */
+  openPanel: (projectId: ProjectId, tab?: DebugPanelTab) => void;
+  /** 关闭 debug 面板（仅当该项目的占用者就是 debug）。 */
+  closePanel: (projectId: ProjectId) => void;
+  /** 翻转态：仅绑定用户显式动作（状态栏 item / 关闭按钮）。 */
+  togglePanel: (projectId: ProjectId) => void;
 }
 
 export interface DebugLaunchIntent {

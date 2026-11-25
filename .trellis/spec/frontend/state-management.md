@@ -2902,3 +2902,134 @@ resetSession: (sessionId) => { const id = activeTargetId(get(), sessionId); … 
 
 **判据（可迁移）**：一个「当前是谁」的问题，如果在 N 个动作里出现 N 种回退写法，
 那不是 N 个 bug，是**一个事实缺一个所有者**。修法是给它一个唯一解析函数，而不是逐处修回退。
+
+---
+
+## 场景：底部固定面板单槽占用 + 按项目记忆 2026-11-25
+
+### 1. Scope / Trigger
+
+- Trigger：改 `src/app/panels/`（固定面板 registry / PanelHost）、Task Console / Debug / Problems
+  三个底部面板的显隐、状态栏 `ConsoleItem` / `DebugItem` / `ProblemsItem`，或看到「底部面板叠着」
+  「切项目后空面板还开着」。
+- Scope：`src/shared/store/bottomPanelStore.ts`（唯一表示）、`src/app/panels/`（渲染闸门）、
+  三个面板组件、三个状态栏 item。
+
+### 2. 唯一的表示
+
+```
+bottomPanelStore.ownerByProject: Record<ProjectId, BottomPanelId>
+BottomPanelId = 'task-console' | 'debug' | 'problems'
+```
+
+**单值映射就是互斥的全部实现**：「两个底部面板同时可见」在这个表示下不可表达。
+不要退回「三个布尔 + 打开 A 时顺手关 B」—— 补偿式互斥只覆盖被显式连线的边
+（历史上 console↔debug 连了，problems 一条都没接），新增面板必然漏。
+
+**键是项目身份**：切项目 = 换键读取，上一个项目的占用不会被继承。数据侧早已按项目分槽
+（`consoleSessions[].projectId` / `diagnosticsByProject[projectPath]` / `sessionsById[].info.projectId`），
+可见性必须同构，否则出现「数据空、面板开」。
+
+### 3. 三条动作语义（不得混用）
+
+| 动作 | 语义 | 允许的调用方 |
+| --- | --- | --- |
+| `openPanel(projectId, id)` | **确保态**（幂等，目标态 = 参数态） | 命令式流程：跑任务 / git 控制台 / LSP 日志 / Debug 启动 / DAP 输出到达 / 启动失败 / `View Problem` |
+| `togglePanel(projectId, id)` | **翻转态** | 只有用户显式动作：状态栏 item、面板关闭按钮 |
+| `closePanel(projectId, id)` | **带 id 守卫**的清空（占用者不是 `id` 时 no-op） | 关闭按钮、「该项目已无会话」的联动 |
+
+`closePanel` 的 `id` 守卫不可省：否则「先开 A 再关 B」会误清 A —— 这是补偿式互斥的经典翻车形态。
+判据出处见本文「14. 一个动作名承载两种意图（确保态 vs 翻转态）」。
+
+### 4. 渲染闸门只有一处
+
+`src/app/panels/PanelHost.tsx`：bottom placement 只渲染 `owner === id` 的那一项。
+
+- 三个面板组件**不再持有可见性**：没有 `if (!open) return null`，没有 `panelOpen` 订阅。
+  挂载即可见。
+- 未占用的面板**根本不 mount** —— 比「渲染后早退」更强：懒加载、事件订阅、轮询都不发生
+  （`TaskConsolePanel` 的 LSP 日志轮询因此只在该面板真正可见时跑）。
+- 新增固定面板 = 在 `registry.ts` 加一条 + 扩 `BottomPanelId` 联合；`tsc` 会强制两处一致。
+
+### 5. 项目身份的换算
+
+- console / debug 的写入方作用域内本来就有 `ProjectId`，直接传。
+- problems 的诊断按 `projectPath` 定址，但**可见性是项目级**：`viewProblemAt(ctx)` 经
+  `selectProjectIdByPath(projectState, ctx.projectPath)` 反查（`projectStore` 的 selector，
+  不是自造路径归一，也不是在别处存一份 path→id 映射）。解析不出项目时 **no-op** —— 不猜一个
+  项目去占用它的槽位。
+
+### 6. 后台项目的事件
+
+DAP 输出到达这类**可能属于非当前项目**的事件，用 `record.info.projectId` 写它**自己**的槽位，
+不写「当前激活项目」的。这与 `state-management.md`「按项目解析目标」同源：不知道发给谁时
+不能拿别人的选择补自己的空缺。
+
+### 7. Validation & Error Matrix
+
+| 场景 | 输入 | 预期 |
+| --- | --- | --- |
+| 打开另一个面板 | `openPanel(p,'debug')` 后 `openPanel(p,'problems')` | 占用者 = `problems`（不是两个都开） |
+| 关别人的面板 | 占用者是 `problems`，`closePanel(p,'task-console')` | no-op，占用者仍是 `problems` |
+| 切到从未开过面板的项目 | `activeProject` 换成 B | 底部为空（不继承 A 的占用） |
+| 切回原项目 | 换回 A | 恢复 A 离开时的占用 |
+| 无激活项目 | `activeProjectId === null` | 底部为空 |
+| 关闭 console 最后一个 tab | 该项目已无 console 会话 | 清该项目槽位；仍有会话则保持展开 |
+
+### 8. Tests Required
+
+| 层 | 文件 | 覆盖 |
+| --- | --- | --- |
+| store 契约 | `src/shared/store/__tests__/bottomPanelStore.test.ts` | 幂等 / 互斥 / id 守卫 / toggle / 项目隔离 / null 项目 |
+| 渲染闸门 | `src/app/panels/__tests__/PanelHost.test.tsx` | 同时只挂载一个面板、切项目不继承、切回恢复 |
+| 互斥矩阵 | `src/app/panels/__tests__/bottomPanelExclusivity.test.ts` | 三种两两组合 + 轮转（每轮恰好一个可见） |
+| 自动打开 | `taskStore.console.test.ts` / `useRunActions.test.ts` / `debugStore.test.ts` / `debugConsole.test.ts` / `nativeDebug.test.ts` / `useGitActions.test.ts` | 命令式流程落到**该项目**槽位；关 tab 的按项目联动 |
+| 入口 | `ProblemsItem.test.tsx` / `ProblemsPanel.test.tsx` | 高亮只反映本项目占用；关闭按钮带 id 守卫 |
+
+### 9. Wrong vs Correct
+
+#### Wrong（已删除，不得复活）
+
+```ts
+// 三个独立布尔 + 注册 closer 补偿
+taskStore.consolePanelOpen: boolean
+debugStore.panelOpen: boolean
+lspStore.problemsPanelOpen: boolean
+registerTaskConsoleCloser(...) / registerDebugPanelCloser(...)
+withExclusiveDebugPanel(中间件)
+```
+
+#### Correct
+
+```ts
+// 命令式流程（确保态）
+useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+
+// 用户点击（翻转态）
+onClick={() => togglePanel(activeProjectId, 'task-console')}
+
+// 关闭按钮（带 id 守卫）
+onClick={() => closePanel(activeProject.id, 'problems')}
+
+// 渲染闸门（唯一）
+const owner = useBottomPanelStore((s) => selectBottomPanelOwner(s, activeProjectId));
+```
+
+### 10. 测试判别力：互斥用例必须同时断言「接管者出现」与「原占用者消失」
+
+`PanelHost` 的互斥用例最初只断言 `queryByTestId('task-console-panel')` 消失 —— 而 mock
+registry 里**没有** `problems` 项，于是「owner = problems 时什么都不渲染」这个退化实现
+照样全绿（实测变异验证：删掉过滤 → 红；只让 problems 不渲染 → **旧断言仍绿**）。
+
+**判据（可迁移）**：验证「A 让位给 B」时，**两半都要断言** —— B 出现 + A 消失。
+只断言「A 消失」的用例等价于断言「A 消失了」，与「谁接管」无关；任何「接管者自己坏掉」
+的实现都能通过。这与 `unit-test/frontend-testing.md` §11「夹具要放进分歧点」同源：
+断言面选错，缺陷实现也能绿。
+
+变异验证记录（2026-11-25）：
+
+| 变异 | 预期 | 实测 |
+| --- | --- | --- |
+| `PanelHost` 去掉槽位过滤（回到原始缺陷：全部平铺） | 红 | 3 条红 |
+| `PanelHost` 让 `problems` 永不渲染（旧断言骗得过的退化） | 红 | 1 条红（**补断言前为绿**） |
+| `closePanel` 去掉 `id` 守卫 | 红 | 1 条红 |

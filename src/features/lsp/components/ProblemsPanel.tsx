@@ -3,11 +3,11 @@ import { useCallback, useRef, useState } from 'react';
 import { openProjectFile } from '@/features/quick-open';
 import { cn } from '@/lib/utils';
 import { ListX, X } from '@/shared/components/icons';
+import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { Island } from '@/ui/Island';
 
 import { fromFileUri } from '../api/languageMap';
-import { useLspStore } from '../store/lspStore';
 import type { LspDiagnostic } from '../types';
 
 import { DiagnosticsPanel } from './DiagnosticsPanel';
@@ -15,7 +15,8 @@ import { DiagnosticsPanel } from './DiagnosticsPanel';
 /**
  * Problems 底部固定面板（挂载于 app/panels/registry.ts，与 task-console/debug 同类）。
  *
- * 可见性由 lspStore.problemsPanelOpen 驱动（ProblemsItem 计数入口开关）；
+ * 可见性由 `bottomPanelStore` 的底部槽位决定（`PanelHost` 只在**本项目占用 problems** 时
+ * 挂载本组件 —— 挂载即可见，故没有 `if (!open) return null`）；
  * 数据经 DiagnosticsPanel 直读 lspStore 诊断切片（D3 单写点），面板不持有诊断状态。
  */
 const PANEL_H_KEY = 'neeko.problems.panelHeight';
@@ -35,8 +36,7 @@ function readStoredHeight(): number {
 }
 
 function ProblemsPanel() {
-  const panelOpen = useLspStore((s) => s.problemsPanelOpen);
-  const setPanelOpen = useLspStore((s) => s.setProblemsPanelOpen);
+  const closePanel = useBottomPanelStore((s) => s.closePanel);
   const activeProject = useProjectStore((s) => s.activeProject);
   const projectPath = activeProject?.path ?? '';
 
@@ -88,8 +88,6 @@ function ProblemsPanel() {
     [panelHeight],
   );
 
-  if (!panelOpen) return null;
-
   return (
     <div className="shrink-0 mx-11 px-px pb-0.5" data-testid="problems-panel">
       <Island className="relative" style={{ height: panelHeight }}>
@@ -120,7 +118,9 @@ function ProblemsPanel() {
               'shrink-0 p-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer',
             )}
             title="Hide problems"
-            onClick={() => setPanelOpen(false)}
+            onClick={() => {
+              if (activeProject) closePanel(activeProject.id, 'problems');
+            }}
             data-testid="problems-panel-close"
           >
             <X size={14} />

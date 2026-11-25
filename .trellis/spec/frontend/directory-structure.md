@@ -19,7 +19,7 @@ src/
 │   ├── AppProviders.tsx     # Provider 组合层（ComposeProviders 平铺装配，含 DockRegistryProvider 注入）
 │   ├── AppModals.tsx        # 模态框组合层
 │   ├── shell/               # 窗口骨架单一来源（AppShell：TitleBar + 工作区 + StatusBar + 浮层）
-│   ├── panels/              # 固定面板体系（registry placement 单一事实源 + PanelHost 按 placement 渲染 + TitleBarActions）
+│   ├── panels/              # 固定面板体系（registry placement 单一事实源 + PanelHost 按 placement/槽位渲染 + TitleBarActions）
 │   ├── components/          # app 级协调组件（可 import features）
 │   │   ├── AppCenter.tsx         # 中心视图路由（单一数据源 appViewStore）
 │   │   ├── ProjectView.tsx  # 项目工作区协调器（原 layout/MainContent）

@@ -140,3 +140,20 @@ export function selectBranch(
 ): string {
   return selectStatus(state, workspaceKey)?.branch ?? '';
 }
+
+/**
+ * 由项目根路径反查项目身份。
+ *
+ * 用途：某些事实按 `projectPath` 定址（LSP 诊断切片），而「当前占用哪个底部面板」这类
+ * **项目级**状态按 `ProjectId` 分槽 —— 消费点必须经这里换算，而不是自造路径归一
+ * （红线 12）或按裸 path 另存一份项目映射。
+ *
+ * 未命中返回 `null`：调用方据此 no-op（不猜一个项目去占它的槽位）。
+ */
+export function selectProjectIdByPath(
+  state: Pick<ProjectStoreState, 'projects'>,
+  projectPath: string | null,
+): ProjectId | null {
+  if (!projectPath) return null;
+  return state.projects.find((project) => project.path === projectPath)?.id ?? null;
+}

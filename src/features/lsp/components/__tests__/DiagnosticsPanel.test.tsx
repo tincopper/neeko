@@ -35,7 +35,7 @@ function seed(byUri: Record<string, LspDiagnostic[]>) {
 
 describe('DiagnosticsPanel', () => {
   beforeEach(() => {
-    useLspStore.setState({ diagnosticsByProject: {}, problemsPanelOpen: false });
+    useLspStore.setState({ diagnosticsByProject: {} });
   });
 
   it('renders empty state when the project has no diagnostics', () => {
@@ -314,7 +314,7 @@ describe('DiagnosticsPanel', () => {
 
 describe('DiagnosticsPanel —— 行身份（React key）', () => {
   beforeEach(() => {
-    useLspStore.setState({ diagnosticsByProject: {}, problemsPanelOpen: false });
+    useLspStore.setState({ diagnosticsByProject: {} });
   });
 
   /**

@@ -173,7 +173,6 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
       sessions: {},
       progressTokens: {},
       diagnosticsByProject: {},
-      problemsPanelOpen: false,
     });
   });
 

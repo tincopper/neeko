@@ -91,17 +91,13 @@ vi.mock('@/features/settings/api/settingsApi', async (importOriginal) => {
   return { ...actual, loadJavaDebugBackend: async () => 'host' };
 });
 
-vi.mock('@/shared/utils/bottomPanelExclusive', () => ({
-  exclusiveOpenTaskConsole: vi.fn(),
-  registerTaskConsoleCloser: vi.fn(),
-}));
-
 import { clearCargoManifestCache } from '@/features/runner/languages/rust/manifest';
 import {
   statusForCase,
   subtestsForCase,
   useTestResultsStore,
 } from '@/features/runner/store/testResults';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useTaskStore } from '@/shared/store/taskStore';
@@ -111,6 +107,10 @@ import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { benchmarkDebugLabel, benchmarkRunLabel } from '../../languages/go/labels';
 import { mainDebugLabel, mainRunLabel } from '../../languages/labels';
 import { useRunActions } from '../useRunActions';
+
+/** 当前底部槽位占用者（生产同一 selector，避免测试另写判据）。 */
+const slotOwner = (projectId: string) =>
+  selectBottomPanelOwner(useBottomPanelStore.getState(), projectId as never);
 
 describe('useRunActions', () => {
   beforeEach(() => {
@@ -123,6 +123,7 @@ describe('useRunActions', () => {
     mockPushLaunchConsole.mockReset();
     mockInvoke.mockReset();
     useNotificationStore.setState({ notifications: [], unreadCount: 0 });
+    useBottomPanelStore.setState({ ownerByProject: {} });
     clearCargoManifestCache();
     mockStartWithConfig.mockResolvedValue({
       sessionId: 'dap-1',
@@ -166,7 +167,6 @@ describe('useRunActions', () => {
       configs: [],
       discovered: [],
       selectedConfigId: null,
-      consolePanelOpen: false,
       consoleSessions: [],
       activeConsoleId: null,
     });
@@ -196,7 +196,7 @@ describe('useRunActions', () => {
       expect(opts.cwd).toBe('/tmp/proj');
       // Console session visible + focused
       const state = useTaskStore.getState();
-      expect(state.consolePanelOpen).toBe(true);
+      expect(slotOwner('proj-1')).toBe('task-console');
       expect(state.consoleSessions).toHaveLength(1);
       expect(state.consoleSessions[0].status).toBe('running');
     });
@@ -250,7 +250,7 @@ describe('useRunActions', () => {
       expect(mockStart.mock.calls[0][0].cwd).toBe('/tmp/proj');
       // Console session visible + focused
       const state = useTaskStore.getState();
-      expect(state.consolePanelOpen).toBe(true);
+      expect(slotOwner('proj-1')).toBe('task-console');
       expect(state.consoleSessions).toHaveLength(1);
     });
 
@@ -282,7 +282,7 @@ describe('useRunActions', () => {
       expect(mockStart.mock.calls[0][0].cwd).toBe('/tmp/proj');
       // Console session visible + focused（JUnit 控制台文本进 Task Console）
       const state = useTaskStore.getState();
-      expect(state.consolePanelOpen).toBe(true);
+      expect(slotOwner('proj-1')).toBe('task-console');
       expect(state.consoleSessions).toHaveLength(1);
       expect(state.consoleSessions[0].status).toBe('running');
     });
@@ -1335,7 +1335,7 @@ describe('useRunActions', () => {
       );
 
       // pending：点击瞬间 DebugPanel 打开（console tab + 构建中提示），Task Console 永不参与
-      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('console'));
+      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console'));
       expect(mockPushConsole).toHaveBeenCalledWith(
         'proj-1',
         'sys',
@@ -1352,7 +1352,7 @@ describe('useRunActions', () => {
       );
       expect(mockStart).not.toHaveBeenCalled();
       expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
-      expect(useTaskStore.getState().consolePanelOpen).toBe(false);
+      expect(slotOwner('proj-1')).toBeNull();
 
       await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
       expect(mockStartWithConfig).toHaveBeenCalledWith(
@@ -1517,7 +1517,7 @@ describe('useRunActions', () => {
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
       // 失败落 DebugPanel console（附构建日志尾部），Task Console 无会话
-      expect(mockOpenDebugPanel).toHaveBeenCalledWith('console');
+      expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console');
       expect(mockPushLaunchConsole).toHaveBeenCalledWith(
         'proj-1',
         'err',
@@ -1540,7 +1540,7 @@ describe('useRunActions', () => {
       await waitFor(() => expect(notifiedWith('No unique test binary')).toBe(true));
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockOpenDebugPanel).toHaveBeenCalledWith('console');
+      expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console');
       expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
     });
 
@@ -1561,7 +1561,7 @@ describe('useRunActions', () => {
       await waitFor(() => expect(notifiedWith('Multiple test binaries')).toBe(true));
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockOpenDebugPanel).toHaveBeenCalledWith('console');
+      expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console');
     });
 
     it('should_notify_with_command_and_cwd_when_headless_spawn_fails', async () => {
@@ -1656,7 +1656,7 @@ describe('useRunActions', () => {
       );
 
       // pending：DebugPanel 打开，Task Console 永不参与
-      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('console'));
+      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console'));
       expect(mockPushConsole).toHaveBeenCalledWith(
         'proj-1',
         'sys',
@@ -1798,7 +1798,7 @@ describe('useRunActions', () => {
       );
 
       // pending：DebugPanel 打开 + 启动 JVM 提示
-      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('console'));
+      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console'));
       expect(mockPushConsole).toHaveBeenCalledWith(
         'proj-1',
         'sys',

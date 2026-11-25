@@ -28,7 +28,7 @@ function gitRun() {
 
 describe('runGitConsoleOp', () => {
   beforeEach(() => {
-    useTaskStore.setState({ consoleSessions: [], activeConsoleId: null, consolePanelOpen: false });
+    useTaskStore.setState({ consoleSessions: [], activeConsoleId: null });
   });
 
   it('runs the op with the repo runId and finishes ok', async () => {

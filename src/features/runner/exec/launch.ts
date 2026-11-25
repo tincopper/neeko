@@ -151,7 +151,7 @@ export function debugTarget(
     if (activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
     // Debug 的唯一前门：开面板并建好 pending bucket（归属由每次 pushConsoleFor 显式给出）。
     useDebugStore.getState().beginLaunch(ctx.projectId);
-    useDebugStore.getState().openPanel('console');
+    useDebugStore.getState().openPanel(ctx.projectId, 'console');
     await planDebug({ ctx, target, io: langIo });
   })();
 }

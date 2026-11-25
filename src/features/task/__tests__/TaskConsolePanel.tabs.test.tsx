@@ -48,11 +48,6 @@ vi.mock('@/shared/store/projectStore', () => ({
     return selector ? selector(state) : state;
   },
 }));
-vi.mock('@/shared/utils/bottomPanelExclusive', () => ({
-  exclusiveOpenTaskConsole: vi.fn(),
-  registerTaskConsoleCloser: vi.fn(),
-}));
-
 import { useTaskStore } from '@/shared/store/taskStore';
 import type { TaskRun } from '@/shared/types/task';
 
@@ -79,7 +74,6 @@ function makeRun(overrides: Partial<TaskRun> = {}): TaskRun {
 
 beforeEach(() => {
   useTaskStore.setState({
-    consolePanelOpen: true,
     consoleSessions: [makeRun()],
     activeConsoleId: 'run-1',
   });

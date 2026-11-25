@@ -1,20 +1,24 @@
 import { useLspStore } from '@/features/lsp/store/lspStore';
 import { cn } from '@/lib/utils';
 import { TriangleAlert, X } from '@/shared/components/icons';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 
 /**
  * 右簇：诊断计数入口（Problems 面板开关）。
  *
  * 数据 = lspStore 诊断切片（D3 单写点，design.md「仅计数 = status-bar」侧通道）：
- * 仅统计 error / warning 两档（info/hint 不入徽标），点击开关 Problems 底部面板。
+ * 仅统计 error / warning 两档（info/hint 不入徽标）。点击开关 Problems 底部面板；
+ * 高亮 = 本项目正占用底部槽位的 problems（可见性归 `bottomPanelStore`，不归 lsp 域）。
  */
 export function ProblemsItem() {
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
   const activeProjectPath = useProjectStore((s) => s.activeProject?.path ?? '');
   const byUri = useLspStore((s) => s.diagnosticsByProject[activeProjectPath]);
-  const panelOpen = useLspStore((s) => s.problemsPanelOpen);
-  const toggleProblemsPanel = useLspStore((s) => s.toggleProblemsPanel);
+  const panelOpen = useBottomPanelStore(
+    (s) => selectBottomPanelOwner(s, activeProjectId) === 'problems',
+  );
+  const toggleProblemsPanel = useBottomPanelStore((s) => s.togglePanel);
 
   if (!activeProjectId) return null;
 
@@ -35,7 +39,7 @@ export function ProblemsItem() {
         panelOpen ? 'text-text-primary' : '',
       )}
       title={panelOpen ? 'Hide problems' : `Problems · ${errors} errors, ${warnings} warnings`}
-      onClick={() => toggleProblemsPanel()}
+      onClick={() => toggleProblemsPanel(activeProjectId, 'problems')}
       data-testid="problems-item"
     >
       <span className="relative inline-flex items-center gap-1.5">

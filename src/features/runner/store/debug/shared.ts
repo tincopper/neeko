@@ -1,5 +1,4 @@
 import { useNotificationStore } from '@/shared/store/notificationStore';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import type { StopLocationState } from '../../stopLocation';
 import type { BreakpointEntry, DapSessionInfo } from '../../types';
@@ -82,13 +81,5 @@ export function endedSessionRecord(
     locationSeq: locationState.locationSeq + 1,
     generation: null,
     ...CLEAR_EXPANSION,
-  };
-}
-
-export function sessionFailurePatch(projectId: ProjectId, message: string): Partial<DebugStore> {
-  return {
-    projectErrors: { [projectId]: message },
-    panelOpen: true,
-    panelTab: 'console',
   };
 }

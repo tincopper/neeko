@@ -337,9 +337,9 @@
         <td>不持久化；<code>appView:library</code> 在 dockStore 里只占一个图标落位（host:none，不进 zone），两者经 <code>toggleView</code> 协同 —— <b>单一中心路由源</b></td>
       </tr>
       <tr>
-        <td><code>taskStore / debugStore</code></td>
-        <td>底部面板显隐（consolePanelOpen / panelOpen）</td>
-        <td>宿主不感知；面板高度各自 localStorage（neeko.task.consoleHeight 等）—— Step 3 时收编进 zone 体系</td>
+        <td><code>bottomPanelStore</code></td>
+        <td>底部固定面板的<b>单槽占用者</b>（按 projectId 记忆：<code>ownerByProject</code>）</td>
+        <td>互斥由结构保证（值域只有一个面板 id，「两个底部面板同时可见」不可表达）；<code>PanelHost</code> 是唯一渲染闸门（只挂载当前项目占用的那一个）；面板高度各自 localStorage（neeko.task.consoleHeight 等）—— Step 3 时收编进 zone 体系</td>
       </tr>
       <tr>
         <td><code>useZoneExpandCollapse</code></td>

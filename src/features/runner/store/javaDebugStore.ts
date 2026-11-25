@@ -224,7 +224,7 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
         const msg = `JDTLS backend is warming up: ${result.detail}. Click Debug again to retry.`;
         notify('info', msg);
         debug.pushLaunchConsole(projectId, 'sys', msg);
-        debug.openPanel('console');
+        debug.openPanel(projectId, 'console');
         return result;
       }
       // unavailable：报错 + 显式切换入口（绝不自动换成 host）。

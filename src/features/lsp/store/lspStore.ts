@@ -101,10 +101,6 @@ interface LspStoreState {
    * 一致由「投影可重建」保证，不靠「两边各存一份、永不丢失」的假设。
    */
   diagnosticsByProject: Record<string, Record<string, LspDiagnostic[]>>;
-  /** Problems 底部面板可见性（ProblemsPanel 自渲染开关 + ProblemsItem 计数入口）。 */
-  problemsPanelOpen: boolean;
-  setProblemsPanelOpen: (open: boolean) => void;
-  toggleProblemsPanel: () => void;
   /**
    * 整体替换该 uri 的诊断（publishDiagnostics 语义 = 全量推送，非合并）；
    * 空 arrays 即清空该 uri（规范语义）。
@@ -176,16 +172,7 @@ export const useLspStore = create<LspStoreState>((set, get) => ({
   extensionConflicts: [],
   installProgress: null,
   diagnosticsByProject: {},
-  problemsPanelOpen: false,
   isDefinitionJumping: false,
-
-  setProblemsPanelOpen: (open) => {
-    set({ problemsPanelOpen: open });
-  },
-
-  toggleProblemsPanel: () => {
-    set((prev) => ({ problemsPanelOpen: !prev.problemsPanelOpen }));
-  },
 
   setProjectDiagnostics: (projectPath, uri, diagnostics) => {
     set((prev) => ({

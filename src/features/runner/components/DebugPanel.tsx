@@ -44,7 +44,6 @@ function DebugPanel() {
   const sessions = useMemo(() => sessionRecords.map((item) => item.info), [sessionRecords]);
   const session = record?.info ?? null;
   const activeProjectId = projectId;
-  const panelOpen = useDebugStore((s) => s.panelOpen);
   const selectSession = useDebugStore((s) => s.selectSession);
 
   /** 「重试 JDTLS」：清除本会话的降级记忆并提示再点 Debug（不自动重启会话）。 */
@@ -60,7 +59,7 @@ function DebugPanel() {
       );
   }, [activeProjectId]);
   const panelTab = useDebugStore((s) => s.panelTab);
-  const setPanelOpen = useDebugStore((s) => s.setPanelOpen);
+  const closePanel = useDebugStore((s) => s.closePanel);
   const setPanelTab = useDebugStore((s) => s.setPanelTab);
   const control = useDebugStore((s) => s.control);
   const stop = useDebugStore((s) => s.stop);
@@ -151,13 +150,12 @@ function DebugPanel() {
     () => ({ live, isStopped, isRunning, canRerun }),
     [live, isStopped, isRunning, canRerun],
   );
+  // 挂载即可见（PanelHost 只在槽位占用 debug 时渲染本组件），快捷键门控只取决于会话。
   const { shortcutHints } = useDebugPanelShortcuts({
-    enabled: panelOpen && !!session,
+    enabled: !!session,
     availability,
     onAction: handleToolbar,
   });
-
-  if (!panelOpen) return null;
 
   // Island shell (ui/Island): surface + gutters shared with DockZone / center editor.
   return (
@@ -245,7 +243,9 @@ function DebugPanel() {
             type="button"
             className="ml-0.5 mr-1 inline-flex items-center justify-center h-6 w-6 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer transition-colors shrink-0"
             title="Hide panel"
-            onClick={() => setPanelOpen(false)}
+            onClick={() => {
+              if (activeProjectId) closePanel(activeProjectId);
+            }}
           >
             <X size={13} />
           </button>

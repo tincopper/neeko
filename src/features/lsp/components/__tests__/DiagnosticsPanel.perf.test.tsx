@@ -46,7 +46,7 @@ function seed(byUri: Record<string, LspDiagnostic[]>) {
 
 describe('DiagnosticsPanel performance (P2/P3)', () => {
   beforeEach(() => {
-    useLspStore.setState({ diagnosticsByProject: {}, problemsPanelOpen: false });
+    useLspStore.setState({ diagnosticsByProject: {} });
     vi.mocked(SeverityIcon).mockClear();
     vi.mocked(ChevronRight).mockClear();
   });

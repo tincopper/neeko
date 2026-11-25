@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cancelGitSync } from '@/features/git/api/gitApi';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { gitConsoleSessionId, useTaskStore } from '@/shared/store/taskStore';
 import type { FileChange } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
@@ -30,9 +31,13 @@ function fc(
 const REPO_PATH = '/repo/main';
 const REPO_ID = 'p1';
 
+/** 底部槽位占用者（生产同一 selector）。 */
+const slotOwner = () => selectBottomPanelOwner(useBottomPanelStore.getState(), REPO_ID as never);
+
 /** Git Console 状态归 task store 所有：每个用例从空状态开始，避免跨用例串扰。 */
 beforeEach(() => {
-  useTaskStore.setState({ consoleSessions: [], activeConsoleId: null, consolePanelOpen: false });
+  useTaskStore.setState({ consoleSessions: [], activeConsoleId: null });
+  useBottomPanelStore.setState({ ownerByProject: {} });
 });
 
 function setup(overrides?: Partial<Parameters<typeof useGitActions>[0]>) {
@@ -329,7 +334,7 @@ describe('useGitActions — Git Console 接线', () => {
     expect(run?.source).toBe('git');
     expect(run?.status).toBe('idle');
     expect(run?.output).toContain('$ git commit');
-    expect(useTaskStore.getState().consolePanelOpen).toBe(true);
+    expect(slotOwner()).toBe('task-console');
   });
 
   it('handleCommit 失败时错误落进 Console 并标 failed（缓冲区保留）', async () => {

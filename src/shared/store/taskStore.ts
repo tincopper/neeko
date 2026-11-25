@@ -18,13 +18,10 @@ import {
   type TaskProcessHandle,
 } from '@/features/task/taskRunner';
 /* eslint-enable import/no-restricted-paths */
+import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { DiscoveredTask, TaskConfig, TaskRun } from '@/shared/types/task';
-import {
-  exclusiveOpenTaskConsole,
-  registerTaskConsoleCloser,
-} from '@/shared/utils/bottomPanelExclusive';
 import { reportFrontendError } from '@/shared/utils/errorReporting';
 import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { workspaceRootOf } from '@/shared/utils/workspaceRef';
@@ -93,8 +90,6 @@ interface TaskStoreState {
   discovering: boolean;
   selectedConfigId: string | null;
 
-  /** Bottom Console panel visibility (does not own process lifecycle). */
-  consolePanelOpen: boolean;
   /** Task runs (output sessions) shown as Console tabs. */
   consoleSessions: TaskRun[];
   activeConsoleId: string | null;
@@ -131,8 +126,6 @@ interface TaskStoreState {
   stopTask: (runId?: string) => void;
 
   setSelectedConfig: (id: string | null) => void;
-  setConsolePanelOpen: (open: boolean) => void;
-  toggleConsolePanel: () => void;
   setActiveConsoleId: (id: string | null) => void;
   /** Close a Console tab; stops process if still running and drops the buffer. */
   closeConsoleSession: (id: string) => void;
@@ -318,506 +311,476 @@ async function launchProcessForRun(
   }
 }
 
-export const useTaskStore = create<TaskStoreState>((rawSet, get) => {
-  /** Wrap set: opening Task Console always closes Debug panel. */
-  const set = ((partial: Parameters<typeof rawSet>[0], replace?: boolean) => {
-    const next =
-      typeof partial === 'function'
-        ? (partial as (s: TaskStoreState) => Partial<TaskStoreState>)(get())
-        : partial;
-    if (
-      next &&
-      typeof next === 'object' &&
-      (next as Partial<TaskStoreState>).consolePanelOpen === true
-    ) {
-      exclusiveOpenTaskConsole();
+export const useTaskStore = create<TaskStoreState>((set, get) => ({
+  configs: [],
+  discovered: [],
+  discovering: false,
+  selectedConfigId: null,
+
+  consoleSessions: [],
+  activeConsoleId: null,
+
+  loadConfigs: async (projectPath?: string) => {
+    try {
+      const configs = await getTaskConfigs(projectPath);
+      set((state) => ({
+        configs,
+        discovered: filterDiscovered(state.discovered, configs),
+      }));
+      const state = get();
+      if (!state.selectedConfigId) {
+        const first = configs[0] ?? state.discovered[0];
+        if (first) set({ selectedConfigId: first.id });
+      }
+    } catch (e) {
+      console.error('Failed to load task configs:', e);
     }
-    return (rawSet as (p: unknown, r?: boolean) => void)(partial, replace);
-  }) as typeof rawSet;
+  },
 
-  return {
-    configs: [],
-    discovered: [],
-    discovering: false,
-    selectedConfigId: null,
-
-    consolePanelOpen: false,
-    consoleSessions: [],
-    activeConsoleId: null,
-
-    loadConfigs: async (projectPath?: string) => {
-      try {
-        const configs = await getTaskConfigs(projectPath);
-        set((state) => ({
-          configs,
-          discovered: filterDiscovered(state.discovered, configs),
-        }));
-        const state = get();
-        if (!state.selectedConfigId) {
-          const first = configs[0] ?? state.discovered[0];
-          if (first) set({ selectedConfigId: first.id });
-        }
-      } catch (e) {
-        console.error('Failed to load task configs:', e);
+  loadDiscovered: async (projectPath?: string | null) => {
+    if (!projectPath) {
+      set({ discovered: [], discovering: false });
+      return;
+    }
+    set({ discovering: true });
+    try {
+      const raw = await discoverTaskConfigs(projectPath);
+      set({
+        discovered: filterDiscovered(raw, get().configs),
+        discovering: false,
+      });
+      const state = get();
+      if (!state.selectedConfigId) {
+        const first = state.configs[0] ?? state.discovered[0];
+        if (first) set({ selectedConfigId: first.id });
       }
-    },
+    } catch (e) {
+      console.error('Failed to discover tasks:', e);
+      set({ discovered: [], discovering: false });
+    }
+  },
 
-    loadDiscovered: async (projectPath?: string | null) => {
-      if (!projectPath) {
-        set({ discovered: [], discovering: false });
-        return;
-      }
-      set({ discovering: true });
-      try {
-        const raw = await discoverTaskConfigs(projectPath);
-        set({
-          discovered: filterDiscovered(raw, get().configs),
-          discovering: false,
-        });
-        const state = get();
-        if (!state.selectedConfigId) {
-          const first = state.configs[0] ?? state.discovered[0];
-          if (first) set({ selectedConfigId: first.id });
-        }
-      } catch (e) {
-        console.error('Failed to discover tasks:', e);
-        set({ discovered: [], discovering: false });
-      }
-    },
-
-    importDiscovered: async (task, projectPath, projectId, discoveryRoot) => {
-      try {
-        await importDiscoveredTaskApi(task, projectPath, projectId);
-        await get().loadConfigs(projectPath);
-        await get().loadDiscovered(discoveryRoot ?? projectPath);
-        set({ selectedConfigId: task.id });
-      } catch (e) {
-        console.error('Failed to import discovered task:', e);
-      }
-    },
-
-    importAllDiscovered: async (projectPath, projectId, discoveryRoot) => {
-      const list = [...get().discovered];
-      for (const task of list) {
-        try {
-          await importDiscoveredTaskApi(task, projectPath, projectId);
-        } catch (e) {
-          console.error('Failed to import', task.id, e);
-        }
-      }
+  importDiscovered: async (task, projectPath, projectId, discoveryRoot) => {
+    try {
+      await importDiscoveredTaskApi(task, projectPath, projectId);
       await get().loadConfigs(projectPath);
       await get().loadDiscovered(discoveryRoot ?? projectPath);
-      if (list[0]) set({ selectedConfigId: list[0].id });
-    },
+      set({ selectedConfigId: task.id });
+    } catch (e) {
+      console.error('Failed to import discovered task:', e);
+    }
+  },
 
-    addConfig: async (config: TaskConfig, projectPath?: string) => {
+  importAllDiscovered: async (projectPath, projectId, discoveryRoot) => {
+    const list = [...get().discovered];
+    for (const task of list) {
       try {
-        await saveTaskConfigApi(config, projectPath ?? null);
-        await get().loadConfigs(projectPath);
-        set({ selectedConfigId: config.id });
+        await importDiscoveredTaskApi(task, projectPath, projectId);
       } catch (e) {
-        console.error('Failed to save task config:', e);
+        console.error('Failed to import', task.id, e);
       }
-    },
+    }
+    await get().loadConfigs(projectPath);
+    await get().loadDiscovered(discoveryRoot ?? projectPath);
+    if (list[0]) set({ selectedConfigId: list[0].id });
+  },
 
-    updateConfig: async (config: TaskConfig, projectPath?: string) => {
-      try {
-        await saveTaskConfigApi(config, projectPath ?? null);
-        await get().loadConfigs(projectPath);
-      } catch (e) {
-        console.error('Failed to update task config:', e);
+  addConfig: async (config: TaskConfig, projectPath?: string) => {
+    try {
+      await saveTaskConfigApi(config, projectPath ?? null);
+      await get().loadConfigs(projectPath);
+      set({ selectedConfigId: config.id });
+    } catch (e) {
+      console.error('Failed to save task config:', e);
+    }
+  },
+
+  updateConfig: async (config: TaskConfig, projectPath?: string) => {
+    try {
+      await saveTaskConfigApi(config, projectPath ?? null);
+      await get().loadConfigs(projectPath);
+    } catch (e) {
+      console.error('Failed to update task config:', e);
+    }
+  },
+
+  deleteConfig: async (
+    id: string,
+    scope: string,
+    projectPath?: string,
+    discoveryRoot?: string | null,
+  ) => {
+    try {
+      await deleteTaskConfigApi(id, scope, projectPath ?? null);
+      await get().loadConfigs(projectPath);
+      await get().loadDiscovered((discoveryRoot ?? projectPath) || null);
+      const state = get();
+      if (state.selectedConfigId === id) {
+        const next = state.configs[0] ?? state.discovered[0];
+        set({ selectedConfigId: next?.id ?? null });
       }
-    },
+    } catch (e) {
+      console.error('Failed to delete task config:', e);
+    }
+  },
 
-    deleteConfig: async (
-      id: string,
-      scope: string,
-      projectPath?: string,
-      discoveryRoot?: string | null,
-    ) => {
-      try {
-        await deleteTaskConfigApi(id, scope, projectPath ?? null);
-        await get().loadConfigs(projectPath);
-        await get().loadDiscovered((discoveryRoot ?? projectPath) || null);
-        const state = get();
-        if (state.selectedConfigId === id) {
-          const next = state.configs[0] ?? state.discovered[0];
-          set({ selectedConfigId: next?.id ?? null });
-        }
-      } catch (e) {
-        console.error('Failed to delete task config:', e);
-      }
-    },
+  runTask: (command: string, configId: string, options?: RunTaskOptions) => {
+    const projectState = useProjectStore.getState();
+    const activeProject = projectState.activeProject;
+    const projectId = options?.workspace?.projectId ?? activeProject?.id;
+    if (!projectId) {
+      console.error('No active project to run task in');
+      return null;
+    }
 
-    runTask: (command: string, configId: string, options?: RunTaskOptions) => {
-      const projectState = useProjectStore.getState();
-      const activeProject = projectState.activeProject;
-      const projectId = options?.workspace?.projectId ?? activeProject?.id;
-      if (!projectId) {
-        console.error('No active project to run task in');
-        return null;
-      }
+    const project =
+      projectState.projects?.find((item) => item.id === projectId) ??
+      (activeProject?.id === projectId ? activeProject : undefined);
+    if (!project) {
+      console.error(`No project found for task workspace: ${projectId}`);
+      return null;
+    }
+    // 运行根由被捕获的 Workspace 身份派生；异步 preflight 期间切换 workspace 不得重定向进程。
+    const workspace = options?.workspace ?? activeWorkspaceSession(projectId);
+    const projectPath = workspaceRootOf(workspace.key, project.path || '');
 
-      const project =
-        projectState.projects?.find((item) => item.id === projectId) ??
-        (activeProject?.id === projectId ? activeProject : undefined);
-      if (!project) {
-        console.error(`No project found for task workspace: ${projectId}`);
-        return null;
-      }
-      // 运行根由被捕获的 Workspace 身份派生；异步 preflight 期间切换 workspace 不得重定向进程。
-      const workspace = options?.workspace ?? activeWorkspaceSession(projectId);
-      const projectPath = workspaceRootOf(workspace.key, project.path || '');
+    const name = resolveTaskName(get, configId, command, options?.name);
+    const sessions = get().consoleSessions;
 
-      const name = resolveTaskName(get, configId, command, options?.name);
-      const sessions = get().consoleSessions;
+    // Same task already running → focus its console tab (do not spawn a second process)
+    const running = sessions.find(
+      (s) => s.projectId === projectId && s.configId === configId && s.status === 'running',
+    );
+    if (running) {
+      set({
+        activeConsoleId: running.id,
+        selectedConfigId: configId,
+      });
+      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      return running.id;
+    }
 
-      // Same task already running → focus its console tab (do not spawn a second process)
-      const running = sessions.find(
-        (s) => s.projectId === projectId && s.configId === configId && s.status === 'running',
-      );
-      if (running) {
-        set({
-          consolePanelOpen: true,
-          activeConsoleId: running.id,
-          selectedConfigId: configId,
-        });
-        return running.id;
-      }
-
-      // Finished run for same config → re-run in-place (clear buffer, new process)
-      const finished = sessions.find(
-        (s) =>
-          s.projectId === projectId &&
-          s.configId === configId &&
-          (s.status === 'idle' || s.status === 'failed'),
-      );
-      if (finished) {
-        if (options?.onOutput || options?.onExit) {
-          runObservers.set(finished.id, { onOutput: options.onOutput, onExit: options.onExit });
-        }
-        const header = formatTaskHeader(command, projectPath);
-        const updated: TaskRun = {
-          ...finished,
-          command,
-          name,
-          status: 'running',
-          processId: null,
-          output: header,
-          exitCode: null,
-          startedAt: Date.now(),
-          endedAt: null,
-          projectPath,
-        };
-        set({
-          consolePanelOpen: true,
-          activeConsoleId: finished.id,
-          selectedConfigId: configId,
-          consoleSessions: sessions.map((s) => (s.id === finished.id ? updated : s)),
-        });
-        void launchProcessForRun(updated, workspace, options?.cwd);
-        return finished.id;
-      }
-
-      // New run / new tab
-      const id = `task_${crypto.randomUUID()}`;
+    // Finished run for same config → re-run in-place (clear buffer, new process)
+    const finished = sessions.find(
+      (s) =>
+        s.projectId === projectId &&
+        s.configId === configId &&
+        (s.status === 'idle' || s.status === 'failed'),
+    );
+    if (finished) {
       if (options?.onOutput || options?.onExit) {
-        runObservers.set(id, { onOutput: options.onOutput, onExit: options.onExit });
+        runObservers.set(finished.id, { onOutput: options.onOutput, onExit: options.onExit });
       }
       const header = formatTaskHeader(command, projectPath);
-      const run: TaskRun = {
-        id,
-        projectId,
-        projectPath,
-        configId,
-        name,
+      const updated: TaskRun = {
+        ...finished,
         command,
+        name,
         status: 'running',
         processId: null,
         output: header,
         exitCode: null,
         startedAt: Date.now(),
         endedAt: null,
+        projectPath,
       };
-
       set({
-        consolePanelOpen: true,
-        activeConsoleId: id,
+        activeConsoleId: finished.id,
         selectedConfigId: configId,
+        consoleSessions: sessions.map((s) => (s.id === finished.id ? updated : s)),
+      });
+      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      void launchProcessForRun(updated, workspace, options?.cwd);
+      return finished.id;
+    }
+
+    // New run / new tab
+    const id = `task_${crypto.randomUUID()}`;
+    if (options?.onOutput || options?.onExit) {
+      runObservers.set(id, { onOutput: options.onOutput, onExit: options.onExit });
+    }
+    const header = formatTaskHeader(command, projectPath);
+    const run: TaskRun = {
+      id,
+      projectId,
+      projectPath,
+      configId,
+      name,
+      command,
+      status: 'running',
+      processId: null,
+      output: header,
+      exitCode: null,
+      startedAt: Date.now(),
+      endedAt: null,
+    };
+
+    set({
+      activeConsoleId: id,
+      selectedConfigId: configId,
+      consoleSessions: [...sessions, run],
+    });
+    useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+    void launchProcessForRun(run, workspace, options?.cwd);
+    return id;
+  },
+
+  stopTask: (runId?: string) => {
+    const state = get();
+    const id =
+      runId ??
+      state.activeConsoleId ??
+      state.consoleSessions.find(
+        (s) => (s.status === 'running' || s.status === 'stopping') && s.source !== 'lsp',
+      )?.id;
+    if (!id) {
+      console.warn('[TaskStore] stopTask: no run');
+      return;
+    }
+
+    const session = state.consoleSessions.find((s) => s.id === id);
+    // LSP log tabs / git output tabs have no task process to stop — ignore.
+    if (!session || (session.source ?? 'task') !== 'task') {
+      console.warn('[TaskStore] stopTask: not a task run', id);
+      return;
+    }
+    // Idempotent: already stopping — do nothing.
+    if (session.status === 'stopping') return;
+    if (session.status !== 'running') {
+      console.warn('[TaskStore] stopTask: run not running', id);
+      return;
+    }
+
+    const handle = processHandles.get(id);
+    const processId = session.processId ?? handle?.processId ?? null;
+    // Do NOT dispose the handle: the terminal-closed listener must stay active
+    // to fire finalizeRun (stopping → idle) when the process actually exits.
+    processHandles.delete(id);
+
+    if (processId) {
+      void stopTaskProcess(processId).catch((e) => console.error('Failed to stop task:', e));
+    }
+
+    // Mark stopping: process exit event will finalize to idle via finalizeRun.
+    set({
+      consoleSessions: state.consoleSessions.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              status: 'stopping' as const,
+              processId: null,
+              endedAt: Date.now(),
+              output: s.output + `\r\n\x1b[90m[Stopping…]\x1b[0m\r\n`,
+            }
+          : s,
+      ),
+    });
+  },
+
+  setSelectedConfig: (id) => set({ selectedConfigId: id }),
+
+  setActiveConsoleId: (id) => set({ activeConsoleId: id }),
+
+  closeConsoleSession: (id) => {
+    const session = get().consoleSessions.find((s) => s.id === id);
+    // LSP tabs: drop buffer only — never stop the language server process.
+    if (session?.source !== 'lsp') {
+      const handle = processHandles.get(id);
+      handle?.dispose();
+      processHandles.delete(id);
+      const processId = session?.processId ?? handle?.processId ?? null;
+      if (processId) {
+        void stopTaskProcess(processId).catch((err) =>
+          reportFrontendError('task.stopProcess', err),
+        );
+      }
+      // dispose() detaches the exit listener, so an observed run would never
+      // report exit — end it here (process killed → non-zero) to release the
+      // runObservers entry instead of leaking it.
+      const observers = runObservers.get(id);
+      runObservers.delete(id);
+      observers?.onExit?.(1);
+    }
+    set((state) => {
+      const next = state.consoleSessions.filter((s) => s.id !== id);
+      let active = state.activeConsoleId;
+      if (active === id) {
+        active = next.length > 0 ? next[next.length - 1].id : null;
+      }
+      return {
+        consoleSessions: next,
+        activeConsoleId: active,
+      };
+    });
+    // 该**项目**已无会话 ⇒ 收起面板（旧实现数的是全局会话数，别的项目的会话会让
+    // 空面板留着）。仍有会话时保持展开 —— 这是用户的关闭动作，不是状态同步。
+    if (session && !get().consoleSessions.some((s) => s.projectId === session.projectId)) {
+      useBottomPanelStore.getState().closePanel(session.projectId, 'task-console');
+    }
+  },
+
+  openLspLogConsole: async ({ projectId, projectPath, languageId, serverName }) => {
+    const id = lspConsoleSessionId(projectPath, languageId);
+    const sessions = get().consoleSessions;
+    const existing = sessions.find((s) => s.id === id);
+
+    if (existing) {
+      set({ activeConsoleId: id });
+      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+    } else {
+      const run: TaskRun = {
+        id,
+        projectId: projectId as ProjectId,
+        projectPath,
+        configId: `lsp:${languageId}`,
+        name: serverName,
+        command: `lsp logs · ${serverName}`,
+        status: 'running',
+        processId: null,
+        output: `\x1b[90m[LSP logs · ${serverName}]\x1b[0m\r\n\x1b[90mLoading…\x1b[0m\r\n`,
+        exitCode: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        source: 'lsp',
+        languageId,
+      };
+      set({
+        activeConsoleId: id,
         consoleSessions: [...sessions, run],
       });
-      void launchProcessForRun(run, workspace, options?.cwd);
-      return id;
-    },
+      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+    }
 
-    stopTask: (runId?: string) => {
-      const state = get();
-      const id =
-        runId ??
-        state.activeConsoleId ??
-        state.consoleSessions.find(
-          (s) => (s.status === 'running' || s.status === 'stopping') && s.source !== 'lsp',
-        )?.id;
-      if (!id) {
-        console.warn('[TaskStore] stopTask: no run');
-        return;
-      }
-
-      const session = state.consoleSessions.find((s) => s.id === id);
-      // LSP log tabs / git output tabs have no task process to stop — ignore.
-      if (!session || (session.source ?? 'task') !== 'task') {
-        console.warn('[TaskStore] stopTask: not a task run', id);
-        return;
-      }
-      // Idempotent: already stopping — do nothing.
-      if (session.status === 'stopping') return;
-      if (session.status !== 'running') {
-        console.warn('[TaskStore] stopTask: run not running', id);
-        return;
-      }
-
-      const handle = processHandles.get(id);
-      const processId = session.processId ?? handle?.processId ?? null;
-      // Do NOT dispose the handle: the terminal-closed listener must stay active
-      // to fire finalizeRun (stopping → idle) when the process actually exits.
-      processHandles.delete(id);
-
-      if (processId) {
-        void stopTaskProcess(processId).catch((e) => console.error('Failed to stop task:', e));
-      }
-
-      // Mark stopping: process exit event will finalize to idle via finalizeRun.
-      set({
+    try {
+      const entries = await lspGetServerLogs(projectPath, languageId, 500);
+      const output = formatLspLogs(serverName, entries);
+      useTaskStore.setState((state) => ({
         consoleSessions: state.consoleSessions.map((s) =>
           s.id === id
             ? {
                 ...s,
-                status: 'stopping' as const,
-                processId: null,
-                endedAt: Date.now(),
-                output: s.output + `\r\n\x1b[90m[Stopping…]\x1b[0m\r\n`,
+                name: serverName,
+                status: 'running' as const,
+                output,
               }
             : s,
         ),
-      });
-    },
-
-    setSelectedConfig: (id) => set({ selectedConfigId: id }),
-
-    setConsolePanelOpen: (open) => set({ consolePanelOpen: open }),
-
-    toggleConsolePanel: () => {
-      const next = !get().consolePanelOpen;
-      set({ consolePanelOpen: next });
-    },
-
-    setActiveConsoleId: (id) => set({ activeConsoleId: id }),
-
-    closeConsoleSession: (id) => {
-      const session = get().consoleSessions.find((s) => s.id === id);
-      // LSP tabs: drop buffer only — never stop the language server process.
-      if (session?.source !== 'lsp') {
-        const handle = processHandles.get(id);
-        handle?.dispose();
-        processHandles.delete(id);
-        const processId = session?.processId ?? handle?.processId ?? null;
-        if (processId) {
-          void stopTaskProcess(processId).catch((err) =>
-            reportFrontendError('task.stopProcess', err),
-          );
-        }
-        // dispose() detaches the exit listener, so an observed run would never
-        // report exit — end it here (process killed → non-zero) to release the
-        // runObservers entry instead of leaking it.
-        const observers = runObservers.get(id);
-        runObservers.delete(id);
-        observers?.onExit?.(1);
-      }
-      set((state) => {
-        const next = state.consoleSessions.filter((s) => s.id !== id);
-        let active = state.activeConsoleId;
-        if (active === id) {
-          active = next.length > 0 ? next[next.length - 1].id : null;
-        }
-        return {
-          consoleSessions: next,
-          activeConsoleId: active,
-          // Closing last tab hides panel; process already stopped above
-          consolePanelOpen: next.length > 0 ? state.consolePanelOpen : false,
-        };
-      });
-    },
-
-    openLspLogConsole: async ({ projectId, projectPath, languageId, serverName }) => {
-      const id = lspConsoleSessionId(projectPath, languageId);
-      const sessions = get().consoleSessions;
-      const existing = sessions.find((s) => s.id === id);
-
-      if (existing) {
-        set({
-          consolePanelOpen: true,
-          activeConsoleId: id,
-        });
-      } else {
-        const run: TaskRun = {
-          id,
-          projectId: projectId as ProjectId,
-          projectPath,
-          configId: `lsp:${languageId}`,
-          name: serverName,
-          command: `lsp logs · ${serverName}`,
-          status: 'running',
-          processId: null,
-          output: `\x1b[90m[LSP logs · ${serverName}]\x1b[0m\r\n\x1b[90mLoading…\x1b[0m\r\n`,
-          exitCode: null,
-          startedAt: Date.now(),
-          endedAt: null,
-          source: 'lsp',
-          languageId,
-        };
-        set({
-          consolePanelOpen: true,
-          activeConsoleId: id,
-          consoleSessions: [...sessions, run],
-        });
-      }
-
-      try {
-        const entries = await lspGetServerLogs(projectPath, languageId, 500);
-        const output = formatLspLogs(serverName, entries);
-        useTaskStore.setState((state) => ({
-          consoleSessions: state.consoleSessions.map((s) =>
-            s.id === id
-              ? {
-                  ...s,
-                  name: serverName,
-                  status: 'running' as const,
-                  output,
-                }
-              : s,
-          ),
-        }));
-      } catch (e) {
-        console.error('[TaskStore] openLspLogConsole failed:', e);
-        const msg = `\x1b[31m[Failed to load LSP logs: ${String(e)}]\x1b[0m\r\n`;
-        useTaskStore.setState((state) => ({
-          consoleSessions: state.consoleSessions.map((s) =>
-            s.id === id
-              ? {
-                  ...s,
-                  status: 'failed' as const,
-                  output: (s.output || '') + msg,
-                }
-              : s,
-          ),
-        }));
-      }
-    },
-
-    refreshLspLogConsole: async (sessionId: string) => {
-      const session = get().consoleSessions.find((s) => s.id === sessionId);
-      if (!session || session.source !== 'lsp' || !session.languageId) return;
-      try {
-        const entries = await lspGetServerLogs(session.projectPath, session.languageId, 500);
-        const output = formatLspLogs(session.name, entries);
-        useTaskStore.setState((state) => ({
-          consoleSessions: state.consoleSessions.map((s) =>
-            s.id === sessionId ? { ...s, status: 'running' as const, output } : s,
-          ),
-        }));
-      } catch (e) {
-        console.warn('[TaskStore] refreshLspLogConsole failed:', e);
-      }
-    },
-
-    openGitConsole: ({ projectId, projectPath, header }) => {
-      const id = gitConsoleSessionId(projectPath);
-      const sessions = get().consoleSessions;
-      const existing = sessions.find((s) => s.id === id);
-      const headerLine = `\x1b[36m$ ${header}\x1b[0m\r\n`;
-
-      if (existing) {
-        useTaskStore.setState((state) => ({
-          consoleSessions: state.consoleSessions.map((s) =>
-            s.id === id
-              ? {
-                  ...s,
-                  status: 'running' as const,
-                  processId: null,
-                  endedAt: null,
-                  output: (s.output ? `${s.output}\r\n` : '') + headerLine,
-                }
-              : s,
-          ),
-          consolePanelOpen: true,
-          activeConsoleId: id,
-        }));
-      } else {
-        const run: TaskRun = {
-          id,
-          projectId: projectId as ProjectId,
-          projectPath,
-          configId: id,
-          name: `Git · ${repoDisplayName(projectPath)}`,
-          command: header,
-          status: 'running',
-          processId: null,
-          output: headerLine,
-          exitCode: null,
-          startedAt: Date.now(),
-          endedAt: null,
-          source: 'git',
-        };
-        set({
-          consolePanelOpen: true,
-          activeConsoleId: id,
-          consoleSessions: [...sessions, run],
-        });
-      }
-      return id;
-    },
-
-    appendGitConsoleOutput: (runId, chunk) => {
-      appendOutput(runId, chunk);
-    },
-
-    finishGitConsole: (runId, ok) => {
-      finalizeRun(runId, ok ? 0 : 1);
-    },
-
-    failGitConsole: (runId, error) => {
-      const run = get().consoleSessions.find((s) => s.id === runId);
-      if (run?.status === 'stopping') {
-        // 用户已请求取消：按 [Stopped] 优雅收尾，不计失败。
-        finalizeRun(runId, 1);
-        return true;
-      }
-      appendOutput(runId, `\x1b[31m${String(error)}\x1b[0m\r\n`);
-      finalizeRun(runId, 1);
-      return false;
-    },
-
-    awaitAuthGitConsole: (runId) => {
-      appendOutput(runId, '\x1b[33m[authentication required]\x1b[0m\r\n');
-      finalizeRun(runId, 0);
-    },
-
-    cancelGitConsole: async (runId) => {
+      }));
+    } catch (e) {
+      console.error('[TaskStore] openLspLogConsole failed:', e);
+      const msg = `\x1b[31m[Failed to load LSP logs: ${String(e)}]\x1b[0m\r\n`;
       useTaskStore.setState((state) => ({
         consoleSessions: state.consoleSessions.map((s) =>
-          s.id === runId && s.status === 'running' ? { ...s, status: 'stopping' as const } : s,
+          s.id === id
+            ? {
+                ...s,
+                status: 'failed' as const,
+                output: (s.output || '') + msg,
+              }
+            : s,
         ),
       }));
-      try {
-        await cancelGitSync(runId);
-      } catch (e) {
-        console.warn('[TaskStore] cancelGitConsole failed:', e);
-      }
-    },
-  };
-});
+    }
+  },
 
-registerTaskConsoleCloser(() => {
-  // Only hide the panel — never kill runs or clear buffers
-  useTaskStore.setState({ consolePanelOpen: false });
-});
+  refreshLspLogConsole: async (sessionId: string) => {
+    const session = get().consoleSessions.find((s) => s.id === sessionId);
+    if (!session || session.source !== 'lsp' || !session.languageId) return;
+    try {
+      const entries = await lspGetServerLogs(session.projectPath, session.languageId, 500);
+      const output = formatLspLogs(session.name, entries);
+      useTaskStore.setState((state) => ({
+        consoleSessions: state.consoleSessions.map((s) =>
+          s.id === sessionId ? { ...s, status: 'running' as const, output } : s,
+        ),
+      }));
+    } catch (e) {
+      console.warn('[TaskStore] refreshLspLogConsole failed:', e);
+    }
+  },
+
+  openGitConsole: ({ projectId, projectPath, header }) => {
+    const id = gitConsoleSessionId(projectPath);
+    const sessions = get().consoleSessions;
+    const existing = sessions.find((s) => s.id === id);
+    const headerLine = `\x1b[36m$ ${header}\x1b[0m\r\n`;
+
+    if (existing) {
+      useTaskStore.setState((state) => ({
+        consoleSessions: state.consoleSessions.map((s) =>
+          s.id === id
+            ? {
+                ...s,
+                status: 'running' as const,
+                processId: null,
+                endedAt: null,
+                output: (s.output ? `${s.output}\r\n` : '') + headerLine,
+              }
+            : s,
+        ),
+        activeConsoleId: id,
+      }));
+      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+    } else {
+      const run: TaskRun = {
+        id,
+        projectId: projectId as ProjectId,
+        projectPath,
+        configId: id,
+        name: `Git · ${repoDisplayName(projectPath)}`,
+        command: header,
+        status: 'running',
+        processId: null,
+        output: headerLine,
+        exitCode: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        source: 'git',
+      };
+      set({
+        activeConsoleId: id,
+        consoleSessions: [...sessions, run],
+      });
+      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+    }
+    return id;
+  },
+
+  appendGitConsoleOutput: (runId, chunk) => {
+    appendOutput(runId, chunk);
+  },
+
+  finishGitConsole: (runId, ok) => {
+    finalizeRun(runId, ok ? 0 : 1);
+  },
+
+  failGitConsole: (runId, error) => {
+    const run = get().consoleSessions.find((s) => s.id === runId);
+    if (run?.status === 'stopping') {
+      // 用户已请求取消：按 [Stopped] 优雅收尾，不计失败。
+      finalizeRun(runId, 1);
+      return true;
+    }
+    appendOutput(runId, `\x1b[31m${String(error)}\x1b[0m\r\n`);
+    finalizeRun(runId, 1);
+    return false;
+  },
+
+  awaitAuthGitConsole: (runId) => {
+    appendOutput(runId, '\x1b[33m[authentication required]\x1b[0m\r\n');
+    finalizeRun(runId, 0);
+  },
+
+  cancelGitConsole: async (runId) => {
+    useTaskStore.setState((state) => ({
+      consoleSessions: state.consoleSessions.map((s) =>
+        s.id === runId && s.status === 'running' ? { ...s, status: 'stopping' as const } : s,
+      ),
+    }));
+    try {
+      await cancelGitSync(runId);
+    } catch (e) {
+      console.warn('[TaskStore] cancelGitConsole failed:', e);
+    }
+  },
+}));

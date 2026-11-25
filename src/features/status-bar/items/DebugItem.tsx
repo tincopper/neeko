@@ -2,13 +2,16 @@ import { useVisibleDebugSession } from '@/features/runner';
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { cn } from '@/lib/utils';
 import { Bug } from '@/shared/components/icons';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 
-/** 右簇：调试面板开关（含会话状态徽标）。 */
+/** 右簇：调试面板开关（含会话状态徽标）。高亮 = 本项目正占用底部槽位的 debug。 */
 export function DebugItem() {
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
   const debugSession = useVisibleDebugSession();
-  const debugPanelOpen = useDebugStore((s) => s.panelOpen);
+  const debugPanelOpen = useBottomPanelStore(
+    (s) => selectBottomPanelOwner(s, activeProjectId) === 'debug',
+  );
   const toggleDebugPanel = useDebugStore((s) => s.togglePanel);
 
   if (!activeProjectId) return null;
@@ -27,7 +30,7 @@ export function DebugItem() {
             ? 'Hide debug panel'
             : 'Show debug panel'
       }
-      onClick={() => toggleDebugPanel()}
+      onClick={() => toggleDebugPanel(activeProjectId)}
     >
       <span className="relative inline-flex">
         <Bug size={12} className="shrink-0" />

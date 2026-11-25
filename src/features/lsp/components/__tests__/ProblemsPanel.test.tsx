@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openProjectFile } from '@/features/quick-open';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useLspStore } from '../../store/lspStore';
 import type { LspDiagnostic } from '../../types';
@@ -11,13 +13,18 @@ vi.mock('@/features/quick-open', () => ({
   openProjectFile: vi.fn(() => Promise.resolve()),
 }));
 
-// projectStore mock：面板取 activeProject 的 id（跳转）与 path（切片键）。
+// projectStore mock：面板取 activeProject 的 id（跳转 + 槽位键）与 path（诊断切片键）。
 const projectState: { activeProject: { id: string; path: string } | null } = {
   activeProject: { id: 'p1', path: '/proj' },
 };
 vi.mock('@/shared/store/projectStore', () => ({
   useProjectStore: (selector: (s: typeof projectState) => unknown) => selector(projectState),
 }));
+
+const P1 = 'p1' as ProjectId;
+
+/** 当前底部槽位占用者（生产同一 selector）。 */
+const slotOwner = () => selectBottomPanelOwner(useBottomPanelStore.getState(), P1);
 
 function diag(line: number, character: number, message: string): LspDiagnostic {
   return {
@@ -31,17 +38,18 @@ function diag(line: number, character: number, message: string): LspDiagnostic {
 describe('ProblemsPanel', () => {
   beforeEach(() => {
     vi.mocked(openProjectFile).mockClear();
-    useLspStore.setState({ diagnosticsByProject: {}, problemsPanelOpen: false });
+    useLspStore.setState({ diagnosticsByProject: {} });
+    useBottomPanelStore.setState({ ownerByProject: {} });
   });
 
-  it('renders nothing while the panel is closed', () => {
+  // 可见性不再是本组件的知识：PanelHost 只在槽位占用 problems 时挂载它。
+  it('挂载即可见（可见性判断归 PanelHost 的槽位闸门，不在组件内）', () => {
     render(<ProblemsPanel />);
-    expect(screen.queryByTestId('problems-panel')).not.toBeInTheDocument();
+    expect(screen.getByTestId('problems-panel')).toBeInTheDocument();
   });
 
-  it('renders store diagnostics for the active project while open', () => {
+  it('renders store diagnostics for the active project', () => {
     useLspStore.setState({
-      problemsPanelOpen: true,
       diagnosticsByProject: {
         '/proj': { 'file:///proj/src/main.go': [diag(0, 0, 'undefined: Printf')] },
       },
@@ -58,7 +66,6 @@ describe('ProblemsPanel', () => {
 
   it('opens the diagnostic target via openProjectFile with 1-based line and column', () => {
     useLspStore.setState({
-      problemsPanelOpen: true,
       diagnosticsByProject: {
         '/proj': { 'file:///proj/src/main.go': [diag(2, 4, 'boom')] },
       },
@@ -76,13 +83,22 @@ describe('ProblemsPanel', () => {
     });
   });
 
-  it('close button hides the panel via the store', () => {
-    useLspStore.setState({ problemsPanelOpen: true, diagnosticsByProject: {} });
+  it('close button releases the bottom slot for this project', () => {
+    useBottomPanelStore.setState({ ownerByProject: { [P1]: 'problems' } });
 
     render(<ProblemsPanel />);
     fireEvent.click(screen.getByTestId('problems-panel-close'));
 
-    expect(useLspStore.getState().problemsPanelOpen).toBe(false);
-    expect(screen.queryByTestId('problems-panel')).not.toBeInTheDocument();
+    expect(slotOwner()).toBeNull();
+  });
+
+  it('close button is a no-op when another panel owns the slot', () => {
+    // 另一个面板占着槽位（理论上本组件此时不会挂载，但关闭动作必须带 id 守卫）
+    useBottomPanelStore.setState({ ownerByProject: { [P1]: 'debug' } });
+
+    render(<ProblemsPanel />);
+    fireEvent.click(screen.getByTestId('problems-panel-close'));
+
+    expect(slotOwner()).toBe('debug');
   });
 });

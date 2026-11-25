@@ -29,11 +29,6 @@ vi.mock('@/shared/store/projectStore', () => ({
   },
 }));
 
-vi.mock('@/shared/utils/bottomPanelExclusive', () => ({
-  exclusiveOpenTaskConsole: vi.fn(),
-  registerTaskConsoleCloser: vi.fn(),
-}));
-
 vi.mock('../api/taskApi', () => ({
   getTaskConfigs: vi.fn().mockResolvedValue([]),
   saveTaskConfig: vi.fn(),
@@ -48,9 +43,16 @@ vi.mock('@/features/lsp/api/lspApi', () => ({
   lspGetServerLogs: (...args: unknown[]) => mockLspGetServerLogs(...args),
 }));
 
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useTaskStore } from '../store';
+
+const PROJ = 'proj-1' as ProjectId;
+
+/** 当前项目的底部槽位占用者（生产同一 selector，避免测试另写判据）。 */
+const owner = () => selectBottomPanelOwner(useBottomPanelStore.getState(), PROJ);
 
 describe('task store runTask options (programmatic runs)', () => {
   beforeEach(() => {
@@ -63,10 +65,10 @@ describe('task store runTask options (programmatic runs)', () => {
       discovered: [],
       discovering: false,
       selectedConfigId: null,
-      consolePanelOpen: false,
       consoleSessions: [],
       activeConsoleId: null,
     });
+    useBottomPanelStore.setState({ ownerByProject: {} });
   });
 
   it('should_return_run_id_apply_cwd_override_and_notify_observers', async () => {
@@ -179,10 +181,10 @@ describe('task store console / run lifecycle', () => {
       discovered: [],
       discovering: false,
       selectedConfigId: 'cfg-build',
-      consolePanelOpen: false,
       consoleSessions: [],
       activeConsoleId: null,
     });
+    useBottomPanelStore.setState({ ownerByProject: {} });
   });
 
   it('should_start_process_and_open_panel_when_running_task', async () => {
@@ -193,7 +195,7 @@ describe('task store console / run lifecycle', () => {
     });
 
     const state = useTaskStore.getState();
-    expect(state.consolePanelOpen).toBe(true);
+    expect(owner()).toBe('task-console');
     expect(state.consoleSessions).toHaveLength(1);
     expect(state.consoleSessions[0].status).toBe('running');
     expect(state.consoleSessions[0].command).toBe('pnpm build');
@@ -212,14 +214,14 @@ describe('task store console / run lifecycle', () => {
     const runId = useTaskStore.getState().consoleSessions[0].id;
     // Simulate process output arriving while panel is closed
     const onOutput = mockStart.mock.calls[0][0].onOutput as (c: string) => void;
-    useTaskStore.getState().setConsolePanelOpen(false);
-    expect(useTaskStore.getState().consolePanelOpen).toBe(false);
+    useBottomPanelStore.getState().closePanel(PROJ, 'task-console');
+    expect(owner()).toBeNull();
 
     onOutput('hello from build\r\n');
     expect(useTaskStore.getState().consoleSessions[0].output).toContain('hello from build');
 
     // Re-open panel — must not call start again
-    useTaskStore.getState().setConsolePanelOpen(true);
+    useBottomPanelStore.getState().openPanel(PROJ, 'task-console');
     expect(mockStart).toHaveBeenCalledTimes(1);
     expect(useTaskStore.getState().consoleSessions[0].id).toBe(runId);
     expect(useTaskStore.getState().consoleSessions[0].status).toBe('running');
@@ -229,11 +231,11 @@ describe('task store console / run lifecycle', () => {
     useTaskStore.getState().runTask('pnpm build', 'cfg-build');
     await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
 
-    useTaskStore.getState().setConsolePanelOpen(false);
+    useBottomPanelStore.getState().closePanel(PROJ, 'task-console');
     useTaskStore.getState().runTask('pnpm build', 'cfg-build');
 
     expect(mockStart).toHaveBeenCalledTimes(1);
-    expect(useTaskStore.getState().consolePanelOpen).toBe(true);
+    expect(owner()).toBe('task-console');
     expect(useTaskStore.getState().consoleSessions).toHaveLength(1);
   });
 
@@ -248,8 +250,8 @@ describe('task store console / run lifecycle', () => {
     expect(useTaskStore.getState().consoleSessions[0].output).toContain('code 0');
 
     // Hide/show must not re-run
-    useTaskStore.getState().setConsolePanelOpen(false);
-    useTaskStore.getState().setConsolePanelOpen(true);
+    useBottomPanelStore.getState().closePanel(PROJ, 'task-console');
+    useBottomPanelStore.getState().openPanel(PROJ, 'task-console');
     expect(mockStart).toHaveBeenCalledTimes(1);
 
     // Explicit run restarts
@@ -320,7 +322,7 @@ describe('task store console / run lifecycle', () => {
     });
 
     const state = useTaskStore.getState();
-    expect(state.consolePanelOpen).toBe(true);
+    expect(owner()).toBe('task-console');
     expect(state.consoleSessions).toHaveLength(1);
     expect(state.consoleSessions[0].source).toBe('lsp');
     expect(state.consoleSessions[0].name).toBe('rust-analyzer');
@@ -342,5 +344,41 @@ describe('task store console / run lifecycle', () => {
     useTaskStore.getState().closeConsoleSession(id);
     expect(mockStop).not.toHaveBeenCalled();
     expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
+  });
+  it('should_close_slot_only_when_that_project_has_no_console_session_left', async () => {
+    useTaskStore.getState().runTask('pnpm build', 'cfg-build');
+    await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(owner()).toBe('task-console');
+
+    // 仍有会话 ⇒ 关一个 tab 不收起面板
+    const first = useTaskStore.getState().consoleSessions[0].id;
+    useTaskStore.getState().runTask('pnpm test', 'cfg-test');
+    await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(2));
+    useTaskStore.getState().closeConsoleSession(first);
+    expect(owner()).toBe('task-console');
+
+    // 该项目最后一个会话关掉 ⇒ 槽位清空
+    const last = useTaskStore.getState().consoleSessions[0].id;
+    useTaskStore.getState().closeConsoleSession(last);
+    expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
+    expect(owner()).toBeNull();
+  });
+
+  it('should_not_touch_other_projects_slot_when_closing_its_sessions', async () => {
+    // 另一个项目占着底部槽位（problems），本项目跑任务不应把它当成自己的
+    const OTHER = 'proj-2' as ProjectId;
+    useBottomPanelStore.getState().openPanel(OTHER, 'problems');
+
+    useTaskStore.getState().runTask('pnpm build', 'cfg-build');
+    await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+
+    expect(owner()).toBe('task-console');
+    expect(selectBottomPanelOwner(useBottomPanelStore.getState(), OTHER)).toBe('problems');
+
+    const id = useTaskStore.getState().consoleSessions[0].id;
+    useTaskStore.getState().closeConsoleSession(id);
+    // 本项目槽位清空，另一个项目的占用不受影响
+    expect(owner()).toBeNull();
+    expect(selectBottomPanelOwner(useBottomPanelStore.getState(), OTHER)).toBe('problems');
   });
 });

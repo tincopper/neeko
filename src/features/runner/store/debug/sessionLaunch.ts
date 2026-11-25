@@ -101,8 +101,9 @@ export function createSessionLaunch(
             },
           }
         : {}),
-      panelOpen: true,
     });
+    // 记到**会话所属项目**的槽位（后台项目的事件不得抢当前视图）。
+    get().openPanel(info.projectId);
     return record;
   };
 
@@ -166,11 +167,8 @@ export function createSessionLaunch(
         'Install a supported debug adapter and ensure it is on PATH';
       const message = `Debug adapter for type "${config.type}" not found. ${hint}`;
       get().pushLaunchConsole(projectId, 'err', message);
-      set({
-        projectErrors: { ...get().projectErrors, [projectId]: message },
-        panelOpen: true,
-        panelTab: 'console',
-      });
+      set({ projectErrors: { ...get().projectErrors, [projectId]: message } });
+      get().openPanel(projectId, 'console');
       notifyError(message);
       throw new Error(message);
     }

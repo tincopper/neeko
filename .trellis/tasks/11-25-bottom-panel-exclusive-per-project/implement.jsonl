@@ -1,0 +1,7 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"同一事实单一表示、确保态 vs 翻转态、按 key 分槽（per-project 记忆的判据来源）"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"固定面板组件契约与 300 行红线（PanelHost / 三个面板组件的改动边界）"}
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"app/panels 固定面板体系与 shared/store 归属（新 store 落点）"}
+{"file":".trellis/spec/frontend/status-bar.md","reason":"状态栏 item 契约与互斥规范（三个面板开关 item 的高亮/点击语义）"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"store 单测与组件行为测试的层级与 mock 策略"}
+{"file":".trellis/tasks/11-25-bottom-panel-exclusive-per-project/design.md","reason":"单槽占用表示、所有权边界与各 store 改造清单"}
+{"file":".trellis/tasks/11-25-bottom-panel-exclusive-per-project/implement.md","reason":"有序执行清单与回滚点"}

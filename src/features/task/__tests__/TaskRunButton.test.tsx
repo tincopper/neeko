@@ -61,11 +61,6 @@ vi.mock('@/shared/store/projectStore', () => ({
   },
 }));
 
-vi.mock('@/shared/utils/bottomPanelExclusive', () => ({
-  exclusiveOpenTaskConsole: vi.fn(),
-  registerTaskConsoleCloser: vi.fn(),
-}));
-
 // ── SUT ────────────────────────────────────────────────────────────────────
 
 import { useTaskStore } from '@/shared/store/taskStore';
@@ -107,7 +102,6 @@ describe('TaskRunButton — dropdown status icon', () => {
       discovering: false,
       selectedConfigId: 'cfg-dev',
       consoleSessions: [],
-      consolePanelOpen: false,
       activeConsoleId: null,
     });
   });

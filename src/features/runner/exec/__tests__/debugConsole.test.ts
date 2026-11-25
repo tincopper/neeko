@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -13,14 +14,18 @@ const P2 = 'p2' as ProjectId;
 const diagnostics = (projectId: ProjectId) =>
   (useDebugStore.getState().projectDiagnostics[projectId] ?? []).map((line) => line.text);
 
+/** 底部槽位占用者（生产同一 selector）。 */
+const slotOwner = (projectId: ProjectId) =>
+  selectBottomPanelOwner(useBottomPanelStore.getState(), projectId);
+
 beforeEach(() => {
   useDebugStore.setState({
     projectDiagnostics: {},
     projectErrors: {},
     pendingLaunchLinesByProject: {},
-    panelOpen: false,
     panelTab: 'session',
   });
+  useBottomPanelStore.setState({ ownerByProject: {} });
   useNotificationStore.setState({ notifications: [], unreadCount: 0 });
 });
 
@@ -41,7 +46,7 @@ describe('failDebugSession — 会话建立前失败的唯一出口', () => {
       'interview_test.go:131:14: conversion from int to string',
     ]);
     expect(s.projectErrors[P1]).toBe('Build failed; debug not started');
-    expect(s.panelOpen).toBe(true);
+    expect(slotOwner(P1)).toBe('debug');
     expect(s.panelTab).toBe('console');
 
     const notifications = useNotificationStore.getState().notifications;

@@ -1,0 +1,6 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"检查没有保留第二份可见性副本（旧三布尔已删净），确保态/翻转态命名正确"}
+{"file":".trellis/spec/frontend/status-bar.md","reason":"检查三个 item 的高亮与点击语义一致，且不直连他人 store"}
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"检查面板组件不再自带可见性判断、文件未越 300 行"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"检查互斥/跨项目记忆/自动打开三类行为都有断言"}
+{"file":".trellis/tasks/11-25-bottom-panel-exclusive-per-project/prd.md","reason":"按 AC1-AC7 逐条核对"}
+{"file":".trellis/tasks/11-25-bottom-panel-exclusive-per-project/design.md","reason":"按设计检查所有权边界与删除清单是否彻底"}

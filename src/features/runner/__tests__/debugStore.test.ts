@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DAP_EVENT } from '@/shared/events';
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { deferred, flushMicrotasks } from '@/testing/async';
@@ -79,6 +80,10 @@ function seedLiveSession(status = 'stopped', sessionId = 's1') {
   });
 }
 
+/** 底部槽位占用者（生产同一 selector）。 */
+const slotOwner = (projectId: string) =>
+  selectBottomPanelOwner(useBottomPanelStore.getState(), projectId as never);
+
 function record(sessionId = 's1') {
   const value = useDebugStore.getState().sessionsById[sessionId];
   if (!value) throw new Error(`missing debug session ${sessionId}`);
@@ -115,11 +120,11 @@ function expansionState(sessionId = 's1') {
 beforeEach(() => {
   vi.clearAllMocks();
   useWorkspaceStore.setState({ byProject: {} });
+  useBottomPanelStore.setState({ ownerByProject: {} });
   dapVariables.mockResolvedValue([]);
   useDebugStore.setState({
     sessionsById: {},
     selectedSessionIdByProject: {},
-    panelOpen: false,
     projectDiagnostics: {},
     pendingLaunchLinesByProject: {},
     error: null,
@@ -647,17 +652,17 @@ describe('debugStore.stopSilent — 项目切换静默释放（#14 配套）', (
     seedLiveSession('running');
     dapStopSession.mockResolvedValue(undefined);
     await useDebugStore.getState().stopSilent();
-    const s = useDebugStore.getState();
     expect(dapStopSession).toHaveBeenCalledWith('s1');
     expect(record().info.status).toBe('terminated');
-    expect(s.panelOpen).toBe(true);
+    // 静默释放不动底部槽位（可见性归 bottomPanelStore，按项目记忆）
+    expect(slotOwner('p1')).toBe('debug');
   });
 
   it('无会话时静默返回，不触碰面板状态', async () => {
     dapStopSession.mockResolvedValue(undefined);
     await useDebugStore.getState().stopSilent();
     expect(dapStopSession).not.toHaveBeenCalled();
-    expect(useDebugStore.getState().panelOpen).toBe(false);
+    expect(slotOwner('p1')).toBeNull();
   });
 });
 

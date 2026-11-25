@@ -1,6 +1,9 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ProjectId } from '@/shared/utils/workspaceRef';
+
+import { selectBottomPanelOwner, useBottomPanelStore } from '../bottomPanelStore';
 import { gitConsoleSessionId, useTaskStore } from '../taskStore';
 
 // 只 mock、不导入（import/no-restricted-paths：shared 不得直导 feature 实现）。
@@ -13,7 +16,8 @@ const ARGS = { projectId: 'p1', projectPath: '/repo/main', header: 'git push' };
 
 describe('taskStore — Git Console', () => {
   beforeEach(() => {
-    useTaskStore.setState({ consoleSessions: [], activeConsoleId: null, consolePanelOpen: false });
+    useTaskStore.setState({ consoleSessions: [], activeConsoleId: null });
+    useBottomPanelStore.setState({ ownerByProject: {} });
   });
 
   it('opens one stable tab per repo and focuses it', () => {
@@ -21,7 +25,9 @@ describe('taskStore — Git Console', () => {
     expect(id).toBe(gitConsoleSessionId('/repo/main'));
 
     const state = useTaskStore.getState();
-    expect(state.consolePanelOpen).toBe(true);
+    expect(
+      selectBottomPanelOwner(useBottomPanelStore.getState(), ARGS.projectId as ProjectId),
+    ).toBe('task-console');
     expect(state.activeConsoleId).toBe(id);
     const run = state.consoleSessions.find((s) => s.id === id);
     expect(run).toMatchObject({

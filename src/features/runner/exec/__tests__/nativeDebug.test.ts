@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -40,6 +41,9 @@ function hooks(build: NativeDebugHooks['build']): NativeDebugHooks {
   };
 }
 
+const slotOwner = (projectId: ProjectId) =>
+  selectBottomPanelOwner(useBottomPanelStore.getState(), projectId);
+
 const diagnostics = () => useDebugStore.getState().projectDiagnostics.p1 ?? [];
 const errorLines = () =>
   diagnostics()
@@ -51,9 +55,9 @@ beforeEach(() => {
     projectDiagnostics: {},
     projectErrors: {},
     pendingLaunchLinesByProject: {},
-    panelOpen: false,
     panelTab: 'session',
   });
+  useBottomPanelStore.setState({ ownerByProject: {} });
   useNotificationStore.setState({ notifications: [], unreadCount: 0 });
 });
 
@@ -78,7 +82,7 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
     ]);
     expect(diagnostics().every((line) => line.projectId === P1)).toBe(true);
     expect(s.projectErrors.p1).toContain('Build failed; debug not started');
-    expect(s.panelOpen).toBe(true);
+    expect(slotOwner(P1)).toBe('debug');
     expect(s.panelTab).toBe('console');
     expect(useNotificationStore.getState().notifications[0].message).toContain('Build failed');
   });

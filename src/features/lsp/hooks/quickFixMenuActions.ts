@@ -1,5 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 
+import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
+import { selectProjectIdByPath, useProjectStore } from '@/shared/store/projectStore';
 import { offsetToLspPosition } from '@/shared/utils/lspPosition';
 import { IS_MACOS } from '@/shared/utils/platform';
 
@@ -71,10 +73,17 @@ export function shortcutHint(key: 'fix' | 'quickFix' | 'viewProblem'): string {
   return IS_MACOS ? '⌘I' : 'Ctrl+I';
 }
 
-/** `View Problem`：展开 Problems 面板（该诊断即在其分组下）。 */
+/**
+ * `View Problem`：展开 Problems 面板（该诊断即在其分组下）。
+ *
+ * 可见性归底部槽位（按项目记忆），而槽位的键是 `ProjectId` —— 这里用 `projectPath` 反查
+ * 项目身份。解析不出项目时 **no-op**（不猜一个项目去占用它的槽位）。
+ */
 export function viewProblemAt(ctx: LspQuickFixContext): void {
-  void ctx;
-  useLspStore.setState({ problemsPanelOpen: true });
+  if (!ctx.projectPath) return;
+  const projectId = selectProjectIdByPath(useProjectStore.getState(), ctx.projectPath);
+  if (!projectId) return;
+  useBottomPanelStore.getState().openPanel(projectId, 'problems');
 }
 
 /**

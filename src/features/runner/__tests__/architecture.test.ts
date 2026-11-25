@@ -282,7 +282,6 @@ describe('护栏 10：Debug store 切片结构', () => {
     'configSlice.ts',
     'consoleSlice.ts',
     'eventsSlice.ts',
-    'middleware.ts',
     'panelSlice.ts',
     'sessionSlice.ts',
     'shared.ts',
