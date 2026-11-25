@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "新增面板级 keyboard hook，需遵循既有 hook 形态与门控约定"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "hook 测试形态与「撤销修复即红」的变异验证要求"}
