@@ -52,7 +52,7 @@ interface UseKeyboardShortcutsParams {
 }
 
 /** Global (non-editor-focused) actions handled here. Editor-scoped keys live in CodeMirror. */
-const GLOBAL_ACTION_IDS = new Set([
+export const GLOBAL_ACTION_IDS = new Set([
   'cycleWorktree',
   'openIde',
   'refreshTerminal',

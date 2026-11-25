@@ -6,6 +6,7 @@ import { useRunPreflight } from '@/shared/contexts';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { Island } from '@/ui/Island';
 
+import { useDebugPanelShortcuts } from '../hooks/useDebugPanelShortcuts';
 import { useDragResize } from '../hooks/useDragResize';
 import { useSelectedDebugSession } from '../hooks/useSelectedDebugSession';
 import { useDebugStore } from '../store/debugStore';
@@ -145,6 +146,17 @@ function DebugPanel() {
     [control, stop, rerun, projectId, saveDirtyFiles, selectedSessionId],
   );
 
+  // 面板级快捷键：可用性判定与工具栏按钮的 `disabled` 同源（见 `canRunDebugAction`）。
+  const availability = useMemo(
+    () => ({ live, isStopped, isRunning, canRerun }),
+    [live, isStopped, isRunning, canRerun],
+  );
+  const { shortcutHints } = useDebugPanelShortcuts({
+    enabled: panelOpen && !!session,
+    availability,
+    onAction: handleToolbar,
+  });
+
   if (!panelOpen) return null;
 
   // Island shell (ui/Island): surface + gutters shared with DockZone / center editor.
@@ -199,6 +211,7 @@ function DebugPanel() {
               onToggleMute={() => {
                 if (projectId) void setBreakpointsMuted(projectId, !muted);
               }}
+              shortcutHints={shortcutHints}
             />
           </div>
           <div className="flex-1 min-w-0" />

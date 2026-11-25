@@ -19,7 +19,7 @@ export interface ConflictEntry {
 }
 
 /** Settings UI + routing domain. */
-export type ShortcutCategory = 'tabs' | 'editor' | 'workspace' | 'terminal' | 'dock';
+export type ShortcutCategory = 'tabs' | 'editor' | 'workspace' | 'terminal' | 'dock' | 'debug';
 
 export interface ShortcutAction {
   id: string;
@@ -45,6 +45,7 @@ export const SHORTCUT_CATEGORIES: { id: ShortcutCategory; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
   { id: 'terminal', label: 'Terminal' },
   { id: 'dock', label: 'Panels' },
+  { id: 'debug', label: 'Debug' },
 ];
 
 /**
@@ -243,6 +244,63 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     defaultBinding: 'Ctrl+Shift+F',
     category: 'dock',
   },
+  // ── Debug ─────────────────────────────────────────────────────────────
+  // 面板级快捷键：只在 Debug 面板可见 + 有选中 session 时响应（`useDebugShortcuts`）。
+  // **刻意不进 `useKeyboardShortcuts` 的 `GLOBAL_ACTION_IDS`** —— F7-F9 在部分平台/浏览器有
+  // 默认行为，全局注册会在用户浏览文件时也吃掉它们。
+  //
+  // 默认值取 **IntelliJ IDEA** 的调试键位，与仓库其它默认值同源（F12 跳定义、
+  // Alt+Left 切 tab、Ctrl+Alt+Left 后退）。VS Code 的键位是另一套（F5/F10/F11/
+  // Shift+F11/Shift+F5/Ctrl+Shift+F5），要切换见 `VSCODE_SHORTCUT_PRESET`。
+  {
+    id: 'debugContinue',
+    label: 'Debug: Resume Program',
+    // IDEA: F9（VS Code 为 F5）
+    defaultBinding: 'F9',
+    category: 'debug',
+  },
+  {
+    id: 'debugPause',
+    label: 'Debug: Pause',
+    // IDEA 的 Pause Program 无默认键位；沿用 VS Code 的 F6（两套键位里唯一空闲的）。
+    defaultBinding: 'F6',
+    category: 'debug',
+  },
+  {
+    id: 'debugStop',
+    label: 'Debug: Stop',
+    // IDEA: Ctrl+F2（VS Code 为 Shift+F5）
+    defaultBinding: 'Ctrl+F2',
+    category: 'debug',
+  },
+  {
+    id: 'debugStepOver',
+    label: 'Debug: Step Over',
+    // IDEA: F8（VS Code 为 F10）
+    defaultBinding: 'F8',
+    category: 'debug',
+  },
+  {
+    id: 'debugStepInto',
+    label: 'Debug: Step Into',
+    // IDEA: F7（VS Code 为 F11）
+    defaultBinding: 'F7',
+    category: 'debug',
+  },
+  {
+    id: 'debugStepOut',
+    label: 'Debug: Step Out',
+    // IDEA: Shift+F8（VS Code 为 Shift+F11）
+    defaultBinding: 'Shift+F8',
+    category: 'debug',
+  },
+  {
+    id: 'debugRerun',
+    label: 'Debug: Rerun',
+    // IDEA: Ctrl+F5（VS Code 为 Ctrl+Shift+F5）
+    defaultBinding: 'Ctrl+F5',
+    category: 'debug',
+  },
 ];
 
 const ACTION_BY_ID = new Map(SHORTCUT_ACTIONS.map((a) => [a.id, a]));
@@ -395,6 +453,72 @@ export function formatBinding(parsed: ParsedBinding): string {
     parts.push(codeToLabel(parsed.code));
   }
 
+  return parts.join('+');
+}
+
+/**
+ * macOS 修饰键符号与显示顺序（Apple HIG：⌃⌥⇧⌘ 从小到大）。
+ *
+ * 注意 chord 里的 `Ctrl` 语义是**主修饰键**（macOS = ⌘），见 `modifiersMatch`；
+ * 因此显示层把 `ctrl` 渲染为 `⌘`，而 `meta`（chord 里的显式次修饰）渲染为 `⌃`。
+ */
+const MAC_MODIFIER_ORDER = ['meta', 'alt', 'shift', 'ctrl'] as const;
+const MAC_MODIFIER_SYMBOL: Record<(typeof MAC_MODIFIER_ORDER)[number], string> = {
+  meta: '⌃',
+  alt: '⌥',
+  shift: '⇧',
+  ctrl: '⌘',
+};
+
+/** macOS 上方向键用箭头字形；其余键名沿用 `codeToLabel`。 */
+const MAC_KEY_SYMBOL: Record<string, string> = {
+  Left: '←',
+  Right: '→',
+  Up: '↑',
+  Down: '↓',
+  Esc: '⎋',
+  Enter: '↩',
+  Tab: '⇥',
+  Backspace: '⌫',
+  Delete: '⌦',
+};
+
+/**
+ * 平台化**显示**形态（给人看的按钮提示 / 面板文案）。
+ *
+ * 与 [`formatBinding`] 的分工不可合并：
+ * - `formatBinding` 输出内部 chord 语言（`Ctrl+Alt+Left`），设置面板录制器**回写**它，
+ *   因此**不随平台变化**（改了会让改绑静默写坏）；
+ * - 本函数只用于展示：macOS 渲染为 `⌘⇧F5` / `⌥←`（无分隔符），Windows/Linux 保持
+ *   `Ctrl+Shift+F5`。
+ *
+ * 空串 / 全空白 → 空串（调用方据此决定「不显示提示」，而不是显示一个空括号）。
+ */
+export function formatBindingForDisplay(binding: string): string {
+  const parsed = parseBinding(binding);
+  if (!parsed || !parsed.code) return '';
+
+  const keyLabel =
+    parsed.code === 'Digit'
+      ? '[1-9]'
+      : IS_MACOS
+        ? (MAC_KEY_SYMBOL[codeToLabel(parsed.code)] ?? codeToLabel(parsed.code))
+        : codeToLabel(parsed.code);
+
+  if (IS_MACOS) {
+    // 无分隔符；修饰键按 Apple HIG 顺序。
+    const mods = MAC_MODIFIER_ORDER.filter((m) => parsed[m])
+      .map((m) => MAC_MODIFIER_SYMBOL[m])
+      .join('');
+    return `${mods}${keyLabel}`;
+  }
+
+  const parts: string[] = [];
+  if (parsed.ctrl) parts.push('Ctrl');
+  if (parsed.alt) parts.push('Alt');
+  if (parsed.shift) parts.push('Shift');
+  if (parsed.meta) parts.push('Meta');
+  parts.push(keyLabel);
   return parts.join('+');
 }
 

@@ -24,3 +24,32 @@
 
 新增或修改绑定只改 `shortcutRegistry.ts`；不要在组件里再写一份 key 字符串判断 —— 那会让设置面板显示
 与实际行为分叉，且 `category` 冲突（如 Dock 默认值刻意避开 `Ctrl+1..9` 的项目跳转）无法被集中校验。
+
+## Debug 面板快捷键（面板级，非全局）
+
+| 动作 | 绑定 |
+| --- | --- |
+| Resume / Continue | `F9` |
+| Pause | `F6` |
+| Stop | `Ctrl+F2` |
+| Step Over | `F8` |
+| Step Into | `F7` |
+| Step Out | `Shift+F8` |
+| Rerun | `Ctrl+F5` |
+
+默认值取 **IntelliJ IDEA** 键位，与仓库其它默认值（`F12` 跳定义、`Alt+Left` 切 tab、
+`Ctrl+Alt+Left` 后退）同源。VS Code 是另一套：`F5` / `F10` / `F11` / `Shift+F11` /
+`Shift+F5` / `Ctrl+Shift+F5`，可在设置面板「Debug」分组自行改绑。
+
+（macOS 上 chord 里的 `Ctrl` 显示为 `⌘`、`Shift` 显示为 `⇧`，按钮提示按平台渲染。）
+
+**作用域**：只在 Debug 面板可见 **且** 当前项目有选中 session 时生效；焦点在输入框 / 有
+modal / 设置页 / quick-open 时不响应。动作当前不可执行时**不吞键**（把默认行为还回去）。
+
+**为什么不在全局白名单里**（`GLOBAL_ACTION_IDS`）：
+
+- 前提相反 —— 全局动作要求「面板不可见时也成立」，Debug 动作没有 session 就没有目标；
+- `F7`–`F9` 在浏览器 / webview 有默认行为（插入符浏览等），全局注册会在用户浏览文件时无声劫持。
+
+护栏：`src/shared/hooks/__tests__/shortcutGlobalScope.test.ts`（按 `category` 判定，
+新增面板级类别时自动覆盖）。改绑在设置面板「Debug」分组内完成。

@@ -41,10 +41,18 @@ interface DebugToolbarProps {
   total?: number;
   /** Mute 切换回调。 */
   onToggleMute?: () => void;
+  /**
+   * 动作 → **平台化**快捷键文本（`⇧F5` / `Ctrl+Shift+F5`）；`null` = 不显示提示。
+   *
+   * 由调用方用 `useDebugShortcutHints()` 算好注入 —— 组件不读 config、不判平台，
+   * 也不硬编码 `(F5)` 这类字符串（硬编码在 macOS 上会显示 `Ctrl`，与实际按 ⌘ 不符）。
+   */
+  shortcutHints?: Partial<Record<DebugToolbarAction, string | null>>;
 }
 
 function ToolBtn({
   title,
+  hint,
   onClick,
   disabled,
   danger,
@@ -53,7 +61,10 @@ function ToolBtn({
   size,
   children,
 }: {
+  /** 纯动作名（不含快捷键）—— 提示由 `hint` 拼装，避免两处各写一份。 */
   title: string;
+  /** 平台化快捷键文本；`null`/省略 = 不显示提示。 */
+  hint?: string | null;
   onClick: () => void;
   disabled?: boolean;
   danger?: boolean;
@@ -67,7 +78,7 @@ function ToolBtn({
   return (
     <button
       type="button"
-      title={title}
+      title={hint ? `${title} (${hint})` : title}
       disabled={disabled}
       aria-pressed={toggled === undefined ? undefined : toggled}
       onClick={onClick}
@@ -112,6 +123,7 @@ function DebugToolbar({
   muted = false,
   total = 0,
   onToggleMute,
+  shortcutHints,
 }: DebugToolbarProps) {
   const icon = size === 'sm' ? 14 : 15;
   const active = isStopped || isRunning;
@@ -127,7 +139,8 @@ function DebugToolbar({
       aria-label="Debug actions"
     >
       <ToolBtn
-        title="Continue (F5)"
+        title="Continue"
+        hint={shortcutHints?.continue}
         size={size}
         accent="green"
         disabled={!isStopped}
@@ -137,6 +150,7 @@ function DebugToolbar({
       </ToolBtn>
       <ToolBtn
         title="Pause"
+        hint={shortcutHints?.pause}
         size={size}
         accent="yellow"
         disabled={!isRunning || isStopped}
@@ -147,6 +161,7 @@ function DebugToolbar({
       {showStop && (
         <ToolBtn
           title="Stop"
+          hint={shortcutHints?.stop}
           size={size}
           danger
           disabled={!active}
@@ -168,6 +183,7 @@ function DebugToolbar({
       </ToolBtn>
       <ToolBtn
         title={rerunLabel ? `Rerun ${rerunLabel}` : 'Rerun'}
+        hint={shortcutHints?.rerun}
         size={size}
         disabled={!canRerun}
         onClick={() => onAction('rerun')}
@@ -175,11 +191,18 @@ function DebugToolbar({
         <RotateCcw size={icon} strokeWidth={1.75} />
       </ToolBtn>
       <div className="w-px h-3.5 bg-border/80 mx-1" />
-      <ToolBtn title="Step Over" size={size} disabled={!isStopped} onClick={() => onAction('next')}>
+      <ToolBtn
+        title="Step Over"
+        hint={shortcutHints?.next}
+        size={size}
+        disabled={!isStopped}
+        onClick={() => onAction('next')}
+      >
         <Redo2 size={icon} strokeWidth={1.75} />
       </ToolBtn>
       <ToolBtn
         title="Step Into"
+        hint={shortcutHints?.stepIn}
         size={size}
         disabled={!isStopped}
         onClick={() => onAction('stepIn')}
@@ -188,6 +211,7 @@ function DebugToolbar({
       </ToolBtn>
       <ToolBtn
         title="Step Out"
+        hint={shortcutHints?.stepOut}
         size={size}
         disabled={!isStopped}
         onClick={() => onAction('stepOut')}
