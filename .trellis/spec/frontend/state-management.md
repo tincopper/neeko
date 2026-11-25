@@ -2743,3 +2743,162 @@ interface TeamTaskTabData  { kind: 'team-task';  teamId: string; taskId: string;
    已变化则 fail closed。
 6. **不代管手动保存**：Ctrl/Cmd+S、Save As、关闭确认仍是原路径；本门只自动保存在 Run/Debug
    启动时需要落盘的 dirty 命名文件。
+
+## 场景：Debug 多会话的四个单源点（2026-11-24）
+
+### 1. Scope / Trigger
+
+- Trigger：Debug 从「一个项目一个会话」改为「同项目多会话并存」，前端所有随调试上下文变化的
+  状态必须落到 `sessionId` keyed record。迁移过程中出现了**同一事实多个派生点**的连锁回归
+  （title bar 的 Stop 失效、控制指令跨项目泄漏、并发启动盖错输出归属、Run/Debug 会话名不一致）。
+- Scope：`features/runner/store/debug/**`、`features/runner/languages/**`、
+  `features/runner/components/{DebugPanel,DebugSessionBadge}.tsx`、
+  `features/task/components/TaskConsolePanel.tsx`、`shared/utils/sessionLabel.ts`、
+  `shared/store/taskStore.ts`。
+
+### 2. Signatures
+
+```ts
+// ① 会话状态：唯一形状（禁止 root 单槽别名）
+interface DebugSessionRecord {
+  info: DapSessionInfo;
+  createdSeq: number;          // 前端确定性排序；Rust HashMap 顺序不可信
+  originSource: string | null; // 发起调试的文件（无帧回退目标，见 ④）
+  frames: StackFrameDto[];
+  variables: VariableDto[];
+  selectedFrameId: number | null;
+  location: StopLocation | null;
+  locationSeq: number;         // 位置事件键（与 location 成对写，唯一入口 withStopLocation）
+  generation: StopGeneration | null;
+  consoleLines: ConsoleLine[];
+  error: string | null;
+  lastLaunch: DebugLaunchIntent | null;
+  // + childrenByRef / expandedRefs / loadingRefs / varErrors
+}
+
+// ② 无参动作的目标解析（唯一实现）
+function activeTargetId(state, explicit?: string): string | null;
+
+// ③ 会话名：形态 + 退化规则唯一实现（语言无关）
+function mainSessionLabel(verb: 'Run' | 'Debug', scope?: string | null): string;
+function pathSegment(path: string | null | undefined): string | undefined;
+
+// ④ 显示层投影（不改会话名本身）
+function shortSessionLabel(label: string): string;  // 徽标 / Console tab
+function fullSessionLabel(label: string): string;   // 下拉 / 悬停 title
+
+// ⑤ 会话建立前的输出：显式项目，无全局单槽
+pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): void;
+```
+
+### 3. Contracts
+
+1. **`sessionsById` 是唯一会话状态面**。`session` / `frames` / `variables` / `location` /
+   `consoleLines` / `lastLaunch` / `isLaunching` / `error` 等 root 单槽**必须删除**，不是保留
+   兼容层 —— 留着就会出现"读的人用新面、写的人用旧面"。投影一律走
+   `sessionSelectors.ts`（`sessionsForProject` / `selectedSessionIdForProject` /
+   `selectedSessionForProject`）。
+2. **`selectedSessionIdByProject` 是 UI 选择，不是后端资源镜像**。它是 per-project 的表，
+   因此**任何"当前是谁"的解析都必须先确定项目**；缺项目时返回 `null`（不动作），
+   不得回退到"表里第一个真值"（那是跨项目泄漏）。
+3. **无参动作共用 `activeTargetId`**：`stop` / `control` / `clearError` / `resetSession` 的
+   缺参目标 = 当前激活项目的选中 session。四个动作各写一套回退 = 四套语义漂移。
+4. **输出归属只有两种合法形态**：有 session → `pushSessionConsole(sessionId, …)`；
+   无 session（启动前）→ `pushConsoleFor(projectId, …)`。**禁止**第三种（全局可变的
+   "当前项目"单槽）—— 两个项目并发启动时后者的 claim 会把前者的行盖到自己的 bucket 上。
+5. **会话名由语言模块产出，投影由 shared 层做**。语言模块只负责"作用域怎么算"与用例连接符；
+   形态（`<verb> main: <scope>`）与退化规则（`.` / `main` / 空 ⇒ 不前缀）在
+   `languages/sessionName.ts` 只有一份。Run 与 Debug 只差动词。
+6. **Run 与 Debug 的作用域输入必须同源**。Rust 的 Debug 用
+   `resolveCargoManifestDirForFile`（该文件所属 crate）、Run 的命令用
+   `resolveCargoManifestDir`（项目根，语义需要）—— **会话名不能用命令的那份**，
+   否则 workspace member 的同一用例在两个面板显示不同 crate。
+7. **`originSource` 是无帧会话的回退目标**。main 会话以 `stopOnEntry: false` 启动，
+   运行中永远没有帧；切换会话时若 `frames.length === 0` 就用 `originSource` 合成一个
+   **位置载体**（`SYNTHETIC_FRAME_ID = -1`）复用同一条 tab 生命周期。
+   合成帧只回答"打开哪个文件"，**不得**写 `location` / `navigateGoal`（否则会伪造停点）。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 行为 |
+|---|---|
+| 无激活项目 | `activeTargetId` → `null`；动作 no-op（不猜目标） |
+| 激活项目无选择 | `activeTargetId` → 该项目最新 record（`selectedSessionIdForProject` 的回退） |
+| 其他项目有选择、本项目无 | 仍取本项目最新；**绝不**用其他项目的选择 |
+| 显式 `sessionId` 不存在 | 回退到项目选择（`targetId` 契约） |
+| 会话无帧且无 `originSource` | 不打开任何 tab（`revealFrameOf` → `null`），不改编辑器 |
+| 会话有帧 | 用选中帧（或帧 0）；`originSource` 不参与 |
+| 会话名无 `Run `/`Debug ` 前缀 | `stripSessionVerb` 原样返回；短名投影照常工作 |
+
+### 5. Good/Base/Bad Cases
+
+- **Good**：title bar 的 Stop → `stop()` → `activeTargetId` → 当前项目选中 session → 只停那一条。
+- **Base**：Debug 面板的 Stop → `stop(selectedSessionId)` → 显式 id 优先，行为不变。
+- **Bad（已修，勿回退）**：
+  ```ts
+  // ✗ 缺参时 projectId 恒 null ⇒ 恒不动作（Stop 点了没反应）
+  const projectId = sessionId ? sessionsById[sessionId]?.info.projectId : null;
+  const id = sessionId ?? (projectId ? selectedSessionIdForProject(get(), projectId) : null);
+
+  // ✗ 任意项目的第一个选择 ⇒ 跨项目泄漏
+  const id = sessionId ?? Object.values(selectedSessionIdByProject).find(Boolean) ?? null;
+
+  // ✗ 全局单槽反查归属 ⇒ 并发启动串台
+  pushConsole(kind, text) { const pid = get().pendingConsoleProjectId; if (pid) … }
+  ```
+
+### 6. Tests Required
+
+| 断言点 | 用例 |
+|---|---|
+| 无参 `stop()` 停当前项目选中 session | `store/debug/__tests__/sessionSlice.test.ts`「无参动作的目标解析」 |
+| 无参 `control()` 不发往其他项目 | 同上（`expect(dapControl).not.toHaveBeenCalled()`） |
+| 无参 `clearError()` 不再 no-op | 同上 |
+| 并发启动不串台（两个 bucket 各自完整） | `__tests__/debugStore.test.ts`「should_not_cross_attributes_between_concurrent_projects」 |
+| 切换会话打开发起源 tab 且不伪造停点 | `__tests__/stopReveal.integration.test.ts`「切到无帧的 main 会话」 |
+| 有帧时优先停点帧 | `__tests__/debugStore.test.ts`「有帧时优先用停点帧」 |
+| Run/Debug 会话名只差动词 | `languages/__tests__/sessionNames.test.ts` |
+| Rust Run 用文件所属 crate | 同上「workspace member 的 Run label 用该文件所属 crate」 |
+| 短名投影（含 `$` 嵌套类 / TS 文件段） | `shared/utils/__tests__/sessionLabel.test.ts` |
+| Console tab 短名 + 全名 title | `features/task/__tests__/TaskConsolePanel.tabs.test.tsx` |
+
+**变异验证**：上述每条都先验证过"撤销修复即红"。特别地，`stop()` 与 `clearError()` 的回归
+在修复前**没有任何用例覆盖** —— 现有 `DebugRunButton` 测试把 `stop` mock 成 `vi.fn()`，
+只断言"被调用"、不断言"停对了谁"。**教训**：mock 掉动作本身时，"动作做对了什么"必须另有断言。
+
+### 7. Wrong vs Correct
+
+#### Wrong（多派生点）
+
+```ts
+// sessionSlice.ts —— 三个动作三套回退
+stop: async (sessionId) => {
+  const projectId = sessionId ? get().sessionsById[sessionId]?.info.projectId : null;
+  const id = sessionId ?? (projectId ? selectedSessionIdForProject(get(), projectId) : null);
+  …
+},
+control: async (action, sessionId) => {
+  const id = sessionId ?? Object.values(get().selectedSessionIdByProject).find(Boolean) ?? null;
+  …
+},
+clearError: (sessionId) => { if (sessionId) … },   // 无参 = 静默 no-op
+```
+
+#### Correct（一个派生点 + 显式项目）
+
+```ts
+// sessionLaunch.ts —— 唯一实现
+export function activeTargetId(state, explicit?: string): string | null {
+  const activeProjectId = useProjectStore.getState().activeProject?.id ?? null;
+  return targetId(state, activeProjectId, explicit);   // 无项目 ⇒ null ⇒ 不动作
+}
+
+// sessionSlice.ts —— 四个动作共用
+stop: async (sessionId) => { const id = activeTargetId(get(), sessionId); if (!id) return; … },
+control: async (action, sessionId) => { const id = activeTargetId(get(), sessionId); … },
+clearError: (sessionId) => { const id = activeTargetId(get(), sessionId); if (id) … },
+resetSession: (sessionId) => { const id = activeTargetId(get(), sessionId); … },
+```
+
+**判据（可迁移）**：一个「当前是谁」的问题，如果在 N 个动作里出现 N 种回退写法，
+那不是 N 个 bug，是**一个事实缺一个所有者**。修法是给它一个唯一解析函数，而不是逐处修回退。

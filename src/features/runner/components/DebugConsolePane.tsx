@@ -7,10 +7,10 @@ import type { ConsoleLine } from '../types';
 
 interface DebugConsolePaneProps {
   /**
-   * 当前项目可见的行（父级经 `consoleLinesFor` 过滤后注入）。
+   * 当前可见的行（父级已按项目 + 选中 session 组装好）。
    *
    * 必须由父级传入而不是本组件直读 store：否则「有没有行」的判定与渲染会各写一套
-   * 项目比较，出现「判定说有行、渲染却没行」。
+   * 归属比较，出现「判定说有行、渲染却没行」。
    */
   lines: readonly ConsoleLine[];
 }

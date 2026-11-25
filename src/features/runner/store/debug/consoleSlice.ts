@@ -5,61 +5,95 @@ import type { ConsoleLine } from '../../types';
 import { nextConsoleSeq } from './shared';
 import type { DebugConsoleSlice, DebugSliceCreator } from './types';
 
-/** 每个项目各自保留的 console 行数上限（项目间互不挤占）。 */
-export const MAX_CONSOLE_LINES_PER_PROJECT = 200;
+export const MAX_CONSOLE_LINES_PER_SESSION = 200;
+export const MAX_PROJECT_DIAGNOSTICS = 200;
 
-/**
- * 按项目分别裁剪尾部：每个 `projectId` 各留最近 200 行，其它项目不受影响。
- * 保留原始先后顺序（倒序计数后反转），空 `Map` 键 `null` 也各算一桶。
- */
-function capPerProject(lines: readonly ConsoleLine[]): ConsoleLine[] {
-  const seen = new Map<ProjectId | null, number>();
-  const kept: ConsoleLine[] = [];
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i];
-    const count = seen.get(line.projectId) ?? 0;
-    if (count >= MAX_CONSOLE_LINES_PER_PROJECT) continue;
-    seen.set(line.projectId, count + 1);
-    kept.push(line);
-  }
-  return kept.reverse();
+function appendLine(lines: readonly ConsoleLine[], next: ConsoleLine, max: number): ConsoleLine[] {
+  const last = lines.at(-1);
+  if (next.kind === 'sys' && last?.kind === 'sys' && last.text === next.text) return [...lines];
+  return [...lines, next].slice(-max);
 }
 
-/**
- * 控制台行缓冲。
- *
- * 不变式：
- * - 只丢弃**相邻重复的系统行**（我们自己的 Starting/Started/status 会因重渲染重复触发）；
- *   程序输出（`out`/`err`）必须逐字保留 —— 循环打印相同内容（如两次 `println("0:2")`）是合法行为，
- *   去重会掩盖真实输出。
- * - 每行在**写入时**盖 `consoleProjectId`（唯一写入渠道 `pushConsole` 保证），读时按项目过滤。
- *   换项目不清空任何行：一次失败往往要对照着修代码，切走再切回证据必须还在。
- * - 每个项目各自保留尾部 200 行，长期使用不会无界增长。
- */
+function createLine(kind: ConsoleLine['kind'], text: string, projectId: ProjectId): ConsoleLine {
+  return { id: nextConsoleSeq(), kind, text, projectId };
+}
+
 export const createConsoleSlice: DebugSliceCreator<DebugConsoleSlice> = (set, get) => ({
-  consoleLines: [],
-  consoleProjectId: null,
+  projectDiagnostics: {},
+  projectErrors: {},
+  pendingLaunchLinesByProject: {},
 
-  claimConsole: (projectId) => set({ consoleProjectId: projectId }),
+  beginLaunch: (projectId) =>
+    set({
+      pendingLaunchLinesByProject: { ...get().pendingLaunchLinesByProject, [projectId]: [] },
+      projectDiagnostics: { ...get().projectDiagnostics, [projectId]: [] },
+    }),
 
-  pushConsole: (kind, text) => {
-    const { consoleLines, consoleProjectId } = get();
-    const last = consoleLines[consoleLines.length - 1];
-    if (
-      kind === 'sys' &&
-      last &&
-      last.kind === 'sys' &&
-      last.text === text &&
-      last.projectId === consoleProjectId
-    ) {
-      return;
-    }
-    const line: ConsoleLine = {
-      id: nextConsoleSeq(),
-      kind,
-      text,
-      projectId: consoleProjectId,
-    };
-    set({ consoleLines: capPerProject([...consoleLines, line]) });
+  pushLaunchConsole: (projectId, kind, text) =>
+    set((state) => {
+      const next = createLine(kind, text, projectId);
+      const lines = appendLine(
+        state.pendingLaunchLinesByProject[projectId] ?? [],
+        next,
+        MAX_PROJECT_DIAGNOSTICS,
+      );
+      return {
+        pendingLaunchLinesByProject: { ...state.pendingLaunchLinesByProject, [projectId]: lines },
+        projectDiagnostics: { ...state.projectDiagnostics, [projectId]: lines },
+      };
+    }),
+
+  completeLaunch: (projectId, sessionId) =>
+    set((state) => {
+      const lines = state.pendingLaunchLinesByProject[projectId] ?? [];
+      const record = state.sessionsById[sessionId];
+      if (!record) return state;
+      const pending = { ...state.pendingLaunchLinesByProject };
+      const diagnostics = { ...state.projectDiagnostics };
+      const projectErrors = { ...state.projectErrors };
+      delete pending[projectId];
+      delete diagnostics[projectId];
+      delete projectErrors[projectId];
+      return {
+        pendingLaunchLinesByProject: pending,
+        projectDiagnostics: diagnostics,
+        projectErrors,
+        sessionsById: {
+          ...state.sessionsById,
+          [sessionId]: {
+            ...record,
+            consoleLines: [...record.consoleLines, ...lines].slice(-MAX_CONSOLE_LINES_PER_SESSION),
+          },
+        },
+      };
+    }),
+
+  failLaunch: (projectId) => {
+    // 失败后诊断仍留在 projectDiagnostics（供面板横幅与证据展示）；
+    // 只丢弃 pending 缓冲，避免下一次启动把它当成新会话的输入。
+    const pending = { ...get().pendingLaunchLinesByProject };
+    delete pending[projectId];
+    set({ pendingLaunchLinesByProject: pending });
   },
+
+  pushSessionConsole: (sessionId, kind, text) =>
+    set((state) => {
+      const record = state.sessionsById[sessionId];
+      if (!record) return state;
+      const next = createLine(kind, text, record.info.projectId);
+      return {
+        sessionsById: {
+          ...state.sessionsById,
+          [sessionId]: {
+            ...record,
+            consoleLines: appendLine(record.consoleLines, next, MAX_CONSOLE_LINES_PER_SESSION),
+          },
+        },
+      };
+    }),
+
+  // 无 session ID 的启动前输出**必须显式带项目**：此前靠一个全局可变
+  // `pendingConsoleProjectId` 反查归属，两个项目并发启动时后者的 claim 会让前者的
+  // 后续行盖到后者的 bucket 上（用户看到别人的构建错误）。
+  pushConsoleFor: (projectId, kind, text) => get().pushLaunchConsole(projectId, kind, text),
 });

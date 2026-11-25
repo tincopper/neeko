@@ -470,7 +470,6 @@ macro_rules! neeko_invoke_handler {
             $crate::dap::commands::dap_start_session,
             $crate::dap::commands::dap_start_session_config,
             $crate::dap::commands::dap_stop_session,
-            $crate::dap::commands::dap_get_session,
             $crate::dap::commands::dap_list_sessions,
             $crate::dap::commands::dap_set_breakpoints,
             $crate::dap::commands::dap_get_breakpoints,

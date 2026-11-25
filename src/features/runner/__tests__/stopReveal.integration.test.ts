@@ -135,19 +135,33 @@ function renderRevealFor(view: EditorView, filePath: string) {
 }
 
 function seedStoppedSession(): void {
-  useDebugStore.setState({
-    session: {
-      sessionId: 's1',
-      projectId: 'p1',
-      projectPath: PROJECT,
-      configName: 'cfg',
-      status: 'stopped',
-    },
-    generation: null,
-    location: null,
-    locationSeq: 0,
-    frames: [],
+  useDebugStore.setState({ sessionsById: {}, selectedSessionIdByProject: {} });
+  const record = useDebugStore.getState().registerSession({
+    sessionId: 's1',
+    projectId: 'p1',
+    projectPath: PROJECT,
+    configName: 'cfg',
+    status: 'stopped',
   });
+  useDebugStore.setState({
+    sessionsById: {
+      ...useDebugStore.getState().sessionsById,
+      [record.info.sessionId]: {
+        ...record,
+        generation: null,
+        location: null,
+        locationSeq: 0,
+        frames: [],
+      },
+    },
+  });
+}
+
+/** 当前选中 session 的 record（停点位置/帧/代际都在 record 上）。 */
+function selectedRecord() {
+  const state = useDebugStore.getState();
+  const id = state.selectedSessionIdByProject.p1 ?? null;
+  return id ? state.sessionsById[id] : undefined;
 }
 
 beforeEach(() => {
@@ -261,10 +275,60 @@ describe('停点跳转链交错（issue #13 症状）', () => {
 
     await useDebugStore.getState().refreshStackAndVars();
 
-    const { location } = useDebugStore.getState();
+    const { location } = selectedRecord() ?? ({} as never);
     expect(location).toEqual({ identity: A_PATH, line: 10, column: 0 });
     // 位置身份就是 tab 身份：不存在「同一份源码两种身份」的分叉。
     expect(openTabIds()).toEqual([`${WorkspaceSession.of('p1', null).key}:${location!.identity}`]);
+  });
+
+  /**
+   * 回归：**main 会话切换不了代码文件**（真实链路：navigate + sourceTab + 编辑器跟随）。
+   *
+   * main 会话以 `stopOnEntry: false` 启动，运行中永远没有帧。切换必须仍把编辑器带到
+   * 「这次调试从哪个文件发起」—— 否则用户只看到 session 名变了、编辑器纹丝不动。
+   * 同时**不得**伪造停点：没有 `location` 就不该动光标。
+   */
+  it('[T3-tab] 切到无帧的 main 会话：打开发起源 tab，但不伪造停点', async () => {
+    useDebugStore.setState({ sessionsById: {}, selectedSessionIdByProject: {} });
+    useDebugStore.getState().registerSession(
+      {
+        sessionId: 's-test',
+        projectId: 'p1',
+        projectPath: PROJECT,
+        configName: 'Debug test: ArrayTest#test1',
+        status: 'stopped',
+      },
+      false,
+      A_PATH,
+    );
+    useDebugStore.getState().registerSession(
+      {
+        sessionId: 's-main',
+        projectId: 'p1',
+        projectPath: PROJECT,
+        configName: 'Debug main: App',
+        status: 'running',
+      },
+      false,
+      B_PATH,
+    );
+    readFileContentMock.mockImplementation(async (_projectId: string, p: string) => content(p));
+
+    // 先切 test 会话（有发起源、无帧）→ 打开 A
+    useDebugStore.getState().selectSession('s-test');
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(activeTabId()).toBe(A_TAB);
+
+    // 再切 main 会话 → 打开 B（旧实现此处什么都不做，tab 仍停在 A）
+    useDebugStore.getState().selectSession('s-main');
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(activeTabId()).toBe(B_TAB);
+
+    // 无帧 = 无停点：光标不得被伪造到第 1 行以外的任何位置，也不写跳转目标。
+    expect(selectedRecord()?.location ?? null).toBeNull();
+    expect(useEditorStore.getState().navigateGoal).toBeNull();
   });
 
   it('[T3-tab] 适配器虚拟源码：tab 身份即停点身份，编辑器单参数即可命中', async () => {
@@ -278,7 +342,7 @@ describe('停点跳转链交错（issue #13 症状）', () => {
 
     await useDebugStore.getState().refreshStackAndVars();
 
-    const { location } = useDebugStore.getState();
+    const { location } = selectedRecord() ?? ({} as never);
     expect(location?.identity).toBe('dap-source:/9/f9');
 
     const tabPath = openTabPaths()[0];

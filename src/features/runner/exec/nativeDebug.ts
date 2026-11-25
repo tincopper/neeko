@@ -30,6 +30,13 @@ export interface NativeDebugBuild {
    * 显式产物绝对路径（如 `go test -c -o` 的确定路径）；缺省 = 由语言 hook 从 stdout 解析。
    */
   programPath?: string;
+  /**
+   * 会话显示名的语言作用域（Go 包目录 / Rust crate 名）。
+   *
+   * 由 build 阶段（唯一拿到 ctx 的阶段）产出，`launchConfig` 只消费 ——
+   * 仅凭用例方法名无法区分不同包 / crate 里的同名用例。
+   */
+  sessionScope?: string;
 }
 
 /**
@@ -43,8 +50,13 @@ export interface NativeDebugHooks {
   build(target: RunTarget, ctx: TestActionContext): Promise<NativeDebugBuild>;
   /** 从构建输出定位调试产物（`sourceHint` = 被编辑文件，用于多产物消歧）。 */
   parse(target: RunTarget, build: NativeDebugBuild, ctx: TestActionContext): TestBinaryResult;
-  /** 把产物路径翻成该语言适配器的 launch 载荷。 */
-  launchConfig(target: RunTarget, program: string, cwd: string): NativeDebugLaunchConfig;
+  /** 把产物路径翻成该语言适配器的 launch 载荷（`scope` 由 build 阶段给出）。 */
+  launchConfig(
+    target: RunTarget,
+    program: string,
+    cwd: string,
+    scope?: string,
+  ): NativeDebugLaunchConfig;
 }
 
 /**
@@ -81,10 +93,9 @@ export async function runNativeDebug(
   ctx: TestActionContext,
 ): Promise<void> {
   const debug = useDebugStore.getState();
-  // 本模块要推的第一行也必须有归属：不依赖调用方（`debugTarget`）先认领 ——
-  // 绕过前门的调用（测试、未来的其它入口）否则会推出 `projectId=null` 的行（永不渲染）。
-  debug.claimConsole(ctx.projectId);
-  debug.pushConsole(
+  // 本模块要推的第一行也必须有归属：显式带 `ctx.projectId`，不依赖调用方先「认领」。
+  debug.pushConsoleFor(
+    ctx.projectId,
     'sys',
     target.kind === 'test' ? 'Building test binary…' : 'Building main binary…',
   );
@@ -132,9 +143,13 @@ export async function runNativeDebug(
     return;
   }
   try {
-    await useDebugStore
-      .getState()
-      .startWithConfig(ctx.projectId, hooks.launchConfig(target, parsed.path, cwd));
+    await useDebugStore.getState().startWithConfig(
+      ctx.projectId,
+      hooks.launchConfig(target, parsed.path, cwd, build.sessionScope),
+      // 会话发起源：切换会话时若还没有停点帧（main 会话 stopOnEntry=false），
+      // 就用它把编辑器带回「这次调试是从哪个文件发起的」。
+      { originSource: ctx.filePath },
+    );
   } catch {
     // DAP 启动失败：launchSession 错误路径已处理，此处不重复通知
   }

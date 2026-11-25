@@ -25,6 +25,7 @@ import { debugJava } from './debug';
 import { discoverJavaMains, discoverJavaTests } from './discover';
 import { javaCommandEnv, prepareJavaMainRun, prepareJavaRun, resolveJavaRunRoot } from './env';
 import { javaIo } from './io';
+import { javaMainSessionLabel, javaTestSessionLabel } from './names';
 import { readJavaResults } from './results';
 import { javaConsoleInvariant } from './runtime';
 import { withJavaNestedClassPath } from './symbols';
@@ -82,6 +83,8 @@ export const JAVA: LanguageModule = {
         await javaCommandEnv(javaRoot, javaEnv, ctx.projectId, io),
       ),
       configId: buildTestConfigId('run', effectiveCase, ctx.filePath),
+      // 与 Debug 同名同源（全限定类名进名，同名类/方法才能区分）。
+      label: javaTestSessionLabel('Run', ctx.filePath, effectiveCase),
     };
   },
 
@@ -107,6 +110,7 @@ export const JAVA: LanguageModule = {
         await javaCommandEnv(javaRoot, javaEnv, ctx.projectId, io),
       ),
       configId: `main:java:${ctx.filePath}`,
+      label: javaMainSessionLabel('Run', ctx.filePath),
     };
   },
 
@@ -123,13 +127,13 @@ export const JAVA: LanguageModule = {
     skipAdapterGate: async (configType) =>
       shouldSkipJavaAdapterGate(configType, await javaIo.readDebugBackend()),
     // 判定 + **闩锁**都在本语言自己的 store 上（通用层不再持有该状态）。
-    inspectConsoleLine: (line) => {
+    inspectConsoleLine: (line, context) => {
       const java = useJavaDebugStore.getState();
       const verdict = javaConsoleInvariant(line, {
-        backendLabel: java.backendLabel,
-        alreadyReported: java.zeroTestReported,
+        backendLabel: java.backendLabelForSession(context.sessionId),
+        alreadyReported: java.hasZeroTestReported(context.sessionId),
       });
-      if (verdict) java.markZeroTestReported();
+      if (verdict) java.markZeroTestReported(context.sessionId);
       return verdict;
     },
   },

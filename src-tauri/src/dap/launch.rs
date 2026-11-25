@@ -10,7 +10,7 @@
 //!
 //! ## 不变量
 //!
-//! 1. **一个项目一个活动会话**：启动前先停掉该项目的既有会话（含其 debuggee）。
+//! 1. **同一项目可有多个活动会话**：每次握手成功的会话独立登记，启动不会替换既有会话。
 //! 2. **不自动换引擎**：语言后端 `plan` 返回 `Warming` / `Unavailable` 时**不建会话**，
 //!    由前端决定询问还是报错（design §2.5）。
 //! 3. **debuggee 与会话同生共死**：`SessionRoute` 携带的清理句柄随会话在同一插入点落库，
@@ -88,8 +88,8 @@ pub(crate) async fn start_session(
     .await
 }
 
-/// Shared launch tail: stop existing project sessions, expand the config,
-/// attach breakpoints, start the session and register it.
+/// Shared launch tail: expand the config, attach breakpoints, start the session
+/// and register it without affecting other sessions in the project.
 ///
 /// `endpoint` 选择会话形态：
 /// - `None` → 传统路径：解析 adapter 二进制并 spawn 子进程（go / lldb / Java-A）；
@@ -108,11 +108,6 @@ pub(crate) async fn launch_session(
     current_file: Option<&str>,
     route: SessionRoute<'_>,
 ) -> Result<DapSessionInfo, AppError> {
-    // One active session per project.
-    for entry in ctx.sessions.take_project(project_id).await {
-        entry.shutdown().await;
-    }
-
     // 执行环境与适配器 workspace 同源于同一个**执行单元**：`exec.target` 由
     // `state.resolve_workspace` 解析（与 `project_environment` 同值），`exec.root` 是
     // 适配器的 workspace / 变量展开根 / 外部源码判定根（worktree 可在项目根之外）。
@@ -154,6 +149,7 @@ pub(crate) async fn launch_session(
                 sink,
                 project_id.to_string(),
                 workspace_root,
+                target.clone(),
                 config,
                 adapter_bps,
             )
@@ -167,7 +163,7 @@ pub(crate) async fn launch_session(
                 sink,
                 project_id.to_string(),
                 workspace_root,
-                target,
+                target.clone(),
                 config,
                 adapter_bps,
                 adapter_binary,
@@ -546,7 +542,6 @@ mod tests {
                 line: 42,
                 enabled: true,
             }],
-            None,
         )
         .await
         .expect("set");
@@ -587,7 +582,6 @@ mod tests {
                     enabled: false,
                 },
             ],
-            None,
         )
         .await
         .expect("set");
@@ -623,9 +617,54 @@ mod tests {
             .collect();
         assert_eq!(lines, vec![10], "disabled 行不得进入启动载荷");
 
-        let sessions = f.sessions.snapshot().await;
+        let sessions = f.sessions.snapshot_for_project(&f.project_id).await;
         assert_eq!(sessions.len(), 1, "会话必须登记进注册表");
         assert_eq!(sessions[0].session_id, info.session_id);
+    }
+
+    /// 连续启动同一项目的两条 session，不得停止先启动的 adapter。
+    #[tokio::test]
+    async fn launching_a_second_session_does_not_stop_the_first() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let first = FakeAdapter::start().await;
+        let second = FakeAdapter::start().await;
+        let first_info = launch_endpoint(
+            &f,
+            RecordingSink::new(),
+            &first,
+            go_launch_config("Go first"),
+        )
+        .await
+        .expect("first launch");
+        let second_info = launch_endpoint(
+            &f,
+            RecordingSink::new(),
+            &second,
+            go_launch_config("Go second"),
+        )
+        .await
+        .expect("second launch");
+
+        assert_ne!(first_info.session_id, second_info.session_id);
+        let sessions = f.sessions.snapshot_for_project(&f.project_id).await;
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(
+            first
+                .seen_commands()
+                .iter()
+                .filter(|command| *command == "disconnect")
+                .count(),
+            0
+        );
+        assert_eq!(
+            second
+                .seen_commands()
+                .iter()
+                .filter(|command| *command == "disconnect")
+                .count(),
+            0
+        );
     }
 
     /// 适配器未解析断点 → 必须有 Console 诊断（否则用户只看到"断点没命中"）。
@@ -644,7 +683,6 @@ mod tests {
                 line: 10,
                 enabled: true,
             }],
-            None,
         )
         .await
         .expect("set");
@@ -698,7 +736,10 @@ mod tests {
                 "未就绪/不可用必须原样上抛，不自动换引擎"
             );
             assert!(
-                f.sessions.snapshot().await.is_empty(),
+                f.sessions
+                    .snapshot_for_project(&f.project_id)
+                    .await
+                    .is_empty(),
                 "不可用/未就绪时绝不允许建会话"
             );
         }
@@ -725,7 +766,11 @@ mod tests {
             outcome,
             crate::dap::adapter::DebugStartOutcome::Session { .. }
         ));
-        assert_eq!(f.sessions.snapshot().await.len(), 1, "就绪时必须建会话");
+        assert_eq!(
+            f.sessions.snapshot_for_project(&f.project_id).await.len(),
+            1,
+            "就绪时必须建会话"
+        );
     }
 
     /// `pick_config_for_file`：**组件深度最深**的匹配胜出（不是字符串最长）。

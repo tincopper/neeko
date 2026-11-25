@@ -73,7 +73,16 @@ export interface RunPlan {
   command: string;
   /** Task Console 配置 id。 */
   configId: string;
+  /**
+   * 会话显示名（`Run test: pkg.TestAdd`）。**必填**：缺省会让 Task Console 回退成
+   * 整行 shell 命令，与 Debug 的显示口径分叉（同一门语言两个面板两种名字）。
+   * 构造点在语言模块（`languages/<lang>/names.ts`），通用层只消费。
+   */
+  label: string;
 }
+
+/** 会话动词：Run（Task Console）/ Debug（DAP）。两者共用同一套名称构造。 */
+export type SessionVerb = 'Run' | 'Debug';
 
 /**
  * 计划结果：`null` = 无法出计划（语言模块**已自行发出用户可见通知**）。
@@ -212,7 +221,10 @@ export interface DebugHooks {
    * 会话输出逐行不变式检查（Java：Console Launcher 汇总「0 用例」→ 必须终止会话，
    * 否则留下「running 但断点永不命中」的静默会话）。返回非空即由通用层终止会话。
    */
-  inspectConsoleLine?(line: string): { stop: true; message: string } | null;
+  inspectConsoleLine?(
+    line: string,
+    context: { sessionId: string },
+  ): { stop: true; message: string } | null;
 }
 
 /** run 命令计划输入（测试用例）。 */

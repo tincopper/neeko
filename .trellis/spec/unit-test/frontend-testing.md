@@ -623,3 +623,44 @@ defined`，且**一轮红一轮绿**：组件卸载排下的宏任务（Radix �
 
 **验证手法**：新增护栏用例后，**把实现回退到缺陷版本跑一次**，必须是红的。这条同样适用于
 「修复型」用例（见 §9 的判定准则）——绿色本身不构成证据，红色才是。
+
+### 12. mock 掉动作本身后，「动作做对了什么」必须有独立断言
+
+**症状**：Debug 从单会话迁到多会话时，title bar 的 Stop 变成**点了完全没反应**（`stop()` 缺参时
+目标恒为 `null`），`clearError()` 缺参时静默 no-op —— 而相关组件测试全绿。
+
+**成因**：`DebugRunButton` 的用例把动作整个 mock 掉，只断言「被调用了」：
+
+```typescript
+// ✗ 只证明按钮接上了回调，不证明回调做对了事
+vi.mock('@/features/runner/store/debugStore', () => ({
+  useDebugStore: { getState: () => ({ stop: vi.fn(), … }) },
+}));
+…
+await user.click(stopButton);
+expect(mockStop).toHaveBeenCalled();     // ← 无论 stop 内部怎么坏，这条都绿
+```
+
+**判据**：**mock 的粒度决定断言的盲区**。当被 mock 的函数本身承载业务判定（选哪个目标、
+发不发请求、发什么参数），必须补一条**不 mock 它**的用例，断言它的可观察效果：
+
+```typescript
+// ✓ 直调 store 动作，断言"停对了谁"
+const dapStopSession = vi.hoisted(() => vi.fn());
+vi.mock('…/api/debugApi', async (io) => ({ ...(await io()), dapStopSession }));
+
+useProjectStore.setState({ activeProject: { id: 'p1' } as never });
+useDebugStore.getState().registerSession({ sessionId: 's1', projectId: 'p1', … });
+await useDebugStore.getState().stop();                     // 无参 = title bar 的调用形态
+expect(dapStopSession).toHaveBeenCalledWith('s1');         // ← 撤销修复即红
+```
+
+**配套要求**：
+- 断言必须能**证明撤销修复即红**（本轮三条回归全部先验证过：临时禁用修复 → 用例失败）。
+- 「无参 / 缺省参数」是**独立分支**，必须单独覆盖 —— 显式传参的用例走的是另一条路径，
+  对缺参分支零覆盖（本轮 `stop('s1')` 一直有测试，`stop()` 一直没测）。
+- 多目标动作（多 session / 多项目）要补一条**负向断言**：不该被影响的目标保持原状
+  （`expect(dapControl).not.toHaveBeenCalled()`、`expect(record('s2').info.status).toBe('running')`）。
+
+**同类先例**：`sessionSlice.test.ts`「无参动作的目标解析」、`debugStore.test.ts`
+「should_not_cross_attributes_between_concurrent_projects」。

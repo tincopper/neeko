@@ -1,6 +1,6 @@
 import {
   dapDiscoverEntries,
-  dapGetSession,
+  dapListSessions,
   dapListConfigs,
   dapSaveConfigs,
 } from '../../api/debugApi';
@@ -28,13 +28,16 @@ export const createConfigSlice: DebugSliceCreator<DebugConfigSlice> = (set, get)
           ? get().selectedConfigName
           : (configs[0]?.name ?? null);
       set({ configs, selectedConfigName: selected });
-      const session = await dapGetSession(projectId);
-      if (session) set({ session });
+      const sessions = (await dapListSessions(projectId)) ?? [];
+      for (const session of sessions) get().registerSession(session, false);
       // Load persisted breakpoints whenever configs load
       await get().loadBreakpoints(projectId);
       void get().loadEntries(projectId);
     } catch (e) {
-      set({ error: String(e), configs: [] });
+      // 配置加载失败是**读失败**：保留空列表即可，用户可见性由调用方/通知承担
+      //（曾经写入一个无读者的 `error` 单槽，等于静默吞掉）。
+      set({ configs: [] });
+      notifyError(String(e));
     }
   },
 
@@ -50,7 +53,6 @@ export const createConfigSlice: DebugSliceCreator<DebugConfigSlice> = (set, get)
   selectConfig: (name) => set({ selectedConfigName: name }),
 
   saveConfigs: async (projectId, configurations) => {
-    set({ error: null });
     try {
       await dapSaveConfigs(projectId, activeWorkspaceRoot(projectId), configurations);
       set({
@@ -62,9 +64,7 @@ export const createConfigSlice: DebugSliceCreator<DebugConfigSlice> = (set, get)
             : (configurations[0]?.name ?? null),
       });
     } catch (e) {
-      const msg = String(e);
-      set({ error: msg });
-      notifyError(msg);
+      notifyError(String(e));
       throw e;
     }
   },
@@ -73,7 +73,6 @@ export const createConfigSlice: DebugSliceCreator<DebugConfigSlice> = (set, get)
     const existing = get().configs;
     if (existing.some((c) => c.name === config.name)) {
       const msg = `Config "${config.name}" already exists`;
-      set({ error: msg });
       notifyError(msg);
       throw new Error(msg);
     }
@@ -86,7 +85,6 @@ export const createConfigSlice: DebugSliceCreator<DebugConfigSlice> = (set, get)
     const existing = get().configs;
     if (config.name !== originalName && existing.some((c) => c.name === config.name)) {
       const msg = `Config "${config.name}" already exists`;
-      set({ error: msg });
       notifyError(msg);
       throw new Error(msg);
     }

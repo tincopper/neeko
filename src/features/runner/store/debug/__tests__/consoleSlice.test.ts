@@ -1,85 +1,83 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { ProjectId } from '@/shared/utils/workspaceRef';
-
+import type { DapSessionInfo } from '../../../types';
 import { useDebugStore } from '../../debugStore';
 
-const P1 = 'p1' as ProjectId;
-const P2 = 'p2' as ProjectId;
+const P1 = 'p1';
+const P2 = 'p2';
+
+function session(sessionId: string, projectId: string): DapSessionInfo {
+  return {
+    sessionId,
+    projectId,
+    projectPath: '/proj',
+    configName: sessionId,
+    status: 'running',
+  };
+}
 
 beforeEach(() => {
   useDebugStore.setState({
-    consoleLines: [],
-    consoleProjectId: null,
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    projectDiagnostics: {},
+    pendingLaunchLinesByProject: {},
   });
 });
 
-describe('consoleSlice 行归属（每行携带 projectId）', () => {
-  it('写入时按当前认领上下文盖戳（37 处调用点无需手传）', () => {
-    const store = useDebugStore.getState();
-    store.claimConsole(P1);
-    store.pushConsole('err', 'boom');
+describe('consoleSlice session-local output', () => {
+  it('keeps output attached to the session that emitted it', () => {
+    useDebugStore.getState().registerSession(session('s1', P1));
+    useDebugStore.getState().registerSession(session('s2', P1));
+    useDebugStore.getState().pushSessionConsole('s1', 'err', 'A failed');
+    useDebugStore.getState().pushSessionConsole('s2', 'err', 'B failed');
 
-    const [line] = useDebugStore.getState().consoleLines;
-    expect(line.projectId).toBe(P1);
-    expect(line.text).toBe('boom');
-  });
-
-  it('换项目只改盖戳上下文，旧项目历史行仍在（用户要拿它对照修代码）', () => {
-    const store = useDebugStore.getState();
-    store.claimConsole(P1);
-    store.pushConsole('err', 'A failed');
-
-    store.claimConsole(P2);
-    store.pushConsole('err', 'B failed');
-
-    const lines = useDebugStore.getState().consoleLines;
-    expect(lines.map((l) => [l.text, l.projectId])).toEqual([
-      ['A failed', P1],
-      ['B failed', P2],
+    expect(useDebugStore.getState().sessionsById.s1.consoleLines.map((line) => line.text)).toEqual([
+      'A failed',
+    ]);
+    expect(useDebugStore.getState().sessionsById.s2.consoleLines.map((line) => line.text)).toEqual([
+      'B failed',
     ]);
   });
 
-  it('相邻 sys 去重只在同一项目内生效（跨项目相邻不互吞）', () => {
-    const store = useDebugStore.getState();
-    store.claimConsole(P1);
-    store.pushConsole('sys', 'Starting: cfg…');
+  it('deduplicates adjacent system lines only inside one session', () => {
+    useDebugStore.getState().registerSession(session('s1', P1));
+    useDebugStore.getState().registerSession(session('s2', P1));
+    useDebugStore.getState().pushSessionConsole('s1', 'sys', 'Starting: cfg…');
+    useDebugStore.getState().pushSessionConsole('s1', 'sys', 'Starting: cfg…');
+    useDebugStore.getState().pushSessionConsole('s2', 'sys', 'Starting: cfg…');
 
-    store.claimConsole(P2);
-    store.pushConsole('sys', 'Starting: cfg…');
-
-    expect(useDebugStore.getState().consoleLines).toHaveLength(2);
+    expect(useDebugStore.getState().sessionsById.s1.consoleLines).toHaveLength(1);
+    expect(useDebugStore.getState().sessionsById.s2.consoleLines).toHaveLength(1);
   });
 
-  it('每项目各自保留尾部 200 行，其它项目不受挤占', () => {
-    const store = useDebugStore.getState();
-    store.claimConsole(P1);
-    for (let i = 1; i <= 201; i += 1) store.pushConsole('out', `p1-${i}`);
-    store.claimConsole(P2);
-    for (let i = 1; i <= 3; i += 1) store.pushConsole('out', `p2-${i}`);
+  it('keeps project diagnostics separate until a launch gets a session id', () => {
+    useDebugStore.getState().beginLaunch(P1);
+    useDebugStore.getState().pushLaunchConsole(P1, 'err', 'Build failed');
+    useDebugStore.getState().registerSession(session('s1', P1));
+    useDebugStore.getState().completeLaunch(P1, 's1');
 
-    const p1Lines = useDebugStore.getState().consoleLines.filter((l) => l.projectId === P1);
-    const p2Lines = useDebugStore.getState().consoleLines.filter((l) => l.projectId === P2);
-    expect(p1Lines).toHaveLength(200);
-    expect(p1Lines[0].text).toBe('p1-2');
-    expect(p1Lines[p1Lines.length - 1].text).toBe('p1-201');
-    expect(p2Lines.map((l) => l.text)).toEqual(['p2-1', 'p2-2', 'p2-3']);
+    expect(useDebugStore.getState().projectDiagnostics[P1] ?? []).toEqual([]);
+    expect(useDebugStore.getState().sessionsById.s1.consoleLines.map((line) => line.text)).toEqual([
+      'Build failed',
+    ]);
   });
-});
 
-describe('sessionSlice.resetSession — 只清当前项目', () => {
-  it('同项目新一轮启动清掉本项目旧证据，其它项目历史不动', () => {
-    const store = useDebugStore.getState();
-    store.claimConsole(P1);
-    store.pushConsole('err', 'A failed');
-    store.claimConsole(P2);
-    store.pushConsole('err', 'B failed');
+  it('caps each session independently', () => {
+    useDebugStore.getState().registerSession(session('s1', P1));
+    useDebugStore.getState().registerSession(session('s2', P2));
+    for (let i = 1; i <= 201; i += 1) {
+      useDebugStore.getState().pushSessionConsole('s1', 'out', `p1-${i}`);
+    }
+    for (let i = 1; i <= 3; i += 1) {
+      useDebugStore.getState().pushSessionConsole('s2', 'out', `p2-${i}`);
+    }
 
-    // 项目 B 进入新会话：只应清 B 的行
-    store.resetSession();
-
-    const lines = useDebugStore.getState().consoleLines;
-    expect(lines.map((l) => [l.text, l.projectId])).toEqual([['A failed', P1]]);
+    const p1 = useDebugStore.getState().sessionsById.s1.consoleLines;
+    const p2 = useDebugStore.getState().sessionsById.s2.consoleLines;
+    expect(p1).toHaveLength(200);
+    expect(p1[0].text).toBe('p1-2');
+    expect(p2.map((line) => line.text)).toEqual(['p2-1', 'p2-2', 'p2-3']);
   });
 });

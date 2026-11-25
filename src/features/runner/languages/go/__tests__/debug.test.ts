@@ -56,6 +56,15 @@ describe('goTestDebugLaunchConfig', () => {
   it('Debug：普通用例仍走裸锚定模式（adapter 拼 -test.run）', () => {
     expect(goTestDebugLaunchConfig(goCase, '/p/bin', '/proj').args).toEqual(['^TestAdd$']);
   });
+
+  it('包目录进会话名：不同包里的同名用例可区分', () => {
+    expect(goTestDebugLaunchConfig(goCase, '/p/bin', '/proj', 'pkg/math').name).toBe(
+      'Debug test: pkg/math.TestAdd',
+    );
+    expect(goMainDebugLaunchConfig('/p/bin', '/proj', 'cmd/agent').name).toBe(
+      'Debug main: cmd/agent',
+    );
+  });
 });
 
 describe('goMainDebugLaunchConfig', () => {

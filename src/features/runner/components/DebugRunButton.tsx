@@ -151,7 +151,7 @@ function DebugRunButton() {
       const workspace = activeWorkspaceSession(projectId);
       if (!(await saveDirtyFiles(workspace))) return;
       if (activeWorkspaceSession(projectId).key !== workspace.key) return;
-      runEntry(entry);
+      runEntry(projectId, entry);
     },
     [projectId, runEntry, saveDirtyFiles],
   );

@@ -19,15 +19,17 @@ import {
   resolveTestTargetFlag,
 } from './commands';
 import { resolveCargoManifestDirForFile } from './manifest';
+import { pathSegment, rustMainSessionLabel, rustTestSessionLabel } from './names';
 import type { RustOverlay } from './runnables';
 
 /** 合成 main Debug launch 配置：program = 构建产物，args = []（无测试过滤）。 */
 export function rustMainDebugLaunchConfig(
   program: string,
   workspaceRoot: string,
+  scope?: string,
 ): NativeDebugLaunchConfig {
   return {
-    name: 'Debug main',
+    name: rustMainSessionLabel('Debug', scope),
     type: 'lldb',
     request: 'launch',
     program,
@@ -42,9 +44,10 @@ export function rustTestDebugLaunchConfig(
   testCase: TestCaseInfo,
   program: string,
   workspaceRoot: string,
+  scope?: string,
 ): NativeDebugLaunchConfig {
   return {
-    name: `Debug test: ${testCase.name}`,
+    name: rustTestSessionLabel('Debug', testCase, scope),
     type: 'lldb',
     request: 'launch',
     program,
@@ -65,6 +68,8 @@ export const RUST_DEBUG_HOOKS: NativeDebugHooks = {
   async build(target, ctx) {
     const cwd = runCwdOf(ctx);
     const manifestDir = await resolveCargoManifestDirForFile(cwd, ctx.filePath, langIo.fileExists);
+    // crate 名进会话名：不同 crate 里的同名用例（`parse_simple`）才能区分。
+    const sessionScope = pathSegment(manifestDir || cwd);
     if (target.kind === 'test') {
       // lib+bin 共享 src/ 时 artifact 的 src_path 是 crate root、与源文件行永不匹配，故构建期锁定 target。
       const relPath = manifestDir ? ctx.filePath.replace(`${manifestDir}/`, '') : ctx.filePath;
@@ -75,13 +80,15 @@ export const RUST_DEBUG_HOOKS: NativeDebugHooks = {
         targetFlag,
         rustOverlayOf(target),
       );
-      return runNativeBuild(ctx, command, cwd);
+      const build = await runNativeBuild(ctx, command, cwd);
+      return { ...build, sessionScope };
     }
     const command = buildRustMainDebugBuildCommand({
       manifestDir,
       lsp: rustOverlayOf(target),
     });
-    return runNativeBuild(ctx, command, cwd);
+    const build = await runNativeBuild(ctx, command, cwd);
+    return { ...build, sessionScope };
   },
 
   // 测试/main 各用其 artifact 解析器；sourceHint = 被编辑文件（多产物消歧）。
@@ -90,10 +97,10 @@ export const RUST_DEBUG_HOOKS: NativeDebugHooks = {
       ? parseTestBinaryPath(build.stdout, ctx.filePath)
       : parseCargoBinaryPath(build.stdout, ctx.filePath),
 
-  launchConfig: (target, program, cwd) =>
+  launchConfig: (target, program, cwd, scope) =>
     target.kind === 'test'
-      ? rustTestDebugLaunchConfig(target.testCase, program, cwd)
-      : rustMainDebugLaunchConfig(program, cwd),
+      ? rustTestDebugLaunchConfig(target.testCase, program, cwd, scope)
+      : rustMainDebugLaunchConfig(program, cwd, scope),
 };
 
 /** 项目是否有 lib target（`src/lib.rs` 存在，标准布局）；探测失败按无 lib 兜底。 */

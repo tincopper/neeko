@@ -20,7 +20,7 @@ export function isZeroTestSummary(line: string): boolean {
  * 不允许留下「running 但断点永不命中」的静默会话（design §0.3 / §3）。
  *
  * 纯函数（状态由调用方传入），故可脱离 store 单测；`stopped` 的**一次语义**由调用方的
- * `alreadyReported` 闩锁保证（同一个会话只报一次）。
+ * `alreadyReported` 闩锁保证（同一个 session 只报一次）。
  */
 export function javaConsoleInvariant(
   line: string,

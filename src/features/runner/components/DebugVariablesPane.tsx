@@ -1,26 +1,42 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/shallow';
 
 import { ChevronDown, ChevronRight, Loader2 } from '@/shared/components/icons';
 import { useScrollMemory } from '@/shared/hooks/useScrollMemory';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { buildScrollKey } from '@/shared/utils/scrollMemory';
 
+import { selectedSessionForProject } from '../store/debug/sessionSelectors';
 import { useDebugStore } from '../store/debugStore';
 import { useJavaDebugStore } from '../store/javaDebugStore';
+import type { VariableDto } from '../types';
 import type { VariableRow } from '../variableTree';
 import { buildVariableRows } from '../variableTree';
 
 import { EmptyHint, SectionLabel } from './PanePrimitives';
 
+const EMPTY_VARIABLES: VariableDto[] = [];
+const EMPTY_CHILDREN: Record<number, VariableDto[]> = {};
+const EMPTY_REFS: Record<number, boolean> = {};
+const EMPTY_ERRORS: Record<number, string> = {};
+
 function RowIndent({ depth, children }: { depth: number; children: React.ReactNode }) {
   return <div style={{ paddingLeft: 10 + depth * 14 }}>{children}</div>;
 }
 
-const VariableRow = React.memo(function VariableRow({ row }: { row: VariableRow }) {
-  const toggleVariableExpand = useDebugStore((s) => s.toggleVariableExpand);
-  const expandedRefs = useDebugStore((s) => s.expandedRefs);
-  const loadingRefs = useDebugStore((s) => s.loadingRefs);
+interface VariableRowProps {
+  row: VariableRow;
+  expandedRefs: Record<number, boolean>;
+  loadingRefs: Record<number, boolean>;
+  onToggleExpand: (ref: number) => void;
+}
 
+const VariableRow = React.memo(function VariableRow({
+  row,
+  expandedRefs,
+  loadingRefs,
+  onToggleExpand,
+}: VariableRowProps) {
   if (row.kind === 'loading') {
     return (
       <RowIndent depth={row.depth}>
@@ -57,7 +73,7 @@ const VariableRow = React.memo(function VariableRow({ row }: { row: VariableRow 
           type="button"
           className="shrink-0 self-center inline-flex items-center justify-center w-3.5 h-3.5 -ml-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer transition-colors"
           aria-label={expanded ? 'Collapse' : 'Expand'}
-          onClick={() => void toggleVariableExpand(ref)}
+          onClick={() => onToggleExpand(ref)}
         >
           {loading ? (
             <Loader2 size={11} className="animate-spin" />
@@ -82,17 +98,23 @@ const VariableRow = React.memo(function VariableRow({ row }: { row: VariableRow 
 
 /** Variables tree + evaluate input (evaluate lives here, not in Console). */
 function DebugVariablesPane() {
-  const session = useDebugStore((s) => s.session);
-  const variables = useDebugStore((s) => s.variables);
-  const childrenByRef = useDebugStore((s) => s.childrenByRef);
-  const expandedRefs = useDebugStore((s) => s.expandedRefs);
-  const loadingRefs = useDebugStore((s) => s.loadingRefs);
-  const varErrors = useDebugStore((s) => s.varErrors);
-  const evaluate = useDebugStore((s) => s.evaluate);
-  const javaBackendLabel = useJavaDebugStore((s) => s.backendLabel);
-
   // 滚动记忆：内部 tab 互切 / 面板重开后恢复变量树位置；按项目隔离。
   const projectId = useProjectStore((s) => s.activeProject?.id ?? null);
+  const { record, toggleVariableExpand, evaluate } = useDebugStore(
+    useShallow((state) => ({
+      record: selectedSessionForProject(state, projectId),
+      toggleVariableExpand: state.toggleVariableExpand,
+      evaluate: state.evaluate,
+    })),
+  );
+  const session = record?.info ?? null;
+  const variables = record?.variables ?? EMPTY_VARIABLES;
+  const childrenByRef = record?.childrenByRef ?? EMPTY_CHILDREN;
+  const expandedRefs = record?.expandedRefs ?? EMPTY_REFS;
+  const loadingRefs = record?.loadingRefs ?? EMPTY_REFS;
+  const varErrors = record?.varErrors ?? EMPTY_ERRORS;
+  const backendLabelForSession = useJavaDebugStore((s) => s.backendLabelForSession);
+  const javaBackendLabel = backendLabelForSession(session?.sessionId ?? null);
   const scrollRef = useScrollMemory<HTMLDivElement>(
     buildScrollKey('panel.debug.variables', projectId),
   );
@@ -114,8 +136,8 @@ function DebugVariablesPane() {
     const text = expr.trim();
     if (!text) return;
     setExpr('');
-    await evaluate(text);
-  }, [expr, evaluate]);
+    if (record) await evaluate(text, record.info.sessionId);
+  }, [expr, evaluate, record]);
 
   return (
     <div className="flex-1 flex flex-col min-h-0 min-w-0 bg-bg-secondary">
@@ -155,7 +177,17 @@ function DebugVariablesPane() {
             {isStopped ? 'Variables are not available' : 'Pause to inspect variables'}
           </EmptyHint>
         ) : (
-          variableRows.map((row) => <VariableRow key={row.path} row={row} />)
+          variableRows.map((row) => (
+            <VariableRow
+              key={row.path}
+              row={row}
+              expandedRefs={expandedRefs}
+              loadingRefs={loadingRefs}
+              onToggleExpand={(ref) => {
+                if (record) void toggleVariableExpand(ref, record.info.sessionId);
+              }}
+            />
+          ))
         )}
       </div>
     </div>

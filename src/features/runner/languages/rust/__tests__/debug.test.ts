@@ -25,6 +25,17 @@ describe('rustTestDebugLaunchConfig', () => {
   });
 });
 
+describe('rust debug 会话作用域', () => {
+  it('crate 名进会话名：不同 crate 里的同名用例可区分', () => {
+    expect(
+      rustTestDebugLaunchConfig(rustCase, '/proj/target/debug/deps/x', '/proj', 'neeko').name,
+    ).toBe('Debug test: neeko::parse_simple');
+    expect(rustMainDebugLaunchConfig('/proj/target/debug/app', '/proj', 'neeko').name).toBe(
+      'Debug main: neeko',
+    );
+  });
+});
+
 describe('rustMainDebugLaunchConfig', () => {
   it('Rust：type lldb + 无参数', () => {
     expect(rustMainDebugLaunchConfig('/tmp/proj/target/debug/app', '/tmp/proj')).toEqual({

@@ -80,14 +80,12 @@ impl DapManager {
         project_id: &str,
         file_path: &str,
         breakpoints: Vec<BreakpointLine>,
-        active_session_id: Option<&str>,
     ) -> Result<Vec<BreakpointSpec>, AppError> {
         breakpoint_service::set_breakpoints(
             &self.context(state),
             project_id,
             file_path,
             breakpoints,
-            active_session_id,
         )
         .await
     }
@@ -139,18 +137,9 @@ impl DapManager {
         self.sessions.get(session_id).await
     }
 
-    /// Get the active session info for a project, if any.
-    ///
-    /// 取 Arc 快照后**放锁**再 `info()`：`info()` 内部还锁会话自己的 status /
-    /// status_message，持注册表锁跨 await 会把整张表串行化在数次 await 上。
-    pub async fn active_for_project(&self, project_id: &str) -> Option<DapSessionInfo> {
-        let session = self.sessions.first_for_project(project_id).await?;
-        Some(session.info().await)
-    }
-
-    /// List all active DAP sessions.
-    pub async fn list_sessions(&self) -> Vec<DapSessionInfo> {
-        let sessions = self.sessions.snapshot().await;
+    /// List DAP sessions belonging to one project.
+    pub async fn list_sessions(&self, project_id: &str) -> Vec<DapSessionInfo> {
+        let sessions = self.sessions.snapshot_for_project(project_id).await;
         let mut out = Vec::with_capacity(sessions.len());
         for session in sessions {
             out.push(session.info().await);
@@ -441,7 +430,6 @@ mod tests {
                         enabled: false,
                     },
                 ],
-                None,
             )
             .await
             .expect("set");
@@ -501,7 +489,11 @@ mod tests {
             .get_session(&info.session_id)
             .await
             .is_none());
-        assert!(state.dap_manager.list_sessions().await.is_empty());
+        assert!(state
+            .dap_manager
+            .list_sessions(&project_id)
+            .await
+            .is_empty());
         assert!(
             adapter.seen_commands().iter().any(|c| c == "disconnect"),
             "清理路径必须 disconnect: {:?}",

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-9.md`
-- **Total Sessions**: 499
-- **Last Active**: 2026-11-24
+- **Total Sessions**: 501
+- **Last Active**: 2026-11-25
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-9.md` | ~1898 | Active |
+| `journal-9.md` | ~1984 | Active |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
 | `journal-6.md` | ~2069 | Archived |
@@ -37,6 +37,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 501 | 2026-11-25 | Debug 多会话落地 + 评审修复 + 任务归档 | `a22dd5c1`, `16100aae` | `feature/debug-console-multisession` |
+| 500 | 2026-11-25 | Debug 多会话评审修复：四个单源点 + spec 同步 | - | `feature/debug-console-multisession` |
 | 499 | 2026-11-24 | multi-agent-orchestration: 收尾（P4 判据换向 + History 打标 + 清单回填） | `3986c2b4` | `main` |
 | 498 | 2026-11-24 | history-team-tagging: History 成员会话拆组 + 红线 4 取证 | - | `main` |
 | 497 | 2026-11-24 | team-member-worktree: 成员工作树判据换向（仓身份替代路径前缀） | - | `main` |

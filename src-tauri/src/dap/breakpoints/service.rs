@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | 实时 | [`set_breakpoints`] | `effective_lines` |
 //! | 启动/重跑 | `source_translation::adapter_breakpoints`（由 `launch` 调用） | 同一过滤函数 |
-//! | 静音切换 | [`sync_to_session`] | `effective_lines`（全集） |
+//! | 静音切换 | [`sync_to_sessions`] | `effective_lines`（全集） |
 //!
 //! 只堵实时路径 ⇒ mute 后 Rerun 会经启动路径把全部断点重新下发命中（打穿 mute 语义）。
 
@@ -84,23 +84,25 @@ async fn effective_lines(ctx: &DapContext<'_>, project_id: &str, file_path: &str
         .collect()
 }
 
-/// Set breakpoints for a file in a project, persisting to disk and forwarding to the active session.
+/// Set breakpoints for a file in a project: persist the user intent and fan it out
+/// to **every live session** of that project.
 ///
 /// 语义：`breakpoints` 是该文件**全量替换**（含 disabled 位）；持久化全量；
 /// 下发只取 effective（`enabled && !muted`，评审 P1 的单一过滤点）。
 ///
-/// **部分失败契约**（前端据此决定是否回滚 UI）：
-/// - 内存 + 磁盘**先**写入且不回滚 —— UI 是离线真相，落盘失败只记 `warn`（不算失败）；
-/// - `Err` 只可能来自**下发**（会话侧 `setBreakpoints` 失败）。此时内存/磁盘已是新值，
-///   前端**不应**把断点回滚成旧值，否则两边分叉；
-/// - 身份不可翻译（含非 UTF-8 路径）不算失败：不下发、回传规范身份 + `verified:false`，
-///   原因经 Debug Console 的 note 告知。
+/// **返回值契约**：回传的是**项目意图快照**（含 disabled 行，`verified` 恒 `false`），
+/// 不是某个适配器的 verified/remap 视图 —— 多 session 下不存在「一个回显代表全项目」
+/// 的安全表示，让适配器视图覆盖项目意图会直接打穿用户的选择。
+///
+/// **失败契约**：本函数只可能因 `ensure_loaded` 失败而返回 `Err`。下发失败**逐 session
+/// 隔离**并只记 `warn`：一条会话的适配器异常不该让其余会话与 UI 回滚（内存/磁盘已是新值，
+/// 回滚只会让两边分叉）。身份不可翻译（含非 UTF-8 路径）同样不算失败：不下发，
+/// 原因经该会话 Debug Console 的 note 告知。
 pub(crate) async fn set_breakpoints(
     ctx: &DapContext<'_>,
     project_id: &str,
     file_path: &str,
     breakpoints: Vec<BreakpointLine>,
-    active_session_id: Option<&str>,
 ) -> Result<Vec<BreakpointSpec>, AppError> {
     ensure_loaded(ctx, project_id).await?;
     ctx.breakpoints
@@ -111,23 +113,23 @@ pub(crate) async fn set_breakpoints(
         log::warn!("[DAP] failed to persist breakpoints: {e}");
     }
 
-    let session = match active_session_id {
-        Some(sid) => ctx.sessions.get(sid).await,
-        None => None,
-    };
-    // 无活动会话（或已结束）→ 只回传内存态：UI 是离线真相。
-    let Some(session) = session else {
-        return Ok(file_snapshot(ctx, project_id, file_path).await);
-    };
     let lines = effective_lines(ctx, project_id, file_path).await;
-    // 身份不可翻译 → 不下发（伪路径会被适配器静默丢弃），回传规范身份 + 未验证
-    // （带 enabled）；诊断 note 已由 `push_file_breakpoints` 落到 Debug Console。
-    let Some(returned) =
-        push_file_breakpoints(ctx, &session, project_id, file_path, &lines).await?
-    else {
-        return Ok(file_snapshot(ctx, project_id, file_path).await);
-    };
-    Ok(returned)
+    // The project intent is returned unchanged. Adapter verification is session-local
+    // and cannot be represented safely by the project-level IPC response.
+    for session in ctx.sessions.snapshot_for_project(project_id).await {
+        if !session.is_live().await {
+            continue;
+        }
+        if let Err(error) =
+            push_file_breakpoints(ctx, &session, project_id, file_path, &lines).await
+        {
+            log::warn!(
+                "[DAP] failed to sync breakpoints for session {}: {error}",
+                session.session_id
+            );
+        }
+    }
+    Ok(file_snapshot(ctx, project_id, file_path).await)
 }
 
 /// Get all breakpoints for a project from memory.
@@ -162,7 +164,7 @@ pub(crate) async fn set_breakpoints_muted(
     if let Err(e) = persist(ctx, project_id).await {
         log::warn!("[DAP] failed to persist muted flag: {e}");
     }
-    sync_to_session(ctx, project_id).await;
+    sync_to_sessions(ctx, project_id).await;
     Ok(())
 }
 
@@ -171,22 +173,29 @@ pub(crate) async fn set_breakpoints_muted(
 /// mute=true → 每文件载荷为空（全部扣留，单个 enabled 原样保留）；
 /// mute=false → 恢复各文件 enabled 子集。与实时 toggle 同走
 /// [`effective_breakpoints`] 过滤（评审 P1）。
-async fn sync_to_session(ctx: &DapContext<'_>, project_id: &str) {
-    let Some(session) = ctx.sessions.first_for_project(project_id).await else {
-        return;
-    };
+async fn sync_to_sessions(ctx: &DapContext<'_>, project_id: &str) {
+    let sessions = ctx.sessions.snapshot_for_project(project_id).await;
     // 一次快照拿全（断点 + 静音位同源）后即放锁：per-file 循环里有
     // `adapter_source_path` / `set_breakpoints_for_file` 的 await，持锁跨 await
     // 会把项目断点变更在整个 mute 同步期间串行化（tokio Mutex 不会死锁，但没必要）。
     let (snapshot, muted) = ctx.breakpoints.snapshot_with_mute(project_id).await;
-    for (file, file_specs) in snapshot {
-        let effective: Vec<u32> = effective_breakpoints(&file_specs, muted)
-            .iter()
-            .map(|b| b.line)
-            .collect();
-        // 单个文件下发失败不影响同项目其余文件（静音切换是尽力而为的批量同步）。
-        if let Err(e) = push_file_breakpoints(ctx, &session, project_id, &file, &effective).await {
-            log::warn!("[DAP] failed to sync breakpoints for {file}: {e}");
+    for session in sessions {
+        if !session.is_live().await {
+            continue;
+        }
+        for (file, file_specs) in &snapshot {
+            let effective: Vec<u32> = effective_breakpoints(file_specs, muted)
+                .iter()
+                .map(|b| b.line)
+                .collect();
+            // 单个 session / 文件失败不影响同项目其余 session。
+            if let Err(e) = push_file_breakpoints(ctx, &session, project_id, file, &effective).await
+            {
+                log::warn!(
+                    "[DAP] failed to sync breakpoints for session {} and {file}: {e}",
+                    session.session_id
+                );
+            }
         }
     }
 }
@@ -203,12 +212,12 @@ async fn adapter_path_for_session(
     identity: &str,
 ) -> (Option<PathBuf>, Option<String>) {
     match ctx.state.resolve_project(project_id) {
-        Ok((target, _)) => {
+        Ok(_) => {
             let backend = ctx.backends.get(session.kind());
             source_translation::adapter_source_path(
                 backend.as_deref(),
                 ctx.state,
-                &target,
+                session.execution_target(),
                 &[],
                 identity,
             )
@@ -323,19 +332,18 @@ mod tests {
         );
     }
 
-    /// 实时下发：载荷只含 enabled 行；回传的是**适配器视图但身份已改写回规范身份**。
+    /// 实时下发：载荷只含 enabled 行；回传是**项目意图快照（含 disabled 行）**。
     ///
-    /// 契约说明：回传**不是**内存全量 —— disabled 行不进适配器，适配器自然也不会回它。
-    /// 前端的 `mergeBreakpointEntries(next, returned)` 用本地 `next`（全量，含 enabled 位）
-    /// 与回传做**合并**，所以禁用条目在客户端保留、`verified` 由后端覆盖。
-    /// 本用例把这条契约钉死在两侧：下发只含 effective、回传身份必须可被前端匹配。
+    /// 契约说明：适配器 verified/remap 属 session 应用状态，不再拼进项目级回传 ——
+    /// 多 session 下不存在「一个回显代表全项目」的安全表示。
+    /// 本用例钉住：下发只含 effective、回传是项目意图且身份可被前端匹配。
     #[tokio::test]
     async fn set_breakpoints_pushes_effective_lines_and_returns_canonical_identity() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let f = DapFixture::new(&tmp);
         let ctx = f.ctx();
         let adapter = FakeAdapter::start().await;
-        let session_id = f.with_session(&adapter).await;
+        f.with_session(&adapter).await;
 
         // 断言"内存里 preserved 全量"（前端合并的输入是内存，不是回传）。
         let returned = set_breakpoints(
@@ -343,7 +351,6 @@ mod tests {
             &f.project_id,
             "/proj/a.go",
             vec![line(10, true), line(20, false)],
-            Some(&session_id),
         )
         .await
         .expect("set");
@@ -355,15 +362,45 @@ mod tests {
             2,
             "内存必须保留 disabled 位（前端合并依赖它）"
         );
-        assert_eq!(returned.len(), 1, "回传是适配器视图（只含下发的行）");
-        assert_eq!(returned[0].line, 10);
+        assert_eq!(returned.len(), 2, "回传是项目意图快照（含 disabled 行）");
+        assert_eq!(
+            returned.iter().map(|b| b.line).collect::<Vec<_>>(),
+            vec![10, 20]
+        );
         assert!(
             returned.iter().all(|b| b.file_path == "/proj/a.go"),
             "回传身份必须是规范身份（不是适配器路径），否则前端匹配不上 tab: {returned:?}"
         );
     }
 
-    /// mute 切换必须**即时下发空载荷**到活动会话，unmute 恢复 enabled 子集。
+    /// 实时断点 intent fan-out 到项目的每个 live session，不能只更新 selected/first session。
+    #[tokio::test]
+    async fn set_breakpoints_fans_out_to_every_live_session() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let ctx = f.ctx();
+        let first = FakeAdapter::start().await;
+        let second = FakeAdapter::start().await;
+        f.with_session(&first).await;
+        f.with_session(&second).await;
+
+        set_breakpoints(
+            &ctx,
+            &f.project_id,
+            "/proj/a.go",
+            vec![line(10, true), line(20, false)],
+        )
+        .await
+        .expect("set project intent");
+
+        assert_eq!(first.breakpoint_requests().len(), 1);
+        assert_eq!(second.breakpoint_requests().len(), 1);
+        assert_eq!(pushed_lines(&first, 0), vec![10]);
+        assert_eq!(pushed_lines(&second, 0), vec![10]);
+        assert_eq!(snapshot(&ctx, &f.project_id).await.len(), 2);
+    }
+
+    /// mute 切换必须**即时下发空载荷**到每个 live session，unmute 恢复 enabled 子集。
     ///
     /// 这条路径（`set_breakpoints_muted` → `sync_to_session`）在端口/上下文抽出前
     /// 无任何用例覆盖。
@@ -373,17 +410,11 @@ mod tests {
         let f = DapFixture::new(&tmp);
         let ctx = f.ctx();
         let adapter = FakeAdapter::start().await;
-        let session_id = f.with_session(&adapter).await;
+        f.with_session(&adapter).await;
 
-        set_breakpoints(
-            &ctx,
-            &f.project_id,
-            "/proj/a.go",
-            vec![line(10, true)],
-            Some(&session_id),
-        )
-        .await
-        .expect("set");
+        set_breakpoints(&ctx, &f.project_id, "/proj/a.go", vec![line(10, true)])
+            .await
+            .expect("set");
         assert_eq!(pushed_lines(&adapter, 0), vec![10]);
 
         set_breakpoints_muted(&ctx, &f.project_id, true)
@@ -409,6 +440,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn mute_sync_fans_out_to_every_live_session() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let ctx = f.ctx();
+        let first = FakeAdapter::start().await;
+        let second = FakeAdapter::start().await;
+        f.with_session(&first).await;
+        f.with_session(&second).await;
+        set_breakpoints(&ctx, &f.project_id, "/proj/a.go", vec![line(10, true)])
+            .await
+            .expect("set");
+
+        set_breakpoints_muted(&ctx, &f.project_id, true)
+            .await
+            .expect("mute");
+        set_breakpoints_muted(&ctx, &f.project_id, false)
+            .await
+            .expect("unmute");
+
+        assert_eq!(first.breakpoint_requests().len(), 3);
+        assert_eq!(second.breakpoint_requests().len(), 3);
+        assert!(pushed_lines(&first, 1).is_empty());
+        assert!(pushed_lines(&second, 1).is_empty());
+        assert_eq!(pushed_lines(&first, 2), vec![10]);
+        assert_eq!(pushed_lines(&second, 2), vec![10]);
+    }
+
     /// 磁盘值只在首次访问并入一次；此后内存是真相（不会被磁盘旧值回灌）。
     ///
     /// 回归背景：旧实现"锁外读盘 + 无差别 insert"会在并发路径上用磁盘旧值覆盖
@@ -425,15 +484,9 @@ mod tests {
         let loaded = get_breakpoints(&ctx, &f.project_id).await.expect("load");
         assert_eq!(loaded.iter().map(|b| b.line).collect::<Vec<_>>(), vec![10]);
 
-        set_breakpoints(
-            &ctx,
-            &f.project_id,
-            "/proj/a.go",
-            vec![line(20, true)],
-            None,
-        )
-        .await
-        .expect("set");
+        set_breakpoints(&ctx, &f.project_id, "/proj/a.go", vec![line(20, true)])
+            .await
+            .expect("set");
 
         let after = get_breakpoints(&ctx, &f.project_id).await.expect("get");
         assert_eq!(
@@ -471,7 +524,7 @@ mod tests {
             Err(AppError::NotFound(_))
         ));
         assert!(matches!(
-            set_breakpoints(&ctx, "missing", "/a.go", Vec::new(), None).await,
+            set_breakpoints(&ctx, "missing", "/a.go", Vec::new()).await,
             Err(AppError::NotFound(_))
         ));
     }

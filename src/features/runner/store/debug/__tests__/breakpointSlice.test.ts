@@ -6,7 +6,6 @@ import { useNotificationStore } from '@/shared/store/notificationStore';
 import type * as DebugApi from '../../../api/debugApi';
 import type { BreakpointSpec } from '../../../types';
 import { useDebugStore } from '../../debugStore';
-import { mergeBreakpointEntries } from '../breakpointSlice';
 
 const dapSetBreakpoints = vi.hoisted(() => vi.fn());
 const dapGetBreakpoints = vi.hoisted(() => vi.fn());
@@ -54,12 +53,9 @@ describe('breakpointSlice.toggleBreakpoint', () => {
 
     expect(fileEntries('p1', '/proj/a.go')).toEqual([{ line: 10, enabled: true }]);
     // 下发的是全文件 entries（含 enabled），后端按 effective 过滤。
-    expect(dapSetBreakpoints).toHaveBeenCalledWith(
-      'p1',
-      '/proj/a.go',
-      [{ line: 10, enabled: true }],
-      null,
-    );
+    expect(dapSetBreakpoints).toHaveBeenCalledWith('p1', '/proj/a.go', [
+      { line: 10, enabled: true },
+    ]);
   });
 
   it('存在性 toggle：已有行 → 删除', async () => {
@@ -80,7 +76,7 @@ describe('breakpointSlice.setBreakpointEnabled', () => {
     expect(useDebugStore.getState().breakpoints).toEqual({});
   });
 
-  it('乐观改单个位 + 回填 verified（remap 不丢 enabled）', async () => {
+  it('乐观改单个位：项目意图保留全部行（适配器回显不覆盖共享意图）', async () => {
     useDebugStore.setState({
       breakpoints: {
         p1: {
@@ -91,7 +87,8 @@ describe('breakpointSlice.setBreakpointEnabled', () => {
         },
       },
     });
-    // 启用 20 → 有效行 [10,20]；适配器把 20 重映射到 21（verified）→ 21 继承 enabled（remap 不丢）。
+    // 适配器回显属 session 应用状态；多 session 下不存在「一个回显代表全项目」的
+    // 安全表示，因此项目意图必须原样保留（含 disabled 位）。
     dapSetBreakpoints.mockResolvedValue([
       { filePath: '/proj/a.go', line: 10, verified: true, enabled: true },
       { filePath: '/proj/a.go', line: 21, verified: true, enabled: true },
@@ -102,7 +99,7 @@ describe('breakpointSlice.setBreakpointEnabled', () => {
     const entries = fileEntries('p1', '/proj/a.go');
     expect(entries).toEqual([
       { line: 10, enabled: true },
-      { line: 21, enabled: true },
+      { line: 20, enabled: true },
     ]);
   });
 
@@ -119,69 +116,6 @@ describe('breakpointSlice.setBreakpointEnabled', () => {
     expect(fileEntries('p1', '/proj/a.go')).toEqual([{ line: 10, enabled: true }]);
     expect(notify).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
     notify.mockRestore();
-  });
-});
-
-describe('mergeBreakpointEntries（评审 P2 冲突策略）', () => {
-  it('同行为一 entry；适配器确认行 enabled 优先（remap 落相邻行）', () => {
-    // 42 enabled、43 disabled；适配器把 42 重映射到 43 → 43 变一个 enabled entry。
-    const sent = [
-      { line: 42, enabled: true },
-      { line: 43, enabled: false },
-    ];
-    const returned = [{ filePath: '/p', line: 43, verified: true, enabled: true }];
-    expect(mergeBreakpointEntries(sent, returned)).toEqual([{ line: 43, enabled: true }]);
-  });
-
-  it('offline 回显（verified=false）沿用 UI 的 enabled 位', () => {
-    const sent = [
-      { line: 10, enabled: true },
-      { line: 20, enabled: false },
-    ];
-    const returned = [
-      { filePath: '/p', line: 10, verified: false, enabled: true },
-      { filePath: '/p', line: 20, verified: false, enabled: true },
-    ];
-    expect(mergeBreakpointEntries(sent, returned)).toEqual([
-      { line: 10, enabled: true },
-      { line: 20, enabled: false },
-    ]);
-  });
-
-  it('live 部分确认：verified=false 的 enabled 行保留在模型（未确认 ≠ 删除）', () => {
-    // 适配器确认了 10、但 20 暂未确认（如所在文件尚未加载）——20 必须留在模型，
-    // 否则下一次下发会把 20 从磁盘上也删掉。
-    const sent = [
-      { line: 10, enabled: true },
-      { line: 20, enabled: true },
-    ];
-    const returned = [
-      { filePath: '/p', line: 10, verified: true, enabled: true },
-      { filePath: '/p', line: 20, verified: false, enabled: true },
-    ];
-    expect(mergeBreakpointEntries(sent, returned)).toEqual([
-      { line: 10, enabled: true },
-      { line: 20, enabled: true },
-    ]);
-  });
-
-  it('live 全未确认：disabled 行不被回显吞掉（回显只含 effective 行）', () => {
-    // 实时路径的回显只覆盖下发过的有效行（enabled && !muted），disabled 行不在其中；
-    // 模型必须保留 15（disabled），不能按回显行重建而丢掉它。
-    const sent = [
-      { line: 10, enabled: true },
-      { line: 15, enabled: false },
-      { line: 20, enabled: true },
-    ];
-    const returned = [
-      { filePath: '/p', line: 10, verified: false, enabled: true },
-      { filePath: '/p', line: 20, verified: false, enabled: true },
-    ];
-    expect(mergeBreakpointEntries(sent, returned)).toEqual([
-      { line: 10, enabled: true },
-      { line: 15, enabled: false },
-      { line: 20, enabled: true },
-    ]);
   });
 });
 

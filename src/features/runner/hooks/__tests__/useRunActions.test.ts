@@ -10,6 +10,7 @@ const mockStartJavaDebug = vi.hoisted(() => vi.fn());
 const mockSetJavaBackendLabel = vi.hoisted(() => vi.fn());
 const mockOpenDebugPanel = vi.hoisted(() => vi.fn());
 const mockPushConsole = vi.hoisted(() => vi.fn());
+const mockPushLaunchConsole = vi.hoisted(() => vi.fn());
 const mockInvoke = vi.hoisted(() => vi.fn());
 const mockHomeDir = vi.hoisted(() => vi.fn());
 const mockBeforeStart = vi.hoisted(() => vi.fn(async () => true));
@@ -45,9 +46,17 @@ vi.mock('@/features/runner/store/debugStore', () => ({
       setPanelError: vi.fn(),
       attachSession: vi.fn(),
       openPanel: mockOpenDebugPanel,
-      pushConsole: mockPushConsole,
-      claimConsole: vi.fn(),
+      pushConsoleFor: mockPushConsole,
+      pushLaunchConsole: mockPushLaunchConsole,
+      beginLaunch: vi.fn(),
+      completeLaunch: vi.fn(),
+      failLaunch: vi.fn(),
       refreshStackAndVars: vi.fn(),
+      projectErrors: {},
+      projectDiagnostics: {},
+      sessionsById: {},
+      selectedSessionIdByProject: {},
+      launchingProjects: {},
     }),
   },
 }));
@@ -59,13 +68,17 @@ vi.mock('@/features/runner/store/javaDebugStore', () => ({
       startJavaAttach: mockStartJavaAttach,
       startJavaDebug: mockStartJavaDebug,
       setBackendLabel: mockSetJavaBackendLabel,
+      backendLabelForSession: () => null,
+      bindSessionBackend: vi.fn(),
       markHostFallback: vi.fn(),
       clearHostFallback: vi.fn(),
       isHostFallback: () => false,
       resetSession: vi.fn(),
+      hasZeroTestReported: () => false,
       markZeroTestReported: vi.fn(),
-      backendLabel: null,
-      zeroTestReported: false,
+      backendLabelBySession: {},
+      zeroTestReportedBySession: {},
+      pendingBackendLabelByProject: {},
     }),
   },
 }));
@@ -107,6 +120,7 @@ describe('useRunActions', () => {
     mockStartJavaAttach.mockReset();
     mockOpenDebugPanel.mockReset();
     mockPushConsole.mockReset();
+    mockPushLaunchConsole.mockReset();
     mockInvoke.mockReset();
     useNotificationStore.setState({ notifications: [], unreadCount: 0 });
     clearCargoManifestCache();
@@ -1081,16 +1095,20 @@ describe('useRunActions', () => {
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
       await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith('proj-1', {
-        name: 'Debug main',
-        type: 'go',
-        request: 'launch',
-        program: '/tmp/proj/.neeko/test-bin/main',
-        cwd: '/tmp/proj',
-        mode: 'exec',
-        args: [],
-        stopOnEntry: false,
-      });
+      expect(mockStartWithConfig).toHaveBeenCalledWith(
+        'proj-1',
+        {
+          name: 'Debug main: cmd/agent',
+          type: 'go',
+          request: 'launch',
+          program: '/tmp/proj/.neeko/test-bin/main',
+          cwd: '/tmp/proj',
+          mode: 'exec',
+          args: [],
+          stopOnEntry: false,
+        },
+        { originSource: 'cmd/agent/main.go' },
+      );
       expect(mockStart).not.toHaveBeenCalled();
     });
 
@@ -1124,16 +1142,20 @@ describe('useRunActions', () => {
         }),
       );
       await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith('proj-1', {
-        name: 'Debug main',
-        type: 'go',
-        request: 'launch',
-        program: '/tmp/proj/.neeko/test-bin/main',
-        cwd: '/tmp/proj',
-        mode: 'exec',
-        args: [],
-        stopOnEntry: false,
-      });
+      expect(mockStartWithConfig).toHaveBeenCalledWith(
+        'proj-1',
+        {
+          name: 'Debug main: cmd/agent',
+          type: 'go',
+          request: 'launch',
+          program: '/tmp/proj/.neeko/test-bin/main',
+          cwd: '/tmp/proj',
+          mode: 'exec',
+          args: [],
+          stopOnEntry: false,
+        },
+        { originSource: '/tmp/proj/cmd/agent/main.go' },
+      );
     });
 
     it('Go：构建报错只在 stderr 时也落 DebugPanel console', async () => {
@@ -1164,7 +1186,8 @@ describe('useRunActions', () => {
           true,
         ),
       );
-      expect(mockPushConsole).toHaveBeenCalledWith(
+      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+        'proj-1',
         'err',
         expect.stringContaining('directory not found'),
       );
@@ -1199,15 +1222,19 @@ describe('useRunActions', () => {
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 1, language: 'rust' } }));
 
       await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith('proj-1', {
-        name: 'Debug main',
-        type: 'lldb',
-        request: 'launch',
-        program: '/tmp/proj/target/debug/app',
-        cwd: '/tmp/proj',
-        args: [],
-        stopOnEntry: false,
-      });
+      expect(mockStartWithConfig).toHaveBeenCalledWith(
+        'proj-1',
+        {
+          name: 'Debug main: proj',
+          type: 'lldb',
+          request: 'launch',
+          program: '/tmp/proj/target/debug/app',
+          cwd: '/tmp/proj',
+          args: [],
+          stopOnEntry: false,
+        },
+        { originSource: 'src/main.rs' },
+      );
     });
 
     it('Java：编译产物预检通过 → startJavaAttach（jdwp 命令）', async () => {
@@ -1228,8 +1255,9 @@ describe('useRunActions', () => {
         'java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0' +
           " -cp '/tmp/proj/target/classes:/tmp/proj/target/test-classes' com.example.App",
         '/tmp/proj',
-        'main',
+        'Debug main: com.example.App',
         ['/tmp/proj/target/classes', '/tmp/proj/target/test-classes'],
+        'src/main/java/com/example/App.java',
       );
     });
 
@@ -1308,7 +1336,11 @@ describe('useRunActions', () => {
 
       // pending：点击瞬间 DebugPanel 打开（console tab + 构建中提示），Task Console 永不参与
       await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('console'));
-      expect(mockPushConsole).toHaveBeenCalledWith('sys', expect.stringContaining('Building'));
+      expect(mockPushConsole).toHaveBeenCalledWith(
+        'proj-1',
+        'sys',
+        expect.stringContaining('Building'),
+      );
       // 无头构建：一次独立 invoke，无任务会话、无 observer
       await waitFor(() =>
         expect(mockInvoke).toHaveBeenCalledWith('debug_build_test_binary', {
@@ -1323,15 +1355,19 @@ describe('useRunActions', () => {
       expect(useTaskStore.getState().consolePanelOpen).toBe(false);
 
       await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith('proj-1', {
-        name: 'Debug test: parse_simple',
-        type: 'lldb',
-        request: 'launch',
-        program: '/tmp/proj/target/debug/deps/neeko-abc123',
-        cwd: '/tmp/proj',
-        args: ['parse_simple'],
-        stopOnEntry: false,
-      });
+      expect(mockStartWithConfig).toHaveBeenCalledWith(
+        'proj-1',
+        {
+          name: 'Debug test: proj::parse_simple',
+          type: 'lldb',
+          request: 'launch',
+          program: '/tmp/proj/target/debug/deps/neeko-abc123',
+          cwd: '/tmp/proj',
+          args: ['parse_simple'],
+          stopOnEntry: false,
+        },
+        { originSource: 'src/lib.rs' },
+      );
     });
 
     it('should_append_manifest_path_for_tauri_layout_projects', async () => {
@@ -1482,7 +1518,8 @@ describe('useRunActions', () => {
       expect(mockStart).not.toHaveBeenCalled();
       // 失败落 DebugPanel console（附构建日志尾部），Task Console 无会话
       expect(mockOpenDebugPanel).toHaveBeenCalledWith('console');
-      expect(mockPushConsole).toHaveBeenCalledWith(
+      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+        'proj-1',
         'err',
         expect.stringContaining('unresolved import'),
       );
@@ -1620,7 +1657,11 @@ describe('useRunActions', () => {
 
       // pending：DebugPanel 打开，Task Console 永不参与
       await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('console'));
-      expect(mockPushConsole).toHaveBeenCalledWith('sys', expect.stringContaining('Building'));
+      expect(mockPushConsole).toHaveBeenCalledWith(
+        'proj-1',
+        'sys',
+        expect.stringContaining('Building'),
+      );
       // 无头构建：go test -c + 显式 `-o`（gitignored .neeko/）+ 无优化 -gcflags
       await waitFor(() =>
         expect(mockInvoke).toHaveBeenCalledWith('debug_build_test_binary', {
@@ -1635,16 +1676,20 @@ describe('useRunActions', () => {
 
       // dlv exec launch：program = `-o` 显式产物绝对路径；type go + mode exec
       await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith('proj-1', {
-        name: 'Debug test: TestAdd',
-        type: 'go',
-        request: 'launch',
-        program: '/tmp/proj/.neeko/test-bin/TestAdd',
-        cwd: '/tmp/proj',
-        mode: 'exec',
-        args: ['^TestAdd$'],
-        stopOnEntry: false,
-      });
+      expect(mockStartWithConfig).toHaveBeenCalledWith(
+        'proj-1',
+        {
+          name: 'Debug test: pkg/math.TestAdd',
+          type: 'go',
+          request: 'launch',
+          program: '/tmp/proj/.neeko/test-bin/TestAdd',
+          cwd: '/tmp/proj',
+          mode: 'exec',
+          args: ['^TestAdd$'],
+          stopOnEntry: false,
+        },
+        { originSource: 'pkg/math/add_test.go' },
+      );
     });
 
     it('should_not_start_go_session_when_go_build_fails', async () => {
@@ -1672,7 +1717,11 @@ describe('useRunActions', () => {
       await waitFor(() => expect(notifiedWith('Build failed')).toBe(true));
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockPushConsole).toHaveBeenCalledWith('err', expect.stringContaining('undefined'));
+      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+        'proj-1',
+        'err',
+        expect.stringContaining('undefined'),
+      );
     });
 
     it('should_build_go_test_binary_from_canonical_absolute_file_path', async () => {
@@ -1750,7 +1799,11 @@ describe('useRunActions', () => {
 
       // pending：DebugPanel 打开 + 启动 JVM 提示
       await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('console'));
-      expect(mockPushConsole).toHaveBeenCalledWith('sys', expect.stringContaining('Java test JVM'));
+      expect(mockPushConsole).toHaveBeenCalledWith(
+        'proj-1',
+        'sys',
+        expect.stringContaining('Java test JVM'),
+      );
 
       // attach-first：单条后端命令承载 spawn JVM + attach 全流程，无无头构建
       await waitFor(() => expect(mockStartJavaAttach).toHaveBeenCalledTimes(1));
@@ -1761,8 +1814,9 @@ describe('useRunActions', () => {
           " --class-path='/tmp/proj/target/classes:/tmp/proj/target/test-classes'" +
           " -m 'com.example.CalculatorTest#testAdd' --reports-dir='/tmp/proj/.neeko/junit-reports'",
         '/tmp/proj',
-        'testAdd',
+        'Debug test: com.example.CalculatorTest#testAdd',
         ['/tmp/proj/target/classes', '/tmp/proj/target/test-classes'],
+        expect.stringContaining('CalculatorTest.java'),
       );
       // 不触发无头构建（debug_build_test_binary 仅用于 mvn classpath 生成；无 pom 时零调用）
       expect(mockInvoke.mock.calls.some((c) => c[0] === 'debug_build_test_binary')).toBe(false);
@@ -1788,8 +1842,9 @@ describe('useRunActions', () => {
         'proj-1',
         expect.stringContaining("--reports-dir='/tmp/wt/neeko/.neeko/junit-reports'"),
         '/tmp/wt/neeko',
-        'testAdd',
+        'Debug test: com.example.CalculatorTest#testAdd',
         ['/tmp/wt/neeko/target/classes', '/tmp/wt/neeko/target/test-classes'],
+        expect.stringContaining('CalculatorTest.java'),
       );
     });
 
@@ -1853,11 +1908,12 @@ describe('useRunActions', () => {
           " -m 'com.tomgs.algorithm.base.BaseTest#test0'" +
           " --reports-dir='/tmp/proj/learning-algorithm/.neeko/junit-reports'",
         '/tmp/proj/learning-algorithm',
-        'test0',
+        'Debug test: com.tomgs.algorithm.base.BaseTest#test0',
         [
           '/tmp/proj/learning-algorithm/target/classes',
           '/tmp/proj/learning-algorithm/target/test-classes',
         ],
+        expect.stringContaining('BaseTest.java'),
       );
     });
 
@@ -1896,12 +1952,14 @@ describe('useRunActions', () => {
       );
 
       await waitFor(() =>
-        expect(mockPushConsole).toHaveBeenCalledWith(
+        expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+          'proj-1',
           'err',
           expect.stringContaining('compilation failed'),
         ),
       );
-      expect(mockPushConsole).toHaveBeenCalledWith(
+      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+        'proj-1',
         'err',
         expect.stringContaining('cannot find symbol'),
       );
@@ -2214,7 +2272,9 @@ describe('useRunActions', () => {
       if (debugItem.separator === true) throw new Error('expected a subtest Debug item at index 4');
       act(() => debugItem.action());
 
-      await waitFor(() => expect(mockPushConsole).toHaveBeenCalledWith('err', expect.anything()));
+      await waitFor(() =>
+        expect(mockPushLaunchConsole).toHaveBeenCalledWith('proj-1', 'err', expect.anything()),
+      );
       expect(mockStartWithConfig).not.toHaveBeenCalled();
     });
 

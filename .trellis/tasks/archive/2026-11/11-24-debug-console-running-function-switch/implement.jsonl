@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "DAP registry、启动替换策略、事件身份与断点 fan-out 约束"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "sessionId keyed store、单一派生点与项目隔离状态规则"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Debug header selector、组件边界与可访问控件规则"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端 store/hook/component 测试与 mock 约定"}

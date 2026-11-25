@@ -290,6 +290,9 @@ describe('护栏 10：Debug store 切片结构', () => {
     'stopGeneration.ts',
     'types.ts',
     'variableSlice.ts',
+    'sessionLaunch.ts',
+    'sessionRecord.ts',
+    'sessionSelectors.ts',
   ].map((n) => `${DEBUG_DIR}/${n}`);
 
   it('store/debug/ 的文件集与白名单一致', () => {

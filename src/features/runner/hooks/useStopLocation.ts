@@ -21,8 +21,8 @@ import { useShallow } from 'zustand/shallow';
 
 import { useProjectStore } from '@/shared/store/projectStore';
 
-import { isSessionVisibleFor } from '../sessionVisibility';
 import type { StopLocation } from '../stopLocation';
+import { selectedSessionForProject } from '../store/debug/sessionSelectors';
 import { useDebugStore } from '../store/debugStore';
 
 export interface StopLocationView extends StopLocation {
@@ -37,19 +37,25 @@ export interface StopLocationView extends StopLocation {
 
 /** 当前可见会话的停点位置；无会话 / 别项目会话 / 无位置 → null。 */
 export function useStopLocation(): StopLocationView | null {
-  const { location, locationSeq, session, status } = useDebugStore(
-    useShallow((s) => ({
-      location: s.location,
-      locationSeq: s.locationSeq,
-      session: s.session,
-      status: s.session?.status ?? null,
-    })),
-  );
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
+  const { location, locationSeq, session, status } = useDebugStore(
+    useShallow((state) => {
+      const record = selectedSessionForProject(state, activeProjectId);
+      return {
+        location: record?.location ?? null,
+        locationSeq: record?.locationSeq ?? 0,
+        session: record?.info ?? null,
+        status: record?.info.status ?? null,
+      };
+    }),
+  );
 
   return useMemo(
     () =>
-      location && isSessionVisibleFor(session, activeProjectId)
+      location &&
+      session?.projectId === activeProjectId &&
+      status !== 'terminated' &&
+      status !== 'ended'
         ? {
             identity: location.identity,
             line: location.line,

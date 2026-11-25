@@ -164,11 +164,56 @@ WSL 项目的根可能是 `\\wsl$\…` UNC 路径，同步读会占住 worker �
   「能读不能写」的假可编辑 tab（`navigate.ts::workspaceRootFor` 据此不取会话快照）。
 - **信任模型**：与 git 域一致 —— 前端 `workspaceStore` 是单元清单的事实源，后端只做
   词法校验 + canonicalize（`WorkspaceRef::resolve`），不额外调 `git worktree list` 验成员资格。
-- **不做**（已登记缺口）：LSP 会话跟随 worktree 根；会话按单元并行（当前维持
-  「一个项目一个活动会话」）。
+- **不做**（已登记缺口）：LSP 会话跟随 worktree 根；DAP session 仍按 projectId 归属，但允许同一项目多条 session 并行，每条保存自己的 `ExecTarget`。项目切换由前端停止该项目全部 live session。
 
 护栏：`dap::project_context::tests::resolve_exec_workspace_*`、`dap::launch_support::tests::resolve_build_dir_*`、
 前端 `sessionSlice.test.ts` / `useRunActions.test.ts` / `navigate.test.ts` 的 worktree 用例。
+
+### 2.12 同一项目允许多条 live session（每条自带执行环境）
+
+> 2026-11-24 起生效。此前是「一个项目一个活动会话」，`launch_session` 会先 `take_project`
+> 停掉既有会话 —— 新起一个调试目标就覆盖旧目标。
+
+- **注册表按 `sessionId` 拥有，按 `projectId` 过滤**：`SessionRegistry` 只有 `insert` /
+  `get` / `take` / `snapshot_for_project`。**没有** `first_for_project`（多 session 下
+  "第一个"没有语义），也**没有** `take_project`（启动路径不再批量停）。
+- **启动不替换**：`launch_session` 不碰既有会话。同项目第二条 session 必须让第一条继续
+  跑（锁定用例 `launching_a_second_session_does_not_stop_the_first`：两条都不出现
+  `disconnect`）。
+- **每条 session 保存自己的 `ExecTarget`**（`DapSession::execution_target()`）：
+  实时断点的路径翻译必须复用它，**禁止**按 project 根重新解析执行环境
+  （`breakpoints/service.rs::adapter_path_for_session`）。worktree 场景下 project 根与
+  会话的单元根可以不同，重解析会把断点翻到另一个目录。
+- **IPC 按项目列**：`dap_list_sessions(project_id)` 只回该项目；`dap_get_session`
+  已删除（"当前那一条"在多 session 下不存在）。
+- **释放职责在前端**：项目切换时由 `useDebugSessionLifecycle` 对离开项目逐条
+  `stopSilent`（保留前端终态快照 / Console / Rerun 意图）。后端不主动回收 —— 它不知道
+  "用户离开了这个项目"。
+
+### 2.13 断点：用户意图是项目级，适配器视图是 session 级
+
+两个层次**不可互写**，这是 2.12 的直接推论。
+
+| 层 | 归属 | 内容 |
+|---|---|---|
+| 用户意图 | 项目级（`breakpoints/store.rs` + 磁盘） | 全量替换语义，含 disabled 位 |
+| 适配器应用 | session 级（只在内存里、随会话消失） | `verified` / remap 后的实际行 |
+
+- `set_breakpoints` / `set_breakpoints_muted` **fan-out 到该项目每条 live session**；
+  单条失败只 `log::warn` 并继续（一条会话的适配器异常不该让其余会话与 UI 回滚）。
+- **IPC 回传是项目意图快照**（含 disabled 行、`verified` 恒 `false`），不是某一个适配器
+  的 verified/remap 视图 —— 多 session 下不存在"一个回显代表全项目"的安全表示。
+  前端 `breakpointSlice.ts` 因此**不再** `mergeBreakpointEntries`。
+- 启动/重跑路径（`source_translation::adapter_breakpoints`）同样逐 session 翻译，
+  且与实时路径共用唯一过滤点 `effective_breakpoints`（见 2.3）。
+- 反例（不要做）：让最后一次 `setBreakpoints` 的回显覆盖项目意图 —— 会静默改写用户的
+  断点行号，且随"最后一条会话是谁"抖动。
+
+**验证点**：`breakpoints/service.rs::{set_breakpoints_fans_out_to_every_live_session,
+set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
+`launch.rs::launching_a_second_session_does_not_stop_the_first`、
+`sessions/registry.rs::take_only_removes_the_target_session`。
+
 
 ---
 
@@ -184,6 +229,9 @@ WSL 项目的根可能是 `\\wsl$\…` UNC 路径，同步读会占住 worker �
 | 给 launch 配置回落第一个配置 | 点 A 文件却跑 B 的配置 | 已回传 `DapSessionInfo.config_name`；如需显式提示，走 route 级 note 通道（待做） |
 | 用例测试经门面（`state.dap_manager.*`） | 门面被迫长测试专用 API，断言绑在转调层 | 用 `DapFixture` + `ctx()` 直调模块函数 |
 | 删除方法时按"缩进处"定位 | 残留孤儿 `///` 文档（clippy `empty_line_after_doc_comments` 拦截） | 删除时按**行首**定位并连同 `#[attr]`/`///` 一起摘除 |
+| 用 `first_for_project` / `take_project` 找"这个项目的会话" | 多 session 下静默只处理到一条（另一条既不停也不更新断点） | `snapshot_for_project` + 逐条遍历（2.12） |
+| 实时断点路径翻译按 project 根重新 `resolve_project` | worktree 会话的断点翻到主仓目录 ⇒ 永不命中 | `session.execution_target()`（2.12） |
+| 把某个适配器的 `verified`/remap 回显写回项目意图 | 用户断点行号被静默改写，且随"最后一条会话"抖动 | 回传项目意图快照；适配器视图只留 session 内（2.13） |
 | 测试夹具硬编码 `/opt/…` 类 POSIX 绝对路径 | Windows 上无盘符前缀，`Path::is_absolute()` 为 false，授权守卫（!is_absolute → deny）必拒 —— 本地绿、Windows CI 红 | tempdir 推导平台绝对路径（Windows 盘符 / Unix 均成立）；已踩三次（`source_translation.rs`、`manager.rs` 外部源码授权链路、`common/paths.rs` 的 `NEEKO_DB_DIR` 覆写被判成非绝对）。红线 13（全文见 `src-tauri/AGENTS.md`） |
 
 ---
@@ -204,7 +252,7 @@ WSL 项目的根可能是 `\\wsl$\…` UNC 路径，同步读会占住 worker �
 
 | 模块 | 测什么 | 需要什么夹具 |
 |---|---|---|
-| `launch.rs` | 启动/重跑、别名归一、debuggee note、**plan 三态分发** | `DapFixture` + `FakeAdapter`（直调 `launch_session` / `start_language_debug`） |
+| `launch.rs` | 启动/重跑、别名归一、debuggee note、**plan 三态分发**、**多 session 并存** | `DapFixture` + `FakeAdapter`（直调 `launch_session` / `start_language_debug`） |
 | `breakpoints/service.rs` | 断点全链路、mute 同步、落盘/装载 | `DapFixture` + `DapSession::connect` |
 | `source_translation.rs` | 身份翻译、授权判定、非 UTF-8 拒绝 | 合成帧 + fake 语言端口（无需会话） |
 | `manager.rs` | **仅门面契约**：`NotFound` 口径、`stop_session` 幂等、外部源码入口、断点落盘 roundtrip（`set_breakpoints_persists_disabled_and_muted`，disabled+muted 持久化只经公开 IPC 面可见） | `FakeAdapter` + 唯一 seam |
@@ -225,7 +273,5 @@ WSL 项目的根可能是 `\\wsl$\…` UNC 路径，同步读会占住 worker �
   > 修前只读规范键 ⇒ 用户写 `adapterBinaries.rust` 被**静默忽略**、回落默认探测
   > （"我配了路径却没生效"）。修法是在**读取入口归一**，而不是在消费侧加别名回落 ——
   > 后者才是红线 12 禁止的"别名匹配掩盖"（全文见 `src/AGENTS.md`）。
-- `set_breakpoints` 的回传是**适配器视图**（只含 `effective` 行）+ 身份改写回规范身份，
-  **不是内存全量**。前端 `mergeBreakpointEntries(next, returned)` 用本地 `next`（全量、
-  含 `enabled` 位）与回传**合并**，因此 disabled 条目在客户端保留、`verified` 以后端为准。
-  改动回传口径前先看 `src/features/runner/store/debug/breakpointSlice.ts`。
+- `set_breakpoints` 写入项目级用户意图后，对该 project 的每条 live session 独立执行路径翻译与 `setBreakpoints`；`set_breakpoints_muted` 同样 fan-out。实时下发失败按 session/file 记日志并继续，不回滚已经写入的项目意图。
+- `set_breakpoints` IPC 回传**项目意图快照**（包括 disabled 行），不再回传某一适配器的 verified/remap 视图。适配器应用状态属于 session-local；禁止把它合并回项目级用户意图。改变回传口径前同步检查 `src/features/runner/store/debug/breakpointSlice.ts`。

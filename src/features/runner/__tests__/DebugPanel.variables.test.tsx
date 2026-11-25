@@ -29,29 +29,51 @@ function seed(overrides: Record<string, unknown> = {}) {
     activeProjectId: 'p1',
     activeProject: { id: 'p1' } as never,
   });
+  const {
+    session: sessionOverride,
+    error: _error,
+    errorProjectId: _errorProjectId,
+    ...recordOverrides
+  } = overrides;
   useDebugStore.setState({
     panelOpen: true,
     panelTab: 'session',
-    session: {
-      sessionId: 's1',
-      projectId: 'p1',
-      projectPath: '/proj',
-      configName: 'cfg',
-      status: 'stopped',
-    },
-    frames: [],
-    variables: [root],
-    childrenByRef: {},
-    expandedRefs: {},
-    loadingRefs: {},
-    varErrors: {},
-    selectedFrameId: null,
-    location: null,
-    locationSeq: 0,
-    generation: null,
-    error: null,
-    ...overrides,
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    projectDiagnostics: {},
+    projectErrors: {},
   });
+  if (sessionOverride !== null) {
+    const info = {
+      sessionId: 's1',
+      projectId: (sessionOverride as { projectId?: string } | undefined)?.projectId ?? 'p1',
+      projectPath:
+        (sessionOverride as { projectPath?: string } | undefined)?.projectPath ?? '/proj',
+      configName: (sessionOverride as { configName?: string } | undefined)?.configName ?? 'cfg',
+      status:
+        (
+          sessionOverride as
+            | { status?: 'starting' | 'running' | 'stopped' | 'terminated' | 'ended' }
+            | undefined
+        )?.status ?? 'stopped',
+    } as const;
+    const record = useDebugStore.getState().registerSession(info);
+    useDebugStore.setState({
+      sessionsById: {
+        ...useDebugStore.getState().sessionsById,
+        [info.sessionId]: {
+          ...record,
+          variables: [root],
+          ...recordOverrides,
+        },
+      },
+    });
+  }
+
+  // 横幅的结构化来源是 `projectErrors`（不是从诊断日志反推）。
+  if (_error && _errorProjectId) {
+    useDebugStore.setState({ projectErrors: { [_errorProjectId]: _error as string } });
+  }
 }
 
 beforeEach(() => {
@@ -91,17 +113,19 @@ describe('DebugPanel variables tree', () => {
     // toggleVariableExpand is async — settle via waitFor instead of act.
     fireEvent.click(screen.getByLabelText('Collapse'));
     await waitFor(() => expect(screen.queryByText('fetched_at')).not.toBeInTheDocument());
-    expect(useDebugStore.getState().expandedRefs[100]).toBe(false);
+    expect(useDebugStore.getState().sessionsById.s1.expandedRefs[100]).toBe(false);
 
     fireEvent.click(screen.getByLabelText('Expand'));
-    await waitFor(() => expect(useDebugStore.getState().expandedRefs[100]).toBe(true));
+    await waitFor(() =>
+      expect(useDebugStore.getState().sessionsById.s1.expandedRefs[100]).toBe(true),
+    );
   });
 
   it('should_lazy_fetch_children_on_first_expand', async () => {
     const spy = vi.spyOn(useDebugStore.getState(), 'toggleVariableExpand');
     render(<DebugPanel />);
     fireEvent.click(screen.getByLabelText('Expand'));
-    await waitFor(() => expect(spy).toHaveBeenCalledWith(100));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(100, 's1'));
     spy.mockRestore();
   });
 

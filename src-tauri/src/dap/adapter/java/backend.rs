@@ -150,7 +150,7 @@ impl JavaBackend {
         } = JavaDebuggee::launch(&exec.target, &command, dir.as_str()).await?;
         // ── 4. attach 配置（JavaAdapter.build_launch_args 消费 port）───────────
         let config = LaunchConfig {
-            name: format!("Debug test: {test_name}"),
+            name: test_name.clone(),
             type_: "java".into(),
             request: "attach".into(),
             program: None,
@@ -266,7 +266,7 @@ impl JavaBackend {
 
         let dir = launch_support::resolve_build_dir(&exec.target, &exec.root, &target.cwd).await?;
         let config = LaunchConfig {
-            name: format!("Debug test: {}", target.test_name),
+            name: target.test_name.clone(),
             type_: "java".into(),
             request: "launch".into(),
             program: None,

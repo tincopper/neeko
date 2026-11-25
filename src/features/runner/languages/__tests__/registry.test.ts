@@ -157,6 +157,8 @@ describe('计划产出 — 表驱动分发（无 lang 分支）', () => {
     expect(rust?.command).toContain("RUSTC_BOOTSTRAP=1 cargo test 'parse_simple'");
     expect(rust?.cwd).toBe('/tmp/proj');
     expect(rust?.configId).toBe('testcase:run:rust:src/lib.rs:parse_simple');
+    // Run 名与 Debug 同一套构造（crate 作用域 = 清单目录末段）；缺失就会退化成整行命令。
+    expect(rust?.label).toBe('Run test: proj::parse_simple');
 
     // Go：包目录经 io 探测（此处恒 false → 回退文件所在目录 = cwd 相对）。
     const go = await runnerFor('go').planTestRun({
@@ -166,6 +168,7 @@ describe('计划产出 — 表驱动分发（无 lang 分支）', () => {
       io: stubIo,
     });
     expect(go?.command).toBe("go test -run '^TestAdd$' -json './pkg/math'");
+    expect(go?.label).toBe('Run test: pkg/math.TestAdd');
 
     // TS：无 main / 无前置；报告落 run 根（vitest json reporter）。
     const ts = await runnerFor('ts').planTestRun({
@@ -175,6 +178,7 @@ describe('计划产出 — 表驱动分发（无 lang 分支）', () => {
       io: stubIo,
     });
     expect(ts?.command).toContain("pnpm vitest run 'src/a.test.ts' -t 'adds'");
+    expect(ts?.label).toBe('Run test: src/a.test.ts:adds');
   });
 
   it('planMainRun：main 语言的计划与 run 同根同源（configId 走 main 前缀）', async () => {
@@ -186,6 +190,7 @@ describe('计划产出 — 表驱动分发（无 lang 分支）', () => {
     });
     expect(go?.command).toBe("go run './cmd/agent'");
     expect(go?.configId).toBe('main:go:cmd/agent/main.go');
+    expect(go?.label).toBe('Run main: cmd/agent');
 
     // ts 无 main 概念 → 显式 null（防御性，不可达）。
     const ts = await runnerFor('ts').planMainRun({

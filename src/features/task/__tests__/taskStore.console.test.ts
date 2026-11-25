@@ -91,6 +91,33 @@ describe('task store runTask options (programmatic runs)', () => {
     expect(useTaskStore.getState().consoleSessions[0].status).toBe('idle');
   });
 
+  /**
+   * 回归：编辑器 gutter 的 Run 没有对应 task 配置，`resolveTaskName` 找不到配置时
+   * 会回退成整行 shell 命令 —— 用户看到 Console tab 标签就是 `cargo test ...`。
+   * 语言模块产出的 `name` 必须优先，且重跑（复用同一 tab）时也要刷新。
+   */
+  it('should_prefer_explicit_name_over_command_and_refresh_it_on_rerun', async () => {
+    useTaskStore.getState().runTask("cargo test 'parse_simple'", 'testcase:run:rust:x', {
+      name: 'Run test: neeko::parse_simple',
+    });
+    await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(useTaskStore.getState().consoleSessions[0].name).toBe('Run test: neeko::parse_simple');
+
+    // 同一 configId 重跑：tab 复用，但名字仍须是语言名（不得退回 command）。
+    mockStart.mock.calls[0][0].onExit(0);
+    useTaskStore.getState().runTask("cargo test 'parse_simple'", 'testcase:run:rust:x', {
+      name: 'Run test: neeko::parse_simple',
+    });
+    expect(useTaskStore.getState().consoleSessions).toHaveLength(1);
+    expect(useTaskStore.getState().consoleSessions[0].name).toBe('Run test: neeko::parse_simple');
+  });
+
+  it('should_fall_back_to_command_when_no_name_and_no_config', async () => {
+    useTaskStore.getState().runTask('cargo test x', 'unknown-config');
+    await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    expect(useTaskStore.getState().consoleSessions[0].name).toBe('cargo test x');
+  });
+
   it('should_return_existing_run_id_when_focusing_running_tab', async () => {
     const first = useTaskStore.getState().runTask('cargo test x', 'cfg-x');
     await vi.waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));

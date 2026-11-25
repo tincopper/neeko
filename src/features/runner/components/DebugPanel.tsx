@@ -3,14 +3,11 @@ import React, { useCallback, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { X } from '@/shared/components/icons';
 import { useRunPreflight } from '@/shared/contexts';
-import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { Island } from '@/ui/Island';
 
 import { useDragResize } from '../hooks/useDragResize';
-import { useVisibleDebugSession } from '../hooks/useVisibleDebugSession';
-import { consoleLinesFor } from '../sessionVisibility';
-import { statusMeta } from '../statusMeta';
+import { useSelectedDebugSession } from '../hooks/useSelectedDebugSession';
 import { useDebugStore } from '../store/debugStore';
 import { useJavaDebugStore } from '../store/javaDebugStore';
 import type { DebugPanelTab } from '../types';
@@ -22,6 +19,8 @@ import DebugSessionBadge from './DebugSessionBadge';
 import DebugToolbar, { type DebugToolbarAction } from './DebugToolbar';
 import DebugVariablesPane from './DebugVariablesPane';
 import { EmptyHint } from './PanePrimitives';
+
+const EMPTY_DIAGNOSTICS: readonly never[] = Object.freeze([]);
 
 const VIEW_TABS: { id: DebugPanelTab; label: string }[] = [
   { id: 'session', label: 'Frames & Variables' },
@@ -35,18 +34,29 @@ const VIEW_TABS: { id: DebugPanelTab; label: string }[] = [
  * Layout/chrome aligned with RightPanel + GitCommitPanel.
  */
 function DebugPanel() {
-  const session = useVisibleDebugSession();
-  const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
+  const {
+    projectId,
+    sessions: sessionRecords,
+    selectedSessionId,
+    record,
+  } = useSelectedDebugSession();
+  const sessions = useMemo(() => sessionRecords.map((item) => item.info), [sessionRecords]);
+  const session = record?.info ?? null;
+  const activeProjectId = projectId;
   const panelOpen = useDebugStore((s) => s.panelOpen);
+  const selectSession = useDebugStore((s) => s.selectSession);
 
   /** 「重试 JDTLS」：清除本会话的降级记忆并提示再点 Debug（不自动重启会话）。 */
   const handleRetryJdtls = useCallback(() => {
     if (!activeProjectId) return;
     useJavaDebugStore.getState().clearHostFallback(activeProjectId);
-    useJavaDebugStore.getState().setBackendLabel(null);
     useDebugStore
       .getState()
-      .pushConsole('sys', 'JDTLS backend re-enabled for this project — click Debug to retry.');
+      .pushLaunchConsole(
+        activeProjectId,
+        'sys',
+        'JDTLS backend re-enabled for this project — click Debug to retry.',
+      );
   }, [activeProjectId]);
   const panelTab = useDebugStore((s) => s.panelTab);
   const setPanelOpen = useDebugStore((s) => s.setPanelOpen);
@@ -55,25 +65,31 @@ function DebugPanel() {
   const stop = useDebugStore((s) => s.stop);
   const rerun = useDebugStore((s) => s.rerun);
   const saveDirtyFiles = useRunPreflight();
-  const lastLaunch = useDebugStore((s) => s.lastLaunch);
-  const isLaunching = useDebugStore((s) => s.isLaunching);
+  const lastLaunch = record?.lastLaunch ?? null;
+  const isLaunching = useDebugStore((s) => (projectId ? !!s.launchingProjects[projectId] : false));
   const setBreakpointsMuted = useDebugStore((s) => s.setBreakpointsMuted);
 
   const listAllBreakpoints = useDebugStore((s) => s.listAllBreakpoints);
-  const error = useDebugStore((s) => s.error);
-  const errorProjectId = useDebugStore((s) => s.errorProjectId);
-  const consoleLines = useDebugStore((s) => s.consoleLines);
-  /** Console 的可见性 = 行属于当前项目（唯一判定 `consoleLinesFor`，与会话无关）。 */
-  const projectConsoleLines = useMemo(
-    () => consoleLinesFor(consoleLines, activeProjectId),
-    [consoleLines, activeProjectId],
+  const projectDiagnostics = useDebugStore((s) =>
+    projectId ? (s.projectDiagnostics[projectId] ?? EMPTY_DIAGNOSTICS) : EMPTY_DIAGNOSTICS,
   );
-  const rawJavaBackendLabel = useJavaDebugStore((s) => s.backendLabel);
-  /** error 按所属项目屏蔽（#14）：errorProjectId 由所有 error 写入点携带。 */
-  const visibleError = errorProjectId !== null && errorProjectId === activeProjectId ? error : null;
-  const javaBackendLabel = session ? rawJavaBackendLabel : null;
-  const activeProject = useProjectStore((s) => s.activeProject);
-  const projectId = activeProject?.id ?? null;
+  const projectConsoleLines = useMemo(
+    () => [...projectDiagnostics, ...(record?.consoleLines ?? [])],
+    [projectDiagnostics, record],
+  );
+  const backendLabelForSession = useJavaDebugStore((s) => s.backendLabelForSession);
+  const projectError = useDebugStore((s) =>
+    projectId ? (s.projectErrors[projectId] ?? null) : null,
+  );
+  /**
+   * 错误横幅的**结构化来源**：项目级启动错误（`projectErrors`）优先，其次 session 自身错误。
+   *
+   * 此前从 `projectDiagnostics` 里反推「最后一条 err 就是横幅」—— 那是拿日志当状态：
+   * 诊断有 200 行上限，被截断后横幅会显示一条无关的旧错误；且「哪些 err 属于横幅」
+   * 与「哪些属于日志」本就没有判据。
+   */
+  const visibleError = projectError ?? record?.error ?? null;
+  const javaBackendLabel = backendLabelForSession(session?.sessionId ?? null);
   const breakpointsMap = useDebugStore((s) => (projectId ? s.breakpoints[projectId] : undefined));
   const bpCount = useMemo(
     () => (projectId ? listAllBreakpoints(projectId).length : 0),
@@ -81,9 +97,9 @@ function DebugPanel() {
     [projectId, breakpointsMap, listAllBreakpoints],
   );
   const muted = useDebugStore((s) => (projectId ? !!s.breakpointsMuted[projectId] : false));
-  /** Rerun 门控（对齐 #14/I7）：intent 属当前项目 + 无在途启动链。 */
-  const canRerun = !!lastLaunch && lastLaunch.projectId === projectId && !isLaunching;
-  const rerunLabel = lastLaunch?.projectId === projectId ? lastLaunch.label : undefined;
+  /** Rerun 门控：intent 附属于选中 session，且该项目没有另一条启动链。 */
+  const canRerun = !!session && !!lastLaunch && !isLaunching;
+  const rerunLabel = lastLaunch?.label;
 
   // 面板高度 / 侧栏宽度：同一套拖拽 + 持久化（实现见 hooks/useDragResize）。
   const { size: panelHeight, startResize: startPanelResize } = useDragResize({
@@ -106,27 +122,27 @@ function DebugPanel() {
   const live = !!session && session.status !== 'terminated' && session.status !== 'ended';
   const isStopped = live && session?.status === 'stopped';
   const isRunning = live && !isStopped;
-  const meta = statusMeta(session?.status, !!visibleError);
 
   const handleToolbar = useCallback(
     (action: DebugToolbarAction) => {
+      const targetSessionId = selectedSessionId;
       if (action === 'stop') {
-        void stop();
+        if (targetSessionId) void stop(targetSessionId);
         return;
       }
       if (action === 'rerun') {
-        if (projectId) {
+        if (projectId && targetSessionId) {
           const workspace = activeWorkspaceSession(projectId);
           void saveDirtyFiles(workspace).then((saved) => {
             if (!saved || activeWorkspaceSession(projectId).key !== workspace.key) return;
-            void rerun(projectId);
+            void rerun(projectId, targetSessionId);
           });
         }
         return;
       }
-      void control(action);
+      if (targetSessionId) void control(action, targetSessionId);
     },
-    [control, stop, rerun, projectId, saveDirtyFiles],
+    [control, stop, rerun, projectId, saveDirtyFiles, selectedSessionId],
   );
 
   if (!panelOpen) return null;
@@ -159,10 +175,10 @@ function DebugPanel() {
         {/* Header — island tab bar density */}
         <div className="flex items-center border-b border-border shrink-0 bg-bg-secondary h-8 rounded-t-lg">
           <DebugSessionBadge
-            statusLabel={meta.label}
-            statusDot={meta.dot}
-            configName={session?.configName ?? null}
+            sessions={sessions}
+            selectedSessionId={selectedSessionId}
             javaBackendLabel={javaBackendLabel}
+            onSelectSession={selectSession}
             onRetryJdtls={handleRetryJdtls}
           />
 

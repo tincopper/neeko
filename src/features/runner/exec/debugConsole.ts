@@ -11,27 +11,13 @@ export const MAX_BUILD_LOG_TAIL_LINES = 50;
 /**
  * 文本 / 字符串数组 → 失败证据行：切行后只保留尾部 N 行，丢弃空行。
  *
- * `pushBuildLogTail` 与 `failDebugSession` 共用这一处裁剪逻辑 —— 复制两份 50 行规则
+ * `failDebugSession` 是失败证据的**唯一出口** —— 复制两份 50 行裁剪规则
  * 迟早在「是否过滤空行」这类细节上分叉。
  */
 function tailLines(input: string | readonly string[]): string[] {
   const lines =
     typeof input === 'string' ? input.split('\n') : input.flatMap((line) => line.split('\n'));
   return lines.slice(-MAX_BUILD_LOG_TAIL_LINES).filter((line) => line.trim().length > 0);
-}
-
-/**
- * 构建日志尾部 → DebugPanel console（失败证据，失败分类 C2 的统一落点）。
- *
- * 两流由后端**分开**采集（管道各自读取，无跨流时序保证）：stdout（cargo
- * `--message-format=json` / 编译输出）在前，stderr（go/cargo 的报错流）在后，
- * 合并后按行只保留尾部 N 行 —— go 构建失败时 stdout 为空，报错全在 stderr，
- * 不合并则失败原因完全不可见。
- */
-export function pushBuildLogTail(stdout: string, stderr = ''): void {
-  const push = useDebugStore.getState().pushConsole;
-  const merged = stderr ? `${stdout}\n${stderr}` : stdout;
-  for (const line of tailLines(merged)) push('err', line);
 }
 
 /** 一次会话建立前的失败：短摘要 + 原始证据。 */
@@ -61,8 +47,8 @@ function failureLines(detail: DebugFailure['detail'], message: string): string[]
 /**
  * 会话建立前的失败**唯一出口**（构建失败 / 产物解析失败 / Java 前置阻断）。
  *
- * 顺序固定：① 认领写入归属（后续 `pushConsole` 才能盖对戳）→ ② 推原始证据尾部
- * → ③ 置 error + errorProjectId + 打开 Console 页签 → ④ 发同一摘要的通知。
+ * 顺序固定：① 创建 project pending diagnostics bucket → ② 推原始证据尾部
+ * → ③ 置项目启动错误并打开 Console 页签 → ④ 发同一摘要的通知。
  *
  * 这样「通知说去看 console」与「console 真有内容」由同一次调用保证 —— 此前两条链路
  * 各自 `pushConsole` + `notifyDebugError`，漏写 `error`/`panelOpen` 时用户只会看到空面板。
@@ -70,10 +56,12 @@ function failureLines(detail: DebugFailure['detail'], message: string): string[]
 export function failDebugSession(failure: DebugFailure): void {
   const { projectId, message } = failure;
   const store = useDebugStore.getState();
-  store.claimConsole(projectId);
+  // `beginLaunch` 只保证 bucket 存在（清空上一轮），归属由每行自带的 projectId 决定。
+  store.beginLaunch(projectId);
   for (const line of failureLines(failure.detail, message)) {
-    store.pushConsole('err', line);
+    store.pushLaunchConsole(projectId, 'err', line);
   }
+  store.failLaunch(projectId);
   store.setPanelError(projectId, message);
   notifyDebugError(message);
 }

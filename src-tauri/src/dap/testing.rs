@@ -85,6 +85,7 @@ impl DapFixture {
             RecordingSink::new(),
             self.project_id.clone(),
             "/proj".to_string(),
+            crate::common::executor::factory::ExecTarget::Local,
             go_launch_config("Go"),
             Vec::new(),
         )

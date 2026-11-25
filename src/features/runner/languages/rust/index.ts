@@ -17,6 +17,7 @@ import { buildRustMainRunCommand, buildRustRunCommand } from './commands';
 import { RUST_DEBUG_HOOKS } from './debug';
 import { discoverRustMains, discoverRustTests } from './discover';
 import { resolveCargoManifestDir, resolveCargoManifestDirForFile } from './manifest';
+import { pathSegment, rustMainSessionLabel, rustTestSessionLabel } from './names';
 import { RUST_OVERLAY_PROVIDER, rustOverlayKey } from './overlayProvider';
 import { readRustResults, rustReportZeroMatch } from './results';
 import type { RustOverlay } from './runnables';
@@ -50,8 +51,12 @@ export const RUST: LanguageModule = {
   capabilities: { directRun: false, debug: 'native' },
 
   async planTestRun({ ctx, testCase, runRoot, overlay, io }) {
-    // 清单探测基准 = 项目根（历史行为）：workspace 从根跑 `cargo test` 会编所有成员。
+    // 命令的清单探测基准 = 项目根（历史行为）：workspace 从根跑 `cargo test` 会编所有成员。
     const manifestDir = await resolveCargoManifestDir(ctx.projectPath ?? '', io.fileExists);
+    // **会话名的 crate 作用域**独立派生：必须用「该文件所属 crate」而不是项目根，
+    // 否则 workspace member 的 Run 名会显示根 crate、Debug 名显示真实 crate
+    //（Debug 走 `resolveCargoManifestDirForFile`）—— 同一用例两个面板两个名字。
+    const crateScope = await resolveCargoManifestDirForFile(runRoot, ctx.filePath, io.fileExists);
     return {
       cwd: runRoot,
       command: buildRustRunCommand(testCase, {
@@ -59,6 +64,8 @@ export const RUST: LanguageModule = {
         lsp: asRustOverlay(overlay),
       }),
       configId: buildTestConfigId('run', testCase, ctx.filePath),
+      // 与 Debug 同名同源（crate 作用域经清单目录末段派生）。
+      label: rustTestSessionLabel('Run', testCase, pathSegment(crateScope || runRoot)),
     };
   },
 
@@ -68,6 +75,7 @@ export const RUST: LanguageModule = {
       cwd: runRoot,
       command: buildRustMainRunCommand({ manifestDir, lsp: asRustOverlay(overlay) }),
       configId: `main:${entry.language}:${ctx.filePath}`,
+      label: rustMainSessionLabel('Run', pathSegment(manifestDir || runRoot)),
     };
   },
 
