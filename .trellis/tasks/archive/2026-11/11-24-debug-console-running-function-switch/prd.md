@@ -59,3 +59,17 @@
 - [x] Rust Run 的 crate 作用域改用「文件所属 crate」探测，与 Debug 同源
   （此前 workspace member 在两个面板显示不同 crate）。
 - [x] 错误横幅读结构化 `projectErrors`，不再从 `projectDiagnostics` 反推最后一条 `err`。
+
+## 验收遗留（归档时未完成，需真机环境）
+
+以下两项需要真实 `dlv` / `lldb` / Java adapter，本机无法验证。**代码与单测已就绪**，
+遗留的只是「真机上确认 adapter 行为符合假设」这一步。归档不改变它们的待办性质。
+
+- [ ] **全功能手测**：同一项目启动两个不同 Debug 目标 → 互相暂停/继续/停止；后台 session
+  停在断点时不抢选；切换选择恢复 frames/variables/console/error；项目切换停止全部 live
+  但历史可看。
+- [ ] **Java adapter 并行能力边界**：JDTLS / host 两条链路并行启动时，若 adapter 明确不允许
+  并发，必须给出 **session 级错误**而不是偷偷替换旧会话。
+
+若手测发现 adapter 侧限制，回滚口径见 `implement.md`「回滚点」：不得退化成「取 registry
+第一条 session」，也不得留下「UI 显示两个 live、后端只有一条连接」的中间态。

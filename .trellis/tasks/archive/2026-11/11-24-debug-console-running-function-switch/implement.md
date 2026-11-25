@@ -61,8 +61,8 @@
 
 - [x] 定点 Rust：`dap::sessions` 3、`dap::launch` 20、`dap::breakpoints::service` 8，全部通过。
 - [x] 定点前端：runner + editor 全目录 174 文件 / 1810 用例通过。
-- [ ] 全功能手测（需真机 dlv/lldb/Java adapter）：同一项目启动两个不同 Debug 目标；互相暂停/继续/停止；后台 session 停在断点时不抢选；切换选择恢复 frames/variables/console/error；项目切换停止全部 live 但历史可看。
-- [ ] 手测 Java JDTLS / host 并行 session 的能力边界，若 adapter 明确不允许并行，保留产品需求但给出明确 session 级错误而不得偷偷替换旧会话。
+- [ ] 全功能手测（需真机 dlv/lldb/Java adapter；归档时登记为遗留，见 prd.md「验收遗留」）：同一项目启动两个不同 Debug 目标；互相暂停/继续/停止；后台 session 停在断点时不抢选；切换选择恢复 frames/variables/console/error；项目切换停止全部 live 但历史可看。
+- [ ] 手测 Java JDTLS / host 并行 session 的能力边界（同上，遗留），若 adapter 明确不允许并行，保留产品需求但给出明确 session 级错误而不得偷偷替换旧会话。
 - [x] `pnpm check:quick` 通过（28/28 护栏 + lint_fe + lint_rust_all_targets + 改动文件单测）；Rust 侧以定点 `cargo test` 补足。
 - [x] 完成后同步 `.trellis/spec/backend/dap-domain.md` 与相关前端 state/testing spec，仅记录实现确认的不变量；再跑 task validation、记录 session 并按 Trellis 流程归档。不要主动提交代码。
 
