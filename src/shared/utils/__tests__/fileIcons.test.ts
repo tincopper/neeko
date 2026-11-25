@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 
-import { getFileIcon, fileIconSrc } from '../../utils/fileIcons';
+import { getFileIcon, fileIconSrc, codeLanguageIconSrc } from '../../utils/fileIcons';
 
 describe('getFileIcon', () => {
   it('识别 Rust 文件扩展名', () => {
@@ -94,5 +94,32 @@ describe('fileIconSrc', () => {
 
   it('对应 getFileIcon 的结果', () => {
     expect(fileIconSrc('main.ts')).toBe(`/icons/typescript.svg`);
+  });
+});
+
+describe('codeLanguageIconSrc（围栏代码块的语言图标）', () => {
+  it('语言别名映射到同一个文件图标（ts/tsx/rs/py 等）', () => {
+    expect(codeLanguageIconSrc('ts')).toBe('/icons/typescript.svg');
+    expect(codeLanguageIconSrc('typescript')).toBe('/icons/typescript.svg');
+    expect(codeLanguageIconSrc('tsx')).toBe('/icons/react-typescript.svg');
+    expect(codeLanguageIconSrc('jsx')).toBe('/icons/react.svg');
+    expect(codeLanguageIconSrc('rs')).toBe('/icons/rust.svg');
+    expect(codeLanguageIconSrc('py')).toBe('/icons/python.svg');
+  });
+
+  it('大小写与空语言不崩：无语言回退到通用文件图标', () => {
+    expect(codeLanguageIconSrc('TS')).toBe('/icons/typescript.svg');
+    expect(codeLanguageIconSrc('')).toBe('/icons/_file.svg');
+    expect(codeLanguageIconSrc('text')).toBe('/icons/_file.svg');
+  });
+
+  it('未知语言回退到通用文件图标（不返回空串，避免 img 裂图）', () => {
+    expect(codeLanguageIconSrc('brainfuck')).toBe('/icons/_file.svg');
+  });
+
+  it('不把语言名当文件名去猜扩展名（`c` / `go` 这类无点号语言不能命中 _file）', () => {
+    expect(codeLanguageIconSrc('c')).toBe('/icons/c.svg');
+    expect(codeLanguageIconSrc('go')).toBe('/icons/go.svg');
+    expect(codeLanguageIconSrc('sh')).toBe('/icons/config.svg');
   });
 });

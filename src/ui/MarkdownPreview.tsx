@@ -21,6 +21,7 @@ import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
 import { useTransientFlag } from '@/shared/hooks/useTransientFlag';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { AppTheme } from '@/shared/types';
+import { codeLanguageIconSrc } from '@/shared/utils/fileIcons';
 import { resolveInternalHref } from '@/shared/utils/markdownLinks';
 import { isDarkTheme } from '@/shared/utils/theme';
 
@@ -186,8 +187,14 @@ function FencedCodeBlock({ lang, code, codeClassName, children }: FencedCodeBloc
   return (
     <div className="md-code-block group my-4 rounded-md border border-border bg-bg-secondary overflow-hidden">
       <div className="md-code-head flex items-center justify-between gap-2 h-7 px-2.5 border-b border-border bg-bg-tertiary">
-        <span className="md-code-lang text-[11px] leading-none text-text-muted font-mono truncate">
-          {lang}
+        <span className="md-code-lang flex items-center gap-1.5 min-w-0 text-[11px] leading-none text-text-muted font-mono">
+          <img
+            src={codeLanguageIconSrc(lang)}
+            alt=""
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0"
+          />
+          <span className="truncate">{lang}</span>
         </span>
         <button
           type="button"

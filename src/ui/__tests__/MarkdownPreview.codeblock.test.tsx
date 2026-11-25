@@ -73,6 +73,20 @@ describe('MarkdownPreview 围栏代码块版式', () => {
     expect(pres[0].parentElement).toBe(frame);
   });
 
+  it('语言标签前渲染对应语言的图标（复用文件图标表）', () => {
+    render(<MarkdownPreview content={content} theme="dark" />, {
+      wrapper: createAppProviderWrapper(),
+    });
+
+    const label = screen.getByText('tsx');
+    const icon = label.parentElement?.querySelector('img');
+
+    expect(icon).toBeInTheDocument();
+    expect(icon?.getAttribute('src')).toBe('/icons/react-typescript.svg');
+    // 图标是装饰性的：语言名已在旁边以文字给出，不该被读屏器重复朗读
+    expect(icon?.getAttribute('alt')).toBe('');
+  });
+
   it('无语言标注的围栏块也走同一版式，标签回退为 text', () => {
     render(<MarkdownPreview content={'```\nplain\n```'} theme="dark" />, {
       wrapper: createAppProviderWrapper(),

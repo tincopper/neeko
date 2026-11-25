@@ -151,3 +151,79 @@ export function getFileIcon(filename: string): string {
 export function fileIconSrc(filename: string): string {
   return `${ICON_BASE}${getFileIcon(filename)}.svg`;
 }
+
+/**
+ * 围栏代码块的**语言标记** → 文件图标（markdown 预览的 header 用）。
+ *
+ * 为什么不直接 `fileIconSrc(lang)`：
+ * - 语言标记不是文件名（`ts` / `rs` / `text` 都没有扩展名形态），`getFileIcon` 会一律回退 `_file`；
+ * - 同一语言有多种写法（`ts` / `typescript`、`sh` / `bash`），别名必须归一。
+ *
+ * 归一后**复用** `getFileIcon` 的扩展名表，而不是另写一张「语言 → 图标」表 ——
+ * 两份映射必然漂移（新增语言只改一处时，文件树与代码块会出现两个图标）。
+ * 未知语言回退 `_file`（与文件树同一兜底），不返回空串 —— 空 `src` 在 webview 里是裂图。
+ */
+const LANG_ALIASES: Record<string, string> = {
+  ts: 'ts',
+  typescript: 'ts',
+  tsx: 'tsx',
+  js: 'js',
+  javascript: 'js',
+  mjs: 'js',
+  cjs: 'js',
+  jsx: 'jsx',
+  rs: 'rs',
+  rust: 'rs',
+  py: 'py',
+  python: 'py',
+  rb: 'rb',
+  ruby: 'rb',
+  sh: 'sh',
+  bash: 'sh',
+  zsh: 'sh',
+  shell: 'sh',
+  console: 'sh',
+  yml: 'yml',
+  yaml: 'yml',
+  md: 'md',
+  markdown: 'md',
+  htm: 'html',
+  html: 'html',
+  scss: 'scss',
+  sass: 'scss',
+  less: 'scss',
+  hpp: 'hpp',
+  cxx: 'cpp',
+  cc: 'cpp',
+  cpp: 'cpp',
+  kt: 'kt',
+  kotlin: 'kt',
+  cs: 'cs',
+  csharp: 'cs',
+  ps1: 'ps1',
+  powershell: 'ps1',
+  bat: 'ps1',
+  cmd: 'ps1',
+  dockerfile: 'dockerfile',
+  docker: 'dockerfile',
+  jsonc: 'json',
+  json: 'json',
+  toml: 'toml',
+  ini: 'toml',
+  xml: 'xml',
+  sql: 'sql',
+  diff: 'diff',
+};
+
+/** 围栏语言标记 → 图标文件名；未识别的语言回退 `_file`。 */
+export function codeLanguageIcon(lang: string): string {
+  const key = lang.trim().toLowerCase();
+  if (!key) return '_file';
+  // 语言本身已是扩展名（`c` / `go` / `java` / `css` …）时直接用；否则过别名表
+  const ext = LANG_ALIASES[key] ?? key;
+  return getFileIcon(`code.${ext}`);
+}
+
+export function codeLanguageIconSrc(lang: string): string {
+  return `${ICON_BASE}${codeLanguageIcon(lang)}.svg`;
+}
