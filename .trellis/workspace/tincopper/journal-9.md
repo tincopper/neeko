@@ -1937,3 +1937,48 @@ workspace_cwd 接受同仓工作树（.git gitfile 的 gitdir 落在 <repo gitdi
 - 真机手测（dlv/lldb/Java adapter）：同项目两目标并行、互相暂停/继续/停止、后台停点不抢选、切换恢复上下文。
 - 手测 Java JDTLS / host 并行会话能力边界。
 - 提交代码（Phase 3.4）后按 Trellis 流程归档任务。
+
+
+## Session 501: Debug 多会话落地 + 评审修复 + 任务归档
+<!-- trellis-session: v=2 fp=9e464c8562fff4ec -->
+
+**Date**: 2026-11-25
+**Task**: Debug 多会话落地 + 评审修复 + 任务归档
+**Branch**: `feature/debug-console-multisession`
+
+### Summary
+
+Debug 支持同项目多 DAP session 并行；按 neeko-check 修复 15 条问题（4 Block / 6 Warning / 5 Nit），全部收敛为「一个事实一个派生点」，同步四份 spec 后归档任务。
+
+### Main Changes
+
+- 后端取消每项目单会话：launch_session 不再 take_project；registry 只有 insert/get/take/snapshot_for_project（删 first_for_project / take_project）；dap_list_sessions 必填 project_id，dap_get_session 删除；每条 session 保存自己的 ExecTarget。
+- 断点两层归属：用户意图项目级 + 适配器视图 session 级，set_breakpoints/muted fan-out 到每条 live session，IPC 回传项目意图快照而非某适配器 verified 视图（前端不再 mergeBreakpointEntries）。
+- 前端全量迁到 sessionsById：DebugSessionRecord 含 frames/variables/location/generation/consoleLines/lastLaunch/originSource；selector 集中在 sessionSelectors；root 单槽（session/frames/consoleLines/error/lastLaunch/isLaunching）删除。
+- activeTargetId 统一四个无参动作的目标解析（stop/control/clearError/resetSession）。修前 stop() 缺参恒 null（title bar Stop 点了没反应）、control() 跨项目泄漏、clearError() 静默 no-op。
+- 删全局 pendingConsoleProjectId/claimConsole，改 pushConsoleFor(projectId,…)；并发启动两项目不再盖错输出 bucket。
+- 会话名：新增 languages/sessionName.ts（mainSessionLabel + pathSegment，形态与退化规则唯一实现），四语言 names.ts 只留作用域与连接符；RunPlan.label 必填、RunTaskOptions.name 优先；短名/全名两投影提到 shared/utils/sessionLabel.ts，Debug 徽标与 Console tab 共用。
+- originSource 支撑无帧会话切换：main 会话 stopOnEntry=false 无帧，切换时用发起源打开发起调试的文件（合成帧 id=-1），不伪造 location/navigateGoal。
+- Rust Run 的 crate 作用域改用文件所属 crate 探测（与 Debug 同源）；错误横幅改读结构化 projectErrors；删死代码 isLaunching/setLaunching/errorProjectId/store.error/statusMeta/consoleLinesFor/withLaunchIntent/pushBuildLogTail，resetSession 收敛到 resetSessionRecord。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a22dd5c1` | feat(runner): support concurrent debug sessions per project |
+| `16100aae` | docs(spec): record the multi-session debug contracts |
+
+### Testing
+
+- [OK] 新增/改写 9 条回归，全部先验证「撤销修复即红」：无参 stop/control/clearError、并发启动不串台、workspace member crate 作用域、main 名退化规则、failDebugSession 并发归属、pushConsoleFor 去重。
+- [OK] runner+task+shared+editor+status-bar：3537 用例通过；cargo test dap::：180 通过；pnpm check:quick 29/29 护栏；pre-commit 与 commitlint 均通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机手测（dlv/lldb/Java adapter）：同项目两目标并行、互相暂停/继续/停止、后台停点不抢选、切换恢复上下文 —— 已登记在归档任务的 prd.md「验收遗留」。
+- 手测 Java JDTLS / host 并行能力边界；若 adapter 不支持并发须给 session 级错误，不得退回「取 registry 第一条」。
+- journal-9.md 已近 2000 行，下次记录前需轮转到 journal-10.md。
