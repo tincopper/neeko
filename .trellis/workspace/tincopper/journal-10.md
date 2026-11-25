@@ -1,0 +1,47 @@
+# Journal - tincopper (Part 10)
+
+> Continuation from `journal-9.md` (archived at ~2000 lines)
+> Started: 2026-11-25
+
+---
+
+
+
+## Session 502: Debug 工具栏快捷键（IDEA 键位 + 平台化提示）
+<!-- trellis-session: v=2 fp=24fb572cedfbb345 -->
+
+**Date**: 2026-11-25
+**Task**: Debug 工具栏快捷键（IDEA 键位 + 平台化提示）
+**Branch**: `main`
+
+### Summary
+
+Debug 面板 7 个调试动作支持键盘快捷键，按 IDEA 键位并做平台化提示；键位来源纠错（初版误用 VS Code）与规模红线回退记录在案。
+
+### Main Changes
+
+- shortcutRegistry：新增 'debug' category + 7 条动作（debugContinue F9 / debugPause F6 / debugStop Ctrl+F2 / debugStepOver F8 / debugStepInto F7 / debugStepOut Shift+F8 / debugRerun Ctrl+F5）；新增 formatBindingForDisplay（macOS ⌘⌥⇧⌃ 无分隔符、Windows Ctrl+Alt+Shift），formatBinding 冻结不动（设置面板录制器回写契约）。
+- useDebugShortcuts（面板级监听，不是全局）：enabled=false 不注册；输入控件 / [data-modal] / [data-settings-view] / [data-quick-open] 跳过；canRun=false 时不 preventDefault（吞键但无反应比无反应更糟）。复用 isEditableKeyboardTarget 而非另写判定。
+- useDebugPanelShortcuts + canRunDebugAction：工具栏 disabled 与快捷键 canRun 共用同一判据，杜绝「按钮灰着但按键能触发」。DebugPanel 321→290 行。
+- DebugToolbar：新增 shortcutHints prop，title 拼平台化提示，删掉硬编码 (F5)；Mute 无绑定保持纯文本。
+- 护栏 shortcutGlobalScope.test.ts：按 category 判定面板级动作不得进 GLOBAL_ACTION_IDS（防双触发 + 防浏览文件时劫持 F7-F9）。
+- 键位来源纠错：初版 PRD 把 VS Code 键位（F5/F10/F11/Shift+F11/Shift+F5/Ctrl+Shift+F5）标注为「VS Code / IDEA 惯例」—— 事实错误，两者完全不同。用户指出后改 IDEA，并在 design.md §8 立判据「写某 IDE 惯例必须写出具体键位并核对」。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `76243e48` | feat(runner): bind debug toolbar actions to IntelliJ IDEA keys |
+
+### Testing
+
+- [OK] 2374 用例通过（shared + runner）；pnpm check:quick 15/15 护栏。三条变异验证：禁用 enabled 门控 / canRun 不 preventDefault / debug id 进全局白名单，均先验证「撤销即红」。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机体验已由用户确认（F9/F8 手感无问题）。
+- 本地 main 领先 origin/main 24 个提交，未推送。
