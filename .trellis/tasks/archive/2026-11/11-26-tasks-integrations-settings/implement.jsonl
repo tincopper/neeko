@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"Settings Integrations 页面与 work-items preference 的前端目录边界和导入防火墙。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"设置组件、主题 token、组件大小与前端质量门禁。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"避免在 Settings 复制 GitHub provider 状态，遵循单一事实源和派生状态规则。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"Settings/Tasks 组件测试的 invoke mock、可访问查询和测试隔离约定。"}

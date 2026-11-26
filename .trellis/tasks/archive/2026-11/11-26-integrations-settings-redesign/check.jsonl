@@ -1,0 +1,7 @@
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"检查全局 Integrations UI、主题 token、组件大小和质量门禁。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"检查未读取 activeProject、未产生 Provider 状态影子副本。"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"检查 Provider API wrapper 与 invoke 边界。"}
+{"file":".trellis/spec/backend/persistence-and-cache.md","reason":"检查 Linear API Key 不进入普通持久化路径。"}
+{"file":".trellis/spec/backend/command-guidelines.md","reason":"检查新增 Tauri 命令薄层、错误和注册。"}
+{"file":".trellis/spec/security/allowlist.md","reason":"检查 keychain/network/command 权限范围。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"检查 Provider 状态、token 清理和 Settings 接线测试。"}

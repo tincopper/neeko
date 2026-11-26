@@ -1,0 +1,30 @@
+{
+  "id": "integrations-settings-redesign",
+  "name": "integrations-settings-redesign",
+  "title": "Align Integrations settings with global provider design",
+  "description": "Redesign the global Integrations settings page to match the approved provider-list prototype, remove project-specific context from integration settings, and align provider cards, status badges, account scope, and available actions with real capabilities.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-11-26",
+  "completedAt": "2026-11-26",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "11-26-integrations-provider-gitlab",
+    "11-26-integrations-provider-linear",
+    "11-26-integrations-global-ui"
+  ],
+  "parent": "07-26-unified-task-hub",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

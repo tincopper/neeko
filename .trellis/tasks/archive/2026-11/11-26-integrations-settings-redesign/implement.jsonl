@@ -1,0 +1,8 @@
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"全局 Integrations UI、work-items Provider 和 API wrapper 的目录边界。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"Integrations 不读取项目上下文、外部 Provider 状态与单一事实源。"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"Provider API wrapper、IPC 边界和跨 feature 导入规则。"}
+{"file":".trellis/spec/backend/persistence-and-cache.md","reason":"Linear 凭据不得进入普通配置/SQLite；需要区分 keychain secret 与通用持久化。"}
+{"file":".trellis/spec/backend/command-guidelines.md","reason":"新增 integrations/provider 命令必须薄命令层、Result<AppError> 和注册契约。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"glab/Linear 后端执行、跨平台、阻塞 IO 与安全质量门禁。"}
+{"file":".trellis/spec/security/allowlist.md","reason":"新增网络/凭据能力需要检查 Tauri capability 与最小权限边界。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"Settings/Provider 组件和 API wrapper 测试策略。"}

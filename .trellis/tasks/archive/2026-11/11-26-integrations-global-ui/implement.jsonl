@@ -1,0 +1,5 @@
+{"file":".trellis/spec/frontend/directory-structure.md","reason":"Settings/Work Items UI、Provider hooks 和 API wrapper 目录边界。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"Integrations 全局作用域和 Provider 状态单一事实源。"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"GitLab/Linear API wrapper 与 invoke 防火墙。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"主题 token、组件 memo/callback、Provider UI 质量门禁。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"Settings、provider status、token cleanup 和接线测试。"}

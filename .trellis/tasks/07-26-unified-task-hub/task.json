@@ -18,7 +18,10 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "11-26-tasks-integrations-settings",
+    "11-26-integrations-settings-redesign"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",

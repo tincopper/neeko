@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/command-guidelines.md","reason":"glab probe/list Tauri 命令薄层与注册。"}
+{"file":".trellis/spec/backend/command-execution.md","reason":"glab 必须通过统一 executor，覆盖 Local/WSL/SSH。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"后端跨平台、阻塞 IO、错误与测试门禁。"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"GitLab provider API wrapper 与前端 IPC 边界。"}

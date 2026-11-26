@@ -1,0 +1,6 @@
+{"file":".trellis/tasks/11-26-integrations-provider-linear/design.md","reason":"本子任务的 keychain、Linear GraphQL、token 不泄漏契约。"}
+{"file":".trellis/spec/backend/persistence-and-cache.md","reason":"普通持久化与 secret 存储边界。"}
+{"file":".trellis/spec/backend/command-guidelines.md","reason":"命令签名、错误脱敏和注册。"}
+{"file":".trellis/spec/security/allowlist.md","reason":"凭据/网络权限审查。"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"非敏感 Linear API wrapper。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"token 清理与状态组件测试。"}

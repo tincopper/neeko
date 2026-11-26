@@ -1,0 +1,6 @@
+{"file":".trellis/spec/backend/persistence-and-cache.md","reason":"Linear API Key 不得进入普通 SQLite/config 持久化，keychain 边界需明确。"}
+{"file":".trellis/spec/backend/command-guidelines.md","reason":"connect/status/disconnect/list 命令薄层、错误和注册。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"reqwest、阻塞/异步 IO、跨平台与安全质量约定。"}
+{"file":".trellis/spec/security/allowlist.md","reason":"凭据/网络相关 capability 与最小权限审查。"}
+{"file":".trellis/spec/frontend/api-layer.md","reason":"Linear API wrapper 与非敏感响应契约。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"token 输入清理和非敏感状态组件测试。"}
