@@ -26,10 +26,16 @@ import type { PRListItem } from '@/shared/types/git';
 import type { WorkItem } from './types';
 
 /** 工作项的来源。**只增不改**：新增 provider 时旧值必须保持原样（它们可能已经在偏好/日志里）。 */
-export type TaskSource = 'local' | 'github';
+export type TaskSource = 'local' | 'github' | 'gitlab' | 'linear';
 
 /** GitHub PR 的 id 前缀：`github:pr:<number>`。 */
 export const GITHUB_PR_ID_PREFIX = 'github:pr:';
+
+/** GitLab MR 的 id 前缀：`gitlab:mr:<iid>`。 */
+export const GITLAB_MR_ID_PREFIX = 'gitlab:mr:';
+
+/** Linear issue 的 id 前缀：`linear:issue:<identifier>`。 */
+export const LINEAR_ISSUE_ID_PREFIX = 'linear:issue:';
 
 /**
  * PR 的展示侧摘要。
@@ -135,5 +141,105 @@ export function prToTask(pr: PRListItem, repoLabel: string): TaskItem {
       repo: repoLabel,
       state: pr.state,
     },
+  };
+}
+
+/**
+ * GitLab MR → 视图模型。
+ *
+ * 与 `prToTask` 同一条映射纪律：`projectId` 空串（外部 provider 不属本地库）、
+ * `priority` 为 `null`（GitLab 没有该字段，不从 label 猜）、`updatedAt = createdAt`
+ * （列表没有 updatedAt，也不拿 `Date.now()` 充数）。
+ *
+ * `id` 前缀用 `gitlab:mr:` 而不是复用 GitHub 的：反查时必须能原样交回产出它的那一侧。
+ */
+export function glabMrToTask(pr: PRListItem, repoLabel: string): TaskItem {
+  return {
+    ...prToTask(pr, repoLabel),
+    id: `${GITLAB_MR_ID_PREFIX}${pr.number}`,
+    source: 'gitlab',
+  };
+}
+
+/**
+ * Linear 工作流状态 → 看板列。
+ *
+ * Linear 的状态名是**用户可自定义**的（`Todo` / `In Progress` / `In Review` / `Done` /
+ * `Canceled` …），而且团队可以改名。所以这里按**词**归类而不是枚举匹配：
+ *
+ * | 状态名含有的词 | 列 | 为什么 |
+ * | --- | --- | --- |
+ * | `done` / `complete` / `completed` / `cancel` / `canceled` / `cancelled` | Done | 终态：不再需要人动手（`Canceled` 也是「不用再看了」，不是「失败」） |
+ * | `review` | Review | 等别人 |
+ * | `progress` / `start` / `started` / `doing` | In Progress | 正在干 |
+ * | 其余（`todo` / `backlog` / `triage`） | Backlog | 默认当作「还没开始」 |
+ *
+ * # 为什么是「分词」而不是 `includes`
+ *
+ * `includes('complete')` 会把 `Incomplete` 归到 Done，`includes('start')` 会把
+ * `Not started` 归到 In Progress。两者都是团队常见命名，且错误方向最坏 —— 没做完的
+ * issue 出现在 Done 列比掉出看板更容易被误信。
+ *
+ * 分词后逐词比对能拦住 `Incomplete`（它是**一个**词，不等于 `complete`）；带否定词的
+ * 短语（`Not started` / `Not done`）由 [`NEGATIONS`] 单独拦：它们描述的是「还不在那个
+ * 状态」，所以一律回 Backlog。
+ *
+ * 与 `prStage` 同一纪律：**必须落进某一列**。掉出看板的卡片在界面上与「不存在」无法区分。
+ */
+
+/** 否定词：出现在状态名里就表示「还没到那个状态」。 */
+const NEGATIONS = ['not', 'no', 'never', 'without'] as const;
+
+export function linearStateToStage(state: string): string {
+  const words = state
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '');
+
+  const has = (candidates: readonly string[]): boolean =>
+    words.some((word) => candidates.includes(word));
+
+  // 否定优先：`Not started` 里的 `started` 不能把卡片推到 In Progress。
+  if (has(NEGATIONS)) return 'Backlog';
+
+  if (has(['done', 'complete', 'completed', 'cancel', 'canceled', 'cancelled'])) return 'Done';
+  if (has(['review'])) return 'Review';
+  if (has(['progress', 'start', 'started', 'doing'])) return 'In Progress';
+  return 'Backlog';
+}
+
+/** `LinearIssueDto` 的形状（只列映射需要的字段，避免视图层反向依赖 api）。 */
+export interface LinearIssueLike {
+  id: string;
+  identifier: string;
+  title: string;
+  state: string;
+  assignee: string | null;
+  labels: string[];
+  createdAt: string;
+  updatedAt: string;
+  url: string;
+}
+
+/**
+ * Linear issue → 视图模型（纯映射）。
+ *
+ * 与 `prToTask` 的差异：Linear **有** `updatedAt`，所以照实传（不像 PR 那样拿
+ * `createdAt` 充数）；`projectId` 仍是空串 —— 它是账户级工作项，不属于任何 Neeko 项目。
+ * `body` 留空：列表查询不带正文，正文属于详情。
+ */
+export function linearIssueToTask(issue: LinearIssueLike): TaskItem {
+  return {
+    id: `${LINEAR_ISSUE_ID_PREFIX}${issue.identifier}`,
+    projectId: '',
+    title: issue.title,
+    body: '',
+    stage: linearStateToStage(issue.state),
+    priority: null,
+    labels: issue.labels,
+    assignee: issue.assignee,
+    createdAt: epochMs(issue.createdAt),
+    updatedAt: epochMs(issue.updatedAt),
+    source: 'linear',
   };
 }

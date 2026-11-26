@@ -30,9 +30,6 @@ import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { prToTask, type TaskItem } from '../viewModel';
 
-/** provider 身份（与 `TaskSource` 的 `'github'` 同值：来源徽标与加载逻辑不各写一份清单）。 */
-export const GITHUB_PR_PROVIDER_ID = 'github' as const;
-
 /** 呈现名：徽标 / 开关文案的唯一来源。 */
 export const GITHUB_PR_PROVIDER_LABEL = 'GitHub';
 

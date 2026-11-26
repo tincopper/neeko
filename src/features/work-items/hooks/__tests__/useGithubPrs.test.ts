@@ -26,8 +26,8 @@ vi.mock('../../../git/api/gitApi', () => gitApi);
 
 import { VisibilityScope } from '@/shared/contexts';
 import type { PRListItem } from '@/shared/types/git';
+import { PROVIDER_STORAGE_KEY } from '@/shared/utils/workItemsProviderPreference';
 
-import { PROVIDER_STORAGE_KEY } from '../../utils/providerPreference';
 import { useGithubPrs } from '../useGithubPrs';
 
 function pr(overrides: Partial<PRListItem> = {}): PRListItem {
