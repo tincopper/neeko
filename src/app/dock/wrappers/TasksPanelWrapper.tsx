@@ -42,7 +42,16 @@ import { useProjectStore } from '@/shared/store/projectStore';
 const TasksPanelWrapper: React.FC = React.memo(() => {
   const projectId = useProjectStore((s) => s.activeProjectId);
   const repoLabel = useProjectStore((s) => s.activeProject?.name ?? '');
-  return <TasksPanel projectId={projectId} repoLabel={repoLabel} />;
+  /**
+   * 「当前单元是不是 GitLab 仓库」由这里判：`git_provider` 是后端从 remote 推出来的事实，
+   * 面板不认识项目 store，所以由宿主注入。判错的一端是「拿 GitHub 的 PR 填进 GitLab 段」。
+   */
+  const isGitlabWorkspace = useProjectStore(
+    (s) => s.activeProject?.git_info?.git_provider === 'GitLab',
+  );
+  return (
+    <TasksPanel projectId={projectId} repoLabel={repoLabel} isGitlabWorkspace={isGitlabWorkspace} />
+  );
 });
 TasksPanelWrapper.displayName = 'TasksPanelWrapper';
 

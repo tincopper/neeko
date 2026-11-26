@@ -26,6 +26,15 @@ import { cn } from '@/lib/utils';
  * 本地列表（SQLite）与 GitHub（`gh` CLI）的重试是两件不同的事：点「重试」却只重拉本地时，
  * PR 的错会永远停留。所以两条横幅各带自己的重试入口，谁也不替谁重试。文案由调用方拼好
  * （它才知道是哪个 provider），本组件只负责呈现。
+ *
+ * # 第三条是「不可用」，不是错误
+ *
+ * | 情形 | 通道 | 用户该做什么 |
+ * | --- | --- | --- |
+ * | 这次读失败（网络 / 令牌过期） | `providerError` + Retry | 重试 |
+ * | 这个来源不在这台机器上（未装 CLI / 未连接） | `providerNotice`（无按钮） | 装工具 / 去设置页连一次 |
+ *
+ * 把「未装 glab」塞进可重试的错误横幅，会让用户对着一个重试永远不会变的状态反复点。
  */
 interface TasksPanelStatusProps {
   /** 读路径错误（`null` = 没有）。 */
@@ -36,6 +45,13 @@ interface TasksPanelStatusProps {
   providerError: string | null;
   /** 只重拉那个 provider（不牵连本地列表）。 */
   onRetryProvider: () => void;
+  /**
+   * 外部 provider 的**不可用**原因（未装 CLI / 未连接）；`null` = 都可用。
+   *
+   * 与 `providerError` 分开：错误可以重试，不可用要装工具或去设置页连一次。
+   * 合并成一条会让用户对着「glab 未安装」反复点 Retry。
+   */
+  providerNotice: string | null;
   /** 动作反馈（`useToast` 的当前值；`null` = 没有在显示）。 */
   toast: { message: string; type: 'info' | 'error' } | null;
 }
@@ -64,11 +80,18 @@ const ErrorBanner: React.FC<ErrorBannerProps> = React.memo(({ message, onRetry }
 ErrorBanner.displayName = 'ErrorBanner';
 
 const TasksPanelStatus: React.FC<TasksPanelStatusProps> = React.memo(
-  ({ error, onRetry, providerError, onRetryProvider, toast }) => (
+  ({ error, onRetry, providerError, onRetryProvider, providerNotice, toast }) => (
     <>
       {error === null ? null : <ErrorBanner message={error} onRetry={onRetry} />}
       {providerError === null ? null : (
         <ErrorBanner message={providerError} onRetry={onRetryProvider} />
+      )}
+
+      {/* 不可用提示：没有重试按钮（重试改变不了「没装 glab」这个事实）。 */}
+      {providerNotice === null ? null : (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
+          <p className="min-w-0 flex-1 text-micro break-words text-text-muted">{providerNotice}</p>
+        </div>
       )}
 
       {toast === null ? null : (

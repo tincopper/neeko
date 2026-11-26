@@ -80,7 +80,20 @@ describe('SettingsPanel', () => {
       expect(screen.getByRole('button', { name: 'Agents' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'IDE' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Git' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Integrations' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'About' })).toBeInTheDocument();
+    });
+  });
+
+  describe('Integrations navigation', () => {
+    it('opens the Tasks provider settings page', async () => {
+      const user = userEvent.setup();
+      renderPanel();
+
+      await user.click(screen.getByRole('button', { name: 'Integrations' }));
+
+      expect(screen.getByRole('heading', { name: 'Integrations' })).toBeInTheDocument();
+      expect(screen.getByText('Local Tasks')).toBeInTheDocument();
     });
   });
 

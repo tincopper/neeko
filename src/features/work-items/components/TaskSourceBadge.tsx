@@ -3,6 +3,8 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 
 import { GITHUB_PR_PROVIDER_LABEL } from '../providers/githubPr';
+import { GITLAB_PROVIDER_LABEL } from '../providers/gitlabMr';
+import { LINEAR_PROVIDER_LABEL } from '../providers/linearIssues';
 import type { TaskSource } from '../viewModel';
 
 /**
@@ -31,12 +33,16 @@ const SOURCE_LABEL: Record<TaskSource, string> = {
   local: 'Local',
   // provider 的自称来自它自己的模块：改名字只改一处（design §3.2 的 `WorkItemProvider.name`）。
   github: GITHUB_PR_PROVIDER_LABEL,
+  gitlab: GITLAB_PROVIDER_LABEL,
+  linear: LINEAR_PROVIDER_LABEL,
 };
 
 /** 两档的样式差 = 文字色（描边语言已废止；语义色留给 stage / 优先级，来源不抢那个色板）。 */
 const SOURCE_CLASS: Record<TaskSource, string> = {
   local: 'text-text-muted',
   github: 'text-accent-blue',
+  gitlab: 'text-accent-orange',
+  linear: 'text-accent-green',
 };
 
 interface TaskSourceBadgeProps {

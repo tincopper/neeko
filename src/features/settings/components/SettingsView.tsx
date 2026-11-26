@@ -18,6 +18,7 @@ import DebugPanel from './DebugPanel';
 import EditorSettingsPanel from './EditorSettingsPanel';
 import GitPanel from './GitPanel';
 import IdePanel from './IdePanel';
+import IntegrationsPanel from './IntegrationsPanel';
 import LspPanel from './LspPanel';
 import NotificationSettingsSection from './NotificationSettingsSection';
 import ProjectPanel from './ProjectPanel';
@@ -221,6 +222,9 @@ function SettingsView() {
 
       case 'notifications':
         return <NotificationSettingsSection />;
+
+      case 'integrations':
+        return <IntegrationsPanel />;
 
       case 'about':
         return <AboutPanel />;

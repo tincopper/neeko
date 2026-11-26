@@ -1,17 +1,18 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useToast } from '@/shared/hooks/useToast';
-import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import { Island } from '@/ui/Island';
 
 import { usePanelShortcuts } from '../hooks/usePanelShortcuts';
+import { useTaskProviderAvailability, useTaskProviderErrors } from '../hooks/useProviderErrors';
 import { useRevealRow } from '../hooks/useRevealRow';
 import { useStagePlan } from '../hooks/useStagePlan';
 import { useTaskFeed } from '../hooks/useTaskFeed';
-import { useWorkItemDelete } from '../hooks/useWorkItemDelete';
+import { useTaskPanelActions } from '../hooks/useTaskPanelActions';
 import { useWorkItemDialogSubmit } from '../hooks/useWorkItemDialogSubmit';
 import { GITHUB_PR_PROVIDER_LABEL } from '../providers/githubPr';
-import { useWorkItemsStore } from '../store/workItemsStore';
+import { GITLAB_PROVIDER_LABEL } from '../providers/gitlabMr';
+import { LINEAR_PROVIDER_LABEL } from '../providers/linearIssues';
 import { filterWorkItems } from '../utils/filterWorkItems';
 import {
   localStorageOrNull,
@@ -36,7 +37,9 @@ import WorkItemDialog from './WorkItemDialog';
  * | 三条错误通道的分工（本地读 / provider 读 / 动作） | `components/TasksPanelStatus` |
  * | 两档来源合并成一份 `items`（不跨 provider 重排、不重排我自己的顺序） | `hooks/useTaskFeed` |
  * | 5 秒撤销窗口（以 `undoDelete()` 的返回值为准，不拿条子的计时器当判据） | `hooks/useWorkItemDelete` |
- * | 视图 / provider 开关的持久化与容错 | `utils/viewPreference` / `utils/providerPreference` |
+ * | 选中项派生 + 打开/关闭/移动/删除的胶水 | `hooks/useTaskPanelActions` |
+ * | 视图偏好与容错 | `utils/viewPreference` |
+ * | provider 开关（Settings 与 Tasks 共用） | `shared/hooks/useGithubProviderPreference` |
  * | 详情岛的接线（选中项 + 阶段轨 + 四个动作） | `components/WorkItemDetailPane` |
  *
  * 留下的是「这次挂载」的状态（搜索 / 对话框）与把动作接到对应 hook 的胶水。选中项由
@@ -48,11 +51,6 @@ import WorkItemDialog from './WorkItemDialog';
  * 重挂一次（`AppCenter` 的 `TasksCenter` 注释里有量化）。选中项若住 `useState`，重挂即丢 ——
  * 症状是「从看板 Run 出终端，详情岛自己关了」。所以它归 `workItemsStore`
  * （`selectedIdByProject`，与 `itemsByProject` 同槽位寿命），本组件只负责派生与转发。
- *
- * # `transition` 的失败必须在这里 catch
- *
- * store 对 `transition` 做乐观更新 + 失败回滚，但它**不写** `errors`（没有调用方可以替它提示），
- * 所以提示落在调用点。不 catch 就是「卡片悄悄弹回原列，一个字都不说」。
  *
  * # 视图是唯一不留在挂载期的状态
  *
@@ -69,210 +67,207 @@ interface TasksPanelProps {
    * owner），仓库名不在任何一条现有 IPC 的返回里 —— 不为了一个展示标签新增一次请求。
    */
   repoLabel?: string;
+  /**
+   * 当前 Workspace 是否为 GitLab 仓库（由宿主按 `git_info.git_provider` 注入）。
+   *
+   * 面板不认识项目 store，但 GitLab MR 的读取必须落在「这个仓库确实是 GitLab」上：
+   * 后端 `list_prs_command` 按 remote 路由 provider，判错的一端是拿 GitHub 的 PR
+   * 填进 GitLab 段。
+   */
+  isGitlabWorkspace?: boolean;
 }
 
-const TasksPanel: React.FC<TasksPanelProps> = React.memo(({ projectId, repoLabel = '' }) => {
-  const {
-    items,
-    loading,
-    error,
-    actions,
-    refresh: refreshFeed,
-    github,
-  } = useTaskFeed(projectId, repoLabel);
-  const { plan, loading: planLoading } = useStagePlan();
-  const { toast, showToast } = useToast();
+const TasksPanel: React.FC<TasksPanelProps> = React.memo(
+  ({ projectId, repoLabel = '', isGitlabWorkspace = false }) => {
+    const {
+      items,
+      loading,
+      error,
+      actions,
+      refresh: refreshFeed,
+      github,
+      gitlab,
+      linear,
+    } = useTaskFeed(projectId, repoLabel, isGitlabWorkspace);
+    const { plan, loading: planLoading } = useStagePlan();
+    const { toast, showToast } = useToast();
 
-  // 视图的初值来自持久化的偏好（读不到 / 存储不可用时 `viewPreference` 自己回落 `board`）。
-  const [view, setView] = useState<TaskView>(() => readViewPreference(localStorageOrNull()));
-  const [search, setSearch] = useState('');
-  // 选中项归 store（跨重挂存活，见文件头）：本组件**不持有**它，只读当前项目的槽位。
-  const selectedId = useWorkItemsStore((s) =>
-    projectId === null ? null : (s.selectedIdByProject[projectId] ?? null),
-  );
-  const selectItem = useWorkItemsStore((s) => s.selectItem);
-  /** 删除 + 撤销窗口（规则见 `useWorkItemDelete` 的文件头）。 */
-  const {
-    pendingTitle,
-    remove: removeItem,
-    undo: undoDelete,
-    dismiss: dismissUndo,
-  } = useWorkItemDelete(actions, showToast);
+    // 视图的初值来自持久化的偏好（读不到 / 存储不可用时 `viewPreference` 自己回落 `board`）。
+    const [view, setView] = useState<TaskView>(() => readViewPreference(localStorageOrNull()));
+    const [search, setSearch] = useState('');
 
-  /** 卡片 / 行的容器："创建后滚到新卡片" 在这棵子树里找目标（见 `useRevealRow`）。 */
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const revealRow = useRevealRow(bodyRef);
+    /** 选中项派生 + 打开/关闭/移动/删除（规则见 `useTaskPanelActions` 的文件头）。 */
+    const panel = useTaskPanelActions({ projectId, items, actions, showToast });
 
-  /**
-   * 新建 / 编辑对话框的开关与提交（规则见 `useWorkItemDialogSubmit` 的文件头）。
-   *
-   * `onCreated` 传 `revealRow`：只有**本面板发起的** create 会滚动（design §11.7）。
-   */
-  const dialog = useWorkItemDialogSubmit({
-    actions,
-    projectId,
-    showToast,
-    onCreated: revealRow,
-  });
+    /** 卡片 / 行的容器："创建后滚到新卡片" 在这棵子树里找目标（见 `useRevealRow`）。 */
+    const bodyRef = useRef<HTMLDivElement | null>(null);
+    const revealRow = useRevealRow(bodyRef);
 
-  /** 选中项由 `selectedId` **派生**：被删的行从列表消失时它自然是 `null`。 */
-  const selected = useMemo(
-    () => (selectedId === null ? null : (items.find((row) => row.id === selectedId) ?? null)),
-    [items, selectedId],
-  );
+    /**
+     * 新建 / 编辑对话框的开关与提交（规则见 `useWorkItemDialogSubmit` 的文件头）。
+     *
+     * `onCreated` 传 `revealRow`：只有**本面板发起的** create 会滚动（design §11.7）。
+     */
+    const dialog = useWorkItemDialogSubmit({
+      actions,
+      projectId,
+      showToast,
+      onCreated: revealRow,
+    });
 
-  /** 搜索过滤的判据住在 `utils/filterWorkItems`（纯函数，边界由它的单测钉住）。 */
-  const visible = useMemo(() => filterWorkItems(items, search), [items, search]);
+    /** 搜索过滤的判据住在 `utils/filterWorkItems`（纯函数，边界由它的单测钉住）。 */
+    const visible = useMemo(() => filterWorkItems(items, search), [items, search]);
 
-  const handleNew = useCallback(() => dialog.openCreate(plan?.stages[0]), [dialog, plan]);
+    // provider 错误横幅的聚合规则住在 `useProviderErrors`（那里解释为什么只显示一条、
+    // 为什么只给一个「一起重拉」按钮）。
+    // 传**标量**而不是 `{...github, label}`：展开会在每次 render 造出新对象，
+    // 让那边的 useMemo/useCallback 依赖每帧失效。
+    const providerErrors = useTaskProviderErrors(
+      {
+        label: GITHUB_PR_PROVIDER_LABEL,
+        suffix: ' PR',
+        error: github.error,
+        refresh: github.refresh,
+      },
+      {
+        label: GITLAB_PROVIDER_LABEL,
+        suffix: ' MR',
+        error: gitlab.error,
+        refresh: gitlab.refresh,
+      },
+      {
+        label: LINEAR_PROVIDER_LABEL,
+        suffix: '',
+        error: linear.error,
+        refresh: linear.refresh,
+      },
+    );
 
-  const handleOpen = useCallback(
-    (id: string) => {
-      if (projectId !== null) selectItem(projectId, id);
-    },
-    [projectId, selectItem],
-  );
+    // 不可用原因（未装 CLI / 未连接）与读失败是两回事：前者要装工具或去设置页连一次，
+    // 后者才该点重试。GitHub 的原因已在头部与勾选框并排显示，这里只收没有专属位的两档。
+    const providerNotice = useTaskProviderAvailability(
+      { blockedReason: gitlab.blockedReason },
+      { blockedReason: linear.blockedReason },
+    );
 
-  const handleCloseDetail = useCallback(() => {
-    if (projectId !== null) selectItem(projectId, null);
-  }, [projectId, selectItem]);
+    const handleNew = useCallback(() => dialog.openCreate(plan?.stages[0]), [dialog, plan]);
 
-  const handleEdit = useCallback(() => dialog.openEdit(selected), [dialog, selected]);
+    const handleEdit = useCallback(() => dialog.openEdit(panel.selected), [dialog, panel.selected]);
 
-  const handleMove = useCallback(
-    (id: string, to: string) => {
-      // store 已做乐观更新与失败回滚，但它**不写** `errors`（没有调用方可以替它提示），
-      // 所以提示落在这里：回滚发生了，用户必须知道卡片为什么又跳回原列。
-      actions.transition(id, to).catch((err: unknown) => {
-        showToast(`Transition failed: ${invokeErrorMessage(err, 'Unknown error')}`, 'error');
-      });
-    },
-    [actions, showToast],
-  );
+    const handleSelectView = useCallback((next: TaskView) => {
+      setView(next);
+      // 写失败静默（隐私模式 / 配额）：一次偏好丢失不该让切视图报错（见 `viewPreference`）。
+      writeViewPreference(localStorageOrNull(), next);
+    }, []);
 
-  const handleDelete = useCallback(() => {
-    const item = selected;
-    if (item === null) return;
-    // 先收起详情（写 store 的槽位）：删掉的那条从列表消失时 `selected` 也会派生成 null，
-    // 但槽位留着旧 id 会让「撤销后重新出现」意外复活详情 —— 显式清掉更可预测。
-    if (projectId !== null) selectItem(projectId, null);
-    removeItem(item.id, item.title);
-  }, [projectId, removeItem, selectItem, selected]);
+    const handleShortcut = usePanelShortcuts(
+      { dialogOpen: dialog.intent !== null, hasSelection: panel.selected !== null },
+      {
+        onCreate: handleNew,
+        onDelete: panel.removeSelected,
+        onClose: panel.closeDetail,
+      },
+    );
 
-  const handleDetailMove = useCallback(
-    (stage: string) => {
-      if (selected === null) return;
-      handleMove(selected.id, stage);
-    },
-    [handleMove, selected],
-  );
+    return (
+      // 快捷键只在**焦点位于面板内部**时生效：监听器挂在根元素上而不是 `document` 上，
+      // 所以终端里的 `Cmd+N` 不会被这里抢走（理由见 `usePanelShortcuts`）。
+      //
+      // 这是**加速器**而非唯一入口（新建 / 删除 / 关闭都有可见按钮），且面板本身不是 widget ——
+      // 给它 `role` 反而会向读屏逐报一个并不存在的交互组件，所以只给事件、不给角色。
+      //
+      // # 几何全部由中心区分栏的**右格**给（`AppCenter` 的 `center-tasks` ResizablePanel，
+      // 2026-11-22 起 Tasks 与 ProjectView 并存为「工作区 │ 看板」分栏；左栏 Projects 保持展开）
+      //
+      // 这里**不写**背景 / 内缩 / 圆角 / 高度 —— 那些是中心框架的职责，写在这里就会与
+      // 其它中心视图对不齐（本面板曾经自写 `rounded-lg bg-bg-primary p-1.5`，四周比
+      // ProjectView / Library / Settings 各多缩 6px）。
+      //
+      // 本组件只负责**往里填空**：一座主岛（头部 + 内容都在岛内）。
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 容器被委派的快捷键（同上）
+      <div className="relative flex min-h-0 flex-1 flex-col" onKeyDown={handleShortcut}>
+        <Island data-testid="tasks-main-island" className="flex-1">
+          <TasksPanelHeader
+            view={view}
+            onSelectView={handleSelectView}
+            search={search}
+            onSearchChange={setSearch}
+            onRefresh={refreshFeed}
+            onNew={handleNew}
+            githubEnabled={github.enabled}
+            githubAvailability={github.availability}
+            githubBlockedReason={github.blockedReason}
+            onToggleGithub={github.setEnabled}
+          />
 
-  const handleSelectView = useCallback((next: TaskView) => {
-    setView(next);
-    // 写失败静默（隐私模式 / 配额）：一次偏好丢失不该让切视图报错（见 `viewPreference`）。
-    writeViewPreference(localStorageOrNull(), next);
-  }, []);
+          {/* provider 的错误自己带名字：横幅只有一句话，不点名就不知道是谁坏了。 */}
+          <TasksPanelStatus
+            error={error}
+            onRetry={refreshFeed}
+            providerError={providerErrors.message}
+            onRetryProvider={providerErrors.refresh}
+            providerNotice={providerNotice.message}
+            toast={toast}
+          />
 
-  const handleShortcut = usePanelShortcuts(
-    { dialogOpen: dialog.intent !== null, hasSelection: selected !== null },
-    { onCreate: handleNew, onDelete: handleDelete, onClose: handleCloseDetail },
-  );
-
-  return (
-    // 快捷键只在**焦点位于面板内部**时生效：监听器挂在根元素上而不是 `document` 上，
-    // 所以终端里的 `Cmd+N` 不会被这里抢走（理由见 `usePanelShortcuts`）。
-    //
-    // 这是**加速器**而非唯一入口（新建 / 删除 / 关闭都有可见按钮），且面板本身不是 widget ——
-    // 给它 `role` 反而会向读屏逐报一个并不存在的交互组件，所以只给事件、不给角色。
-    //
-    // # 几何全部由中心区分栏的**右格**给（`AppCenter` 的 `center-tasks` ResizablePanel，
-    // 2026-11-22 起 Tasks 与 ProjectView 并存为「工作区 │ 看板」分栏；左栏 Projects 保持展开）
-    //
-    // 这里**不写**背景 / 内缩 / 圆角 / 高度 —— 那些是中心框架的职责，写在这里就会与
-    // 其它中心视图对不齐（本面板曾经自写 `rounded-lg bg-bg-primary p-1.5`，四周比
-    // ProjectView / Library / Settings 各多缩 6px）。
-    //
-    // 本组件只负责**往里填空**：一座主岛（头部 + 内容都在岛内）。
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 容器被委派的快捷键（同上）
-    <div className="relative flex min-h-0 flex-1 flex-col" onKeyDown={handleShortcut}>
-      <Island data-testid="tasks-main-island" className="flex-1">
-        <TasksPanelHeader
-          view={view}
-          onSelectView={handleSelectView}
-          search={search}
-          onSearchChange={setSearch}
-          onRefresh={refreshFeed}
-          onNew={handleNew}
-          githubEnabled={github.enabled}
-          githubAvailability={github.availability}
-          githubBlockedReason={github.blockedReason}
-          onToggleGithub={github.setEnabled}
-        />
-
-        {/* provider 的错误自己带名字：横幅只有一句话，不点名就不知道是谁坏了。 */}
-        <TasksPanelStatus
-          error={error}
-          onRetry={refreshFeed}
-          providerError={
-            github.error === null ? null : `${GITHUB_PR_PROVIDER_LABEL} PR: ${github.error}`
-          }
-          onRetryProvider={github.refresh}
-          toast={toast}
-        />
-
-        {/*
+          {/*
         内容区**不自己滚动**：两个视图各自滚动（看板列 / 列表 / 详情岛）。
         在分栏外面再包一层 `overflow-auto` 等于两块又变回一整个长文档（`component-guidelines.md`）。
       */}
-        <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
-          <TasksPanelBody
-            projectId={projectId}
-            loading={loading}
-            error={error}
-            items={items}
-            visible={visible}
-            view={view}
-            plan={plan}
-            planLoading={planLoading}
-            selectedId={selectedId}
-            onOpen={handleOpen}
-            onMove={handleMove}
-            onNew={handleNew}
-            // 没有选中项就传 `null`：分栏据此不渲染第二块（否则会留一条能拖的空缝）。
-            detail={
-              selected === null ? null : (
-                <WorkItemDetailPane
-                  item={selected}
-                  plan={plan}
-                  projectId={projectId}
-                  showToast={showToast}
-                  onMove={handleDetailMove}
-                  onEdit={handleEdit}
-                  onDelete={handleDelete}
-                  onClose={handleCloseDetail}
-                />
-              )
-            }
-          />
-        </div>
+          <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
+            <TasksPanelBody
+              projectId={projectId}
+              loading={loading}
+              error={error}
+              items={items}
+              visible={visible}
+              view={view}
+              plan={plan}
+              planLoading={planLoading}
+              selectedId={panel.selectedId}
+              onOpen={panel.open}
+              onMove={panel.move}
+              onNew={handleNew}
+              // 没有选中项就传 `null`：分栏据此不渲染第二块（否则会留一条能拖的空缝）。
+              detail={
+                panel.selected === null ? null : (
+                  <WorkItemDetailPane
+                    item={panel.selected}
+                    plan={plan}
+                    projectId={projectId}
+                    showToast={showToast}
+                    onMove={panel.moveSelected}
+                    onEdit={handleEdit}
+                    onDelete={panel.removeSelected}
+                    onClose={panel.closeDetail}
+                  />
+                )
+              }
+            />
+          </div>
 
-        {pendingTitle === null ? null : (
-          <UndoBar title={pendingTitle} onUndo={undoDelete} onExpire={dismissUndo} />
-        )}
-      </Island>
+          {panel.pendingTitle === null ? null : (
+            <UndoBar
+              title={panel.pendingTitle}
+              onUndo={panel.undoDelete}
+              onExpire={panel.dismissUndo}
+            />
+          )}
+        </Island>
 
-      <WorkItemDialog
-        intent={dialog.intent}
-        plan={plan}
-        submitting={dialog.submitting}
-        error={dialog.error}
-        onCreate={dialog.create}
-        onUpdate={dialog.update}
-        onClose={dialog.close}
-      />
-    </div>
-  );
-});
+        <WorkItemDialog
+          intent={dialog.intent}
+          plan={plan}
+          submitting={dialog.submitting}
+          error={dialog.error}
+          onCreate={dialog.create}
+          onUpdate={dialog.update}
+          onClose={dialog.close}
+        />
+      </div>
+    );
+  },
+);
 TasksPanel.displayName = 'TasksPanel';
 
 export default TasksPanel;

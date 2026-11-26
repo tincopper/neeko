@@ -11,7 +11,11 @@ import type { TaskItem } from '../viewModel';
 import TaskSourceBadge from './TaskSourceBadge';
 
 /**
- * 详情里的 PR 区（design §4.4 的 `pull_request` 动作条，**本期只落 read + open**）。
+ * 详情里的 PR / MR 区（design §4.4 的 `pull_request` 动作条，**本期只落 read + open**）。
+ *
+ * GitHub PR 与 GitLab MR 走同一块 UI：两者在本期能力一致（list / view / 只读），
+ * 而差异只在**叫法**与**状态词表是否被归一**。为两者各写一份组件，得到的是两份逐行
+ * 相同的 JSX 加两处容易漏改的文案。
  *
  * # 为什么这里没有阶段轨 / 编辑 / 删除 / 执行区
  *
@@ -28,7 +32,7 @@ import TaskSourceBadge from './TaskSourceBadge';
  * 失败时按钮**不隐藏**，改成置灰 + 旁边一行可读原因 + 「重试」：隐藏会让用户以为这个能力不存在。
  */
 interface PrTaskSectionProps {
-  /** `source === 'github'` 的工作项（`item.pr` 必存在；缺失时本组件不渲染任何东西）。 */
+  /** 外部 provider 的工作项（`source` 非 `local`；`item.pr` 缺失时本组件不渲染任何东西）。 */
   item: TaskItem;
   /** 宿主注入的激活项目（`viewPr` 要它解码成 Workspace）。 */
   projectId: string | null;
@@ -50,6 +54,8 @@ const PrTaskSection: React.FC<PrTaskSectionProps> = React.memo(({ item, projectI
 
   if (item.pr === undefined) return null;
   const pr = item.pr;
+  // 区块标题按来源取值：GitLab 的 MR 读屏标签不该叫「GitHub PR」。
+  const sectionLabel = item.source === 'gitlab' ? 'GitLab merge request' : 'GitHub pull request';
   const identifier = pr.repo === '' ? `#${pr.number}` : `${pr.repo}#${pr.number}`;
 
   // 「能不能点」只看拿到 url 没有：loading 与 error 是两种不同的"还没拿到"，理由各说一句。
@@ -57,11 +63,13 @@ const PrTaskSection: React.FC<PrTaskSectionProps> = React.memo(({ item, projectI
   const openTitle = loading ? 'Loading PR URL…' : (error ?? undefined);
 
   return (
-    <section aria-label="GitHub PR" className="mt-2 flex flex-col gap-1">
+    <section aria-label={sectionLabel} className="mt-2 flex flex-col gap-1">
       <div className="flex items-center gap-1.5">
         <TaskSourceBadge source={item.source} />
         <span className="text-meta font-medium text-text-primary">{identifier}</span>
-        {/* 原始状态（OPEN / MERGED / CLOSED）：列位置是映射结果，用户要能看到未经翻译的值。 */}
+        {/* provider 归一化后的状态：列位置是**看板**的映射结果，用户要能看到来源侧的原值。
+            GitHub 的 `gh` 直接给 OPEN / MERGED / CLOSED；GitLab 的 `opened` 由后端
+            `normalize_state` 归一到同一词表 —— 前端不做第二次翻译。 */}
         <span data-pr-state={pr.state} className="text-micro text-text-muted">
           {pr.state}
         </span>

@@ -1,4 +1,4 @@
-import { Bell } from 'lucide-react';
+import { Bell, Plug } from 'lucide-react';
 import React from 'react';
 
 import {
@@ -24,6 +24,7 @@ export type NavCategory =
   | 'appearance'
   | 'lsp'
   | 'notifications'
+  | 'integrations'
   | 'about';
 
 export type SettingsNavId = NavCategory | `project:${string}`;
@@ -84,6 +85,11 @@ export const NAV_ITEMS: NavItem[] = [
     id: 'shortcuts',
     label: 'Shortcuts',
     icon: React.createElement(KeyboardIcon, { size: 16 }),
+  },
+  {
+    id: 'integrations',
+    label: 'Integrations',
+    icon: React.createElement(Plug, { size: 16 }),
   },
   {
     id: 'about',
