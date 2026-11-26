@@ -1,5 +1,8 @@
 /**
- * `providerPreference`：GitHub PR 开关的读写（design §8.3：默认**关闭**）。
+ * `workItemsProviderPreference`：GitHub PR 开关的读写（design §8.3：默认**关闭**）。
+ *
+ * 住在 `shared/` 是因为 Settings 与 Tasks **两个域**消费同一份偏好；测试跟着实现走
+ * （旧的 `features/work-items/utils/providerPreference` 只是兼容壳，已删除）。
  *
  * 纯函数 100% 覆盖是仓库红线。与 `viewPreference.test.ts` 对称地钉两条容错契约 ——
  * 它们的反面是「隐私模式下勾选框直接把面板搞崩」与「勾一下抛错」：
@@ -15,8 +18,10 @@ import {
   PROVIDER_STORAGE_KEY,
   readGithubProviderPreference,
   writeGithubProviderPreference,
-} from '../providerPreference';
-import type { ViewStorage } from '../viewPreference';
+  type PreferenceStorage,
+} from '../workItemsProviderPreference';
+
+type ViewStorage = PreferenceStorage;
 
 function memoryStorage(initial: Record<string, string> = {}): ViewStorage & {
   data: Record<string, string>;
