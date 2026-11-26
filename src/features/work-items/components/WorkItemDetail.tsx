@@ -1,12 +1,15 @@
-import React from 'react';
+import { ExternalLink, X } from 'lucide-react';
+import React, { useCallback, useState } from 'react';
 
+import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
+import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import { Button } from '@/ui/Button';
 
 import type { ShowToast } from '../hooks/useRunSingleWorkItem';
 import type { StagePlan } from '../types';
 import type { TaskItem } from '../viewModel';
 
-import PrTaskSection from './PrTaskSection';
+import PrTaskSection, { NO_EXTERNAL_LINK, type PrExternalLink } from './PrTaskSection';
 import StageRail from './StageRail';
 import TaskSourceBadge from './TaskSourceBadge';
 import { LabelChips, PriorityChip } from './WorkItemChips';
@@ -50,6 +53,19 @@ import WorkItemRunsSection from './WorkItemRunsSection';
  * 它没有焦点陷阱、也没有 `aria-modal`，承诺成对话框会让读屏用户以为 Tab 出不去。关闭入口是
  * 一个真的按钮；`Escape` 由**面板**统一处理（`utils/shortcuts.ts` 的 `close`）—— 快捷键只在
  * 焦点位于面板内部时生效，本组件不需要再捕获一次（两处都监听就是同一次按键两个所有者）。
+ *
+ * # 头部是**工具栏**，不是标题加两处零散入口（2026-11-27）
+ *
+ * 之前「在浏览器打开」是正文里唯一的文字按钮，「关闭」是头部右端的文字按钮 —— 同一个面板
+ * 的两个出口分居两处，而且它们都是**一次性动作**（不是导航、不是切换），正是图标按钮的
+ * 典型场景：文字版占掉一行宽度（窄栏里那行本来就紧），图标版与全仓工具栏同档。
+ *
+ * 顺序：`[在浏览器打开] [关闭]` —— 主动作在左、退路在右，与全仓工具栏同序
+ * （`TasksPanelHeader` 的 `New` 在左、`Refresh` 在右）。只对 PR / MR 渲染外链按钮：
+ * 本地工作项没有外部页面，摆一个永远置灰的图标只会让人问「为什么点不了」。
+ *
+ * 图标按钮的可访问性三件套（缺一即对读屏不可用）：`aria-label`（名称）+ `title`（鼠标用户
+ * 看到的解释，PR 的还包括「还没拿到地址 / 读失败原因」）+ `aria-hidden` 的图标本身。
  */
 interface WorkItemDetailProps {
   item: TaskItem;
@@ -74,6 +90,21 @@ interface WorkItemDetailProps {
 const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
   ({ item, plan, projectId, showToast, onMove, onEdit, onDelete, onClose }) => {
     const isLocal = item.source === 'local';
+    /**
+     * PR / MR 的外部链接状态（由 `PrTaskSection` 上报；本地工作项永远是空态）。
+     *
+     * 住在父组件是必要的：按钮在头部，而加载是正文的副作用 —— 状态上抛比让头部再拉一次
+     * `viewPr` 便宜（同一条 PR 拉两次 = 两个 `gh` 进程）。
+     */
+    const [externalLink, setExternalLink] = useState<PrExternalLink>(NO_EXTERNAL_LINK);
+
+    const handleOpenExternal = useCallback(() => {
+      const url = externalLink.url;
+      if (url === null) return;
+      openInDefaultBrowser(url).catch((err: unknown) => {
+        showToast(invokeErrorMessage(err, 'Failed to open browser'), 'error');
+      });
+    }, [externalLink.url, showToast]);
 
     return (
       <section
@@ -87,14 +118,45 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
           <h3 className="min-w-0 flex-1 text-meta font-semibold break-words text-text-primary">
             {item.title}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close work item detail"
-            className="shrink-0 rounded px-1.5 py-0.5 text-micro text-text-secondary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
+          {/* 工具栏：主动作在左、退路在右。本地工作项没有外链，只渲染 Close。 */}
+          <div
+            role="group"
+            aria-label="Detail actions"
+            className="flex shrink-0 items-center gap-1"
           >
-            Close
-          </button>
+            {isLocal ? null : (
+              <button
+                type="button"
+                onClick={handleOpenExternal}
+                disabled={externalLink.url === null}
+                aria-label="Open in browser"
+                title={
+                  externalLink.loading
+                    ? 'Loading the page address…'
+                    : (externalLink.error ??
+                      (externalLink.url === null ? 'The page address is unavailable' : undefined))
+                }
+                // 图标按钮：`size-7` 与全仓工具栏图标按钮同档（`TasksPanelHeader` 的 Refresh）。
+                // 禁用态用 `disabled:opacity-40` 而不是换色：它仍是同一个按钮，只是暂时不可用。
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+              >
+                <ExternalLink
+                  aria-hidden="true"
+                  data-testid="icon-open-external"
+                  className="size-3.5"
+                />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close work item detail"
+              title="Close"
+              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
+            >
+              <X aria-hidden="true" data-testid="icon-close-detail" className="size-3.5" />
+            </button>
+          </div>
         </header>
 
         <div className="min-h-0 flex-1 overflow-auto px-2.5 py-2">
@@ -142,7 +204,11 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
               <WorkItemRunsSection item={item} projectId={projectId} showToast={showToast} />
             </>
           ) : (
-            <PrTaskSection item={item} projectId={projectId} showToast={showToast} />
+            <PrTaskSection
+              item={item}
+              projectId={projectId}
+              onExternalLinkChange={setExternalLink}
+            />
           )}
         </div>
 

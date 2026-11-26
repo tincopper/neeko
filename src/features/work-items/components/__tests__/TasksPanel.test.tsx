@@ -41,6 +41,10 @@ const gitApi = vi.hoisted(() => ({
   isGhAuthenticated: vi.fn(),
   listPrs: vi.fn(),
   viewPr: vi.fn(),
+  // PR 详情的**上下文**两段（统计 + 提交）。它们各自降级为空数组，所以默认给空即可 ——
+  // 只有断言这两段的用例才需要覆写。
+  listPrFiles: vi.fn(),
+  listPrCommits: vi.fn(),
 }));
 
 /**
@@ -56,6 +60,7 @@ vi.mock('../../../git/api/gitApi', () => gitApi);
 vi.mock('@/features/browser/api/browserApi', () => browserApi);
 
 import type { PRListItem } from '@/shared/types/git';
+import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
 
 import { useWorkItemsStore } from '../../store/workItemsStore';
 import type { CreateWorkItemParams, StagePlan } from '../../types';
@@ -138,9 +143,14 @@ beforeEach(() => {
   gitApi.isGhAuthenticated.mockReset();
   gitApi.listPrs.mockReset();
   gitApi.viewPr.mockReset();
+  gitApi.listPrFiles.mockReset();
+  gitApi.listPrCommits.mockReset();
   gitApi.isGhInstalled.mockResolvedValue(true);
   gitApi.isGhAuthenticated.mockResolvedValue(true);
   gitApi.listPrs.mockResolvedValue([]);
+  // 详情里的两段上下文默认空：它们各自降级为空数组，不覆写就是「没有统计 / 没有提交」。
+  gitApi.listPrFiles.mockResolvedValue([]);
+  gitApi.listPrCommits.mockResolvedValue([]);
   browserApi.openInDefaultBrowser.mockReset();
   browserApi.openInDefaultBrowser.mockResolvedValue(undefined);
 });
@@ -148,7 +158,7 @@ beforeEach(() => {
 describe('TasksPanel — 视图', () => {
   it('默认是 Board：列来自 plan，View 分段控件的选中档对得上', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     expect(await screen.findByRole('region', { name: 'Backlog column' })).toBeInTheDocument();
     // 视图切换是 N 选 1（Radix radio 语义），不是一组 aria-pressed 按钮
@@ -163,7 +173,7 @@ describe('TasksPanel — 视图', () => {
       item('wi_2', 'Ready', '重构看板'),
       item('wi_3', 'In Progress', '补测试'),
     ]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.click(screen.getByRole('radio', { name: 'List' }));
@@ -179,7 +189,7 @@ describe('TasksPanel — 视图', () => {
       item('wi_1', 'Backlog', '修复登录'),
       item('wi_2', 'Ready', '重构看板'),
     ]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.type(screen.getByLabelText('Search work items'), '看板');
@@ -192,7 +202,7 @@ describe('TasksPanel — 视图', () => {
   });
 
   it('没有绑定项目时只显示 Select a project，不发列表请求', async () => {
-    render(<TasksPanel projectId={null} />);
+    render(<TasksPanel projectId={null} />, { wrapper: createAppProviderWrapper() });
 
     expect(await screen.findByText('Select a project')).toBeInTheDocument();
     expect(api.listWorkItems).not.toHaveBeenCalled();
@@ -218,7 +228,7 @@ describe('TasksPanel — 创建 / 删除 / 撤销', () => {
       }),
     );
 
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     // 空态 → 打开创建对话框（新建时带 stage 选择器）。
     await user.click(await screen.findByRole('button', { name: 'Create your first work item' }));
@@ -260,7 +270,7 @@ describe('TasksPanel — 流转失败', () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '只该在 Backlog')]);
     api.transitionWorkItem.mockRejectedValue(new Error('cannot jump stages'));
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     await user.click(await screen.findByRole('button', { name: 'Open work item 只该在 Backlog' }));
     const detail = screen.getByRole('region', { name: 'Work item detail' });
@@ -278,14 +288,14 @@ describe('TasksPanel — 流转失败', () => {
 describe('TasksPanel — 视图记忆（design §4.5）', () => {
   it('切到 List 后卸载再挂载，仍然是 List（偏好活过面板的挂载期）', async () => {
     const user = userEvent.setup();
-    const view = render(<TasksPanel projectId="p1" />);
+    const view = render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     expect(await screen.findByRole('radio', { name: 'Board' })).toBeChecked();
 
     await user.click(screen.getByRole('radio', { name: 'List' }));
     expect(window.localStorage.getItem('neeko.work-items.view')).toBe('list');
 
     view.unmount();
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     expect(await screen.findByRole('radio', { name: 'List' })).toBeChecked();
   });
@@ -293,7 +303,7 @@ describe('TasksPanel — 视图记忆（design §4.5）', () => {
   it('存储里的值非法时回落 Board（不因为一个脏值就渲染不出东西）', async () => {
     window.localStorage.setItem('neeko.work-items.view', 'kanban-v2');
 
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     expect(await screen.findByRole('radio', { name: 'Board' })).toBeChecked();
   });
@@ -308,7 +318,7 @@ describe('TasksPanel — 快捷键（design §11.7）', () => {
   it('Cmd+N 打开创建对话框', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '已有的')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
     await focusPanel(user);
 
@@ -320,7 +330,7 @@ describe('TasksPanel — 快捷键（design §11.7）', () => {
   it('Delete 删除选中的那一行（与详情面板的删除是同一个动作）', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '要删掉的')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     await user.click(await screen.findByRole('button', { name: 'Open work item 要删掉的' }));
     await user.keyboard('{Delete}');
@@ -334,7 +344,7 @@ describe('TasksPanel — 快捷键（design §11.7）', () => {
   it('焦点在搜索框里时 Backspace 只是输入，不删行', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '别删我')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     await user.click(await screen.findByRole('button', { name: 'Open work item 别删我' }));
     const searchInput = screen.getByLabelText('Search work items');
@@ -355,7 +365,7 @@ describe('TasksPanel — 快捷键（design §11.7）', () => {
   it('Escape 关闭详情面板', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '看一下')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     await user.click(await screen.findByRole('button', { name: 'Open work item 看一下' }));
     expect(screen.getByRole('region', { name: 'Work item detail' })).toBeInTheDocument();
@@ -368,7 +378,7 @@ describe('TasksPanel — 快捷键（design §11.7）', () => {
   it('对话框开着时 Escape 只关对话框，不删背后那一行', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '别在编辑时删我')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     await user.click(await screen.findByRole('button', { name: 'Open work item 别在编辑时删我' }));
     await user.click(screen.getByRole('button', { name: 'Edit' }));
@@ -409,7 +419,7 @@ describe('TasksPanel — 创建后滚动到新卡片（design §11.7）', () => 
     const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
     scrollIntoView.mockClear();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '旧的')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     // 按钮的可访问名是「新建"（`+` 是 `aria-hidden` 的图标，不进读屏名称）
@@ -431,7 +441,7 @@ describe('TasksPanel — 创建后滚动到新卡片（design §11.7）', () => 
     const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView');
     scrollIntoView.mockClear();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '旧的')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     // 刷新拿回一个**多出来**的行（延迟提交的删除失败时后端仍持有它，就是这个形状）。
@@ -452,7 +462,7 @@ describe('TasksPanel — GitHub PR provider（design §8.3）', () => {
     // 至少一条本地工作项：没有数据时面板渲染的是空态，而不是看板列。
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     gitApi.listPrs.mockResolvedValue([pr()]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     const toggle = screen.getByRole('button', { name: 'GitHub PRs' });
@@ -481,7 +491,7 @@ describe('TasksPanel — GitHub PR provider（design §8.3）', () => {
   it('gh 不可用：勾选框 disabled、原因可见且有 title，且不发任何 PR 请求', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     gitApi.isGhInstalled.mockResolvedValue(false);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     const toggle = screen.getByRole('button', { name: 'GitHub PRs' });
@@ -494,7 +504,7 @@ describe('TasksPanel — GitHub PR provider（design §8.3）', () => {
 });
 
 describe('TasksPanel — PR 详情（只读）', () => {
-  async function openPrDetail() {
+  async function openPrDetail(body = 'PR 正文') {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     gitApi.listPrs.mockResolvedValue([pr()]);
@@ -502,7 +512,7 @@ describe('TasksPanel — PR 详情（只读）', () => {
       number: 128,
       title: '统一任务中心：PR provider',
       state: 'OPEN',
-      body: 'PR 正文',
+      body,
       author: 'tincopper',
       headRefName: 'feat/pr-provider',
       baseRefName: 'main',
@@ -514,7 +524,9 @@ describe('TasksPanel — PR 详情（只读）', () => {
       isCrossRepository: false,
       statusCheckRollup: null,
     });
-    render(<TasksPanel projectId="p1" repoLabel="neeko" />);
+    render(<TasksPanel projectId="p1" repoLabel="neeko" />, {
+      wrapper: createAppProviderWrapper(),
+    });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.click(screen.getByRole('button', { name: 'GitHub PRs' }));
@@ -548,6 +560,168 @@ describe('TasksPanel — PR 详情（只读）', () => {
       'https://github.com/tincopper/neeko/pull/128',
     );
   });
+
+  /**
+   * 详情头部的**图标工具栏**（2026-11-27）：`[在浏览器打开] [关闭]`。
+   *
+   * 之前两个出口分居两处 —— 「在浏览器打开」是正文里唯一的文字按钮（占掉窄栏一行宽度），
+   * 「关闭」是头部右端的文字按钮。它们都是一次性动作，正是图标按钮的场景。
+   *
+   * 钉住四件事：两者同组、顺序（主动作在左）、都是图标（无文字内容）、本地工作项不渲染外链。
+   */
+  it('头部把「在浏览器打开」与「关闭」收成一个图标工具栏', async () => {
+    await openPrDetail();
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    const toolbar = within(detail).getByRole('group', { name: 'Detail actions' });
+    const buttons = within(toolbar).getAllByRole('button');
+
+    // 两个按钮，且顺序是「外链在左、关闭在右」。
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toHaveAccessibleName('Open in browser');
+    expect(buttons[1]).toHaveAccessibleName('Close work item detail');
+
+    // 都是图标按钮：可访问名称来自 `aria-label`，按钮内**没有文字内容**，只有一枚图标。
+    // 图标按 `data-testid` 取（不爬 DOM —— `no-node-access` 会拦，且结构微调时静默失效）。
+    for (const button of buttons) {
+      expect(button).toHaveTextContent('');
+    }
+    expect(within(toolbar).getByTestId('icon-open-external')).toBeInTheDocument();
+    expect(within(toolbar).getByTestId('icon-close-detail')).toBeInTheDocument();
+  });
+
+  it('本地工作项的头部没有外链按钮（没有外部页面可开）', async () => {
+    api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
+    const user = userEvent.setup();
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
+
+    await user.click(await screen.findByRole('button', { name: 'Open work item 修复登录' }));
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    const toolbar = within(detail).getByRole('group', { name: 'Detail actions' });
+    expect(
+      within(toolbar).queryByRole('button', { name: 'Open in browser' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(toolbar).getByRole('button', { name: 'Close work item detail' }),
+    ).toBeInTheDocument();
+  });
+
+  /**
+   * 正文按 **Markdown** 渲染，不是纯文本。
+   *
+   * PR 正文按惯例是 Markdown（摘要 / 变更清单 / 任务列表）。当纯文本渲染时，`## Summary`、
+   * `**ProjectItem.tsx**`、`- [x]` 会原样出现在界面上 —— 一个逐字显示标记符的「描述」区
+   * 读起来像未渲染的源码，而它本来是这个页面信息量最大的部分。
+   *
+   * 断言落在**语义**上（标题元素 / 列表 / 强调 / 复选框），不落在 `whitespace-pre-wrap`
+   * 这类类名上：类名换了不算回归，标记符被逐字显示才算。
+   */
+  it('PR 正文按 Markdown 渲染（标题 / 列表 / 任务框都不显示标记符）', async () => {
+    await openPrDetail(
+      [
+        '## Summary',
+        '',
+        'Fixes **ProjectItem.tsx** and friends.',
+        '',
+        '- [x] All 14 tests pass',
+        '- [ ] Manual verification',
+      ].join('\n'),
+    );
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+
+    // 标题渲染成 heading，且**不含** `##` 标记符。
+    const summary = await within(detail).findByRole('heading', { name: 'Summary' });
+    expect(summary).toBeInTheDocument();
+    expect(detail).not.toHaveTextContent('## Summary');
+
+    // 列表项渲染成 li，且不含 `- [x]` / `- [ ]` 原文。
+    expect(within(detail).getByText('All 14 tests pass')).toBeInTheDocument();
+    expect(detail).not.toHaveTextContent('- [x]');
+    expect(detail).not.toHaveTextContent('- [ ]');
+
+    // 强调渲染成元素，且不含 `**`。
+    expect(within(detail).getByText('ProjectItem.tsx')).toBeInTheDocument();
+    expect(detail).not.toHaveTextContent('**ProjectItem.tsx**');
+  });
+
+  /**
+   * 变更统计与提交清单是**上下文**，与正文同一屏但各自降级。
+   *
+   * 与 PR 详情页（`PRDetailView` 的 Conversation）的分工：那里是全宽视图铺五段，这里是
+   * dock 窄栏只取「看板决策需要」的三段（统计 / 正文 / 提交）。评论与图标式 Timeline
+   * 不搬 —— 前者在只读窄栏里回不了言，后者必然折行。
+   */
+  it('展示变更统计与提交清单（复用 PR 详情页的 FileStatsBar / PRCommitList）', async () => {
+    gitApi.listPrFiles.mockResolvedValue([
+      { path: 'a.ts', status: 'modified', additions: 10, deletions: 2 },
+      { path: 'b.ts', status: 'added', additions: 5, deletions: 0 },
+    ]);
+    gitApi.listPrCommits.mockResolvedValue([
+      {
+        hash: 'abc1234567890',
+        shortHash: 'abc1234',
+        message: 'fix: guard the header',
+        author: 'HushAsy',
+        timestamp: '2026-11-02T09:00:00Z',
+      },
+    ]);
+
+    await openPrDetail();
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    // 统计：2 files、+15、−2（口径与 PR 详情页同一实现，不在这里另算一遍）。
+    expect(detail).toHaveTextContent('2');
+    expect(detail).toHaveTextContent('files changed');
+    expect(detail).toHaveTextContent('+15');
+    expect(detail).toHaveTextContent('-2');
+
+    // 提交段：标题带条数，条目渲染短 hash 与 message。
+    expect(await within(detail).findByText('Commits (1)')).toBeInTheDocument();
+    expect(within(detail).getByText('fix: guard the header')).toBeInTheDocument();
+  });
+
+  it('提交为空时不画「Commits (0)」空段（空段落只是噪音）', async () => {
+    await openPrDetail();
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    // 锚点用**正文内容**（不再是 `Description` 标签 —— 那个标签已移除，见下一条）。
+    await waitFor(() => expect(detail).toHaveTextContent('PR 正文'));
+    expect(within(detail).queryByText(/Commits \(/)).not.toBeInTheDocument();
+  });
+
+  /**
+   * 正文**不带分区标签**（2026-11-27）。
+   *
+   * 上一版挂了一个 `Description` 的 `<h4>`。两层问题：
+   *
+   * 1. PR 详情页（`PRDetailView`）渲染正文时本来就没有标签 —— 两处同源的内容不该一处有
+   *    标题一处没有；
+   * 2. 正文自己是 Markdown，首行往往是 `## Summary`。我们的 `<h4>` 与它同级相邻，读起来像
+   *    「正文的第一段」，而它其实是个分区标签 —— 标签与内容在视觉上分不开，就等于没标签。
+   */
+  it('正文没有「Description」分区标签（与 PR 详情页一致）', async () => {
+    await openPrDetail();
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    await waitFor(() => expect(detail).toHaveTextContent('PR 正文'));
+    expect(within(detail).queryByRole('heading', { name: 'Description' })).not.toBeInTheDocument();
+    expect(detail).not.toHaveTextContent('Description');
+  });
+
+  /**
+   * Timeline 在窄栏里**降级为一行元信息**，从 `PRInfo` 派生、不新增 IPC。
+   *
+   * PR 详情页那边画的是图标行（`PRTimeline`：6px 图标 + 头像 + 分支/hash chip 同行），
+   * 在 300–400px 的 dock 里必然折行。而它要说的其实只有一句「谁开的 / 谁合的」。
+   */
+  it('Timeline 降级成一行「opened by …」（不搬 PR 详情页的图标行）', async () => {
+    await openPrDetail();
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    expect(within(detail).getByText('opened by tincopper')).toBeInTheDocument();
+  });
 });
 
 describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
@@ -565,7 +739,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
    */
   it('岛 / 岛内分区是两个不同表面（海面由中心区容器给）', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     // 岛：主岛（`bg-secondary`）
@@ -623,7 +797,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
    */
   it('四档「无行」状态：居中 + 不用 hint 字阶（10px 当正文等于写成脚注）', async () => {
     // ① 没有绑定项目
-    render(<TasksPanel projectId={null} />);
+    render(<TasksPanel projectId={null} />, { wrapper: createAppProviderWrapper() });
     // 容器（role=status）居中撑满；文案住在里面，用 Testing Library 的角色查询取，
     // 不走 `querySelector`（那会绕过无障碍树，也让「文案是否可读"失去读屏侧的保证）。
     const statusRegion = screen.getByRole('status');
@@ -652,7 +826,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
    */
   it('岛内 header 只靠 border 划界，不自画表面（与 Library / Git / 编辑器同款）', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     const header = screen.getByRole('banner');
@@ -666,7 +840,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
 
   it('本面板**不自写几何**：背景 / 内缩 / 圆角 / 高度都归中心区容器', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     // 面板根（快捷键容器）：只做布局，不承担海面 / 内缩 / 圆角。
@@ -682,7 +856,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
 
   it('整块面板是「主岛 | 详情岛」双岛（与 Library 同构），岛内不再套岛', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     // 主岛：View与看板都在**同一座岛**里（Library 的 detail 岛就是这个形状：
@@ -700,7 +874,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
 
   it('头部与内容都在同一座主岛里（不是各自漂在海面）', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     // 头部：View按钮住在主岛里（裸 `border-b` 横条不算岛）
@@ -721,7 +895,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
   it('空态住在主岛内的**分区**里（bg-tertiary，不是同色的第二座岛）', async () => {
     // 空项目：最容易被画成「裸 <p> 漂在海面上"的那一档
     api.listWorkItems.mockResolvedValue([]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     const empty = await screen.findByText('No work items yet');
     // 它在主岛里（`islandOf` 找到的是主岛），且自己带一个**不同表面**的分区容器：
@@ -731,7 +905,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
   });
 
   it('没有绑定项目时占位也住在主岛内的分区里', async () => {
-    render(<TasksPanel projectId={null} />);
+    render(<TasksPanel projectId={null} />, { wrapper: createAppProviderWrapper() });
 
     const placeholder = await screen.findByText('Select a project');
     expect(islandOf(placeholder)).toBe(screen.getByTestId('tasks-main-island'));
@@ -741,7 +915,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
   it('搜不到时「没有匹配」也住在主岛内的分区里', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.type(screen.getByLabelText('Search work items'), 'zzz');
@@ -754,7 +928,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
   it('详情是第二座岛（不是 absolute 覆盖层），且可拖拽分栏', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
 
     await user.click(await screen.findByRole('button', { name: 'Open work item 修复登录' }));
     const detail = screen.getByRole('region', { name: 'Work item detail' });
@@ -776,7 +950,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
   it('List 视图是「列表岛 │ 详情岛」的同一条分栏契约', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.click(screen.getByRole('radio', { name: 'List' }));
@@ -789,7 +963,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
 
   it('没有选中项时不渲染详情岛（不留一座空岛白占宽度）', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     expect(screen.queryByTestId('work-items-detail-island')).not.toBeInTheDocument();
@@ -806,14 +980,14 @@ describe('TasksPanel — 选中项跨重挂存活（store 槽位）', () => {
   it('点开详情后卸载再挂载：详情仍打开（不因重挂丢失）', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    const view = render(<TasksPanel projectId="p1" />);
+    const view = render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.click(card('修复登录'));
     expect(card('修复登录')).toHaveAttribute('aria-current', 'true');
 
     view.unmount();
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     expect(card('修复登录')).toHaveAttribute('aria-current', 'true');
@@ -823,13 +997,13 @@ describe('TasksPanel — 选中项跨重挂存活（store 槽位）', () => {
   it('切换项目不串台：p2 上不显示 p1 的选中态', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    const view = render(<TasksPanel projectId="p1" />);
+    const view = render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
     await user.click(card('修复登录'));
 
     view.unmount();
     api.listWorkItems.mockResolvedValue([item('wi_9', 'Ready', '另一件事')]);
-    render(<TasksPanel projectId="p2" />);
+    render(<TasksPanel projectId="p2" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Ready column' });
 
     expect(screen.getByRole('button', { name: 'Open work item 另一件事' })).not.toHaveAttribute(
@@ -848,7 +1022,7 @@ describe('TasksPanel — 当前打开的锚点（2026-11-22 C 方案）', () => 
   it('点开详情后那张卡片 aria-current=true，关掉详情后复位', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     const target = card('修复登录');
@@ -865,7 +1039,7 @@ describe('TasksPanel — 当前打开的锚点（2026-11-22 C 方案）', () => 
   it('List 视图同样吃到锚点态：打开的行 aria-current=true', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
-    render(<TasksPanel projectId="p1" />);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     await user.click(screen.getByRole('radio', { name: 'List' }));

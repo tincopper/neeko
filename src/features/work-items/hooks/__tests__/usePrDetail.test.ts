@@ -1,16 +1,22 @@
 /**
- * `usePrDetail`：详情的 `view_pr` 拉取（**只在真的要用它的字段时才拉**）。
+ * `usePrDetail`：详情的 `view_pr` + 变更统计 + 提交清单（**只在真的要用它的字段时才拉**）。
  *
- * 钉住三件事：
- * 1. 没有 PR 号（本地工作项 / 详情没打开）就**不拉** —— 列表页 N 次 `viewPr` 是几百毫秒的
- *    外部进程 × N，是最容易悄悄发生的一类性能事故；
+ * 钉住四件事：
+ * 1. 没有 PR 号（本地工作项 / 详情没打开）就**不拉** —— 列表页 N 次外部进程是最容易
+ *    悄悄发生的一类性能事故；
  * 2. 拿到了就是 `info`（详情要用它的 `url`）；
- * 3. 失败时 `info` 保持 `null`、原因可读 —— 不能把"读失败"当"没有地址"，两者要能分辨。
+ * 3. 失败时 `info` 保持 `null`、原因可读 —— 不能把"读失败"当"没有地址"，两者要能分辨；
+ * 4. **上下文两条各自降级**：`listPrFiles` / `listPrCommits` 拿不到时退成空数组，
+ *    不把已经拿到的正文一起判死（否则一次统计失败会让整块详情变成错误页）。
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const gitApi = vi.hoisted(() => ({ viewPr: vi.fn() }));
+const gitApi = vi.hoisted(() => ({
+  viewPr: vi.fn(),
+  listPrFiles: vi.fn(),
+  listPrCommits: vi.fn(),
+}));
 
 vi.mock('../../../git/api/gitApi', () => gitApi);
 
@@ -40,7 +46,11 @@ function info(overrides: Partial<PRInfo> = {}): PRInfo {
 
 beforeEach(() => {
   gitApi.viewPr.mockReset();
+  gitApi.listPrFiles.mockReset();
+  gitApi.listPrCommits.mockReset();
   gitApi.viewPr.mockResolvedValue(info());
+  gitApi.listPrFiles.mockResolvedValue([]);
+  gitApi.listPrCommits.mockResolvedValue([]);
 });
 
 describe('usePrDetail', () => {
@@ -79,5 +89,40 @@ describe('usePrDetail', () => {
     act(() => result.current.reload());
 
     await waitFor(() => expect(gitApi.viewPr).toHaveBeenCalledTimes(2));
+  });
+
+  it('上下文两条就位：files 与 commits 一并落地', async () => {
+    gitApi.listPrFiles.mockResolvedValue([
+      { path: 'a.ts', status: 'modified', additions: 3, deletions: 1 },
+    ]);
+    gitApi.listPrCommits.mockResolvedValue([
+      {
+        hash: 'abc1234567890',
+        shortHash: 'abc1234',
+        message: 'fix: x',
+        author: 'tincopper',
+        timestamp: '2026-11-02T09:00:00Z',
+      },
+    ]);
+
+    const { result } = renderHook(() => usePrDetail('p1', 128));
+
+    await waitFor(() => expect(result.current.info).not.toBeNull());
+    expect(result.current.files).toHaveLength(1);
+    expect(result.current.commits).toHaveLength(1);
+  });
+
+  it('上下文失败**不拖垮详情**：正文仍在，两段退成空数组', async () => {
+    gitApi.listPrFiles.mockRejectedValue('files boom');
+    gitApi.listPrCommits.mockRejectedValue('commits boom');
+
+    const { result } = renderHook(() => usePrDetail('p1', 128));
+
+    await waitFor(() => expect(result.current.info).not.toBeNull());
+    // 正文（必需的那条）照常可用 —— 一次统计失败不该把整块详情变成错误页。
+    expect(result.current.info?.body).toBe('正文');
+    expect(result.current.error).toBeNull();
+    expect(result.current.files).toEqual([]);
+    expect(result.current.commits).toEqual([]);
   });
 });

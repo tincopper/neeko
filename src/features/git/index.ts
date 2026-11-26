@@ -64,3 +64,15 @@ export { ConflictView } from './components/conflict';
 export { default as GitControlPanel } from './components/GitControlPanel';
 export { default as PullRequestsPanel } from './components/PullRequestsPanel';
 export { PRDetailView } from './components/pr-detail';
+/**
+ * PR 的子区块，供**其它域**在窄栏详情里复用（当前消费者：Tasks 面板的 PR / MR 区）。
+ *
+ * 只导出「自包含、无编辑动作」的两个：
+ * - `FileStatsBar`：一行统计，宽度自适应（`files` 为空时自己返回 `null`）；
+ * - `PRCommitList`：提交清单（纯展示，`onCommitClick` 可缺省）。
+ *
+ * `PRCommentList` 故意**不导出**：它带编辑 / 删除 / 反应回调，属于 PR 详情页的职责；
+ * 在只读的窄栏里摆一个回不了言的评论区，等于承诺一个不存在的操作。
+ */
+export { default as FileStatsBar } from './components/pr-detail/FileStatsBar';
+export { default as PRCommitList } from './components/pr-detail/PRCommitList';
