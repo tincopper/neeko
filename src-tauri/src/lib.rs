@@ -44,6 +44,8 @@ pub mod dap;
 pub mod file;
 /// Git integration (status, diff, branch, commit, PR).
 pub mod git;
+/// External provider integrations (credential storage + connection state).
+pub mod integrations;
 /// Skill management (install, configure, tag, sync).
 /// Library management (skills, MCP, prompts, actions).
 pub mod library;
@@ -230,6 +232,11 @@ macro_rules! neeko_invoke_handler {
             $crate::notification::commands::notification_settings_set,
             $crate::notification::commands::notification_test_send,
             $crate::notification::commands::notification_claim_reflow_ready,
+            // ── integrations（外部 Provider 凭证与非敏感连接状态）─────────────
+            $crate::integrations::commands::linear_status,
+            $crate::integrations::commands::linear_connect,
+            $crate::integrations::commands::linear_disconnect,
+            $crate::integrations::commands::linear_list_work_items,
             // ── agent team（协调基质：以队长身份开会话 + 面板的两条读路径）────
             $crate::agent::team::commands::start_team_session,
             $crate::agent::team::commands::team_list,
@@ -325,6 +332,8 @@ macro_rules! neeko_invoke_handler {
             // PR commands
             $crate::git::commands::is_gh_installed_command,
             $crate::git::commands::is_gh_authenticated_command,
+            $crate::git::commands::is_glab_installed_command,
+            $crate::git::commands::is_glab_authenticated_command,
             $crate::git::commands::list_prs_command,
             $crate::git::commands::list_repo_labels_command,
             $crate::git::commands::list_repo_authors_command,

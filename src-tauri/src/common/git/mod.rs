@@ -8,6 +8,7 @@ pub mod checkout_path;
 pub mod conflict;
 pub mod credential;
 pub mod gh;
+pub mod glab;
 pub mod local;
 pub mod operations;
 pub mod parsers;

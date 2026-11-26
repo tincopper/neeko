@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::app_state::AppStateWrapper;
 use crate::common::file::watcher::WatcherManager;
+use crate::platform::secret_store::InMemorySecretStore;
 use crate::session::StorageManager;
 
 /// 隔离的存储层（StorageManager 指向临时目录 + 内存 LibraryStore）。
@@ -33,7 +34,14 @@ fn isolated_storage(
 #[must_use]
 pub fn isolated_state(tmp: &tempfile::TempDir) -> AppStateWrapper {
     let (storage, store) = isolated_storage(tmp);
-    AppStateWrapper::new_with_storage_and_library(storage, store)
+    // 测试永不碰真实钥匙串：组合根默认给的是 OS keychain，这里注入内存实现。
+    // 否则跑一次 `linear_status` 就会读写开发者的真实凭据库。
+    AppStateWrapper::new_with_deps_for_test(
+        storage,
+        store,
+        WatcherManager::new(),
+        Arc::new(InMemorySecretStore::new()),
+    )
 }
 
 /// 同 [`isolated_state`]，但 **关闭 OS 文件事件源**（`PlatformWatcher::Noop`）。
@@ -45,10 +53,11 @@ pub fn isolated_state(tmp: &tempfile::TempDir) -> AppStateWrapper {
 #[must_use]
 pub fn isolated_state_without_os_watch(tmp: &tempfile::TempDir) -> AppStateWrapper {
     let (storage, store) = isolated_storage(tmp);
-    AppStateWrapper::new_with_watcher_manager_for_test(
+    AppStateWrapper::new_with_deps_for_test(
         storage,
         store,
         WatcherManager::new().without_real_fs(),
+        Arc::new(InMemorySecretStore::new()),
     )
 }
 

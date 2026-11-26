@@ -5,6 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::common::executor::factory::ExecTarget;
+use crate::common::git::glab;
 use crate::common::git::{cache, invalidate_repo_caches};
 use crate::common::types::GitProvider;
 use crate::project::types::{
@@ -24,7 +25,9 @@ fn create_provider(
 ) -> Result<Box<dyn PrProvider>> {
     match provider {
         GitProvider::GitHub => Ok(Box::new(github::GitHubPrProvider::new(repo_path, target))),
-        GitProvider::GitLab => Err(anyhow::anyhow!("GitLab PR operations not yet supported")),
+        GitProvider::GitLab => Ok(Box::new(super::gitlab::GitLabPrProvider::new(
+            repo_path, target,
+        ))),
         GitProvider::Gitee => Err(anyhow::anyhow!("Gitee PR operations not yet supported")),
         GitProvider::Unknown => Err(anyhow::anyhow!(
             "Unknown Git provider — PR operations unavailable"
@@ -66,6 +69,24 @@ pub async fn is_gh_authenticated() -> bool {
         .await;
     cache::set_gh_authenticated_cache(result);
     result
+}
+
+/// Check whether the `glab` CLI is installed.
+///
+/// 与 `is_gh_installed` 的区别：`glab` 的可用性对**机器**成立，与仓库无关，因此用
+/// `GlabCli::machine`（不下发工作目录）。不缓存 —— 用户在设置页点「重新检查」时必须
+/// 看到真实结果（缓存会让刚装好的 CLI 仍显示未安装）。
+pub async fn is_glab_installed() -> bool {
+    glab::GlabCli::machine(&ExecTarget::Local)
+        .is_installed()
+        .await
+}
+
+/// Check whether the user is authenticated with `glab`.
+pub async fn is_glab_authenticated() -> bool {
+    glab::GlabCli::machine(&ExecTarget::Local)
+        .is_authenticated()
+        .await
 }
 
 /// List pull requests for the given repository (cached).

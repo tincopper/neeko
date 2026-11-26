@@ -138,6 +138,15 @@ pub struct AppStateWrapper {
     /// 判定要求窗口上所有 webview 的 label 都等于窗口 label，浏览器子 webview
     /// （label = browser-xxx）会使其失效（Cmd+W 关闭标签页失效的根因）。
     main_window: RwLock<Option<tauri::WebviewWindow>>,
+    /// 外部 Provider 的机密存储（当前：Linear Personal API Key）。
+    ///
+    /// 只存**端口**：生产是 OS keychain，测试注入内存实现。密钥不进 `config.json` /
+    /// SQLite / 日志 / IPC 返回值 —— 这些约束的单一落点是 `platform::secret_store`。
+    ///
+    /// 私有字段 + 读接口：与 `watcher_manager` 同一条纪律 —— 依赖在 `assemble` 那一刻
+    /// 定下来，运行期不允许被中途替换（否则「这份 state 用哪个凭据后端」在两次赋值之间
+    /// 不确定，且把装配细节泄露给调用方）。
+    secret_store: Arc<dyn crate::platform::secret_store::SecretStore>,
 }
 
 /// Workspace 解析的**完整投影**：`(项目环境, 执行目标, 已解析 Workspace 身份)`。
@@ -584,32 +593,51 @@ impl AppStateWrapper {
         storage_manager: StorageManager,
         library_store: Arc<library::LibraryStore>,
     ) -> Self {
-        Self::assemble(storage_manager, library_store, WatcherManager::new())
+        Self::assemble(
+            storage_manager,
+            library_store,
+            WatcherManager::new(),
+            // 生产：OS keychain。三平台真后端，其余目标显式 stub（见 `platform::secret_store`）。
+            Arc::new(crate::platform::secret_store::KeyringSecretStore),
+        )
     }
 
-    /// 测试态组装：watcher 的**事件源**由调用方决定
-    /// （`WatcherManager::without_real_fs` 关掉内核投递，只留 worker / 快照链路）。
+    /// 测试态组装：依赖（watcher 事件源 + 凭据端口）由调用方决定。
     ///
-    /// 为什么是构造参数而不是「装完再换字段」：`watcher_manager` 是组合根注入的**依赖**，
-    /// 在装配那一刻就该定下来 —— 先建生产实例再替换，会让「这份 state 用哪种事件源」在
-    /// 两次赋值之间不确定，且要求外部知道该字段可替换（把装配细节泄漏给测试）。
-    /// 除事件源外与 [`Self::new_with_storage_and_library`] 走**同一条**装配路径。
+    /// 为什么是构造参数而不是「装完再换字段」：`watcher_manager` / `secret_store` 都是
+    /// 组合根注入的**依赖**，在装配那一刻就该定下来 —— 先建生产实例再替换，会让「这份
+    /// state 用哪种事件源 / 哪个凭据后端」在两次赋值之间不确定，且要求外部知道那些字段
+    /// 可替换（把装配细节泄露给测试）。
+    /// 除这两项外与 [`Self::new_with_storage_and_library`] 走**同一条**装配路径。
     #[cfg(test)]
     #[must_use]
-    pub fn new_with_watcher_manager_for_test(
+    pub fn new_with_deps_for_test(
         storage_manager: StorageManager,
         library_store: Arc<library::LibraryStore>,
         watcher_manager: WatcherManager,
+        secret_store: Arc<dyn crate::platform::secret_store::SecretStore>,
     ) -> Self {
-        Self::assemble(storage_manager, library_store, watcher_manager)
+        Self::assemble(
+            storage_manager,
+            library_store,
+            watcher_manager,
+            secret_store,
+        )
     }
 
-    /// 组合根装配的**唯一实现**：生产入口与测试态入口只在 watcher 的事件源上不同。
+    /// 外部 Provider 的凭据端口（只读；写入只经 `integrations::linear`）。
+    #[must_use]
+    pub fn secret_store(&self) -> Arc<dyn crate::platform::secret_store::SecretStore> {
+        Arc::clone(&self.secret_store)
+    }
+
+    /// 组合根装配的**唯一实现**：生产入口与测试态入口只在依赖上不同。
     #[allow(clippy::expect_used)]
     fn assemble(
         storage_manager: StorageManager,
         library_store: Arc<library::LibraryStore>,
         watcher_manager: WatcherManager,
+        secret_store: Arc<dyn crate::platform::secret_store::SecretStore>,
     ) -> Self {
         // Persist callback: auto-saves projects after every mutation
         let persist = {
@@ -731,6 +759,7 @@ impl AppStateWrapper {
             team_server: Arc::new(Mutex::new(None)),
             team_reaper: Arc::new(Mutex::new(None)),
             main_window: RwLock::new(None),
+            secret_store,
         }
     }
 

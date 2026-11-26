@@ -30,6 +30,18 @@ pub async fn is_gh_authenticated_command() -> bool {
     crate::git::is_gh_authenticated().await
 }
 
+/// Check if GitLab CLI is installed.
+#[tauri::command]
+pub async fn is_glab_installed_command() -> bool {
+    crate::git::is_glab_installed().await
+}
+
+/// Check if GitLab CLI is authenticated.
+#[tauri::command]
+pub async fn is_glab_authenticated_command() -> bool {
+    crate::git::is_glab_authenticated().await
+}
+
 /// List pull requests.
 #[tauri::command]
 pub async fn list_prs_command(

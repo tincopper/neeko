@@ -19,6 +19,7 @@
 //! | `git_credential` | `platform_default` | `common/git/credential.rs` |
 //! | `shell_launch` | `build_task_command` / `apply_locale_env` / `posix_sh` | `terminal/mod.rs` |
 //! | `process_spawn` | `apply_child_flags` / `apply_detached_flags` / `kill_process_tree` | `common/executor/local.rs` |
+//! | `secret_store` | `SecretStore`（端口）+ `KeyringSecretStore` / `InMemorySecretStore` | `integrations/linear.rs` |
 //! | `ide_launch` | `launch_ide_with_fallback` / `spawn_ide_process` | `project/commands_ide.rs` |
 //! | `menu` | `build_edit_submenu` | `app_menu.rs` |
 //! | `file_url` | `file_url_to_path` | `lsp/session/root.rs` |
@@ -47,6 +48,8 @@ pub mod process_memory;
 pub mod process_spawn;
 pub mod process_tree;
 pub mod reveal;
+/// OS keychain 凭据后端（三平台真后端 + 其余目标显式 stub）。
+pub mod secret_store;
 pub mod shell_launch;
 /// 系统通知投递的平台后端（macOS=UNUserNotificationCenter，含点击回流；其余回退官方插件）。
 pub mod system_notify;

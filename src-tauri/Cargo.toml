@@ -67,6 +67,10 @@ tower-http = { version = "0.6", features = ["catch-panic", "timeout", "limit"] }
 subtle = "2"
 r2d2 = "0.8"
 r2d2_sqlite = "0.25"
+# 注意：`keyring` **只**在下方三个 target 段声明，不在这里声明。
+# 无后端特性的 `keyring` 会静默回退到进程内 mock（写入成功、重启即失），
+# 而它看起来仍然编译通过 —— 一份基础声明等于给那个行为留了后门。
+# 非三平台的兜底在 `platform::secret_store::unsupported`（显式 Err，不静默）。
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -74,8 +78,14 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 # 直接依赖以访问 tauri with_webview 暴露的 WebView 句柄(强制 Inspector 独立窗口)
 webkit2gtk = "2.0"
+# Linear API Key 走 Secret Service（GNOME Keyring / KWallet 等）。
+keyring = { version = "3.6.3", default-features = false, features = [
+  "sync-secret-service",
+  "crypto-rust",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
 # W2：自写 macOS FSEvents 后端需要直接调用 `FSEventStreamSetExclusionPaths`。
 # 该 FFI 绑定已是 notify 的传递依赖（锁定 4.1.0），此处提为直接依赖，不新增任何 FFI crate。
 fsevent-sys = "4.1"
@@ -134,6 +144,7 @@ redundant_else = "warn"
 missing_docs = "deny"
 
 [target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
     "Win32_Security",
