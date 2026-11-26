@@ -4,6 +4,7 @@ export * from './connection';
 export * from './editorGroup';
 export * from './file';
 export * from './git';
+export * from './integrations';
 export * from './project';
 export * from './session';
 export * from './settings';

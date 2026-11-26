@@ -470,6 +470,20 @@ export function isGhAuthenticated(): Promise<boolean> {
   return invoke<boolean>('is_gh_authenticated_command');
 }
 
+/**
+ * Whether the GitLab CLI (`glab`) is installed on this machine.
+ *
+ * Machine-level fact, not repo-level: the Integrations page asks this without a project.
+ */
+export function isGlabInstalled(): Promise<boolean> {
+  return invoke<boolean>('is_glab_installed_command');
+}
+
+/** Whether the user is authenticated with `glab` (machine-level). */
+export function isGlabAuthenticated(): Promise<boolean> {
+  return invoke<boolean>('is_glab_authenticated_command');
+}
+
 export function listPrs(
   workspace: WorkspaceSession,
   state: string,
