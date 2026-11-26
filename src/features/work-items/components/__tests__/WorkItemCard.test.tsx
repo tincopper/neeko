@@ -279,9 +279,10 @@ describe('WorkItemCard — 参考图式卡片（2026-11-03 二次）', () => {
     expect(tokens).toContain('break-words');
     // 粗体：标题是卡片的主信息
     expect(tokens).toContain('font-semibold');
-    // 2026-11-22 C 方案：首行分给色点/来源/时间后标题收窄，上限从 3 行收到 2 行
-    // （卡片高度要有界）
-    expect(tokens).toContain('line-clamp-2');
+    // 2026-11-27 信息密度裁决：来源与时间下沉到元数据行后首行宽度全归标题，
+    // 单行容量约翻倍，所以上限从 2 行放回 3 行（卡片高度仍由 clamp 兜住）。
+    expect(tokens).toContain('line-clamp-3');
+    expect(tokens).not.toContain('line-clamp-2');
   });
 
   it('卡片内距 p-3（参考图明显更松）', () => {
@@ -302,6 +303,34 @@ describe('WorkItemCard — 参考图式卡片（2026-11-03 二次）', () => {
     expect(time).toHaveTextContent(/3d ago/);
     // 时间戳用 `text-micro`（它正是「时间戳"的用途，见字阶表）
     expect(time).toHaveClass('text-micro');
+    // 时间在元数据行**右端**（`ml-auto`），不再占首行宽度。
+    expect(time).toHaveClass('ml-auto');
+    expect(
+      within(screen.getByTestId('work-item-card-meta')).getByTestId('work-item-card-time'),
+    ).toBe(time);
+  });
+
+  /**
+   * 首行宽度必须归标题：来源徽标与时间都下沉到元数据行。
+   *
+   * 反面就是 2026-11-27 之前的形态 —— 色点 + 来源 + 标题 + 时间挤在同一行，168px 窄列下
+   * 标题只剩 ~60px，两行 clamp 每行只放得下四个汉字。这条断言钉的是**归属关系**：
+   * 那两样东西在元数据行里，不在标题那一行里。
+   */
+  it('来源与时间都不占首行：它们住在元数据行', () => {
+    renderOne({ updatedAt: Date.now() - 3 * 24 * 60 * 60 * 1000 });
+
+    const metaRow = screen.getByTestId('work-item-card-meta');
+    // 来源徽标在元数据行内（`TaskSourceBadge` 渲染带 `data-task-source` 的 span）。
+    expect(within(metaRow).getByText('Local')).toBeInTheDocument();
+    expect(within(metaRow).getByTestId('work-item-card-time')).toBeInTheDocument();
+
+    // 标题那一行**只**有优先级色点与标题本身（按 `data-testid` 取，不爬 DOM）。
+    const titleRow = screen.getByTestId('work-item-card-title-row');
+    expect(within(titleRow).queryByTestId('work-item-card-time')).not.toBeInTheDocument();
+    expect(within(titleRow).queryByText('Local')).not.toBeInTheDocument();
+    expect(within(titleRow).getByTestId('work-item-priority-dot')).toBeInTheDocument();
+    expect(within(titleRow).getByText('修复登录')).toBeInTheDocument();
   });
 });
 

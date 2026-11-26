@@ -24,8 +24,25 @@ import { LabelChips, PriorityDot } from './WorkItemChips';
  * # 优先级在卡片上是**色点**，不是文字 chip（2026-11-22 C 方案）
  *
  * 色点（[`PriorityDot`](./WorkItemChips.tsx)）是卡片的扫读锚点：余光扫出「哪张卡最急」。
- * 文字 chip 退场（同一次定案里卡片也去掉了描边语言），完整文字信息留给详情层。时间从
- * 独立一行移到首行右端 —— 卡片从「标题 / 时间 / chips」三行堆叠变成「首行 + 可选元数据行」。
+ * 文字 chip 退场（同一次定案里卡片也去掉了描边语言），完整文字信息留给详情层。
+ *
+ * # 首行只留「色点 + 标题」（2026-11-27 信息密度裁决）
+ *
+ * 上一版把色点、来源徽标、标题、时间全挤在首行：窄列（168px 下限）下来源吃掉 ~46px、
+ * 时间吃掉 ~50px，标题只剩 ~60px —— 两行 clamp 里每行只放得下四个汉字，长标题必然被
+ * 截成「fix(ui): 项目…」。那不是信息多，是**信息优先级错配**：把低价值信息放在最稀缺的
+ * 位置，让高价值信息（标题）承受挤压。
+ *
+ * 所以首行的宽度全归标题，`line-clamp` 从 2 行放到 3 行（首行腾出宽度后单行容量约翻倍，
+ * 三行上限仍保证卡片高度有界）。来源与时间下沉到元数据行：
+ *
+ * | 信息 | 位置 | 为什么 |
+ * | --- | --- | --- |
+ * | 优先级 | 首行左端（色点） | 余光扫读锚点，占 6px |
+ * | 标题 | 首行主体 | 卡片的主信息，独占剩余宽度 |
+ * | 来源 | 元数据行首 | 看板里常整列同源，扫读价值低；但在混排列里仍需可辨 |
+ * | 时间 | 元数据行末 | 「多久没动过」是复核信息，不是选择依据 |
+ * | 标签 / 负责人 | 元数据行 | 用户自己写的检索锚点 |
  *
  * # 「当前打开」的锚点态（2026-11-22）
  *
@@ -120,42 +137,41 @@ const WorkItemCard: React.FC<WorkItemCardProps> = React.memo(
         onClick={handleOpen}
         className={cn(CARD_BASE_CLASS, selected ? CARD_SELECTED_CLASS : CARD_HOVER_CLASS)}
       >
-        <span className="flex min-w-0 items-start gap-1.5">
+        <span data-testid="work-item-card-title-row" className="flex min-w-0 items-start gap-1.5">
           {/* 优先级色点：卡片的第一扫读锚点。未设优先级 = 空心环（判据见 `PriorityDot`）。 */}
           <PriorityDot priority={item.priority} />
-          <TaskSourceBadge source={item.source} />
-          {/* 标题是卡片的**主信息**。`line-clamp-2` 给它两行上限（首行已分给色点/来源/时间，
-              三行会把窄列撑得过高）；卡片高度仍然有界（列是固定宽度的块，无界标题会把一列
-              撑成瀑布）。 */}
+          {/* 标题是卡片的**主信息**，首行剩余宽度全归它（来源与时间已下沉到元数据行）。
+              `line-clamp-3` 给三行上限：首行腾出宽度后单行容量约翻倍，三行仍让卡片高度有界
+              （列是固定宽度的块，无界标题会把一列撑成瀑布）。 */}
           <span
-            className={`min-w-0 flex-1 ${CARD_TEXT_MEASURE_CLASS} text-meta font-semibold break-words text-text-primary line-clamp-2`}
+            className={`min-w-0 flex-1 ${CARD_TEXT_MEASURE_CLASS} text-meta font-semibold break-words text-text-primary line-clamp-3`}
           >
             {item.title}
           </span>
-          {/* 时间在首行右端（2026-11-22 C 方案：从独立一行移过来）。判据见
-              `utils/relativeTime.ts`：取 `updatedAt`（「多久没动过」），空串则不渲染。 */}
+        </span>
+        {/* 元数据行：来源 / 标签 / 负责人 / 时间。
+            行间 6px（`mt-1.5`）：标题与元数据挤在一起时，卡片读起来像
+            「一行文本加了一串标签」，而不是「一张有层次的卡片」。 */}
+        <span
+          data-testid="work-item-card-meta"
+          className="mt-1.5 flex flex-wrap items-center gap-1"
+        >
+          <TaskSourceBadge source={item.source} />
+          <LabelChips labels={item.labels} />
+          {item.assignee === null ? null : (
+            <span className="text-micro text-text-muted">@{item.assignee}</span>
+          )}
+          {/* 时间在元数据行**右端**（`ml-auto`）：仍然可见，但不再挤标题。
+              判据见 `utils/relativeTime.ts`：取 `updatedAt`（「多久没动过」），空串则不渲染。 */}
           {timeLabel === '' ? null : (
             <span
               data-testid="work-item-card-time"
-              className="mt-0.5 shrink-0 text-micro text-text-muted"
+              className="ml-auto shrink-0 text-micro text-text-muted"
             >
               {timeLabel}
             </span>
           )}
         </span>
-        {item.labels.length === 0 && item.assignee === null ? null : (
-          // 行间 6px（`mt-1.5`）：标题与元数据挤在一起时，卡片读起来像
-          // 「一行文本加了一串标签」，而不是「一张有层次的卡片」。
-          <span
-            data-testid="work-item-card-meta"
-            className="mt-1.5 flex flex-wrap items-center gap-1"
-          >
-            <LabelChips labels={item.labels} />
-            {item.assignee === null ? null : (
-              <span className="text-micro text-text-muted">@{item.assignee}</span>
-            )}
-          </span>
-        )}
       </button>
     );
 
