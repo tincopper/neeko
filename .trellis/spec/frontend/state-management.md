@@ -159,6 +159,114 @@ await saveConfig(config);
 await saveSession(session);
 ```
 
+### 场景：Tasks Provider 偏好与 CLI 能力快照
+
+#### 1. Scope / Trigger
+
+Settings 与 Tasks 共同消费 GitHub PR 来源开关和 `gh` / `glab` CLI 可用性。它们必须共享同一
+**机器级**偏好与同一探测判据；否则设置页显示「已启用」而 Tasks 仍关闭，或不可用的 CLI 被误报
+为已连接。
+
+#### 2. Signatures
+
+```ts
+const PROVIDER_STORAGE_KEY = 'neeko.work-items.githubProvider';
+
+type GithubCliProbe =
+  | { status: 'ready'; reason: null }
+  | { status: 'blocked'; reason: string };
+
+function probeGithubCli(): Promise<GithubCliProbe>;
+function probeGlabCli(): Promise<GlabProbe>;
+function useGithubProviderPreference(): {
+  enabled: boolean;
+  setEnabled(enabled: boolean): void;
+};
+
+// 三个外部 provider 共用的读路径骨架（去重 / 分槽 / 失败保留 / loading 派生）
+function useProviderFeed<T>(config: {
+  slot: string | null;
+  ready: boolean;
+  visible: boolean;
+  fetch: () => Promise<T[]>;
+  fallbackError: string;
+  describeError: (err: unknown, fallback: string) => string;
+}): { items: T[]; loading: boolean; error: string | null; refresh: () => void };
+```
+
+`probeGithubCli` / `probeGlabCli` 位于 Git feature 的 `api/` 边界，只复用
+`is_gh_installed_command` / `is_gh_authenticated_command` / `is_glab_*_command`，**不调用**
+`list_prs_command`。跨 feature 消费经 `features/git` 门面。
+
+#### 3. Contracts
+
+- **Integrations 是机器/账户级页面，与项目无关**。`useIntegrations` 挂载即探测全部 provider，
+  不读 `projectStore`，不因 active project 变化而改变内容。
+- GitHub 偏好只存 `true` / `false`，默认 `false`；存储不可用时读回 `false`、写入静默失败。
+- `useGithubProviderPreference` 用 `useSyncExternalStore`：当前窗口的写入通知订阅者，跨窗口响应
+  `storage` 事件；不得在 Settings 或 Tasks 各自复制 key 和 localStorage 读写。
+- `gh` / `glab` 探测失败、未安装或未登录均为 `blocked`，必须带可见原因；探测中的 UI 不允许启用开关。
+- **`glab` 的机器级探测不下发工作目录**（`GlabCli::machine`）。传空路径会让执行层真的
+  `current_dir("")`，Local 直接 `ENOENT` —— 那会让「本机装了 glab」永远显示成「没装」。
+- **读路径只有一份骨架**：三个 provider 的去重判据（上一次已发出的请求）、按槽位分桶、
+  失败保留同槽旧列表、`loading` / `error` 的派生全部住在 `useProviderFeed`。新增 provider
+  只声明配置（槽位 + 就绪条件 + fetch），不改骨架。
+- **槽位是身份**：GitHub / GitLab 用 `WorkspaceSession#key`（换 worktree 必须换列表），
+  Linear 用账户常量（issue 与仓库无关，换 worktree 不该换列表）。
+- **错误与不可用是两条通道**：读失败 → 可重试横幅；不可用（未装 CLI / 未连接）→ 无按钮提示。
+  合成一条会让用户对着「glab 未安装」反复点 Retry。
+- **GitHub 的不可用原因只有一个展示位**（面板头部与勾选框并排），不进通用提示条，避免同屏重复。
+
+#### 4. Validation & Error Matrix
+
+| 条件 | UI / 行为 |
+| --- | --- |
+| Integrations 页 | 与 active project 无关：永远探测，永远显示本机/本账户状态 |
+| `gh` checking | 显示 checking 文案，开关 disabled |
+| `gh` blocked | 面板头部显示具体原因，开关 disabled，不发 PR 列表请求 |
+| `gh` ready | 允许切换 GitHub PR 偏好，Tasks 使用同一快照 |
+| 无 active project（Tasks 面板） | GitHub / GitLab 显示 `No active project`，不探测、不请求；Linear 照常 |
+| `git_provider !== 'GitLab'` | GitLab 段不发请求，提示「当前 workspace 不是 GitLab 仓库」 |
+| `glab` blocked | 不发请求，提示条显示安装/登录指引（无重试按钮） |
+| Linear 未配置 | 不发列表请求，提示条显示「去 Settings → Integrations 添加 API Key」 |
+
+#### 5. Good / Base / Bad Cases
+
+- Good：Settings 切换开关后，已挂载的 Tasks 订阅者立即看到相同值。
+- Base：默认没有偏好时 Local 仍可用，GitHub 来源关闭；没有项目时 Linear 仍可刷新。
+- Bad：Settings 自己声明另一个 `githubProvider` key；直接调用 `listPrs` 作为「连接检测」；
+  或让 `useTaskFeed.refresh` 在 `projectId === null` 时把账户级的 Linear 一并跳过。
+
+#### 6. Tests Required
+
+- 组件测试覆盖 Local 卡片、GitHub/GitLab checking/blocked/ready、可见 blocked 原因、
+  不读 active project、Linear token 提交后清空。
+- 偏好测试断言 key、默认关闭、读写异常回退，以及订阅者在本窗口写入后更新。
+- `useGithubPrs` / `useGitlabMrs` 回归测试断言：不可用时不发 `listPrs`；同一 Workspace
+  重复渲染只拉一次；失败保留同槽旧列表。
+- `useProviderErrors` 断言：只显示第一条错误、重试一次重拉全部、`refresh` 身份稳定。
+- `providerStatusOf` 断言：`undefined` / 未知 `kind` 不抛错，落到兜底原因。
+
+#### 7. Wrong vs Correct
+
+```tsx
+// Wrong：设置页复制一份开关和 key
+const [enabled, setEnabled] = useState(localStorage.getItem('githubProvider') === 'true');
+
+// Correct：Settings 与 Tasks 都消费唯一共享快照
+const { enabled, setEnabled } = useGithubProviderPreference();
+```
+
+```tsx
+// Wrong：每个 provider 各写一遍去重 / 分槽 / 失败保留
+const lastRequest = useRef(null);
+const [fetched, setFetched] = useState(null);
+// …40 行与另一个 provider 逐行相同的 effect
+
+// Correct：骨架共用，hook 只声明配置
+const feed = useProviderFeed({ slot: session?.key ?? null, ready, visible, fetch, … });
+```
+
 ### 8. 中心视图路由（单一数据源 `appViewStore`）
 
 中心区域（`app/components/AppCenter.tsx`）只读 `useAppViewStore.appView` 决定渲染：

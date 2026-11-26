@@ -33,6 +33,7 @@
 | [LSP 域](./lsp-domain.md) | 三通道模型、applyEdit 跨层转发契约、诊断单写点、失败诊断归属（证据锚键 + 环境同源）、F1-F7 重构台账 | 已填写 |
 | [Agent Hooks 域](./agent-hooks-domain.md) | 外部 Agent CLI 状态上报：多实例坐标目录 + 上报端 fan-out、私有目录/文件权限、旧单文件迁移 | 已填写 |
 | [工作项域](./work-items-domain.md) | 统一任务中心的 Local Provider：分层与判据归属、v17→v18 建表、三条跨栈契约（清空语义 / `ref` 键名 / StagePlan 边单一产生点）、无入口的 `record_run` | 已填写 |
+| [外部 Provider 域](./integrations-domain.md) | GitLab（`glab` CLI）与 Linear（Personal API Key + OS keychain）：凭据边界、非敏感状态契约、只读能力与错误脱敏 | 已填写 |
 
 ---
 
