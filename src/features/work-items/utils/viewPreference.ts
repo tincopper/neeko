@@ -61,10 +61,4 @@ export function writeViewPreference(storage: ViewStorage | null, view: PanelView
  * 必须包 `try`：Safari 隐私模式下**读这个属性本身**就抛 `SecurityError`，
  * 而 `typeof window.localStorage === 'undefined'` 这种探测在抛错时根本走不到。
  */
-export function localStorageOrNull(): ViewStorage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+export { localStorageOrNull } from '@/shared/utils/workItemsProviderPreference';

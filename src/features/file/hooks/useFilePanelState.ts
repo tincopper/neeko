@@ -15,7 +15,6 @@ export interface UseFilePanelStateParams {
   projectPath?: string | null;
   /** 数据归属 `${projectId}:${rootPath}`（展开态与目录缓存的共同坐标系） */
   owner: string | null;
-  activeFilePath: string | null;
   onSelectFile: (filePath: string) => void;
   onRefresh: () => void;
   /** 目录加载器（store.loadDir 的 loader 入参）：读取深度等语义由上层决定 */
@@ -41,7 +40,6 @@ export function useFilePanelState(params: UseFilePanelStateParams) {
   const {
     projectPath,
     owner,
-    activeFilePath,
     onSelectFile,
     onRefresh,
     makeDirLoader,
@@ -200,18 +198,12 @@ export function useFilePanelState(params: UseFilePanelStateParams) {
     copyToClipboard,
   });
 
-  // 当前打开的文件名（用于头部展示）
-  const activeFileName = activeFilePath
-    ? activeFilePath.split(/[\\/]/).pop() || activeFilePath
-    : null;
-
   return {
     expandedDirs,
     displayPath,
     contextMenu,
     selectedNode,
     confirmDelete,
-    activeFileName,
     handleRefresh,
     handleToggleDir,
     expandDir,

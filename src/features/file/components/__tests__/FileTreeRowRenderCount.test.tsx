@@ -256,7 +256,7 @@ describe('未受影响行不重渲染（S4 扁平行 render count 兜底）', ()
     expect(harness.counts.get('src/a.ts')).toBe(1);
     expect(harness.counts.get('src')).toBe(1);
     expect(harness.counts.get('b.ts') ?? 0).toBe(0);
-    // 树行（fake 的 role=button）而非头部激活文件名 span
+    // 树行（fake 的 role=button）—— 头部不展示文件，不参与这条断言
     expect(screen.getByRole('button', { name: 'a.ts' })).toHaveAttribute('data-active', 'true');
   });
 

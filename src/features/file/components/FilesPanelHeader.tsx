@@ -1,15 +1,10 @@
 import React from 'react';
 
 import { ChevronsDownUp, Crosshair } from '@/shared/components/icons';
-import { fileIconSrc } from '@/shared/utils/fileIcons';
 
 interface FilesPanelHeaderProps {
   projectName: string | null;
   projectPath?: string | null;
-  /** 当前打开的文件名（非空时头部展示文件而非项目） */
-  activeFileName: string | null;
-  /** 当前打开的文件相对路径 */
-  activeFilePath: string | null;
   /** 展示用项目路径（home 前缀已替换为 ~） */
   displayPath: string | null;
   /** 在默认新建目录内新建文件 */
@@ -26,12 +21,16 @@ interface FilesPanelHeaderProps {
   canLocateFile?: boolean;
 }
 
-/** 文件面板头部：第一行项目名/文件名 + 按钮组；第二行路径独占一行 */
+/**
+ * 文件面板头部：第一行项目名 + 按钮组；第二行项目路径独占一行。
+ *
+ * 头部的身份恒为**项目**，不随打开的文件切换 —— 当前文件由树上的 `data-active`
+ * 高亮与编辑器面包屑各自承担，头部再复制一份文件身份只会让「我在哪个项目」
+ * 这个信息在打开文件时消失。
+ */
 function FilesPanelHeader({
   projectName,
   projectPath,
-  activeFileName,
-  activeFilePath,
   displayPath,
   onCreateFile,
   onCreateDirectory,
@@ -45,24 +44,9 @@ function FilesPanelHeader({
     <div className="px-3 py-2 flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          {activeFileName ? (
-            <>
-              <img
-                src={fileIconSrc(activeFileName)}
-                alt=""
-                width={16}
-                height={16}
-                className="shrink-0"
-              />
-              <span className="font-semibold text-[var(--font-size)] truncate">
-                {activeFileName}
-              </span>
-            </>
-          ) : (
-            <span className="text-[var(--font-size)] font-medium text-text-primary truncate">
-              {projectName}
-            </span>
-          )}
+          <span className="text-[var(--font-size)] font-medium text-text-primary truncate">
+            {projectName}
+          </span>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
           {onCreateFile && (
@@ -154,20 +138,16 @@ function FilesPanelHeader({
         </div>
       </div>
       {/* 路径独占一行，避免被按钮遮挡 */}
-      <div className="min-w-0">
-        {activeFileName ? (
-          <span className="block text-[calc(var(--font-size)-1px)] text-text-muted truncate">
-            {activeFilePath}
-          </span>
-        ) : projectPath ? (
+      {projectPath ? (
+        <div className="min-w-0">
           <span
             className="block text-[calc(var(--font-size)-1px)] text-text-muted truncate"
             title={projectPath}
           >
             {displayPath}
           </span>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -97,7 +97,6 @@ function FilesPanel({
   const state = useFilePanelState({
     projectPath,
     owner,
-    activeFilePath,
     onSelectFile,
     onRefresh,
     makeDirLoader,
@@ -209,8 +208,6 @@ function FilesPanel({
       <FilesPanelHeader
         projectName={projectName}
         projectPath={projectPath}
-        activeFileName={state.activeFileName}
-        activeFilePath={activeFilePath}
         displayPath={state.displayPath}
         onCreateFile={
           onCreateFile ? () => state.startCreating(state.getCreationDir(), 'file') : undefined

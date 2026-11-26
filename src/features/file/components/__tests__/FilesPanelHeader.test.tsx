@@ -12,8 +12,6 @@ function renderHeader(props: Partial<React.ComponentProps<typeof FilesPanelHeade
     <FilesPanelHeader
       projectName="demo"
       projectPath="/demo"
-      activeFileName={null}
-      activeFilePath={null}
       displayPath="/demo"
       onCollapseAll={() => {}}
       canCollapse={false}
@@ -22,6 +20,22 @@ function renderHeader(props: Partial<React.ComponentProps<typeof FilesPanelHeade
     />,
   );
 }
+
+describe('FilesPanelHeader 头部身份', () => {
+  it('第一行恒为项目名，第二行恒为项目路径', () => {
+    renderHeader();
+
+    expect(screen.getByText('demo')).toBeInTheDocument();
+    expect(screen.getByText('/demo')).toBeInTheDocument();
+  });
+
+  it('无项目路径时不渲染路径行（仅保留项目名）', () => {
+    renderHeader({ projectPath: null, displayPath: null });
+
+    expect(screen.getByText('demo')).toBeInTheDocument();
+    expect(screen.queryByText('/demo')).not.toBeInTheDocument();
+  });
+});
 
 describe('FilesPanelHeader 定位按钮', () => {
   it('渲染定位按钮，位于刷新按钮左侧', () => {

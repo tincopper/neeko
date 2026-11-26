@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  * 派生点是 `useLocateFileInTree`。历史上 `FilesPanelWrapper` 从
  * `useFileStore.activeFilePath` 取值 —— 那个字段**从未有任何写入者**（恒为 null），
  * 于是 chevron 之外的视觉反馈全部失效：
- *   · 头部激活文件路径永远不显示
+ *   · 头部身份恒为项目（不随打开的文件切换）
  *   · `buildFileTreeView` 的 `is_active` 盖章永不命中 → accent 高亮失效
  *   · `useDirExpansion` 的激活文件联动永不触发
  *
@@ -188,16 +188,17 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
     expect(rowLabel(row)).toHaveClass('text-text-primary');
   });
 
-  it('打开 file tab 后：头部显示激活文件路径（activeFileName 不再恒为空）', async () => {
+  it('打开 file tab 后：头部仍显示项目名与项目路径（不跟随文件切换）', async () => {
     renderWrapper();
     expect(await screen.findByText('src')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab());
 
-    await waitFor(() => {
-      // 头部路径区展示激活文件（旧实现在此处回落到项目路径）
-      expect(screen.getByText('src/deep/a.ts')).toBeInTheDocument();
-    });
+    // 树行已高亮（接线生效）—— 但头部身份恒为项目
+    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-active', 'true'));
+    expect(screen.getByText('demo')).toBeInTheDocument();
+    expect(screen.getByText(ROOT_PATH)).toBeInTheDocument();
+    expect(screen.queryByText('src/deep/a.ts')).not.toBeInTheDocument();
   });
 
   it('深于预扫深度的祖先目录被真正加载（联动与加载同源，无需再点一次）', async () => {

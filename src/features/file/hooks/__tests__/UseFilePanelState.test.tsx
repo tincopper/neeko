@@ -29,7 +29,6 @@ function makeParams(overrides: Partial<UseFilePanelStateParams> = {}): UseFilePa
   return {
     projectPath: '/demo',
     owner: OWNER,
-    activeFilePath: null,
     onSelectFile: vi.fn(),
     onRefresh: vi.fn(),
     makeDirLoader: () => () => Promise.resolve(emptyResult()),

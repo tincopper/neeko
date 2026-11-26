@@ -17,7 +17,7 @@ import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
  *
  * 语义分工应是：
  * · `locateTargetPath` = 完整定位（选中 + 展开 + 滚动信号）
- * · `activeFilePath`  = 仅高亮盖章 + 头部展示（不得触发展开）
+ * · `activeFilePath`  = 仅高亮盖章（不得触发展开；头部恒为项目身份）
  */
 
 const render = (ui: Parameters<typeof renderRTL>[0]) =>
