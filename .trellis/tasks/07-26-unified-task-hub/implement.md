@@ -120,8 +120,8 @@ pnpm test
 | 3 | `TasksPanelHeader.tsx` | 裸 `border-b` 横条 → `<Island>`（岛内 `bg-bg-tertiary` 头部语言） | `TasksPanelHeader` 无边框裸条残留 |
 | 4 | `BoardView.tsx` | 列 → `ISLAND_CLASS`；容器 `gap-2 p-2` → `gap-px`；列头/卡片 → `bg-bg-tertiary` | `BoardView.test`：列有岛类、容器 `gap-px` |
 | 5 | `WorkItemCard.tsx` | `bg-bg-primary` → `bg-bg-tertiary`（岛内控件面） | 断言不再有 `bg-bg-primary` |
-| 6 | `ListView.tsx` | 裸 `<ul>` → 列表岛；与详情岛分栏 | 新测试：列表岛 + 详情岛 + separator |
-| 7 | `WorkItemDetail.tsx` | `absolute inset-0 bg-bg-primary` 覆盖层 → **第二座岛**（Board 与 List 共用） | 详情不再是 `absolute inset-0` |
+| 6 | `ListView.tsx` | 裸 `<ul>` → 主岛内列表区；详情以浮动卡片叠加 | 新测试：列表区 + 浮动详情 + separator |
+| 7 | `WorkItemDetail.tsx` | `absolute inset-0 bg-bg-primary` 覆盖层 → 浮动详情卡片（Board 与 List 共用） | 详情不再负责定位 |
 | 8 | `TasksPanelBody.tsx` | 按视图给出「看板岛容器 / 列表+详情分栏」 | — |
 
 ### 分栏尺寸
@@ -148,7 +148,7 @@ pnpm check:quick   # 收尾一次
 | 4 | 卡片 = 岛内控件面 | `WorkItemCard.tsx`：`bg-bg-primary` → `bg-bg-tertiary` |
 | 5 | 头部 = 岛 | `TasksPanelHeader.tsx`：裸 `border-b` 横条 → `<Island className="flex-row bg-bg-tertiary">` |
 | 6 | 列表 = 岛 | `ListView.tsx`：裸 `<ul>` → 岛壳 + 内部滚动 |
-| 7 | 详情 = **第二座岛** | `WorkItemsSplitView.tsx`（新）：`ResizablePanelGroup` + `useDefaultLayout`；`WorkItemDetail.tsx` 去 `absolute inset-0 bg-bg-primary` |
+| 7 | 详情 = **浮动卡片** | `WorkItemsSplitView.tsx`：透明 overlay + `ResizablePanelGroup` + `useDefaultLayout`；`WorkItemDetail.tsx` 只负责内部内容 |
 | 8 | 面板根 = 海面 | `TasksPanel.tsx`：`bg-bg-primary` → 透明 + `ISLAND_GAP_CLASS p-1.5`；内容区去 `overflow-auto` |
 
 ### 顺带拆出的文件（`check_component_size` 300 行红线）
@@ -710,11 +710,12 @@ stageRail / **workItemInstruction**）与两个新 hook（`useRunSingleWorkItem`
 
 1. [x] **基线与结构测试**：先运行 work-items 相关组件测试，确认现有未提交的执行分发改动没有被本切片误判；为新结构补最小的语义测试。
 2. [x] **面板头部与看板**：调整 `TasksPanelHeader`、`BoardView` 的工作台身份、阶段加载占位和主题层级，保持 provider、搜索、刷新和 stage 分组行为。
-3. [x] **详情工作台**：调整 `WorkItemDetail` 的对象头、Stage/metadata/Description/Activity 层级，确保 `WorkItemsSplitView` 的右侧岛和独立滚动不变。
+3. [x] **详情工作台**：调整 `WorkItemDetail` 的对象头、Stage/metadata/Description/Activity 层级，确保 `WorkItemsSplitView` 的右侧浮动卡片和独立滚动不变。
 4. [x] **执行区**：沿用并整理 `WorkItemRunsSection`、`WorkItemRunsActions`、`WorkItemRunRow` 的连续 Activity 呈现；补齐 team 候选加载/失败语义、unknown 状态文案和 team 快照局部失败保留。
 5. [x] **创建/编辑表单**：调整 `WorkItemForm` 与 `WorkItemDialog` 的字段分段、密度和 footer 层级；沿用现有 `CreateWorkItemParams` / `UpdateWorkItemParams`，并保持表单 memo。
 6. [x] **回归与收尾**：work-items 相关 Vitest 409 条通过，组件大小和 diff whitespace 检查通过；`pnpm check:quick` 已通过。
 7. [x] **Tasks 视觉减噪（2026-11-27）**：移除 provider 未连接 / workspace 不匹配提示；Tasks 内的装饰性分割线改用表面层级、圆角和留白表达。相关组件测试通过，`pnpm check:quick` 已通过。
+8. [x] **浮动详情卡片（2026-11-27）**：详情改为右侧 overlay 浮动卡片，主看板不压窄，详情与拖动手柄保持交互；Board/List 共用，回归测试与 `pnpm check:quick` 通过。
 
 ### 预期修改文件
 

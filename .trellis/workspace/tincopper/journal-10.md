@@ -180,3 +180,23 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 509: polish(tasks): 详情改为右侧浮动卡片
+<!-- trellis-session: v=2 fp=407f8ddbf7b2a58d -->
+
+**Date**: 2026-11-27
+**Task**: polish(tasks): 详情改为右侧浮动卡片
+**Branch**: `multi-agent`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**

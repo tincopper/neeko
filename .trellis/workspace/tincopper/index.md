@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 508
+- **Total Sessions**: 509
 - **Last Active**: 2026-11-27
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~182 | Active |
+| `journal-10.md` | ~202 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 509 | 2026-11-27 | polish(tasks): 详情改为右侧浮动卡片 | - | `multi-agent` |
 | 508 | 2026-11-27 | polish(tasks): 移除无用提示并减少分割线 | - | `multi-agent` |
 | 507 | 2026-11-27 | polish(tasks): 参考 UI 工作台信息架构与详情层级 | - | `multi-agent` |
 | 506 | 2026-11-27 | polish(runs): 动作分组 + 单行记录 + 固定宽度时间 | - | `main` |
