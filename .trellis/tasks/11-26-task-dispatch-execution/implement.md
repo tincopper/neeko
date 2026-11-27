@@ -274,3 +274,33 @@ ESC[200~ <工作项指令> ESC[201~        ← bracketed paste（多行原样，
   `prompt_args`：那是「一次性问答」语义（不去占一个 TUI），与「开会话」不是同一档。
 - 已有的 `single` 执行记录不会因终端退出而更新状态（没有 terminal-exit → run 快照的同步链路）；
   本次修的是「点下去看得见 agent」，状态闭环仍属后续。
+
+---
+
+## 追加（2026-11-27）：执行区（Runs）的层级与密度重排
+
+> 用户反馈「这个界面太丑了，然后交互也不好用」。诊断是**层级 + 密度**，不是配色。
+
+| 问题（截图可见） | 修法 |
+| --- | --- |
+| 五个同色同高控件平铺，换行后看不出谁配谁 | **一组 = 一个动作 + 它的选择器**（`role="group"` + 共用一条边框 `rounded-r-none` / `rounded-l-none border-l-0`） |
+| 按钮文字长（`Run with agent` / `Dispatch to team`） | 可见 `▶ Run` / `⇥ Dispatch` / `Flow`，`aria-label` 保持完整（可见文字是名字前缀，label-in-name 成立 → 既有用例零改） |
+| 每档理由各占一整段正文 | 收成**一行元信息**：`ul aria-label="Unavailable reasons"` + `flex-wrap` + `text-micro`，每句 `li`、`·` 分隔、超长 `truncate` + `title`；文案本身也缩短 |
+| 记录是两行浮块 + `gap-1`（一条 ~90px） | **一个块**：`divide-y` + 外框；行是**单行**，元信息 `shrink-0`、只有摘要 `flex-1 truncate` |
+| 右侧 `size="sm"` 实心 Open 比摘要还重 | 降到 `variant="ghost" size="xs"`（`h-7`） |
+| `toLocaleString()` 19 字符且随时区变宽 | `formatCapturedAt` → 固定宽度 `MM/DD HH:mm`（`tabular-nums`，ISO 在 `title`） |
+| 标题只有 `Runs` | `Runs (N)`（空列表不显示计数） |
+
+### 测试账（追加）
+
+- 新增 `components/__tests__/WorkItemRunsActions.test.tsx`（7 条）：两个 group / 可见文字是名字前缀 /
+  三档可见（Flow 恒置灰 + title）/ 理由同容器三句 / 点击与选择器回调 / 无项目置灰。
+- `WorkItemRunsSection.test.tsx` +3：列表 `divide-y` 且无 `gap` / 行 `items-center` 非 `flex-col` /
+  标题带计数。
+- `runFreshness.test.ts` 改写 1 + 新增 1：`MM/DD HH:mm` 固定形状（按本地分量算期望，与时区无关）
+  + 非法时间占位符 `—`。
+- 有意识改写的存量断言（2 处，都是文案随排版收紧）：`'· Stale'` → `'stale'`；
+  `Run flow…` 仍是可访问名（可见文字变 `Flow`）。
+- 变异验证（2 次，转红后还原）：列表去掉 `divide-y` 改回 `gap-1` ⇒ 「一个块」红；
+  去掉两个 `role="group"` ⇒ 分组用例红。
+- `pnpm check:quick` **30/30**；`npx vitest run src/features/work-items src/app` **786 passed**。

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 505
+- **Total Sessions**: 506
 - **Last Active**: 2026-11-27
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~122 | Active |
+| `journal-10.md` | ~142 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 506 | 2026-11-27 | polish(runs): 动作分组 + 单行记录 + 固定宽度时间 | - | `main` |
 | 505 | 2026-11-27 | fix(run-single): 打开 agent TUI 再投递指令（不再用 headless -p） | - | `main` |
 | 504 | 2026-11-27 | Tasks → Agent/team 分发：work_item_team_dispatch + launch::start_team(initial_prompt) | - | `main` |
 | 503 | 2026-11-25 | 底部面板单槽互斥 + 按项目记忆；全仓搜索排除构建产物 | `9c42812a`, `86492884` | `main` |
