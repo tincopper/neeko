@@ -6,97 +6,92 @@ import { Island } from '@/ui/Island';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/ui/Resizable';
 
 /**
- * 「主内容岛 │ 详情岛」的横向可拖分栏（design §4.2b）：Board 与 List **共用**这一条契约。
+ * Tasks 的「看板 + 浮动详情」布局（design §4.2b）：Board 与 List 共用这一条契约。
  *
- * # 为什么详情是第二座岛，不是覆盖层
+ * 主内容始终铺满底层，详情通过透明 overlay 浮在右侧，形成参考 UI 中的悬浮卡片：
+ * 看板列不会因为详情打开而被压窄，详情关闭时也不会重排或重建主内容。overlay 左侧
+ * 设为穿透，只有详情卡片和拖拽手柄接收指针事件。
  *
- * 原来的详情是一层 `absolute inset-0 bg-bg-primary` 覆盖：它把整座中心岛换掉，于是
- * 关掉详情要回到**同一个**滚动位置与列 —— 整棵树被替换，回来时列全重建。而「5 秒后延迟
- * 提交失败的删除会让那一行自己回到列表」那条纪律，正依赖用户看着同一个列表。
- * 分栏让看板**始终可见**，用户不用在「看详情」与「看全局」之间二选一。
+ * 详情宽度仍由 `react-resizable-panels` 管理并持久化。分栏的左侧面板是透明占位，只负责
+ * 给右侧浮动卡片提供可拖拽的宽度比例；真实的看板内容在它下面独立渲染。
  *
- * # 主面板不是岛，详情面板是岛（2026-11-03 修订后的层级）
+ * `usePersistedSplit` 继续拥有布局存储，避免把视图比例写入 `workItemsStore`。条件面板仍然
+ * 恒声明两个 `panelIds`，保证打开详情不会重置已保存的宽度。
  *
- * 整条层级是「海面 → **主岛**（`TasksPanel` 的 `tasks-main-island`）→ 分栏 → 主格 / 详情岛」：
+ * # 为什么名字里还留着 `SplitView`
  *
- * | 位置 | 是不是岛 | 理由 |
- * | --- | --- | --- |
- * | 主岛（`TasksPanel`） | ✅ | 一块面板 = 一座岛（头部 + 内容都在里面） |
- * | 分栏主格（看板 / 列表） | ❌ | 它是主岛内的分区，再套一层就是岛中岛 |
- * | 分栏详情格 | ✅ | **第二座岛**：详情是可以独立打开/关闭的另一块内容 |
+ * 它仍然是**这座分栏的唯一拥有者** —— 持久化的宽度、拖拽手柄、两个 `panelIds` 都在这里。
+ * 只是分栏不再把主内容切窄，而是给浮动卡片供一个比例。换名字会让 8 个文件里的引用与
+ * `usePersistedSplit` 的文档先例一起漂移，而名字里的 `Split` 描述的仍然是真的。
  *
- * 曾经主格里的看板是「每列一座岛」，导致「一排浮岛漂在海面」；现在是主岛内的分区。
+ * # 三种画法的代价（写下来，免得反复推倒）
  *
- * # 尺寸存哪：`usePersistedSplit`，不是 `workItemsStore`
+ * | 画法 | 主内容 | 详情 | 代价 |
+ * | --- | --- | --- | --- |
+ * | `absolute inset-0` 覆盖 | 被整层替换，回来时列全重建 | 占满 | 丢掉滚动位置与选择上下文 |
+ * | 普通分栏里的第二座岛 | 被压窄 38%，窄窗口下看板挤成半列 | 固定面板 | 两个面板抢宽度 |
+ * | **透明 overlay + 浮动卡片**（当前） | 始终满宽、不重建 | 浮在右边缘 | **详情会遮住看板右缘，且拖手柄时左侧没有视觉反馈** |
  *
- * 判据是「谁拥有存储格式」（`component-guidelines.md` 的变体节）。`workItemsStore` 是
- * 「这个项目的工作项集合」，且会随 `reset()` 清空（切项目时清）。把布局比例塞进去，会让
- * 「切项目后回到默认宽度」变成一条无解释的行为 —— 用户没有要求重置面板宽度。
- * 而团队域的同款选择（团队列表与创建流同为「列表优先 + 视图推入」）已经踩过这个坑，这里照抄。
- *
- * 存储键与两条「写了才正确」的规则（`onlySaveAfterUserInteractions` 不能省、条件面板
- * 必须恒声明 `panelIds`）统一在 `usePersistedSplit` 里，本组件不再复述。
- *
- * # 详情不存在时不渲染第二块
- *
- * 没有选中项时组里只有一块面板。`panelIds` 仍然声明两块 —— 这是 `usePersistedSplit` 对
- * 「条件渲染面板」的既定用法（它按当前在场 id 集合分槽存布局），所以「打开详情」不会把
- * 主面板的宽度重置一次。
+ * 第三种是选定的：它把「看全局」与「看详情」从互斥变成共存，代价只是遮挡，而遮挡随卡片
+ * 宽度变化、用户自己可以拖。
  */
 interface WorkItemsSplitViewProps {
-  /** 主内容（Board 的列 / List 的列表岛）。**自己负责自己的岛**，见文件头。 */
+  /** 主内容（Board 的列 / List 的列表区）。 */
   main: React.ReactNode;
-  /** 详情内容；`null` = 没有选中项（不渲染第二块，不留一座空岛白占宽度）。 */
+  /** 详情内容；`null` = 没有选中项。 */
   detail: React.ReactNode | null;
 }
 
-/**
- * 面板 id：**模块级常量**，JSX 里也只能从这里取。
- *
- * 它们同时是 `<ResizablePanel id>` 的值与 `useDefaultLayout` 存储键的一半 —— JSX 里再手写
- * 一遍就多出两个可以和这里漂移的点，而漂移的症状是「拖过的宽度读不回来」，没有任何报错。
- */
 const MAIN_PANEL_ID = 'work-items-main';
 const DETAIL_PANEL_ID = 'work-items-detail';
 const PANEL_IDS = [MAIN_PANEL_ID, DETAIL_PANEL_ID];
 const SPLIT_ID = 'neeko-work-items-split';
-
-/** 默认 62 / 38：看板要宽度，详情只需可读（列表行 + 字段 + 阶段轨）。 */
 const DEFAULT_SPLIT: Record<string, number> = { [MAIN_PANEL_ID]: 62, [DETAIL_PANEL_ID]: 38 };
-
-/** 两侧各 220px 下限：低于它看板列挤成半列、详情字段换行成柱状。 */
 const PANEL_MIN_PX = 220;
 
 const WorkItemsSplitView: React.FC<WorkItemsSplitViewProps> = React.memo(({ main, detail }) => {
   const layout = usePersistedSplit(SPLIT_ID, PANEL_IDS);
 
   return (
-    <ResizablePanelGroup
-      orientation="horizontal"
-      id={SPLIT_ID}
-      className={`min-h-0 flex-1 ${ISLAND_SPLIT_GROUP_CLASS}`}
-      defaultLayout={layout.defaultLayout ?? DEFAULT_SPLIT}
-      onLayoutChanged={layout.onLayoutChanged}
-    >
-      {/* 主面板：主岛内部的分栏左格（透明 —— 岛壳在 `TasksPanel` 那一层，
-          内容（看板列 / 列表）是岛内分区，见文件头） */}
-      <ResizablePanel id={MAIN_PANEL_ID} minSize={PANEL_MIN_PX} className="min-w-0">
-        {main}
-      </ResizablePanel>
+    <div className="relative min-h-0 flex-1">
+      <div className="h-full min-h-0">{main}</div>
 
       {detail === null ? null : (
-        <>
-          <ResizableHandle id="work-items-detail-handle" />
-          <ResizablePanel id={DETAIL_PANEL_ID} minSize={PANEL_MIN_PX} className="min-w-0">
-            {/* 岛壳的 testid 刻意与面板 id 不同：`react-resizable-panels` 会给 Panel 自己
-                一个 `data-testid={id}`，两处同名会让「取详情岛」变成一次歧义查询。 */}
-            <Island data-testid="work-items-detail-island" className="h-full">
-              {detail}
-            </Island>
-          </ResizablePanel>
-        </>
+        <div
+          data-testid="work-items-detail-floating"
+          className="pointer-events-none absolute inset-0 z-20 p-1.5"
+        >
+          <ResizablePanelGroup
+            orientation="horizontal"
+            id={SPLIT_ID}
+            className={`pointer-events-none h-full w-full ${ISLAND_SPLIT_GROUP_CLASS}`}
+            defaultLayout={layout.defaultLayout ?? DEFAULT_SPLIT}
+            onLayoutChanged={layout.onLayoutChanged}
+          >
+            {/* 透明占位只负责让右侧浮动详情继承可拖动宽度，左侧指针穿透到看板。 */}
+            <ResizablePanel
+              id={MAIN_PANEL_ID}
+              minSize={PANEL_MIN_PX}
+              className="pointer-events-none min-w-0"
+            />
+            <ResizableHandle id="work-items-detail-handle" className="pointer-events-auto" />
+            <ResizablePanel
+              id={DETAIL_PANEL_ID}
+              minSize={PANEL_MIN_PX}
+              className="pointer-events-auto min-w-0"
+            >
+              {/* 浮动详情卡片：独立边界、圆角和阴影，内容继续由详情组件自己滚动。 */}
+              <Island
+                data-testid="work-items-detail-island"
+                className="h-full rounded-xl shadow-xl"
+              >
+                {detail}
+              </Island>
+            </ResizablePanel>
+          </ResizablePanelGroup>
+        </div>
       )}
-    </ResizablePanelGroup>
+    </div>
   );
 });
 WorkItemsSplitView.displayName = 'WorkItemsSplitView';

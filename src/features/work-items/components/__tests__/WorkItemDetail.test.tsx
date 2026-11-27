@@ -264,26 +264,20 @@ describe('WorkItemDetail — 阶段轨', () => {
 });
 
 describe('WorkItemDetail — 表面（2026-11-03）', () => {
-  /**
-   * 详情岛内的 header / footer **不自刷表面**，与 `TasksPanelHeader` 同款。
-   *
-   * 判据：这一层与它所在的岛是同一个平面，只靠 `border-b` / `border-t` 划界。
-   * 刷 `bg-bg-tertiary` 会让 header 读起来像「另一块面板"，且与它下面的分区连成一片。
-   */
-  it('header / footer 只靠 border 划界，不自刷表面', async () => {
+  it('header / footer 不使用横向分割线，详情区使用表面层级', async () => {
     renderDetail();
     await screen.findByRole('heading', { name: /修复登录/ });
 
-    // 夹具里有多个 banner（各 section 的 header）—— 取详情岛自己的那两个：
-    // 它们带 border-b / border-t 的分隔线特征。
-    const headers = screen.getAllByRole('banner').filter((el) => el.classList.contains('border-b'));
-    const footers = screen.getAllByRole('contentinfo');
-
-    expect(headers.length).toBeGreaterThan(0);
-    for (const el of [...headers, ...footers]) {
-      expect(el.className).not.toMatch(/\bbg-bg-(primary|secondary|tertiary)\b/);
+    const banners = screen.getAllByRole('banner');
+    const footer = screen.getByRole('contentinfo');
+    for (const banner of banners) {
+      expect(banner).not.toHaveClass('border-b');
+      expect(banner).not.toHaveClass('border-t');
     }
-    expect(headers[0]).toHaveClass('border-b', 'border-border');
-    expect(footers[0]).toHaveClass('border-t', 'border-border');
+    expect(footer).not.toHaveClass('border-b');
+    expect(footer).not.toHaveClass('border-t');
+    expect(screen.getByRole('region', { name: 'Execution activity' })).toHaveClass(
+      'bg-bg-tertiary',
+    );
   });
 });

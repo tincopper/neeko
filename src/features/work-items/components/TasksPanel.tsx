@@ -4,7 +4,7 @@ import { useToast } from '@/shared/hooks/useToast';
 import { Island } from '@/ui/Island';
 
 import { usePanelShortcuts } from '../hooks/usePanelShortcuts';
-import { useTaskProviderAvailability, useTaskProviderErrors } from '../hooks/useProviderErrors';
+import { useTaskProviderErrors } from '../hooks/useProviderErrors';
 import { useRevealRow } from '../hooks/useRevealRow';
 import { useStagePlan } from '../hooks/useStagePlan';
 import { useTaskFeed } from '../hooks/useTaskFeed';
@@ -35,7 +35,7 @@ import WorkItemDialog from './WorkItemDialog';
  *
  * | 规则 | 住在哪里 |
  * | --- | --- |
- * | 三条错误通道的分工（本地读 / provider 读 / 动作） | `components/TasksPanelStatus` |
+ * | 两条错误通道的分工（本地读 / provider 读）+ 动作反馈 | `components/TasksPanelStatus` |
  * | 两档来源合并成一份 `items`（不跨 provider 重排、不重排我自己的顺序） | `hooks/useTaskFeed` |
  * | 5 秒撤销窗口（以 `undoDelete()` 的返回值为准，不拿条子的计时器当判据） | `hooks/useWorkItemDelete` |
  * | 选中项派生 + 打开/关闭/移动/删除的胶水 | `hooks/useTaskPanelActions` |
@@ -150,13 +150,6 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
       },
     );
 
-    // 不可用原因（未装 CLI / 未连接）与读失败是两回事：前者要装工具或去设置页连一次，
-    // 后者才该点重试。GitHub 的原因已在头部与勾选框并排显示，这里只收没有专属位的两档。
-    const providerNotice = useTaskProviderAvailability(
-      { blockedReason: gitlab.blockedReason },
-      { blockedReason: linear.blockedReason },
-    );
-
     const handleNew = useCallback(() => dialog.openCreate(plan?.stages[0]), [dialog, plan]);
 
     const handleEdit = useCallback(() => dialog.openEdit(panel.selected), [dialog, panel.selected]);
@@ -207,13 +200,12 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
             onToggleGithub={github.setEnabled}
           />
 
-          {/* provider 的错误自己带名字：横幅只有一句话，不点名就不知道是谁坏了。 */}
+          {/* 只有读失败进入状态区；provider 未连接 / workspace 不匹配不占用 Tasks 内容空间。 */}
           <TasksPanelStatus
             error={error}
             onRetry={refreshFeed}
             providerError={providerErrors.message}
             onRetryProvider={providerErrors.refresh}
-            providerNotice={providerNotice.message}
             toast={toast}
           />
 

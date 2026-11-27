@@ -813,32 +813,15 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
     expect(selectPrompt).toHaveClass('text-meta');
   });
 
-  /**
-   * 岛内 header **不自画表面**（2026-11-03，对齐全仓惯例）。
-   *
-   * 全仓 `<header>` 自带 `bg-bg-*` 的只有两处，都在本 feature（`TasksPanelHeader` 与
-   * `WorkItemDetail`）；Library 的 `LibraryToolbar`、Git 的 `GitControlPanel`、
-   * 编辑器的 `PaneTabBar`、Library 的 `McpProjectContent` **全都只写
-   * `border-b` 而透传岛底**。
-   *
-   * 判据是「这一层有没有改变表面"：header 与它所在的岛是**同一个平面**，只靠一条
-   * `border-b` 划界。给它刷一层 `bg-bg-tertiary` 会让它读起来像「头部是另一块面板"——
-   * 而它明明在同一座岛里。
-   *
-   * `bg-bg-tertiary` 的正确位置是**分区**（看板列 / 列表容器）与**控件**（输入框 / 按钮），
-   * 不是「满宽横条"。一条满宽的 tertiary 横条还会与它下面分区同色，两处直接连成一片。
-   */
-  it('岛内 header 只靠 border 划界，不自画表面（与 Library / Git / 编辑器同款）', async () => {
+  it('Tasks header 不使用横向分割线或额外表面', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
     await screen.findByRole('region', { name: 'Backlog column' });
 
     const header = screen.getByRole('banner');
-    // 分隔靠 border
-    expect(header).toHaveClass('border-b', 'border-border');
-    // 表面透传岛底：不许自刷背景
+    expect(header).not.toHaveClass('border-b');
+    expect(header).not.toHaveClass('border-t');
     expect(header).not.toHaveClass('bg-bg-tertiary');
-    expect(header).not.toHaveClass('bg-bg-secondary');
     expect(header).not.toHaveClass('bg-bg-primary');
   });
 
@@ -929,7 +912,7 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
     );
   });
 
-  it('详情是第二座岛（不是 absolute 覆盖层），且可拖拽分栏', async () => {
+  it('详情是右侧浮动卡片，覆盖在看板上方且可拖拽宽度', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
@@ -937,21 +920,23 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
     await user.click(await screen.findByRole('button', { name: 'Open work item 修复登录' }));
     const detail = screen.getByRole('region', { name: 'Work item detail' });
 
-    // 覆盖层会把整座岛换掉：用户丢掉看板与滚动位置，回来时列全重建
+    // 浮动层是独立 overlay，详情内容本身保持普通流布局。
+    expect(screen.getByTestId('work-items-detail-floating')).toHaveClass('absolute', 'z-20');
     expect(detail).not.toHaveClass('absolute');
     expect(detail).not.toHaveClass('bg-bg-primary');
-    // 它住在自己的岛里（ResizablePanel id = work-items-detail）
+    // 详情卡片拥有浮动表面与阴影。
     expect(screen.getByTestId('work-items-detail-island')).toHaveClass(
-      'rounded-lg',
+      'rounded-xl',
       'bg-bg-secondary',
+      'shadow-xl',
     );
-    // 两座岛之间有可拖拽的分隔条
+    // 左侧透明占位仍提供可拖拽的详情宽度。
     expect(screen.getByRole('separator')).toBeInTheDocument();
-    // 看板仍然可见（不是被覆盖掉的）
+    // 看板仍然可见（浮动详情不替换主内容）
     expect(screen.getByRole('region', { name: 'Backlog column' })).toBeInTheDocument();
   });
 
-  it('List 视图是「列表岛 │ 详情岛」的同一条分栏契约', async () => {
+  it('List 视图也使用同一张浮动详情卡片', async () => {
     const user = userEvent.setup();
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
@@ -961,7 +946,8 @@ describe('TasksPanel — 岛屿布局（design §4.2b）', () => {
     await user.click(screen.getByRole('button', { name: 'Open work item 修复登录' }));
 
     expect(screen.getByRole('list', { name: 'Work items' })).toBeInTheDocument();
-    expect(screen.getByTestId('work-items-detail-island')).toBeInTheDocument();
+    expect(screen.getByTestId('work-items-detail-floating')).toBeInTheDocument();
+    expect(screen.getByTestId('work-items-detail-island')).toHaveClass('shadow-xl');
     expect(screen.getByRole('separator')).toBeInTheDocument();
   });
 

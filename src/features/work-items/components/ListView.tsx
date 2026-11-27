@@ -34,7 +34,7 @@ import { LabelChips, PriorityDot, StageChip } from './WorkItemChips';
  * # 列表是**主岛里的分区**，行是分区里的**圆角块**（2026-11-03 二次修订）
  *
  * 岛的判据是「一块面板就是一座岛」：主岛（`TasksPanel` 的 `tasks-main-island`）包住头部与
- * 内容，列表只是主岛内部的分区。旁边的详情是**第二座岛**（由 `WorkItemsSplitView` 分栏给出）。
+ * 内容，列表只是主岛内部的分区。详情由 `WorkItemsSplitView` 作为右侧浮动卡片叠加。
  *
  * 行与看板列/卡片共用同一套语汇：**圆角块 + 更亮的底色 + 块间 6px 空隙**，不画分隔线。
  * 曾经行是「`border-b` 的表格行」—— 与看板的圆角块并列时，两个视图读起来像两个产品。
@@ -141,7 +141,7 @@ const ListView: React.FC<ListViewProps> = React.memo(({ items, onOpen, selectedI
 
   return (
     // 列表**不是**一座独立的岛（2026-11-03 修订）：它住在主岛里，是主岛内的一个分区。
-    // 岛壳由宿主（`WorkItemsSplitView` / `TasksPanel`）给。
+    // 浮动详情由宿主 `WorkItemsSplitView` 叠加；列表本身只负责内容分区。
     //
     // # 为什么这一层必须自刷 `bg-bg-tertiary`（2026-11-03 三次修正）
     //

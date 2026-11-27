@@ -284,7 +284,7 @@ const WorkItemForm: React.FC<WorkItemFormProps> = ({
           </div>
         </section>
       </div>
-      <DialogFooter className="mt-6 border-t border-border pt-3">
+      <DialogFooter className="mt-6 pt-1">
         <Button variant="outline" type="button" onClick={onClose}>
           Cancel
         </Button>

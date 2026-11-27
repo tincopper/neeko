@@ -10,11 +10,7 @@
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  namedProviderError,
-  useTaskProviderAvailability,
-  useTaskProviderErrors,
-} from '../useProviderErrors';
+import { namedProviderError, useTaskProviderErrors } from '../useProviderErrors';
 
 function input(label: string, suffix: string, error: string | null = null) {
   return { label, suffix, error, refresh: vi.fn() };
@@ -87,42 +83,5 @@ describe('useTaskProviderErrors', () => {
     rerender();
 
     expect(result.current.refresh).toBe(first);
-  });
-});
-
-describe('useTaskProviderAvailability', () => {
-  it('GitLab 的原因胜出，原样透传（原因串已自带 provider 名字）', () => {
-    const { result } = renderHook(() =>
-      useTaskProviderAvailability(
-        { blockedReason: 'GitLab CLI (glab) is not installed' },
-        { blockedReason: 'Linear is not connected' },
-      ),
-    );
-
-    expect(result.current.message).toBe('GitLab CLI (glab) is not installed');
-  });
-
-  it('GitLab 可用时取 Linear 的原因', () => {
-    const { result } = renderHook(() =>
-      useTaskProviderAvailability(
-        { blockedReason: null },
-        { blockedReason: 'Linear is not connected' },
-      ),
-    );
-
-    expect(result.current.message).toBe('Linear is not connected');
-  });
-
-  it('全部可用时为 null', () => {
-    const { result } = renderHook(() =>
-      useTaskProviderAvailability({ blockedReason: null }, { blockedReason: null }),
-    );
-
-    expect(result.current.message).toBeNull();
-  });
-
-  it('不收 GitHub：它的原因由头部专属展示位负责，避免同屏重复', () => {
-    // 签名只有两个参数是**契约**（GitHub 缺席）。类型层面就挡住了重复渲染。
-    expect(useTaskProviderAvailability.length).toBe(2);
   });
 });

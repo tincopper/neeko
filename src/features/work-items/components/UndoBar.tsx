@@ -53,7 +53,7 @@ const UndoBar: React.FC<UndoBarProps> = React.memo(
     return (
       <div
         role="status"
-        className="flex shrink-0 items-center gap-2 border-t border-border px-2 py-1"
+        className="mx-2.5 mb-2 flex shrink-0 items-center gap-2 rounded-md bg-bg-tertiary px-2 py-1.5"
       >
         <span className="min-w-0 flex-1 truncate text-micro text-text-secondary">
           {`Deleted "${title}"`}

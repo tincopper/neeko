@@ -266,10 +266,7 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
             不放 `gap`。旧版每行自成一个块 + `gap-1`，四条记录就占掉半个面板，而右侧那颗
             `size="sm"` 的按钮比摘要还显眼。
           */
-          <ul
-            aria-label="Runs"
-            className="mt-1.5 divide-y divide-border overflow-hidden rounded-md border border-border"
-          >
+          <ul aria-label="Runs" className="mt-2 flex flex-col gap-1 rounded-md bg-bg-tertiary p-1">
             {displayRuns.map((record) => (
               <WorkItemRunRow
                 key={record.id}

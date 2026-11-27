@@ -1,9 +1,10 @@
 /**
- * Provider 状态的**唯一聚合点**：错误横幅 + 不可用原因。
+ * Provider 读取错误的**唯一聚合点**。
  *
- * 三个外部 provider（GitHub / GitLab / Linear）各有自己的读路径、错误位与可用性位；面板
- * 只需要「一句话 + 一个重试按钮」。这段聚合逻辑原本写在 `TasksPanel` 里，把那个文件推过
- * 300 行红线 —— 抽出的判据是「它没有任何 UI，只有选择与转发」。
+ * 三个外部 provider（GitHub / GitLab / Linear）各有自己的读路径与错误位；面板只需要
+ * 「一句话 + 一个重试按钮」。不可用原因由各 provider 自己用于请求门控，不在 Tasks 内容区展示。
+ * 这段聚合逻辑原本写在 `TasksPanel` 里，把那个文件推过 300 行红线 —— 抽出的判据是
+ * 「它没有任何 UI，只有选择与转发」。
  *
  * # 错误只显示第一条，不拼接
  *
@@ -129,43 +130,4 @@ export function useTaskProviderErrors(
     ],
   );
   return useProviderErrors(sources);
-}
-
-/** 一个 provider 的可用性位（用于「为什么没有数据」的提示）。 */
-export interface ProviderAvailabilityInput {
-  /** `null` = 可用；非空 = 不可用原因（**已自带 provider 名字**，不需要再拼标签）。 */
-  blockedReason: string | null;
-}
-
-export interface ProviderAvailabilityNotice {
-  /** 第一条不可用原因；`null` = 全部可用。 */
-  message: string | null;
-}
-
-/**
- * 不可用原因 → 一条可读提示。
- *
- * 与错误横幅分开的理由：错误是「这次读失败了」，不可用是「这个来源根本不在这台机器上」。
- * 前者要重试，后者要装 CLI / 去设置页连一次 —— 把它们合成一条会让用户对着「没装 glab」
- * 反复点重试。
- *
- * # 为什么这里**没有** GitHub
- *
- * GitHub 的不可用原因已经在面板头部与勾选框并排显示（`TasksPanelHeader` 的
- * `githubBlockedReason`，见那里的「两个位置都渲染」）。再收一份会让同一句话在同一屏出现
- * 两次 —— 而用户会以为其中一个是另一回事。本 hook 只负责那些**没有专属展示位**的来源。
- *
- * 不拼 provider 标签：原因串本身已经点名（`GitLab CLI (glab) is not installed` /
- * `Linear is not connected…`）。再拼一次会得到 `GitLabGitLab CLI …`。
- */
-export function useTaskProviderAvailability(
-  gitlab: ProviderAvailabilityInput,
-  linear: ProviderAvailabilityInput,
-): ProviderAvailabilityNotice {
-  const message = useMemo(
-    () => gitlab.blockedReason ?? linear.blockedReason ?? null,
-    [gitlab.blockedReason, linear.blockedReason],
-  );
-
-  return useMemo(() => ({ message }), [message]);
 }

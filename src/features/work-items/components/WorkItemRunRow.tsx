@@ -143,7 +143,7 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
     return (
       <li
         data-run-id={run.id}
-        className="flex items-center gap-1.5 px-1.5 py-0.5 hover:bg-bg-hover"
+        className="flex items-center gap-1.5 rounded-md bg-bg-secondary px-2 py-1 hover:bg-bg-hover"
       >
         <span className="shrink-0 rounded bg-bg-tertiary px-1 text-micro text-text-secondary">
           {RUN_MODE_LABEL[run.mode]}

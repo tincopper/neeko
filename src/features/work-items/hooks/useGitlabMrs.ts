@@ -21,7 +21,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { GLAB_CHECKING_REASON, probeGlabCli, type GlabProbe } from '@/features/git';
+import { probeGlabCli, type GlabProbe } from '@/features/git';
 import { useVisible } from '@/shared/contexts';
 import { useActiveWorkspaceSession } from '@/shared/store/workspaceStore';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
@@ -34,14 +34,19 @@ import { useProviderFeed } from './useProviderFeed';
 
 export type GitlabAvailability = 'checking' | 'ready' | 'blocked';
 
-const NO_PROJECT_REASON = 'No active project';
-const NOT_GITLAB_REASON = 'Current workspace is not a GitLab repository';
 const FALLBACK_ERROR = 'Failed to load GitLab merge requests';
 
+/**
+ * 本 hook 的公开面只有**门控**，没有「为什么没数据」的文案。
+ *
+ * 不可用原因曾以 `blockedReason` 返回、由 `TasksPanelStatus` 渲染成一条横幅。那条横幅已被
+ * 移除（`.trellis/spec/frontend/component-guidelines.md` 判据六：provider 的连接状态归
+ * Settings → Integrations，不在看板上占一行固定空间）。留着没人读的字符串只会让下一个人
+ * 以为它在渲染 —— 所以一并删掉。
+ */
 export interface UseGitlabMrsResult {
+  /** 门控三态：`checking` / `ready` / `blocked`。消费方只需这一位就能决定“能不能拉”。 */
   availability: GitlabAvailability;
-  /** 不可用原因（`null` = 可用）。 */
-  blockedReason: string | null;
   items: TaskItem[];
   loading: boolean;
   error: string | null;
@@ -91,26 +96,15 @@ export function useGitlabMrs(
   });
 
   const availability: GitlabAvailability = projectId === null ? 'blocked' : probe.status;
-  const blockedReason =
-    projectId === null
-      ? NO_PROJECT_REASON
-      : !isGitlabWorkspace
-        ? NOT_GITLAB_REASON
-        : probe.status === 'blocked'
-          ? probe.reason
-          : probe.status === 'checking'
-            ? GLAB_CHECKING_REASON
-            : null;
 
   return useMemo(
     () => ({
       availability,
-      blockedReason,
       items: feed.items,
       loading: feed.loading,
       error: feed.error,
       refresh: feed.refresh,
     }),
-    [availability, blockedReason, feed],
+    [availability, feed],
   );
 }

@@ -36,17 +36,14 @@ import WorkItemRunsSection from './WorkItemRunsSection';
  * 这里不同：PR 根本没有那个字段/那个写路径，摆一个灰按钮等于承诺「以后能改 GitHub」。
  * 所以 PR 详情只保留事实 + 一个出口，动作条整块不渲染。
  *
- * # 它是**一座岛的内容**，不是覆盖层
+ * # 它是浮动卡片的内容，不负责浮动定位
  *
- * 2026-11-03 修订（用户反馈「应该使用岛屿布局」）：原来的详情是一层
- * `absolute inset-0 bg-bg-primary` 覆盖层 —— 它把整座中心岛换掉，用户丢掉看板与滚动位置，
- * 关掉详情回来时列全重建（而那正好违背「5 秒后延迟提交失败的删除会让那一行自己回到列表」
- * 那条纪律）。现在详情是**右侧第二座岛**（宿主 [`WorkItemsSplitView`](./WorkItemsSplitView.tsx)
- * 提供岛壳与可拖分栏），看板始终在左边。
+ * 参考 UI 中详情以右侧浮动卡片出现，但 overlay、宽度和阴影由宿主
+ * [`WorkItemsSplitView`](./WorkItemsSplitView.tsx) 负责。这样看板保持完整宽度，详情卡片独立滚动，
+ * 关闭后不会重建主内容。
  *
- * 所以本组件只排内部结构：`h-full` + `flex-col`，**不写** `absolute inset-0`，也**不写**
- * `bg-bg-primary`（那是海面，会把岛挖穿）。岛内 header / footer **不刷表面**，只靠
- * `border-b` / `border-t` 划界（与 `TasksPanelHeader` 同款）。
+ * 所以本组件只排内部结构：`h-full` + `flex-col`，不写定位、不写海面背景，也不负责详情卡片的
+ * 外部阴影。header / footer 通过留白与层级表达，不再用横向分割线切割卡片。
  *
  * # 为什么是 `region` 而不是 `dialog`
  *
@@ -120,7 +117,7 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
         data-task-source={item.source}
         className="flex h-full min-h-0 flex-col"
       >
-        <header className="flex shrink-0 items-start gap-2 border-b border-border px-3 py-2.5">
+        <header className="flex shrink-0 items-start gap-2 px-3 py-2.5">
           <TaskSourceBadge source={item.source} />
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-semibold leading-snug break-words text-text-primary">
@@ -239,7 +236,10 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
                 </p>
               </section>
 
-              <section aria-label="Execution activity" className="mt-4 border-t border-border pt-3">
+              <section
+                aria-label="Execution activity"
+                className="mt-4 rounded-md bg-bg-tertiary px-2.5 py-2.5"
+              >
                 <div className="flex items-baseline justify-between gap-2">
                   <h4 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
                     Activity
@@ -264,7 +264,7 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
         </div>
 
         {isLocal ? (
-          <footer className="flex shrink-0 items-center gap-1 border-t border-border px-2.5 py-1.5">
+          <footer className="flex shrink-0 items-center gap-1 px-3 py-2.5">
             <Button variant="secondary" size="sm" onClick={onEdit}>
               Edit
             </Button>

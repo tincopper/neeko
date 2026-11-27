@@ -6,9 +6,13 @@
  *
  * 钉住的四条（每条的反面都是一类真实坏行为）：
  * 1. **不是 GitLab 仓库 ⇒ 不发请求**（`list_prs` 按 remote 路由，请求会拿到 GitHub 的 PR）；
- * 2. `glab` 不可用 ⇒ 不请求 + 给可见原因；
+ * 2. `glab` 不可用 ⇒ 不请求；
  * 3. 同一 Workspace 重复挂载只拉一次；
  * 4. 失败保留同槽旧列表（一次抖动不该清空看板）。
+ *
+ * 不可用**原因文案**不在这里钉：它是呈现，且 Tasks 内容区已不再展示（见
+ * `.trellis/spec/frontend/component-guidelines.md` 判据六）。本 hook 的契约是**门控**
+ * （`availability` + 发不发请求），测试就钉这两件。
  */
 import { renderHook, waitFor } from '@testing-library/react';
 import { createElement } from 'react';
@@ -75,22 +79,17 @@ describe('useGitlabMrs', () => {
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
     expect(rendered.result.current.items[0].source).toBe('gitlab');
     expect(rendered.result.current.items[0].id).toBe('gitlab:mr:42');
-    expect(rendered.result.current.blockedReason).toBeNull();
   });
 
-  it('不是 GitLab 仓库 ⇒ 不发请求，并给出可见原因', async () => {
+  it('不是 GitLab 仓库 ⇒ 不发请求（availability 仍为 ready：仓库形态不是错误）', async () => {
     const rendered = await mount(false);
 
-    await waitFor(() =>
-      expect(rendered.result.current.blockedReason).toBe(
-        'Current workspace is not a GitLab repository',
-      ),
-    );
+    expect(rendered.result.current.availability).toBe('ready');
     expect(gitApi.listPrs).not.toHaveBeenCalled();
     expect(rendered.result.current.items).toEqual([]);
   });
 
-  it('glab 不可用 ⇒ 不请求 + 透传原因', async () => {
+  it('glab 不可用 ⇒ 不请求', async () => {
     probe.probeGlabCli.mockResolvedValue({
       status: 'blocked',
       reason: 'GitLab CLI (glab) is not installed',
@@ -99,7 +98,6 @@ describe('useGitlabMrs', () => {
     const rendered = await mount();
 
     await waitFor(() => expect(rendered.result.current.availability).toBe('blocked'));
-    expect(rendered.result.current.blockedReason).toBe('GitLab CLI (glab) is not installed');
     expect(gitApi.listPrs).not.toHaveBeenCalled();
   });
 
@@ -107,7 +105,6 @@ describe('useGitlabMrs', () => {
     const rendered = await mount(true, null);
 
     expect(rendered.result.current.availability).toBe('blocked');
-    expect(rendered.result.current.blockedReason).toBe('No active project');
     expect(probe.probeGlabCli).not.toHaveBeenCalled();
     expect(gitApi.listPrs).not.toHaveBeenCalled();
   });

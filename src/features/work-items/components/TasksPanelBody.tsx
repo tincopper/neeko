@@ -31,13 +31,11 @@ import WorkItemsSplitView from './WorkItemsSplitView';
  * 过滤是「用户当前的检索」，两个视图必须看到同一份结果 —— 一个吃原始列表、另一个吃过滤结果的
  * 症状是「List 里搜到 2 条，切回 Board 却是全部」。
  *
- * # 两个视图共用同一条「主内容 │ 详情」分栏（design §4.2b）
+ * # 两个视图共用同一条「主内容 + 浮动详情」布局（design §4.2b）
  *
- * 详情曾经是一层覆盖层（`absolute inset-0`），把整座中心岛换掉；现在是右侧**第二座岛**。
- * 分栏宿主是 [`WorkItemsSplitView`](./WorkItemsSplitView.tsx)（尺寸走 `useDefaultLayout`），
- * 所以 Board 与 List 的差别只剩「主内容是什么」：列、还是列表。
- *
- * `detail` 为 `null` 时宿主只渲染一块面板 —— 没有选中项就不该有一座空岛白占 38% 宽度。
+ * 详情使用 [`WorkItemsSplitView`](./WorkItemsSplitView.tsx) 浮在主内容右侧：看板 / 列表保持完整
+ * 宽度，详情卡片独立滚动并通过透明占位保留可拖动宽度。`detail` 为 `null` 时不渲染浮动层，
+ * 不留空的 overlay 或拖拽手柄。
  *
  * # 四种状态都住在**同一座内容岛**里（design §4.2b）
  *
@@ -144,8 +142,8 @@ const TasksPanelBody: React.FC<TasksPanelBodyProps> = React.memo(
         </div>
       );
     } else if (view === 'board') {
-      // 看板 / 列表自带分栏与岛屿（列岛、列表岛、详情岛），它们自己就是「内容」，
-      // 不再套一层岛（否则就是岛中岛 —— 看板会变成「岛里的海」）。
+      // 看板 / 列表自带内容分区，浮动详情由 WorkItemsSplitView 叠加；这里不再套一层岛，
+      // 否则就是岛中岛 —— 看板会变成「岛里的海」。
       return (
         <WorkItemsSplitView
           detail={detail}

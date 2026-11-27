@@ -5,7 +5,7 @@
  *
  * GitLab 需要「当前单元确实是 GitLab 仓库」；Linear 不看仓库，但**需要密钥已配置**。
  * 探测顺序因此是：读状态（`linear_status`）→ 只有 `connected` 才拉列表。
- * 未配置时直接返回空列表 + 原因，不产生任何网络请求。
+ * 未配置时直接返回空列表，不产生任何网络请求。
  *
  * # 为什么槽位是常量而不是 Workspace key
  *
@@ -39,34 +39,12 @@ const ACCOUNT_SLOT = 'linear:account';
 const FALLBACK_ERROR = 'Failed to load Linear issues';
 
 export interface UseLinearIssuesResult {
-  /** keychain 里是否有可用密钥（只有 `connected` 才拉列表）。 */
+  /** keychain 里是否有可用密钥（只有 `connected` 才拉列表）。本 hook 的唯一门控位。 */
   connected: boolean;
-  /** 未连接 / 失败的可读原因（`null` = 正常）。 */
-  blockedReason: string | null;
   items: TaskItem[];
   loading: boolean;
   error: string | null;
   refresh: () => void;
-}
-
-/** `IntegrationState` → 可读原因（connected 返回 null）。
- *
- * 入参故意收宽：命令未注册（旧后端 / 未 mock 的测试）时 IPC 可能给出 `undefined`。
- * 那种情况下必须渲染「未连接」，而不是在 `undefined.kind` 上抛错把整个面板打白。
- */
-function reasonOf(state: IntegrationState | null | undefined): string | null {
-  if (state === null || state === undefined) return 'Checking the Linear connection…';
-  switch (state.kind) {
-    case 'connected':
-      return null;
-    case 'notConfigured':
-      return 'Linear is not connected. Add an API key in Settings → Integrations.';
-    case 'invalid':
-    case 'error':
-      return state.message;
-    default:
-      return 'Linear connection state is unavailable';
-  }
 }
 
 export function useLinearIssues(): UseLinearIssuesResult {
@@ -120,17 +98,14 @@ export function useLinearIssues(): UseLinearIssuesResult {
     feed.refresh();
   }, [refresh, feed]);
 
-  const blockedReason = reasonOf(state);
-
   return useMemo(
     () => ({
       connected,
-      blockedReason,
       items: feed.items,
       loading: feed.loading,
       error: feed.error,
       refresh: refreshAll,
     }),
-    [connected, blockedReason, feed, refreshAll],
+    [connected, feed, refreshAll],
   );
 }

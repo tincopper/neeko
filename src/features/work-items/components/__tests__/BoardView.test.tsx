@@ -428,14 +428,15 @@ describe('BoardView — 列头安静化（2026-11-22 C 方案）', () => {
     }
   });
 
-  it('空列是虚线占位框（视觉形态），但不是按钮 —— 列底入口定案不复活', () => {
+  it('空列使用卡片表面占位，但不是按钮 —— 列底入口定案不复活', () => {
     renderBoard();
 
     const emptyColumn = screen.getByRole('region', { name: 'Done column' });
     const empty = within(emptyColumn).getByText('No items');
     const tokens = new Set(empty.className.split(/\s+/));
-    // 虚线框：这一列「等着放卡片」的看板语言
-    expect(tokens).toContain('border-dashed');
+    // 与卡片同源的表面：空态是等待放入卡片的内容，不再用虚线切割列。
+    expect(tokens).toContain('bg-bg-secondary');
+    expect(tokens).toContain('rounded-md');
     // 2026-11-03 定案：列里除卡片外不允许任何按钮 —— 空态占位不做成可点入口
     expect(within(emptyColumn).queryAllByRole('button')).toHaveLength(0);
   });

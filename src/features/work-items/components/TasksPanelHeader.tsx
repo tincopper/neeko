@@ -141,7 +141,7 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
       // 都只写 `border-b`。刷一层 `bg-bg-tertiary` 有两个后果：读起来像「头部是另一块面板」
       // （而它明明在同一座岛里），且一条满宽 tertiary 横条会与它下面的分区（也是 tertiary）
       // 直接连成一片、分隔线形同虚设。
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-3 py-2.5">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2.5">
         {/* 工作台身份：标题与控件分开，用户在看板、详情和创建表单之间切换时始终知道自己在哪。 */}
         <div
           data-testid="tasks-workspace-identity"

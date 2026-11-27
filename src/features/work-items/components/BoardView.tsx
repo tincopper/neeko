@@ -95,7 +95,7 @@ const BOARD_COLUMN_CLASS = `flex min-h-0 flex-col overflow-hidden rounded-lg bg-
  * 那里是唯一入口、不与列级占位冲突。
  */
 const EMPTY_COLUMN_CLASS =
-  'rounded-md border border-dashed border-border px-1 py-3 text-center text-meta text-text-muted';
+  'rounded-md bg-bg-secondary px-1 py-3 text-center text-meta text-text-muted';
 
 interface BoardColumnProps {
   stage: string;
@@ -229,7 +229,7 @@ const BoardView: React.FC<BoardViewProps> = React.memo(
           ))}
         </div>
         {orphans === 0 ? null : (
-          <p className="shrink-0 border-t border-border px-2 py-1 text-micro text-accent-yellow">
+          <p className="mx-1.5 mb-1.5 shrink-0 rounded-md bg-accent-yellow/10 px-2 py-1 text-micro text-accent-yellow">
             {`${orphans} item(s) have a stage outside the stage plan`}
           </p>
         )}

@@ -84,23 +84,13 @@ describe('UndoBar', () => {
   });
 });
 
-describe('UndoBar — 表面（2026-11-03）', () => {
-  /**
-   * UndoBar 是**岛内的底条**，不是控件，也不该自刷表面。
-   *
-   * 判据与 `TasksPanelHeader` 同款：岛内的一条横条与它所在的岛是同一个平面，只靠
-   * `border-t` 划界。刷一层 `bg-bg-tertiary` 会与它上面的分区（也是 tertiary）
-   * 直接连成一片 —— 用户看不出「这条是可撤销提示"而不是「列表的最后一格"。
-   */
-  it('只靠 border-t 划界，不自刷表面', () => {
-    // `onExpire` 必须给：`setTimeout` 收到 undefined 会抛「Callback must be provided"。
+describe('UndoBar — 表面', () => {
+  it('使用柔和表面与留白，不使用横向分割线', () => {
     render(<UndoBar title="修复登录" onUndo={vi.fn()} onExpire={vi.fn()} />);
 
-    // items子本身就是 `role="status"` 容器 —— 直接按角色取，不靠 closest 爬 DOM。
     const bar = screen.getByRole('status');
-    expect(bar).toHaveClass('border-t', 'border-border');
-    expect(bar).not.toHaveClass('bg-bg-tertiary');
-    expect(bar).not.toHaveClass('bg-bg-secondary');
-    expect(bar).not.toHaveClass('bg-bg-primary');
+    expect(bar).not.toHaveClass('border-t');
+    expect(bar).not.toHaveClass('border-b');
+    expect(bar).toHaveClass('bg-bg-tertiary', 'rounded-md');
   });
 });

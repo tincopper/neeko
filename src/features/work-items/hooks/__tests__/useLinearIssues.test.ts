@@ -45,23 +45,22 @@ beforeEach(() => {
 });
 
 describe('useLinearIssues', () => {
-  it('未配置时不发列表请求，并给出可读原因', async () => {
+  it('未配置时不发列表请求', async () => {
     api.linearStatus.mockResolvedValue({ kind: 'notConfigured', message: 'Not configured' });
 
     const { result } = renderHook(() => useLinearIssues());
 
-    await waitFor(() => expect(result.current.blockedReason).toContain('not connected'));
+    await waitFor(() => expect(result.current.connected).toBe(false));
     expect(api.linearListWorkItems).not.toHaveBeenCalled();
     expect(result.current.items).toEqual([]);
-    expect(result.current.connected).toBe(false);
   });
 
-  it('密钥无效时同样不请求，原因来自后端', async () => {
+  it('密钥无效时同样不请求', async () => {
     api.linearStatus.mockResolvedValue({ kind: 'invalid', message: 'Linear API key is invalid' });
 
     const { result } = renderHook(() => useLinearIssues());
 
-    await waitFor(() => expect(result.current.blockedReason).toBe('Linear API key is invalid'));
+    await waitFor(() => expect(result.current.connected).toBe(false));
     expect(api.linearListWorkItems).not.toHaveBeenCalled();
   });
 
@@ -105,7 +104,6 @@ describe('useLinearIssues', () => {
     const { result } = renderHook(() => useLinearIssues());
 
     await waitFor(() => expect(result.current.connected).toBe(false));
-    expect(result.current.blockedReason).toBe('boom');
     expect(api.linearListWorkItems).not.toHaveBeenCalled();
   });
 });

@@ -438,21 +438,14 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
 });
 
 describe('WorkItemRunsSection — 密度与层级（2026-11-27 重排）', () => {
-  /**
-   * 旧版每行是一个两行的浮块 + `gap-1`：四条记录就占掉半个面板，右侧 `size="sm"` 的 Open
-   * 比摘要还显眼。现在「列表是一个块」（一条外框 + 行间 1px 分隔线），行是**单行**。
-   *
-   * 两条断言都按结构判：删掉 `divide-y` 或把 `li` 改回 `flex-col` 都会转红。
-   */
-  it('记录是「一个块」：外框 + 行间分隔线，不是一排浮块', async () => {
+  it('记录使用柔和表面与留白，不使用外框和行间分割线', async () => {
     api.listWorkItemRuns.mockResolvedValue([run(), run({ id: 'run_2' })]);
     mountSection();
 
     const list = await screen.findByRole('list', { name: 'Runs' });
-    expect(list).toHaveClass('divide-y');
-    expect(list).toHaveClass('border');
-    // 行距由分隔线给，不再用 `gap`（那会把「一个块」还原成「一排块」）。
-    expect(list).not.toHaveClass('gap-1');
+    expect(list).toHaveClass('bg-bg-tertiary', 'gap-1', 'rounded-md');
+    expect(list).not.toHaveClass('divide-y');
+    expect(list).not.toHaveClass('border');
   });
 
   it('行是单行：元信息与摘要同一基线（不是上下两段）', async () => {
