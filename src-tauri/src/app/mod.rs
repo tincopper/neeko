@@ -26,6 +26,7 @@ pub mod unit_rename;
 
 mod team_executor;
 mod team_notifier;
+pub mod work_item_dispatch;
 
 pub use boot::run;
 pub use member_sessions::RegistryMemberSessions;

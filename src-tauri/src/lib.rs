@@ -265,6 +265,9 @@ macro_rules! neeko_invoke_handler {
             $crate::work_items::commands::work_item_delete,
             $crate::work_items::commands::work_item_run_list,
             $crate::work_items::commands::work_item_run_record,
+            // ── work item → team（组合根编排：建队 + 交上下文 + 记 team Run）─────
+            $crate::app::work_item_dispatch::work_item_team_dispatch,
+            $crate::app::work_item_dispatch::work_item_team_refresh,
             // ── search ────────────────────────────────────────────────────────
             $crate::search::commands::search_run,
             $crate::search::commands::search_stop,
