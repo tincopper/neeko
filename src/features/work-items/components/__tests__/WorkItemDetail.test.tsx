@@ -33,6 +33,8 @@ const agentApi = vi.hoisted(() => ({ listAgents: vi.fn() }));
 vi.mock('../../api/workItemsApi', () => api);
 vi.mock('../../../agent/api/agentApi', () => agentApi);
 
+import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
+
 import type { StagePlan, WorkItem, WorkItemRun } from '../../types';
 import { toLocalTask, type TaskItem } from '../../viewModel';
 import WorkItemDetail from '../WorkItemDetail';
@@ -107,6 +109,8 @@ function renderDetail(overrides: Partial<WorkItem> = {}): Handlers {
 }
 
 beforeEach(() => {
+  // live-sessions 是模块级 store：不重置会让上一个用例的 `hydratedAt` 泄漏到下一个。
+  useLiveSessionsStore.setState({ version: 0, sessions: [], hydratedAt: null });
   api.listWorkItemRuns.mockReset();
   api.listWorkItemRuns.mockResolvedValue([]);
   agentApi.listAgents.mockReset();
@@ -185,10 +189,16 @@ describe('WorkItemDetail — 执行区', () => {
 
   it('渲染执行区：mode 徽标 + 状态 + 摘要', async () => {
     api.listWorkItemRuns.mockResolvedValue([run()]);
+    /*
+      快照已 hydrate 且执行域里查不到这条会话 ⇒ 状态如实显示「已不可查」。
+      未 hydrate 时状态位**整块不渲染**（不拿「数组为空」反推「没有会话」）—— 那条行为由
+      `WorkItemRunsSection.test` 的「未 hydrate」用例钉住。
+    */
+    useLiveSessionsStore.getState().apply({ version: 1, sessions: [] });
     renderDetail();
 
     expect(await screen.findByText('single')).toBeInTheDocument();
-    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.getByText('No longer available')).toBeInTheDocument();
     expect(screen.getByText('claude · 正在写测试')).toBeInTheDocument();
     expect(screen.queryByText('No runs yet')).not.toBeInTheDocument();
   });

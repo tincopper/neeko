@@ -6,6 +6,7 @@ import { useActiveWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { usePromptCapableAgents } from '../hooks/usePromptCapableAgents';
+import { useRunRowProjections } from '../hooks/useRunRowProjections';
 import {
   defaultAgentIdForProject,
   useRunSingleWorkItem,
@@ -15,6 +16,7 @@ import { useRunTeamWorkItem } from '../hooks/useRunTeamWorkItem';
 import { useTeamRunSnapshots } from '../hooks/useTeamRunSnapshots';
 import { useWorkItemRuns } from '../hooks/useWorkItemRuns';
 import type { RunMode, TeamRunTarget, WorkItem } from '../types';
+import { runDisplayState } from '../utils/runStatus';
 
 import WorkItemRunRow from './WorkItemRunRow';
 import WorkItemRunsActions from './WorkItemRunsActions';
@@ -39,6 +41,7 @@ import WorkItemRunsActions from './WorkItemRunsActions';
  * | 关注点 | 住在哪里 | 为什么 |
  * | --- | --- | --- |
  * | 拉执行记录 | `hooks/useWorkItemRuns.ts` | 生命周期跟「这次打开的详情」绑死；**不进 store** |
+ * | 记录指向的 tab / live-session | `hooks/useRunRowProjections.ts` | 跨空间筛 tab + 状态权威投影；组件只接线 |
  * | 刷新 team 快照 | `hooks/useTeamRunSnapshots.ts` | 只有一个时刻会读（打开详情 / 手动 ↻），且要代际守卫 |
  * | 发起一次 `single` | `hooks/useRunSingleWorkItem.ts` | 选 agent / 拼指令 / 开终端 / 写记录 |
  * | 发起一次 `team` | `hooks/useRunTeamWorkItem.ts` | 选队长 / 当前 Workspace / 建队 + 记记录 |
@@ -162,16 +165,12 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
      */
     const session = useActiveWorkspaceSession(projectId as ProjectId | null);
     /**
-     * 这个 tab 空间里现存的 tab（订阅数组引用，不复制成新对象）。
+     * 执行记录指向的 tab / live-session 投影。
      *
-     * 用它判断「执行记录指向的终端还在不在」：记录是历史，tab 可能早已被关掉。判断放在渲染期
-     * 是为了让按钮**如实**变成 disabled —— 点一个必定无声失败的按钮比没有按钮更让人困惑。
+     * 取数细节（跨空间筛 tab、`useShallow` 防标题抖动、身份匹配）全在
+     * [`useRunRowProjections`](../hooks/useRunRowProjections.ts) —— 本组件的职责是编排动作与列表。
      */
-    const tabs = useEditorStore((state) =>
-      session === null ? null : (state.tabs[session.key]?.tabs ?? null),
-    );
-    const openTabIds = useMemo(() => new Set((tabs ?? []).map((tab) => tab.id)), [tabs]);
-
+    const projections = useRunRowProjections(runs, session);
     const handleOpenRun = useCallback(
       (tabId: string) => {
         if (session === null) return;
@@ -261,17 +260,17 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
         ) : displayRuns.length === 0 ? (
           <p className="mt-1.5 text-micro text-text-muted">No runs yet</p>
         ) : (
-          /*
-            列表是**一个块**（`divide-y` + 一条外框），不是一排浮块：行与行之间用 1px 分隔线，
-            不放 `gap`。旧版每行自成一个块 + `gap-1`，四条记录就占掉半个面板，而右侧那颗
-            `size="sm"` 的按钮比摘要还显眼。
-          */
           <ul aria-label="Runs" className="mt-2 flex flex-col gap-1 rounded-md bg-bg-tertiary p-1">
             {displayRuns.map((record) => (
               <WorkItemRunRow
                 key={record.id}
                 run={record}
-                tabOpen={record.ref.kind === 'session' && openTabIds.has(record.ref.id)}
+                state={runDisplayState(
+                  record,
+                  projections.sessions.byRunId.get(record.id) ?? null,
+                  projections.sessions.hydrated,
+                )}
+                tabOpen={record.ref.kind === 'session' && projections.openTabIds.has(record.ref.id)}
                 teamTarget={snapshots.byRunId[record.id]?.target ?? null}
                 now={now}
                 onRefresh={handleReload}

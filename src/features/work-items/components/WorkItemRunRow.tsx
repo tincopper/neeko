@@ -4,8 +4,9 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/ui/Button';
 
-import type { RunMode, RunState, TeamRunTarget, WorkItemRun } from '../types';
+import type { RunMode, TeamRunTarget, WorkItemRun } from '../types';
 import { formatCapturedAt, isStale } from '../utils/runFreshness';
+import type { RunDisplayState } from '../utils/runStatus';
 
 /**
  * 一条执行记录（design §4.6 的一行：mode 徽标 · 状态 · 时间 · 摘要 · 跳转）。
@@ -25,8 +26,11 @@ import { formatCapturedAt, isStale } from '../utils/runFreshness';
  * # 为什么它是纯呈现
  *
  * 三张语义表（状态色 / 状态文案 / mode 文案）在这里，因为这里是**唯一**读它们的地方。
- * 本组件不取数、不发 IPC、不读 store：`tabOpen` / `teamTarget` / `now` 都由宿主算好传下来
- * （宿主已经订阅了 tab 空间与团队快照，每行各查一遍就是 N 份订阅与 N 份判据）。
+ * 本组件不取数、不发 IPC、不读 store：`tabOpen` / `teamTarget` / `state` / `now` 都由宿主算好
+ * 传下来（宿主已经订阅了 tab 空间与团队快照，每行各查一遍就是 N 份订阅与 N 份判据）。
+ *
+ * `state` 是**已判定**的值（`utils/runStatus.ts::runDisplayState` 仲裁）：本组件不认识
+ * live-sessions 的实体，也不决定「哪个域说了算」—— 那是个领域决策，不属于一行展示。
  *
  * # 载荷只有摘要（红线 4）
  *
@@ -35,7 +39,7 @@ import { formatCapturedAt, isStale } from '../utils/runFreshness';
  */
 
 /** 执行状态的语义色。`unknown` 是合法值：执行域里已经查不到了，不能画成 `failed`。 */
-const RUN_STATE_CLASS: Record<RunState, string> = {
+const RUN_STATE_CLASS: Record<RunDisplayState, string> = {
   queued: 'text-text-muted',
   running: 'text-status-running',
   awaiting: 'text-accent-yellow',
@@ -43,15 +47,21 @@ const RUN_STATE_CLASS: Record<RunState, string> = {
   failed: 'text-status-failed',
   // 域侧已不存在（团队被删 / 会话没了）：中性色 + 「已不可查」，不伪装成失败。
   unknown: 'text-text-muted',
+  ready: 'text-text-muted',
+  stopped: 'text-text-muted',
+  awaitingApproval: 'text-accent-yellow',
 };
 
-const RUN_STATE_LABEL: Record<RunState, string> = {
+const RUN_STATE_LABEL: Record<RunDisplayState, string> = {
   queued: 'Queued',
   running: 'Running',
   awaiting: 'Awaiting',
   done: 'Completed',
   failed: 'Failed',
   unknown: 'No longer available',
+  ready: 'Ready',
+  awaitingApproval: 'Awaiting approval',
+  stopped: 'Stopped',
 };
 
 const RUN_MODE_LABEL: Record<RunMode, string> = {
@@ -61,9 +71,26 @@ const RUN_MODE_LABEL: Record<RunMode, string> = {
 };
 
 /** 状态色之外，`unknown` 还要一句完整的话在 `title` 里（`Gone` 太短）。 */
-const RUN_STATE_TITLE: Partial<Record<RunState, string>> = {
+const RUN_STATE_TITLE: Partial<Record<RunDisplayState, string>> = {
   unknown: 'No longer available (the team or session is gone)',
 };
+
+/**
+ * 状态徽标。`state === null` ⇒ 权威源还没就绪（live-sessions 未 hydrate）。
+ *
+ * 此时**整块不渲染**而不是画成 `unknown`：`unknown` 的意思是「查过了，执行域里没有这条」，
+ * 与「还没查到」是两件事，混用等于在启动窗口里对所有 single 记录报一个假事实。
+ */
+const RunStateBadge: React.FC<{ state: RunDisplayState | null }> = ({ state }) =>
+  state === null ? null : (
+    <span
+      className={cn('shrink-0 text-micro font-semibold', RUN_STATE_CLASS[state])}
+      title={RUN_STATE_TITLE[state]}
+    >
+      {RUN_STATE_LABEL[state]}
+    </span>
+  );
+RunStateBadge.displayName = 'RunStateBadge';
 
 interface WorkItemRunRowProps {
   run: WorkItemRun;
@@ -81,6 +108,12 @@ interface WorkItemRunRowProps {
    * IPC，而「团队落在哪个项目/工作树」是团队域的事实，应当由一次刷新带回来。
    */
   teamTarget: TeamRunTarget | null;
+  /**
+   * 这行该显示的状态（已由宿主仲裁）；`null` = 权威源尚未就绪，不宣称任何状态。
+   *
+   * 见 `utils/runStatus.ts::runDisplayState` —— single 走执行域、team/flow 走快照。
+   */
+  state: RunDisplayState | null;
   /** 陈旧度的「现在」：由宿主在挂载与手动刷新两个瞬间读一次（design §4.6 不轮询）。 */
   now: number;
   /** 刷新这条记录的快照（宿主按一次详情刷新处理，避免行组件各自发 IPC）。 */
@@ -96,8 +129,8 @@ interface WorkItemRunRowProps {
 }
 
 const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
-  ({ run, tabOpen, teamTarget, now, onRefresh, onOpen, onOpenTeam }) => {
-    const { capturedAt, state, label } = run.snapshot;
+  ({ run, tabOpen, teamTarget, state, now, onRefresh, onOpen, onOpenTeam }) => {
+    const { capturedAt, label } = run.snapshot;
     const stale = isStale(capturedAt, now);
     const timeTitle = new Date(capturedAt).toISOString();
 
@@ -148,12 +181,7 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
         <span className="shrink-0 rounded bg-bg-tertiary px-1 text-micro text-text-secondary">
           {RUN_MODE_LABEL[run.mode]}
         </span>
-        <span
-          className={cn('shrink-0 text-micro font-semibold', RUN_STATE_CLASS[state])}
-          title={RUN_STATE_TITLE[state]}
-        >
-          {RUN_STATE_LABEL[state]}
-        </span>
+        <RunStateBadge state={state} />
         <span className="shrink-0 text-micro tabular-nums text-text-muted" title={timeTitle}>
           {formatCapturedAt(capturedAt)}
         </span>

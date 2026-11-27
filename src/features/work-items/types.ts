@@ -56,6 +56,13 @@ export interface RunRef {
 }
 
 export interface WorkItemRunSnapshot {
+  /**
+   * 抓取时的状态快照。
+   *
+   * **`single` 档不是 UI 权威**：那条执行的实时状态由 live-sessions 提供（`utils/runStatus.ts`
+   * 的 `runDisplayState` 负责仲裁）。本字段在 `single` 档仅供审计 / 诊断，不要拿它渲染状态 ——
+   * 那会造出第二份真相（同一事实两个表示点）。
+   */
   state: RunState;
   /** 原域文案（如「空闲 ⚠ 未声明」），≤ 120 字符。 */
   label: string;

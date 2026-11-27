@@ -30,8 +30,10 @@ vi.mock('../../../agent/api/agentApi', () => agentApi);
 vi.mock('../../../agent-team/api/teamApi', () => teamApi);
 
 import { useEditorStore } from '@/shared/store/editorStore';
+import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
+import type { SessionState, SessionView } from '@/shared/types/liveSessions';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { createAgent, createProject } from '@/testing/factories';
 
@@ -99,6 +101,23 @@ function teamRun(overrides: Partial<WorkItemRun> = {}): WorkItemRun {
   });
 }
 
+function liveSession(state: SessionState): SessionView {
+  return {
+    sessionId: 'pty_1',
+    kind: 'terminal',
+    attribution: { kind: 'user' },
+    agentId: 'opencode',
+    workspaceKey: SPACE,
+    title: 'OpenCode',
+    titleSource: 'prompt',
+    state,
+    startedAt: '2026-11-27T10:00:00Z',
+    updatedAt: '2026-11-27T10:00:00Z',
+    turnCount: 1,
+    hasUserInput: true,
+  };
+}
+
 function teamTarget(overrides: Partial<TeamRunTarget> = {}): TeamRunTarget {
   return {
     teamId: 'tm_1',
@@ -111,6 +130,7 @@ function teamTarget(overrides: Partial<TeamRunTarget> = {}): TeamRunTarget {
 
 beforeEach(() => {
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
+  useLiveSessionsStore.setState({ version: 0, sessions: [], hydratedAt: null });
   api.listWorkItemRuns.mockReset();
   api.recordWorkItemRun.mockReset();
   agentApi.listAgents.mockReset();
@@ -313,6 +333,67 @@ describe('WorkItemRunsSection — Run with agent 全链路', () => {
     );
     expect(tabsInSpace()).toHaveLength(0);
     expect(api.listWorkItemRuns).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('WorkItemRunsSection — 执行状态来源', () => {
+  /** 一条指向 `tab_1` 的 single 记录 + 那条 tab（live-session 由各用例自己决定）。 */
+  function singleRunWithTab() {
+    api.listWorkItemRuns.mockResolvedValue([
+      run({
+        snapshot: { state: 'done', label: 'stored snapshot', capturedAt: 1_700_000_000_000 },
+      }),
+    ]);
+    useEditorStore.getState().addTab({
+      id: 'tab_1',
+      scope: { kind: 'workspace', session: activeWorkspaceSession(PROJECT_ID as ProjectId) },
+      title: 'OpenCode',
+      data: { kind: 'terminal', agentId: 'opencode', ptySessionId: 'pty_1' },
+    });
+  }
+
+  it('single Run 展示 live-sessions 的 agent 状态，而不是存储快照状态', async () => {
+    singleRunWithTab();
+    useLiveSessionsStore.getState().apply({
+      version: 1,
+      sessions: [liveSession('awaitingApproval')],
+    });
+
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const row = within(list).getByRole('listitem');
+    expect(within(row).getByText('Awaiting approval')).toBeInTheDocument();
+    expect(within(row).queryByText('Completed')).not.toBeInTheDocument();
+  });
+
+  /**
+   * 快照还没 hydrate 时 `sessions` 是空数组 —— 不能把「还没拉到」当成「查过了没有」。
+   *
+   * 这两档一旦混用，启动窗口内所有 single 记录都会断一个假事实（「No longer available」）。
+   */
+  it('live-sessions 未 hydrate：不宣称任何状态（不说「已不可查」）', async () => {
+    singleRunWithTab();
+
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const row = within(list).getByRole('listitem');
+    expect(within(row).queryByText('No longer available')).not.toBeInTheDocument();
+    expect(within(row).queryByText('Completed')).not.toBeInTheDocument();
+    // 行本身还在（模式、时间、摘要照常可见），只是状态那一格留白。
+    expect(within(row).getByText('single')).toBeInTheDocument();
+  });
+
+  it('已 hydrate 但执行域查不到该会话 ⇒ unknown（「已不可查」，不是 failed）', async () => {
+    singleRunWithTab();
+    useLiveSessionsStore.getState().apply({ version: 1, sessions: [] });
+
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const row = within(list).getByRole('listitem');
+    expect(within(row).getByText('No longer available')).toBeInTheDocument();
   });
 });
 
