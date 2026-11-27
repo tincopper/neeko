@@ -105,6 +105,9 @@ const TERMINAL_DATA_FIELDS: Record<Exclude<keyof TerminalTabData, 'kind'>, Merge
   // 侧栏就多出一条同名的重复会话。
   resumeFromSessionId: 'clear',
   attachSessionId: 'keep',
+  // 一次性消费：TUI 起来后由 `TerminalViewBase` 打出这段文本并清空。留着它会让 tab
+  // 重挂载时把同一条指令再发一次（对话里就是一条重复指令）。
+  initialPrompt: 'clear',
 };
 
 const AGENT_CHAT_DATA_FIELDS: Record<Exclude<keyof AgentChatTabData, 'kind'>, MergeRule> = {

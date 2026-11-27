@@ -40,6 +40,8 @@ function TerminalView({ paneId, tabSpaceKey, remoteConfig }: TerminalViewProps) 
     return pt?.tabs.find((t) => t.id === activeTabId)?.data ?? null;
   });
   const taskCommand = fullTabData?.kind === 'terminal' ? (fullTabData.taskCommand ?? null) : null;
+  const initialPrompt =
+    fullTabData?.kind === 'terminal' ? (fullTabData.initialPrompt ?? null) : null;
   const taskConfigId = fullTabData?.kind === 'terminal' ? (fullTabData.taskConfigId ?? null) : null;
   const taskRebuildKey = fullTabData?.kind === 'terminal' ? (fullTabData.rebuildKey ?? 0) : 0;
   /**
@@ -123,6 +125,19 @@ function TerminalView({ paneId, tabSpaceKey, remoteConfig }: TerminalViewProps) 
     [tabSpaceKey, activeTabId],
   );
 
+  /**
+   * 初始消息已投递 ⇒ 把 tab 上那份清掉（`clear` 规则，`undefined` 就是写入）。
+   *
+   * 不清的话，切走再切回（组件重挂载）会把同一条指令**再发一次** —— 在对话里那就是一条
+   * 重复指令，而 agent 会照着它再干一遍。
+   */
+  const handleInitialPromptConsumed = useCallback(() => {
+    if (!tabSpaceKey || !activeTabId) return;
+    useEditorStore.getState().updateTab(tabSpaceKey, activeTabId, {
+      initialPrompt: undefined,
+    } as Partial<TerminalTabData>);
+  }, [tabSpaceKey, activeTabId]);
+
   if (!strategy) return null;
 
   return (
@@ -131,6 +146,8 @@ function TerminalView({ paneId, tabSpaceKey, remoteConfig }: TerminalViewProps) 
       tabAgentId={tabAgentId}
       activeTabId={activeTabId}
       taskCommand={taskCommand}
+      initialPrompt={initialPrompt}
+      onInitialPromptConsumed={handleInitialPromptConsumed}
       taskConfigId={taskConfigId}
       taskRebuildKey={taskRebuildKey}
       attachSessionId={attachSessionId}

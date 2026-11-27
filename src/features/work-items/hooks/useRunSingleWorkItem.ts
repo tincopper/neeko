@@ -8,7 +8,7 @@
  * | 选 agent | 项目 `selected_agents[0]`（入参可覆盖） |
  * | 取命令 | `getAgent(id)` → `AgentConfig.command` |
  * | 拼指令 | [`renderWorkItemInstruction`](../utils/workItemInstruction.ts)（只拼意图） |
- * | 拼命令 | [`buildAgentPromptCommand`](../../../shared/utils/agentPromptCommand.ts)（引号转义在这） |
+ * | 选形态 + 拼命令 | [`planAgentSessionLaunch`](../../../shared/utils/agentPromptCommand.ts)（与引号转义在同一处） |
  * | 开终端 | [`createTaskTerminal`](../../terminal/api/taskTerminal.ts)（配额 / ID / 排序 / 创建即激活） |
  *
  * 手里多出来的只有一件事：**把返回的 tab id 记下来**。它是 `WorkItemRun.ref.id` ——
@@ -36,7 +36,7 @@ import { useCallback, useRef, useState } from 'react';
 
 import { AGENT_IDS } from '@/shared/constants/agentIds';
 import { useProjectStore } from '@/shared/store/projectStore';
-import { buildAgentPromptCommand } from '@/shared/utils/agentPromptCommand';
+import { planAgentSessionLaunch } from '@/shared/utils/agentPromptCommand';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -106,14 +106,19 @@ export function useRunSingleWorkItem(
           return false;
         }
 
-        const taskCommand = buildAgentPromptCommand(agent, renderWorkItemInstruction(item));
+        // 两种形态（见 `planAgentSessionLaunch`）：CLI 自带交互式 prefill 就直接拼命令；
+        // 只有 headless `-p` 的那类（pi / claude）**必须**退回「先开 TUI，再把指令作为第一条
+        // 消息打进去」—— 拿 `-p` 当「开会话」用只会得到一块空白终端（它跑完才输出、且审批无人应）。
+        const launch = planAgentSessionLaunch(agent, renderWorkItemInstruction(item));
         // `as ProjectId` 是收回品牌：面板的 `projectId` 是 `useProjectStore.activeProjectId`
         // 放宽成 `string` 之后的副本，品牌在 store 侧已经是真的（见 `TasksPanel` 的 props 注释）。
         // 端口返回**新 tab 的 id**：它是 `WorkItemRun.ref.id`（跳回这个终端的唯一定位点）。
         const tabId = createTaskTerminal(projectId as ProjectId, {
           agentId: resolvedId,
           agentName: agent.name || undefined,
-          taskCommand,
+          ...(launch.kind === 'prefill'
+            ? { taskCommand: launch.taskCommand }
+            : { initialPrompt: launch.initialPrompt }),
         });
         if (tabId === null) {
           // 配额满：端口没有建 tab，所以这里没有需要撤回的东西。

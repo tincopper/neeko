@@ -4,8 +4,6 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { resolveAgent } from '@/shared/store/agentStore';
-import { buildAgentCommand } from '@/shared/utils/agentCommand';
 import { observeContainerSize } from '@/shared/utils/containerObserver';
 import { createDrainTransportScheduler } from '@/shared/utils/drainLoop';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
@@ -27,6 +25,7 @@ import {
 
 import { drainTerminal, drainTerminalWait } from '../api/terminalApi';
 import type { TerminalStrategy, CacheEntry } from '../strategies/types';
+import { scheduleAgentAutoLaunch } from '../utils/agentAutoLaunch';
 import { createFitScheduler, type FitScheduler } from '../utils/fitScheduler';
 import { attachLiveSession } from '../utils/sessionAttach';
 import { installTerminalReporting } from '../utils/sessionTitleReporter';
@@ -54,6 +53,10 @@ interface TerminalViewBaseProps {
   tabAgentId: string | null;
   activeTabId: string | null;
   taskCommand?: string | null;
+  /** 「agent TUI 起来后把这段文本作为第一条消息打进去」（一次性；协议见 `agentAutoLaunch`）。 */
+  initialPrompt?: string | null;
+  /** 初始消息已投递（宿主据此把 tab 上的那份清掉，避免重挂载时再发一次）。 */
+  onInitialPromptConsumed?: () => void;
   taskConfigId?: string | null;
   taskRebuildKey?: number;
   /**
@@ -73,6 +76,8 @@ export default React.memo(function TerminalViewBase({
   strategy,
   tabAgentId,
   taskCommand,
+  initialPrompt,
+  onInitialPromptConsumed,
   taskConfigId,
   taskRebuildKey = 0,
   onSessionCreated,
@@ -303,25 +308,17 @@ export default React.memo(function TerminalViewBase({
           onSessionReadyVal?.();
           onSessionCreated?.(sessionId);
 
-          // taskCommand 已设置（如 resume）/ 接回既有会话时，跳过 auto-launch
+          // taskCommand 已设置（如 resume）/ 接回既有会话时，跳过 auto-launch。
+          // 动作本体在 `utils/agentAutoLaunch`（三笔写入的顺序是契约，见那个文件）。
           if (tabAgentId && !taskCommand && !attached) {
-            setTimeout(async () => {
-              if (!entry.sessionId) return;
-              // 命令的唯一来源是 agent 缓存（后端 `AgentManager` 的快照）。
-              // 用 `resolveAgent`（未加载则触发一次加载再取），而不是只在
-              // 缓存里找 —— 启动期会话恢复可能早于 preload 完成，只查缓存会
-              // 让用户得到一个空终端。
-              const agent = await resolveAgent(tabAgentId);
-              if (!agent) {
-                console.warn('[Terminal] agent not in cache, skipping auto-launch:', tabAgentId);
-                return;
-              }
-              const cmdStr = buildAgentCommand(agent) + '\r';
-              const bytes = Array.from(new TextEncoder().encode(cmdStr));
-              // 静默豁免：终端输入，尽力而为，失败无需上报
-              emit(terminalInputEvent(entry.sessionId), bytes).catch(() => {});
-              // 状态不在这里写：PTY 一旦创建就是 running，注册表（后端）已经是唯一写者
-            }, agentDelayMsVal);
+            const sessionId = () => entry.sessionId;
+            scheduleAgentAutoLaunch({
+              agentId: tabAgentId,
+              sessionId,
+              initialPrompt,
+              onInitialPromptConsumed,
+              delayMs: agentDelayMsVal,
+            });
           }
 
           // credit-pull 输出协议（内存治理）：后端把 PTY 输出汇入有界
@@ -506,6 +503,9 @@ export default React.memo(function TerminalViewBase({
       scrollDisposable?.dispose();
       currentTermRef.current = null;
     };
+    // `initialPrompt` / `onInitialPromptConsumed` / `resumeFrom` 刻意**不在**依赖里：
+    // 它们是「这次挂载要不要做某件事」的一次性输入，进依赖会让「消费完清空」直接重跑
+    // 整个 effect（= 把刚建好的会话重建一次）。消费者的守卫在各自分支内部。
   }, [
     cacheKey,
     rebuildCount,

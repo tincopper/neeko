@@ -65,10 +65,48 @@ beforeEach(() => {
   useProjectStore.setState({ projects: [], activeProjectId: null, activeProject: null });
 
   bindProject(['opencode']);
-  agentApi.getAgent.mockResolvedValue(createAgent({ id: 'opencode', name: 'OpenCode' }));
+  // 缺省 agent 声明了**交互式 prefill**（opencode 的 `--prompt`）：这一类走「一条命令」形态。
+  agentApi.getAgent.mockResolvedValue(
+    createAgent({
+      id: 'opencode',
+      name: 'OpenCode',
+      command: 'opencode',
+      interactive_prompt_args: ['--prompt'],
+    }),
+  );
   // 端口返回的新 tab id 就是执行记录的 `ref.id`（它不再是本 hook 自己 mint 的）。
   terminalApi.createTaskTerminal.mockReturnValue('tab_minted');
   workItemsApi.recordWorkItemRun.mockResolvedValue({ id: 'run_1' });
+});
+
+describe('useRunSingleWorkItem — 两种启动形态', () => {
+  /**
+   * 只有 headless `-p` 的 CLI（`pi` / `claude`）**不能**拼成 `pi -p '…'` 当"开会话"：
+   * `-p` 是一次性/print 形态，跑完才输出、审批也无人应答 —— 用户看到的是一块空白终端
+   * （真实反馈：「run with agent 根本打不开对应的 agent」）。
+   *
+   * 判据：这一类必须走 `initialPrompt`（先开 TUI，再把指令作为第一条消息打进去）。
+   */
+  it('没有交互式 prefill 的 CLI：不开 headless 命令，改为「开 TUI + 投递首条消息」', async () => {
+    agentApi.getAgent.mockResolvedValue(
+      createAgent({ id: 'pi', name: 'Pi', command: 'pi', prompt_args: ['-p'] }),
+    );
+    bindProject(['pi']);
+
+    const { result } = renderHook(() => useRunSingleWorkItem(PROJECT_ID, () => {}));
+    await act(async () => {
+      await result.current.run(item());
+    });
+
+    const [, options] = terminalApi.createTaskTerminal.mock.calls[0];
+    expect(options).toMatchObject({ agentId: 'pi', agentName: 'Pi' });
+    // 关键反例：不再有 `pi -p '<指令>'` —— 那条命令不会打开任何东西。
+    expect(options.taskCommand).toBeUndefined();
+    expect(options.initialPrompt).toContain('修复登录态过期');
+    expect(options.initialPrompt).toContain('Title: ');
+    // 上下文里的多行正文原样保留（投递侧用 bracketed paste，不会被第一个换行提交）。
+    expect(options.initialPrompt).toContain('令牌过期后没有跳登录');
+  });
 });
 
 describe('useRunSingleWorkItem — 成功链路', () => {

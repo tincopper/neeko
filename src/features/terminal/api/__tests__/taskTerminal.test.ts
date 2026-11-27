@@ -41,6 +41,35 @@ describe('createTaskTerminal', () => {
     expect(activeTabIdOf(SPACE)).toBe(tab.id);
   });
 
+  it('initialPrompt 形态：不写 taskCommand（否则 PTY 直接跑命令、没有可打字的 TUI）', () => {
+    createTaskTerminal(PROJECT_ID, {
+      agentId: 'pi',
+      agentName: 'Pi',
+      initialPrompt: 'Title: 修个 bug',
+    });
+
+    const tab = useEditorStore.getState().tabs[SPACE].tabs[0];
+    expect(tab.data.kind).toBe('terminal');
+    if (tab.data.kind === 'terminal') {
+      expect(tab.data.initialPrompt).toBe('Title: 修个 bug');
+      expect(tab.data.taskCommand).toBeUndefined();
+    }
+  });
+
+  it('两个都给时 taskCommand 赢（PTY 直接执行命令，那条指令不会再被投递一次）', () => {
+    createTaskTerminal(PROJECT_ID, {
+      agentId: 'pi',
+      taskCommand: 'pi',
+      initialPrompt: 'should be dropped',
+    });
+
+    const tab = useEditorStore.getState().tabs[SPACE].tabs[0];
+    if (tab.data.kind === 'terminal') {
+      expect(tab.data.taskCommand).toBe('pi');
+      expect(tab.data.initialPrompt).toBeUndefined();
+    }
+  });
+
   it('无 agentName 时标题回落 agentId（初版行为）', () => {
     createTaskTerminal(PROJECT_ID, { agentId: 'claude', taskCommand: 'claude hi' });
     const tab = useEditorStore.getState().tabs[SPACE].tabs[0];

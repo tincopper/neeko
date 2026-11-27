@@ -55,6 +55,17 @@ export interface TerminalTabData {
    * 一个接现有进程，一个起新进程。
    */
   attachSessionId?: string;
+  /**
+   * 「这条 tab 起来后要把这段文本作为**第一条用户消息**交给 agent」。
+   *
+   * 用在没有交互式 prefill 参数的 CLI 上（`pi` / `claude` 那类只有 headless `-p` 的）：
+   * 本字段让终端域先照常拉起 agent TUI（`buildAgentCommand`），再把这段文本按
+   * bracketed paste 写进去 + 单独回车提交。
+   *
+   * **一次性**（`clear` 规则）：`TerminalViewBase` 消费后显式清空。不清的话，tab 重挂载
+   * （切走再切回、pane 重建）会把同一条指令**再发一次** —— 那在对话里就是一条重复指令。
+   */
+  initialPrompt?: string;
 }
 
 /**
