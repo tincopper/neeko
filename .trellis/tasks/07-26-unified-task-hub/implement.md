@@ -1,6 +1,6 @@
 # 统一任务中心 · 实现路线图（设计后）
 
-> 本阶段不写业务代码。确认 design + 原型后，再拆子任务 `task.py start`。
+> 本文保留前期 Work Hub 的完整路线；当前执行切片已经获确认，目标是先完成参考 UI 的 Tasks 工作台视觉与信息架构，不扩展新的业务契约。
 
 ## 命名约束（实现时强制）
 
@@ -703,6 +703,43 @@ stageRail / **workItemInstruction**）与两个新 hook（`useRunSingleWorkItem`
 1. 可空字段的**清空**用空值表达（`None` = 不改，`Some("")` / `[]` = 清空；`title` 空串 = 拒绝）—— 前端 `UpdateWorkItemParams` 因此必须允许 `priority: ''`
 2. `WorkItemRun` 的 Rust 字段 `run_ref` 用 `#[serde(rename = "ref")]` 上线为 `ref`（`ref` 是 Rust 关键字，**改键名等于改 IPC 契约**）
 3. `StagePlan` 的边只有一个产生点（`StagePlan::from_stages()`：相邻两两、双向），`can_transition` / UI 的 `stageNodes` 都是它的消费者
+
+## 当前执行切片：参考 UI 工作台（2026-11-03）
+
+### 实施顺序
+
+1. [x] **基线与结构测试**：先运行 work-items 相关组件测试，确认现有未提交的执行分发改动没有被本切片误判；为新结构补最小的语义测试。
+2. [x] **面板头部与看板**：调整 `TasksPanelHeader`、`BoardView` 的工作台身份、阶段加载占位和主题层级，保持 provider、搜索、刷新和 stage 分组行为。
+3. [x] **详情工作台**：调整 `WorkItemDetail` 的对象头、Stage/metadata/Description/Activity 层级，确保 `WorkItemsSplitView` 的右侧岛和独立滚动不变。
+4. [x] **执行区**：沿用并整理 `WorkItemRunsSection`、`WorkItemRunsActions`、`WorkItemRunRow` 的连续 Activity 呈现；补齐 team 候选加载/失败语义、unknown 状态文案和 team 快照局部失败保留。
+5. [x] **创建/编辑表单**：调整 `WorkItemForm` 与 `WorkItemDialog` 的字段分段、密度和 footer 层级；沿用现有 `CreateWorkItemParams` / `UpdateWorkItemParams`，并保持表单 memo。
+6. [x] **回归与收尾**：work-items 相关 Vitest 413 条通过，组件大小和 diff whitespace 检查通过；`pnpm check:quick` 已通过。
+
+### 预期修改文件
+
+- `src/features/work-items/components/TasksPanelHeader.tsx`
+- `src/features/work-items/components/BoardView.tsx`
+- `src/features/work-items/components/WorkItemCard.tsx`
+- `src/features/work-items/components/WorkItemDetail.tsx`
+- `src/features/work-items/components/WorkItemRunsSection.tsx`
+- `src/features/work-items/components/WorkItemRunsActions.tsx`
+- `src/features/work-items/components/WorkItemRunRow.tsx`
+- `src/features/work-items/components/WorkItemForm.tsx`
+- 对应 `components/__tests__/*.test.tsx`，仅覆盖新增的结构/交互不变量
+
+### 验收命令
+
+```bash
+pnpm vitest run src/features/work-items src/app/dock/wrappers/__tests__/TasksPanelWrapper.wiring.test.tsx
+pnpm check:quick
+```
+
+### 风险与回滚点
+
+- **风险**：当前工作树同时包含团队派发和终端初始提示改动。UI 切片只改 `features/work-items/components` 与对应测试，不重写 Rust、API、store 或 terminal 文件。
+- **风险**：详情区域加入更多分组后可能超过组件大小门禁；若接近 300 行，抽出纯呈现子块，不把动作/数据逻辑塞回组件。
+- **风险**：主题阶梯被错误地用同色表面或硬编码色破坏；每次表面调整都用现有 token 和结构测试验证。
+- **回滚点**：按组件文件粒度回退头部、详情、执行区或表单，不涉及数据库迁移、IPC 或 WorkItemRun 契约。
 
 ## 回滚
 

@@ -1,5 +1,7 @@
 # 统一任务中心 · 技术与产品设计
 
+> 本轮执行切片：参考 UI 的 Tasks 工作台视觉与信息架构落地。复用现有 WorkItem / WorkItemRun 契约，不新增评审 Agent、评论写入或活动时间线数据模型。
+
 ## 1. 核心判断
 
 你的理解正确：**PR、Issue、Linear/Jira 工作项在「人要处理的工作单元」层面是同一类东西。**
@@ -1064,3 +1066,52 @@ Backlog  ───  Ready  ───  In Progress  ───  Review  ─── 
 | 数据持久化 | 每次变更自动保存到 **SQLite**（复用 `common/db` 迁移链；无手动保存按钮） |
 | 撤销 | 删除后显示面板内 **Undo 条**（`components/UndoBar.tsx`，5 秒内可撤销，**不是** shared toast） |
 | 快照陈旧 | `capturedAt` 超 60s 标「· 已过期」（`utils/runFreshness.ts`）；不自动轮询 |
+
+## 12. 参考 UI 工作台切片（2026-11-03）
+
+### 12.1 设计目标
+
+参考图提供三条可复用的界面原则：
+
+1. **看板是工作台主表面**：用户先看到阶段分布，再进入某条工作项；详情保持在右侧，不覆盖看板。
+2. **详情是连续工作流**：头部确认「我正在看哪条」，中段回答「当前状态和上下文是什么」，底部回答「现在可以怎么执行、已经执行过什么」。
+3. **动作围绕对象分组**：创建、编辑、执行与删除各自有清晰的主次关系，避免把按钮和字段排成无语义的控件带。
+
+本切片的表面层级继续遵守 `CenterViewFrame → tasks-main-island → region/card`：
+`bg-bg-primary` 由中心框架提供，Tasks 主岛使用 `Island`，看板列/列表区使用 `bg-bg-tertiary`，卡片/行使用与所在分区不同的表面 token。任何视觉增强都不得通过新增硬编码色、独立阴影体系或第二层 Island 外壳实现。
+
+### 12.2 组件边界与改造点
+
+| 区域 | 组件 | 本轮职责 | 保持不变 |
+| --- | --- | --- | --- |
+| 面板头部 | `TasksPanelHeader` | 将标题/视图/搜索/来源/动作组织成工作台工具栏；动作组保持 New 为主、Refresh 为次 | `TaskView`、GitHub 偏好、搜索和刷新回调 |
+| 看板 | `BoardView` / `WorkItemCard` | 强化列头、卡片层级、选中锚点和空列信息 | stage 分组、provider 映射、右键 Move |
+| 详情 | `WorkItemDetail` | 形成「对象头部 → 状态与元数据 → 描述 → Runs → 本地动作」层级 | Local/PR 分流、Stage Rail、删除/编辑/外链 |
+| 执行 | `WorkItemRunsSection` / `WorkItemRunsActions` / `WorkItemRunRow` | 将执行入口和快照记录呈现为同一 Activity 区块，降低按钮噪声 | `WorkItemRun` 字段、刷新策略、陈旧判定、跳转目标 |
+| 表单 | `WorkItemForm` / `WorkItemDialog` | 以主要字段、补充字段、提交区三段重排表单，提升窄屏可读性 | 现有载荷、校验、错误回填、取消和提交中状态 |
+
+### 12.3 详情信息架构
+
+Local 工作项详情从上到下固定为：
+
+```text
+对象头部：Local + title + Close
+状态摘要：当前 Stage + Stage rail
+上下文：Priority / Assignee / Labels / Updated
+描述：Description + body
+Activity：Run with agent / Dispatch to team / Flow + Runs
+动作尾栏：Edit / Delete
+```
+
+PR/MR 保持只读分支：对象头部、来源状态、分支/作者/统计、正文和提交列表；不伪造本地 Stage、编辑、删除或执行入口。
+
+### 12.4 交互与响应式约束
+
+- 详情打开后看板仍留在左侧；`WorkItemsSplitView` 继续负责拖拽宽度和持久化布局。
+- 详情头部动作始终可见；正文可独立滚动，执行记录不把看板或整个主岛撑高。
+- 窄宽度下优先保留标题、状态、执行入口和跳转按钮；标签/摘要允许换行或截断。
+- 视觉测试断言结构和语义 token，不断言浏览器具体像素；新的组件行为用 React Testing Library 覆盖，避免快照锁死布局实现。
+
+### 12.5 回滚与兼容
+
+本轮只修改前端呈现层。若视觉回归，可按组件粒度回退 `TasksPanelHeader`、`WorkItemDetail`、`WorkItemRuns*` 和 `WorkItemForm`，不涉及 SQLite 迁移、IPC 命令或 WorkItemRun 序列化。

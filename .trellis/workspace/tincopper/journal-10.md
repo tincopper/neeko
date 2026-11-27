@@ -140,3 +140,23 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 507: polish(tasks): 参考 UI 工作台信息架构与详情层级
+<!-- trellis-session: v=2 fp=f0587aacbb4bb08b -->
+
+**Date**: 2026-11-27
+**Task**: polish(tasks): 参考 UI 工作台信息架构与详情层级
+**Branch**: `multi-agent`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
