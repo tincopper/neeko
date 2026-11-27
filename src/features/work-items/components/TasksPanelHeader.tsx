@@ -141,7 +141,16 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
       // 都只写 `border-b`。刷一层 `bg-bg-tertiary` 有两个后果：读起来像「头部是另一块面板」
       // （而它明明在同一座岛里），且一条满宽 tertiary 横条会与它下面的分区（也是 tertiary）
       // 直接连成一片、分隔线形同虚设。
-      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-2.5 py-2">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-3 py-2.5">
+        {/* 工作台身份：标题与控件分开，用户在看板、详情和创建表单之间切换时始终知道自己在哪。 */}
+        <div
+          data-testid="tasks-workspace-identity"
+          className="flex min-w-[7.5rem] shrink-0 items-baseline gap-2 pr-1"
+        >
+          <h2 className="text-sm font-semibold tracking-tight text-text-primary">Tasks</h2>
+          <span className="text-micro text-text-muted">Work items</span>
+        </div>
+
         {/* ① 视图切换：分段控件 = `ui/ToggleGroup` 的 raised 变体（Radix，radio 语义 +
             方向键导航）。互斥关系由 `type="single"` 表达，不用一组 aria-pressed 按钮。 */}
         <ToggleGroup

@@ -86,6 +86,16 @@ describe('TasksPanelHeader — 图标用 lucide，不用字符', () => {
   });
 });
 
+describe('TasksPanelHeader — 工作台身份', () => {
+  it('明确标识 Tasks 工作台和工作项内容', () => {
+    renderHeader();
+
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('heading', { level: 2, name: 'Tasks' })).toBeInTheDocument();
+    expect(within(header).getByText('Work items')).toBeInTheDocument();
+  });
+});
+
 describe('TasksPanelHeader — 分组与布局', () => {
   /**
    * 工具栏的**分组顺序**是契约：`View | 搜索 | Sources开关 | Actions`。

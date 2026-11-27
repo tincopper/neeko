@@ -101,7 +101,7 @@ describe('WorkItemDialog — 编辑', () => {
     expect(screen.getByLabelText('Title')).toHaveValue('修复登录态过期');
     expect(screen.getByLabelText('Assignee')).toHaveValue('tincopper');
     // 改阶段只能走 StageRail：`UpdateWorkItemParams` 没有 `stage`，所以控件不该出现。
-    expect(screen.queryByLabelText('阶段')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Stage' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     expect(onUpdate).not.toHaveBeenCalled();
   });

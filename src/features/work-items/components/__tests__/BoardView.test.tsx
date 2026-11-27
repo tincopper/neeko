@@ -234,6 +234,14 @@ describe('BoardView — 没有阶段轨', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Stages unavailable');
   });
 
+  it('阶段轨加载占位撑满内容分区并使用主题表面', () => {
+    render(<BoardView plan={null} planLoading items={ITEMS} onOpen={vi.fn()} onMove={vi.fn()} />);
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveClass('flex', 'min-h-0', 'flex-1', 'items-center', 'justify-center');
+    expect(status).toHaveClass('bg-bg-tertiary');
+  });
+
   it('plan 还在拉时占位文案说「加载中」（不谎报不可用）', () => {
     render(<BoardView plan={null} planLoading items={ITEMS} onOpen={vi.fn()} onMove={vi.fn()} />);
 

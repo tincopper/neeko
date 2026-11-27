@@ -141,124 +141,150 @@ const WorkItemForm: React.FC<WorkItemFormProps> = ({
 
   return (
     <form onSubmit={handleSubmit} aria-label={creating ? 'New work item' : 'Edit work item'}>
-      <DialogHeader>
-        <DialogTitle>{creating ? 'New work item' : 'Edit work item'}</DialogTitle>
-        <DialogDescription>
-          {creating
-            ? 'Work items are stored locally (Local provider).'
-            : 'To change stage, use the stage rail in the detail pane — that is a transition, not a rename.'}
-        </DialogDescription>
+      <DialogHeader className="mb-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <DialogTitle>{creating ? 'New work item' : 'Edit work item'}</DialogTitle>
+            <DialogDescription>
+              {creating
+                ? 'Add a work item to the local board.'
+                : 'Update the work item details. Stage changes happen in the progress rail.'}
+            </DialogDescription>
+          </div>
+          <span className="shrink-0 rounded-full bg-bg-tertiary px-2 py-0.5 text-micro text-text-muted">
+            Local
+          </span>
+        </div>
       </DialogHeader>
 
       {error === null ? null : (
-        <p role="alert" className="mb-2 text-micro break-words text-accent-red">
+        <p
+          role="alert"
+          className="mb-3 rounded-md bg-accent-red/10 px-2.5 py-2 text-micro break-words text-accent-red"
+        >
           {error}
         </p>
       )}
+      <div className="flex flex-col gap-4">
+        <section aria-label="Work item basics" className="flex flex-col gap-2.5">
+          <h3 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
+            Basics
+          </h3>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="work-item-title" className={FIELD_LABEL_CLASS}>
+              Title
+            </label>
+            <Input
+              id="work-item-title"
+              value={title}
+              size="sm"
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="e.g. Fix expired login session"
+            />
+            {titleError === null ? null : (
+              <p role="alert" className="text-micro text-accent-red">
+                {titleError}
+              </p>
+            )}
+          </div>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="work-item-title" className={FIELD_LABEL_CLASS}>
-            Title
-          </label>
-          <Input
-            id="work-item-title"
-            value={title}
-            size="sm"
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="e.g. Fix expired login session"
-          />
-          {titleError === null ? null : (
-            <p role="alert" className="text-micro text-accent-red">
-              {titleError}
-            </p>
-          )}
-        </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="work-item-body" className={FIELD_LABEL_CLASS}>
+              Description
+            </label>
+            <Textarea
+              id="work-item-body"
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              placeholder="What needs to happen?"
+              className="min-h-[88px] py-1.5 text-[0.82em]"
+            />
+          </div>
+        </section>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="work-item-body" className={FIELD_LABEL_CLASS}>
-            Description
-          </label>
-          <Textarea
-            id="work-item-body"
-            value={body}
-            onChange={(event) => setBody(event.target.value)}
-            placeholder="Optional"
-            className="min-h-[64px] py-1 text-[0.82em]"
-          />
-        </div>
+        <section aria-label="Work item routing" className="flex flex-col gap-2.5">
+          <h3 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
+            Routing
+          </h3>
+          <div className="grid grid-cols-2 gap-2">
+            {/* stage 选择器**只在新建时**出现：编辑态没有 `stage` 契约（见文件头表格）。
+                阶段轨还没拿到时不画（空下拉会让人以为「阶段集是空的」），由后端补默认阶段。 */}
+            {creating && plan !== null ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <label htmlFor="work-item-stage" className={FIELD_LABEL_CLASS}>
+                  Stage
+                </label>
+                <select
+                  id="work-item-stage"
+                  value={stage}
+                  onChange={(event) => setStage(event.target.value)}
+                  className={SELECT_CLASS}
+                >
+                  {plan.stages.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
 
-        <div className="flex flex-wrap items-start gap-2">
-          {/* stage 选择器**只在新建时**出现：编辑态没有 `stage` 契约（见文件头表格）。
-              阶段轨还没拿到时不画（空下拉会让人以为「阶段集是空的」），由后端补默认阶段。 */}
-          {creating && plan !== null ? (
-            <div className="flex min-w-[120px] flex-1 flex-col gap-1">
-              <label htmlFor="work-item-stage" className={FIELD_LABEL_CLASS}>
-                Stage
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor="work-item-priority" className={FIELD_LABEL_CLASS}>
+                Priority
               </label>
               <select
-                id="work-item-stage"
-                value={stage}
-                onChange={(event) => setStage(event.target.value)}
+                id="work-item-priority"
+                value={priority}
+                onChange={(event) => setPriority(event.target.value as WorkItemPriority | '')}
                 className={SELECT_CLASS}
               >
-                {plan.stages.map((option) => (
+                <option value="">Not set</option>
+                {PRIORITY_OPTIONS.map((option) => (
                   <option key={option} value={option}>
-                    {option}
+                    {option.toUpperCase()}
                   </option>
                 ))}
               </select>
             </div>
+          </div>
+
+          {!creating || plan === null ? (
+            <p className="text-micro text-text-muted">
+              Stage changes are available from the progress rail.
+            </p>
           ) : null}
 
-          <div className="flex min-w-[100px] flex-1 flex-col gap-1">
-            <label htmlFor="work-item-priority" className={FIELD_LABEL_CLASS}>
-              Priority
-            </label>
-            <select
-              id="work-item-priority"
-              value={priority}
-              onChange={(event) => setPriority(event.target.value as WorkItemPriority | '')}
-              className={SELECT_CLASS}
-            >
-              <option value="">Not set</option>
-              {PRIORITY_OPTIONS.map((option) => (
-                <option key={option} value={option}>
-                  {option.toUpperCase()}
-                </option>
-              ))}
-            </select>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor="work-item-labels" className={FIELD_LABEL_CLASS}>
+                Labels
+              </label>
+              <Input
+                id="work-item-labels"
+                value={labelsText}
+                size="sm"
+                onChange={(event) => setLabelsText(event.target.value)}
+                placeholder="bug, ui"
+              />
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor="work-item-assignee" className={FIELD_LABEL_CLASS}>
+                Assignee
+              </label>
+              <Input
+                id="work-item-assignee"
+                value={assignee}
+                size="sm"
+                onChange={(event) => setAssignee(event.target.value)}
+                placeholder="Optional"
+              />
+            </div>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor="work-item-labels" className={FIELD_LABEL_CLASS}>
-            Labels (comma separated)
-          </label>
-          <Input
-            id="work-item-labels"
-            value={labelsText}
-            size="sm"
-            onChange={(event) => setLabelsText(event.target.value)}
-            placeholder="bug, ui"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <label htmlFor="work-item-assignee" className={FIELD_LABEL_CLASS}>
-            Assignee
-          </label>
-          <Input
-            id="work-item-assignee"
-            value={assignee}
-            size="sm"
-            onChange={(event) => setAssignee(event.target.value)}
-            placeholder="Optional"
-          />
-        </div>
+        </section>
       </div>
-
-      <DialogFooter>
+      <DialogFooter className="mt-6 border-t border-border pt-3">
         <Button variant="outline" type="button" onClick={onClose}>
           Cancel
         </Button>
@@ -270,4 +296,4 @@ const WorkItemForm: React.FC<WorkItemFormProps> = ({
   );
 };
 
-export default WorkItemForm;
+export default React.memo(WorkItemForm);

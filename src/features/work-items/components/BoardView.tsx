@@ -197,7 +197,10 @@ const BoardView: React.FC<BoardViewProps> = React.memo(
 
     if (plan === null) {
       return (
-        <div role="status" className="px-2 py-3 text-meta text-text-muted">
+        <div
+          role="status"
+          className="flex min-h-0 flex-1 items-center justify-center bg-bg-tertiary px-4 py-6 text-center text-meta text-text-muted"
+        >
           {planLoading ? 'Loading stages…' : 'Stages unavailable'}
         </div>
       );
