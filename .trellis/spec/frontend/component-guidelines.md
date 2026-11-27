@@ -979,23 +979,24 @@ button，不管它叫什么。
 **唯一例外：读失败且从未成功** —— 那一档返回 `null`。顶部错误横幅已经解释了原因，
 再摆一座空岛等于让用户以为「加载成功了，只是没数据」。
 
-#### 详情面板：**第二座岛**，不是覆盖层
+#### 详情面板：**右侧浮动卡片**，不替换也不压窄看板
 
-「点一条 → 看详情」有两种画法，选第二座岛：
+「点一条 → 看详情」使用全尺寸透明 overlay + 右侧浮动卡片：
 
 | 画法 | 代价 | 裁决 |
 | --- | --- | --- |
-| `absolute inset-0` 覆盖层 | 把整座中心岛换掉：用户丢掉看板与滚动位置，关掉后列全重建 | ❌ 已废 |
-| 分栏里的第二座岛 | 主内容被压窄，但**始终可见** | ✅ 唯一写法 |
+| `absolute inset-0` 直接覆盖主内容 | 把整座中心岛换掉：用户丢掉看板与滚动位置 | ❌ 已废 |
+| 普通分栏里的详情岛 | 主内容被压窄，视觉上变成第二个固定面板 | ❌ 已废 |
+| **透明 overlay + 右侧浮动卡片** | 看板保持完整宽度；详情独立滚动、关闭不重排 | ✅ 当前写法 |
 
-参考实现：`features/work-items/components/WorkItemsSplitView.tsx`（Board 与 List 共用一条分栏契约），
-尺寸走 `useDefaultLayout`（理由见上节「变体：面板没有 owning persisted store 时」——
-`workItemsStore` 会随 `reset()` 清空，把布局比例塞进去会让「切项目后回到默认宽度」变成无解释行为）。
+参考实现：`features/work-items/components/WorkItemsSplitView.tsx`。overlay 左侧使用
+`pointer-events-none` 穿透到看板，详情卡片和拖拽手柄恢复 `pointer-events-auto`；宽度仍走
+`useDefaultLayout`（理由见上节「变体：面板没有 owning persisted store 时」）。
 
 两个必须照做的细节：
 
-- **`detail === null` 时才不渲染第二块**：若子组件在内部 `return null`，父层传进去的仍然是一个
-  非 null 的 React 元素，分栏照样画面板与分隔条 —— 用户看到一条能拖的缝，右边什么都没有。
+- **`detail === null` 时才不渲染浮动层**：若子组件在内部 `return null`，父层传进去的仍然是一个
+  非 null 的 React 元素，overlay 照样会留下透明层和分隔条。
 - **`Island` 的 `data-testid` 与 `ResizablePanel` 的 `id` 不能同名**：`react-resizable-panels`
   会给 Panel 自己一个 `data-testid={id}`，两处同名会让「取详情岛」变成一次歧义查询。
 
@@ -2090,14 +2091,15 @@ const WorktreeBranchStatusBarWidget = () => { ... };
 - 超过一行的部分 `truncate` + `title`（完整句在悬停里），绝不把列表挤出屏幕；
 - 文案要短到能放进一行（`No CLI can lead a team right now`，解释留在 `title`）。
 
-### 判据四：记录列表是**一个块**，行是**单行**
+### 判据四：记录列表是**柔和表面中的单行记录**
 
 ```text
-<ul class="divide-y divide-border rounded-md border">   ← 一个块；行距由分隔线给，不用 gap
-  <li class="flex items-center"> [single] Running 11/27 12:03  Pi      [Open] </li>
+<ul class="rounded-md bg-bg-tertiary p-1 gap-1">       ← 表面 + 留白，不画外框/横线
+  <li class="rounded-md bg-bg-secondary flex items-center"> [single] Running 11/27 12:03  Pi [Open] </li>
 ```
 
-- `divide-y` + 一条外框：删掉它，四条记录又变回「一排浮块」（有用例钉住）；
+- 执行区已经位于 Activity 表面内，记录列表用 `bg-bg-tertiary` + `p-1` 承接，行用 `bg-bg-secondary` + 圆角区分；
+- 不使用 `divide-y`、外框或行间横线。连续横线会把窄详情切成条带，留白与相邻表面足够表达层级；
 - 行内元信息（档位 / 状态 / 时间 / 陈旧）一律 `shrink-0`，**只有摘要**吃剩余宽度并 `truncate`
   —— 窄面板里先压摘要，不让状态被裁掉；
 - 跳转按钮降到 `variant="ghost" size="xs"`（`h-7`）；`size="sm"` 的实心按钮在这张列表里
@@ -2109,10 +2111,45 @@ const WorktreeBranchStatusBarWidget = () => { ... };
 
 `Runs (3)`：一眼看出「有几条执行记录」。空列表不渲染计数（`Runs`）。
 
+### 判据六：不可用 provider 不在 Tasks 内容区占位
+
+GitLab 当前 workspace 不匹配、Linear 未连接、CLI 未安装等是 provider 请求门控事实，不是本地工作项错误。
+Tasks 面板不渲染这类横幅，避免在看板上占一行固定空间；连接管理归 Settings → Integrations，
+GitHub 的专属状态仍由头部开关表达。只有实际读失败（可重试）和用户动作反馈进入 `TasksPanelStatus`，且使用圆角
+弱背景块，不使用连续 `border-b` / `border-t` 横条。
+
+**连带后果（必须一起做）**：既然没有 UI 消费，hook 就不再返回 `blockedReason` ——
+`useGitlabMrs` 只暴露门控位 `availability`，`useLinearIssues` 只暴露 `connected`。
+留着一个没人读的字符串字段，下一个人会以为它在渲染。
+
+### 判据七：执行状态的权威源按档分流，且「未就绪」不等于「已消失」
+
+一行记录的状态只能有**一个**权威源，仲裁点唯一：`utils/runStatus.ts::runDisplayState`。
+
+| 档 | 权威 | 理由 |
+| --- | --- | --- |
+| `single` | live-sessions（执行域） | 快照只是缓存；「做完了没有」必须回执行域查 |
+| `team` / `flow` | `snapshot.state` | 没有等价的单条 live session，快照就是这档的事实 |
+
+三条硬约束：
+
+1. **行组件不认识权威域**：`WorkItemRunRow` 只收一个已判定的 `state`，不 import `SessionView`、
+   不在 JSX 里按 `run.mode` 分支。并集词表 `RunDisplayState` 由 `utils/runStatus.ts` 定义，
+   `RUN_STATE_*` 三张表按它全量展开 —— 任一域新增状态都会在表上编译失败。
+2. **未 hydrate ≠ 已消失**：live-sessions 快照在 app 启动期异步到位，此前 `sessions` 是空数组。
+   未 hydrate 时 `runDisplayState` 返回 `null`，行**整块不渲染状态**（不是画成 `unknown`）。
+   判据只能问对方的读接口（`liveSessionsStore.hydratedAt`），不用「数组为空」反推「没有会话」。
+3. **身份判据复用共享 selector**：tab → session 一律走 `tabSession`（`kind + sessionId`），
+   禁止在消费侧追加 `workspaceKey` 等额外条件 —— 同一事实两套判据会让侧栏与本面板对
+   「这条 tab 有没有会话」给出相反答案。
+
 ### 测试
 
 - `components/__tests__/WorkItemRunsActions.test.tsx`：两个 `group` / 可见文字是名字前缀 /
   三档可见（Flow 恒置灰 + title）/ 理由同容器三句 / 点击与选择器回调。
-- `components/__tests__/WorkItemRunsSection.test.tsx`：列表 `divide-y` + 无 `gap` / 行 `items-center`
-  且非 `flex-col` / 标题带计数。
+- `components/__tests__/WorkItemRunsSection.test.tsx`：列表 `bg-bg-tertiary` + `gap-1` + 无外框/横线 /
+  行 `items-center` 且非 `flex-col` / 标题带计数 / single 走 live-sessions / 未 hydrate 不宣称状态 /
+  已 hydrate 且查不到 ⇒ `unknown`。
+- `utils/__tests__/runStatus.test.ts`：五个 `SessionState` 原样透传 / 身份判据与 `tabSession` 一致 /
+  `runDisplayState` 三档 + `hydrated` 分支 / `openRunTabIds` 只认活跃 Workspace。
 - `utils/__tests__/runFreshness.test.ts`：`MM/DD HH:mm` 形状 + 非法时间占位符。
