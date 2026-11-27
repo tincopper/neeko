@@ -1,0 +1,13 @@
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增 Tauri 命令必须保持薄命令层、错误返回与注册边界"}
+{"file": ".trellis/spec/backend/team-domain.md", "reason": "复用团队两相位启动、准入、凭证、PTY 投递与工作区身份契约"}
+{"file": ".trellis/spec/backend/work-items-domain.md", "reason": "复用 WorkItem Run 的 ref/snapshot/单入口政策与禁止跨域依赖"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "初始提示投递和 SQLite/PTY 编排涉及阻塞池与异步边界"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "决定 app 组合编排、域文件切分和 mod.rs 形态"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "前端 IPC wrapper、参数命名和错误责任归属"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "WorkItem/Team 单一数据面、Workspace 身份和快照刷新纪律"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "执行 hook 的异步代数、重入闩和跨域回调组织方式"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Hook/组件测试、Tauri IPC mock 与跨层 UI 行为覆盖"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust manager/纯函数/组合编排测试与临时资源边界"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "确定前后端 mock 边界，避免 mock 掉待验证的内部逻辑"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "梳理 WorkItem → app → Team → terminal → IPC 的跨层契约"}
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "决定 team run/unknown/Workspace 身份不变量的强制层级"}

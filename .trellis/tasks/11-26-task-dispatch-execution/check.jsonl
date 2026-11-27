@@ -1,0 +1,12 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "审查跨域依赖、命令层、平台/阻塞 I/O 与禁止模式"}
+{"file": ".trellis/spec/backend/team-domain.md", "reason": "检查团队启动、投递、状态权威与 Workspace 归属是否漂移"}
+{"file": ".trellis/spec/backend/work-items-domain.md", "reason": "检查 team Run 是否保持轻量指针、single 政策与 schema 兼容"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "检查新增 IPC 命令薄度、注册和错误边界"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "检查前端质量门禁、导入防火墙和组件边界"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查 Team/WorkItem 状态单源、快照与工作区身份"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "检查 IPC wrapper 形状、camelCase 和 invoke 位置"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "审查前端成功/失败/部分成功与异步竞态测试有效性"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "审查后端纯逻辑、组合编排和真实边界测试"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "确认新增关键断言能在真实缺陷变异下转红"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "复核 Rust/IPC/React/Team/Terminal 数据流完整性"}
+{"file": ".trellis/spec/security/allowlist.md", "reason": "复核路径/能力配置边界不因 team dispatch 放宽"}

@@ -80,3 +80,23 @@ Debug 面板 7 个调试动作支持键盘快捷键，按 IDEA 键位并做平�
 ### Next Steps
 
 - 实测验证：项目 A 开 console → 切 B 应无面板；A 开 console 后点 Problems 应只剩 Problems
+
+
+## Session 504: Tasks → Agent/team 分发：work_item_team_dispatch + launch::start_team(initial_prompt)
+<!-- trellis-session: v=2 fp=32da9636356de73b -->
+
+**Date**: 2026-11-27
+**Task**: Tasks → Agent/team 分发：work_item_team_dispatch + launch::start_team(initial_prompt)
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
