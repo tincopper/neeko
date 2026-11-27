@@ -33,6 +33,7 @@ Neeko 不做 LLM，只做「板 + 身份 + 可观测」。
 | `observe.rs` / `deliver.rs` | hook 事件的团队投影 / 投递入口（见 §6）；**原生会话 id 的登记在键过滤之前**（见 §5a） | 新信号 |
 | `events.rs` | 前端事件：`TEAM_EVENT` 常量 + 失效脉冲载荷 + `TeamNotifier` 端口（见 §8） | 改事件名 / 载荷 |
 | `view.rs` | **视图构造的唯一落点**：`TeamStatusView`（MCP 读者）/ `TeamSnapshot` / `TaskCard` / `TaskDetail`（前端读者） | 加读字段 / 改列载荷（见 §8） |
+| `launch.rs` | 「以队长身份开会话」的**业务编排**（建队 → 起队长 → 可选交付 `initial_prompt`）+ `canonical_project_root` / `no_endpoint`。两个入口共用：Team 面板的 `start_team_session` 与 Tasks 的 `work_item_team_dispatch` | 建队顺序 / 首个上下文交付 |
 | `commands.rs` | 本地 Tauri 入口（十二条：建队开场 / 快照 / 任务详情 / 可启动清单 / 团队配置面 / 团队清单 / 关闭 / **改名** / **删除** …），保持极薄（红线 6） | 新入口命令 |
 | `fixtures.rs` | `#[cfg(test)]` 夹具单一源（`Team` / `TeamMember` 全字段）；`store.rs` 的 round-trip 夹具是**刻意例外**（每列都要偏离默认值，否则"某列没写进库"会变绿） | 加字段时只改一处 |
 
@@ -1486,3 +1487,50 @@ lead → **首层任务**的派发实线 + 任务 DAG（`dependsOn` 虚线）+ �
 - **边界**：「声明式 DAG 编排器」已迁出本任务（prd Non-goals，归 `07-26-unified-task-hub`
   的 flow 执行方式）。图只回答「队长已经怎么分了」，编排决策仍只由 LLM 队长做 ——
   谁想把图升级成编排输入，先回到那条 Non-goals 拍板。
+
+## 10. 建队编排与「首个上下文」（`launch::start_team`，2026-11-26）
+
+建队不是一条命令的实现细节：它有两个入口，返回形态**不同**。
+
+| 入口 | 调用方 | 结果 |
+| --- | --- | --- |
+| `commands::start_team_session` | Team 面板（用户点「新建团队」） | 纯 `TeamSession`（不变） |
+| `app::work_item_dispatch::work_item_team_dispatch` | Tasks 面板（把工作项派给新团队） | 团队 + 首条上下文交付结果（可能**部分成功**） |
+
+所以编排住在 `agent/team/launch.rs::start_team`，命令层只装配参数（红线 6）。
+
+### 10.1 顺序不可交换
+
+```text
+端点门面 → 项目环境 → 工作区地址 → canonicalize + validate_config（阻塞池）
+  → plan_team（准入等全部拒绝都在写库之前）→ create_team_with_lead（一次写入）
+  → start_member（签发凭证 → 起 PTY）→ 可选 initial_prompt 交付
+```
+
+`initial_prompt` 的长度闸门（`ensure_initial_prompt_fits`，16 KiB）在**任何写入之前**判：
+一条注定超限的提示不该先建出一个团队。它**不截断** —— 截掉半条需求比拒绝危险得多。
+
+### 10.2 `initial_prompt` 走投递端口，**不进 preamble**
+
+| 为什么不塞进角色 preamble | 后果 |
+| --- | --- |
+| preamble 的预算是固定的（`identity::MAX_PREAMBLE_CHARS` = 3200），工作项正文长度由用户决定 | 一条长正文会把协作协议（工具面 / 硬规则）挤出预算，静默丢失 |
+| 语义不同：preamble 回答「你是谁」，工作项回答「这次要做什么」 | 混在一起后，「改一次工作项」与「改一次协作协议」变成同一处修改 |
+
+交付复用 `MemberExecutor::deliver`（per-CLI `PtySubmit` + 两笔写入 + 「没有活会话」的可行动拒绝）。
+命令层直接拿 PTY writer 会绕过这三样，等于给「给成员写字节」造出第二条路径。
+
+**静置 400ms** 再写：队长是一个刚起来的 TUI，输入框还没画出来时写进去的字节会被丢弃。
+这是经验值，不是保证 —— 所以交付失败**不升级成 `Err`**：
+
+```text
+团队/队长已建好 + 交付失败  ⇒ Ok(TeamStart{ delivery_warning: Some(..) })
+```
+
+把它压成 `Err` 会丢掉一个真实存在、可查询、可清理的团队（两相位契约的反面）。也**不静默吞掉**：
+上层必须把 warning 呈现给用户，否则他以为活已经派出去了。
+
+### 10.3 不回滚
+
+建队成功、队长没起来 ⇒ 库里留下一支「有队长行、无进程」的团队，这是**刻意接受**的可查询状态
+（同 `team_spawn` 的失败语义）。回滚会删掉用户刚建的队，而失败原因可能只是 CLI 二进制没装。

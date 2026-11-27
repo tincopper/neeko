@@ -2051,3 +2051,68 @@ const WorktreeBranchStatusBarWidget = () => { ... };
 `tier === 'c'` ⇒ 行内 `⚠ C`（可见文字，`title` 带完整句）+ `TeamRoster` 的 `role="note"`
 分区说明常显。两者缺一即违规；缩成颜色或只留 `title` 都算降级。
 `memberRowMeta().sentinelOnly` 是这一条的行内判据点。
+
+## 场景：详情岛里的「动作 + 记录」区（2026-11-27 重排）
+
+> 触发：用户反馈「这个界面太丑了，交互也不好用」（WorkItem 详情的 Runs 区截图）。
+> 诊断不是「颜色不好看」，而是**层级与密度**：五个同色同高的控件平铺成一行，换行后
+> 「Dispatch to team」与「Claude Code」被拆到两行（看不出谁配谁）；每档的 `title` 理由
+> 又各占一整段正文；记录是两行浮块 + `gap-1`，一条 90px，右侧 `size="sm"` 的按钮比摘要还显眼。
+
+### 判据一：一个动作 + 它的选择器 = 一个 `group`
+
+```tsx
+<div role="group" aria-label="Run with agent">
+  <Button className="rounded-r-none" …>Run</Button>
+  <select className="rounded-l-none border-l-0" … />
+</div>
+```
+
+- 共用一条边框（`rounded-*-none` + `border-l-0`）= 视觉上**一个**控件，语义上仍是两个可聚焦元素；
+- 两个 `role="group"` 是这条判据的机器锚点（去掉之后「哪个下拉配哪个按钮」只能靠猜）；
+- 合并成一个 popover 是另一件事 —— 为它引入菜单不划算（YAGNI）。
+
+### 判据二：可见文案短、可访问名完整（label in name）
+
+| 可见 | `aria-label` |
+| --- | --- |
+| `▶ Run` | `Run with agent` |
+| `⇥ Dispatch` | `Dispatch to team` |
+| `Flow` | `Run flow…` |
+
+可见文字必须是可访问名的**前缀**（WCAG 2.5.3）。这条同时让既有用例
+（`getByRole('button', { name: 'Run with agent' })`）零修改。
+
+### 判据三：理由是**一行元信息**，不是三段正文
+
+- 容器是 `text-micro` 的 `flex flex-wrap`，每句一个 `li`（`ul aria-label="Unavailable reasons"`），
+  之间 `·` 分隔；**每句独立成句**（合并成一句必然有一句是假的）；
+- 超过一行的部分 `truncate` + `title`（完整句在悬停里），绝不把列表挤出屏幕；
+- 文案要短到能放进一行（`No CLI can lead a team right now`，解释留在 `title`）。
+
+### 判据四：记录列表是**一个块**，行是**单行**
+
+```text
+<ul class="divide-y divide-border rounded-md border">   ← 一个块；行距由分隔线给，不用 gap
+  <li class="flex items-center"> [single] Running 11/27 12:03  Pi      [Open] </li>
+```
+
+- `divide-y` + 一条外框：删掉它，四条记录又变回「一排浮块」（有用例钉住）；
+- 行内元信息（档位 / 状态 / 时间 / 陈旧）一律 `shrink-0`，**只有摘要**吃剩余宽度并 `truncate`
+  —— 窄面板里先压摘要，不让状态被裁掉；
+- 跳转按钮降到 `variant="ghost" size="xs"`（`h-7`）；`size="sm"` 的实心按钮在这张列表里
+  比摘要更重，视觉上会变成「按钮列表」；
+- 时间用固定宽度 `MM/DD HH:mm`（`runFreshness.formatCapturedAt`），不用 `toLocaleString()`
+  —— 后者 19 个字符且宽度随时区变，把每一行的时间列对齐不了。
+
+### 判据五：计数进标题
+
+`Runs (3)`：一眼看出「有几条执行记录」。空列表不渲染计数（`Runs`）。
+
+### 测试
+
+- `components/__tests__/WorkItemRunsActions.test.tsx`：两个 `group` / 可见文字是名字前缀 /
+  三档可见（Flow 恒置灰 + title）/ 理由同容器三句 / 点击与选择器回调。
+- `components/__tests__/WorkItemRunsSection.test.tsx`：列表 `divide-y` + 无 `gap` / 行 `items-center`
+  且非 `flex-col` / 标题带计数。
+- `utils/__tests__/runFreshness.test.ts`：`MM/DD HH:mm` 形状 + 非法时间占位符。

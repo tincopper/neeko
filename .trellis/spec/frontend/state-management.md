@@ -3141,3 +3141,138 @@ registry 里**没有** `problems` 项，于是「owner = problems 时什么都�
 | `PanelHost` 去掉槽位过滤（回到原始缺陷：全部平铺） | 红 | 3 条红 |
 | `PanelHost` 让 `problems` 永不渲染（旧断言骗得过的退化） | 红 | 1 条红（**补断言前为绿**） |
 | `closePanel` 去掉 `id` 守卫 | 红 | 1 条红 |
+
+## 场景：team 执行记录的快照刷新（2026-11-26）
+
+### 1. Scope / Trigger
+
+- Trigger：Tasks 详情里的「执行」区现在有两档记录（`single` 指向终端 tab、`team` 指向团队）。
+  `team` 那一档的状态**只能**向执行域问——前端手里那份 `snapshot` 是缓存。
+- Scope：`src/features/work-items/hooks/useTeamRunSnapshots.ts`、`hooks/useRunTeamWorkItem.ts`、
+  `components/WorkItemRunsSection.tsx`、`app/dock/wrappers/TasksPanelWrapper.tsx`。后端契约见
+  `../backend/work-items-domain.md` §5.5 与 `../backend/team-domain.md` §10。
+
+### 2. Signatures
+
+```ts
+// hooks/useTeamRunSnapshots.ts
+useTeamRunSnapshots(teamRunIds: readonly string[]): {
+  byRunId: Record<string, TeamRunRefreshResult>;   // runId → { run, target }
+  refresh: () => void;
+  refreshing: boolean;
+};
+
+// hooks/useRunTeamWorkItem.ts
+startableLeadIds(rows: LaunchableAgent[] | null): string[];              // 纯函数
+defaultTeamLeadId(projectId: string | null, startableIds: readonly string[]): string | null;
+useRunTeamWorkItem(projectId, showToast): { dispatch, dispatching, startableIds, defaultLeadId, leadsLoading, leadsError };
+```
+
+### 3. Contracts
+
+1. **快照是缓存，判定在团队板**。前端不复制 `TeamTaskState` 的终结判据；`done` 只可能来自
+   后端的 `task_counts` 投影（空板 = `running`，不是完成）。
+2. **不轮询**：只在「打开详情」与「手动 ↻」两个瞬间刷。把 `refresh` 挂进依赖驱动每帧重跑，
+   就等于把 design §4.6 的「不自动轮询」改掉了。
+3. **数组依赖要折成字符串**：`teamRunIds` 每次渲染都是新数组，直接进 `useCallback` 依赖会让
+   effect 每帧重跑；用 `ids.join(',')` 当依赖，再在 effect 内切回来。
+4. **代际守卫**：详情岛随选中项反复挂载/卸载，而一次刷新是 N 个 `invoke`。没有守卫时，切到
+   另一个工作项后落地的旧响应会把**上一个工作项**的团队地址写进这一排记录 —— 点 [Open team]
+   会打开另一个队。
+5. **单条失败不抹掉旧值**：`Promise.allSettled` 逐条落地，失败的 run 保留上一次成功的快照。
+   错误不再造第二条通道（run 自己的 `snapshot` 与 ↻ 已经够了）。
+6. **显示的是刷新后的那份**：`displayRuns = runs.map(r => byRunId[r.id]?.run ?? r)`。不写回
+   store、不重拉列表 —— 后端已经写回去了，下一次 `reload()` 自然一致。
+7. **团队地址来自团队自己的行**：`teamTarget.projectId` / `workspaceWorktree` 由后端带回，
+   打开面板时经 `WorkspaceSession.of(...)` 铸单元 key（红线 12）。用当前激活项目替代会让面板与
+   终端落到另一棵树下面。
+8. **队长候选只有一个来源**：`team_launchable_agents(role=lead)`（后端准入表投影）。前端第二
+   次筛选（`enabled && command`）就是第二套判据，后端一变它就开始放行必然被拒的选项。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 风险 |
+| --- | --- | --- |
+| 团队已删 | run → `unknown` + [Open team] 置灰（title 说明） | 画成 `failed` 会让「用户关掉」看起来像「跑挂了」 |
+| 没有可当队长的 CLI | `Dispatch to team` 置灰 + **可见一行理由** + 零 IPC | 隐藏入口会让用户以为功能不存在 |
+| 部分成功（后端给 `warning`） | 原样 toast（`error`）+ 仍然重读记录 | 只报成功 = 谎报；只报失败 = 用户永远不去那个真实存在的团队 |
+| 连点 | 同步闩（`useRef`）拦住第二次，零重复 IPC | `setState` 是异步的，只靠 state 会开两个团队 |
+| 选中的 CLI 不可启动 | toast + 零 IPC | 把必然被拒的请求发出去只是多一条错误 |
+| 刷新单条失败 | 保留旧快照，不阻塞其它条 | 整排一起变成错误会让一次抖动看起来像「全部团队没了」 |
+
+### 5. Tests Required
+
+- `hooks/__tests__/useRunTeamWorkItem.test.ts`：候选只收 `refusal === null` / 缺省收敛 /
+  指令文本与 `renderWorkItemInstruction` **逐字相同** / 无项目与不可启动时零 IPC / 连点只发一次。
+- `components/__tests__/WorkItemRunsSection.test.tsx`：队长下拉候选、点一下派活 + 重读、
+  部分成功 toast、无队长时置灰 + 理由、`Open team` 用刷新带回的地址、团队已删置灰、
+  未注入回调时置灰。
+- `app/dock/wrappers/__tests__/TasksPanelWrapper.wiring.test.tsx`：`activateUnit(团队自己的
+  项目+工作树) → openTeam → activateView(panel:team)` 的顺序。
+
+## 场景：Run with agent 的两种启动形态（2026-11-27）
+
+### 1. Scope / Trigger
+
+- Trigger：真实反馈「run with agent 根本打不开对应的 agent」—— 点了以后只有一个**空白终端**。
+  根因不是终端坏了：`buildAgentPromptCommand` 在没有 `interactive_prompt_args` 时回落到
+  `prompt_args`（headless），于是 `pi` / `claude` 被拼成 `pi -p '<指令>'` / `claude --bare -p '<指令>'`。
+  那是一次性/print 形态：**不显示 TUI**、跑完才输出、工具审批无人应答。
+- Scope：`src/shared/utils/agentPromptCommand.ts`（`planAgentSessionLaunch`）、
+  `src/features/work-items/hooks/useRunSingleWorkItem.ts`、`src/features/terminal/api/taskTerminal.ts`、
+  `components/TerminalViewBase.tsx`（`initialPrompt` 的一次性消费）。
+
+### 2. Signatures
+
+```ts
+// 纯函数：形态选择（数据驱动，不按 CLI 名分支）
+type AgentSessionLaunch =
+  | { kind: 'prefill'; taskCommand: string }     // CLI 自带交互式 prefill（opencode --prompt）
+  | { kind: 'typed'; initialPrompt: string };    // 先开 TUI，再投递第一条消息
+planAgentSessionLaunch(agent, prompt): AgentSessionLaunch
+
+// 终端端口（二选一，`taskCommand` 赢）
+createTaskTerminal(projectId, { agentId, taskCommand? , initialPrompt? }): string | null
+
+// tab data（一次性；`clear` 合并规则）
+TerminalTabData.initialPrompt?: string
+```
+
+### 3. Contracts
+
+1. **判据只看数据**：`(agent.interactive_prompt_args ?? []).length > 0` ⇒ `prefill`，否则 `typed`。
+   不按 agent 名分支（红线 15 的同族纪律：换 CLI 是加一行配置，不是加一个 `if`）。
+2. **headless 参数不是「开会话」的形态**。`prompt_args` 只配「跑完即退」的一次性动作
+   （编辑器 AI 动作走的就是它，那边刻意不进 TUI —— 别去"统一"它）。
+3. **投递协议是两笔**：正文用 bracketed paste 包住（`ESC[200~ … ESC[201~`，多行原样落进输入框，
+   不会在第一个换行处提交）→ 150ms → 单独一笔 `\r`。与团队投递
+   （`backend/team-domain.md` §2.2 的 `PtyWritePlan`）同一条协议、同一个理由。
+4. **一次性消费**：`TerminalViewBase` 投递成功回调 `onInitialPromptConsumed`，宿主用
+   `updateTab(..., { initialPrompt: undefined })` 清掉（`editorStore` 的 `clear` 规则）。
+   不清的表现是「切走再切回，agent 又收到同一条指令、再干一遍」。
+5. **投递失败不清标记**：`pasteIntoAgent` 任一笔 emit 失败即返回 `false`，标记留在 tab 上 ——
+   下一次挂载重试一次，比静默丢掉一条指令好。
+6. **`taskCommand` 与 `initialPrompt` 互斥**：有 `taskCommand` 时 PTY 直接跑命令、没有可打字的
+   TUI，端口把 `initialPrompt` 丢掉（不是"两个都发"）。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 风险 |
+| --- | --- | --- |
+| CLI 有交互式 prefill（opencode） | 一条命令 `opencode --prompt '…'`，无首条消息投递 | — |
+| CLI 只有 headless（pi / claude） | `pi` 先起来（TUI），再把指令粘贴 + 回车 | 拿 `-p` 当会话 = 空白终端（本次事故） |
+| `taskCommand` 与 `initialPrompt` 同时给 | 只用 `taskCommand`，不重复投递 | 重复投递 = 对话里两条一样的指令 |
+| 没有 `tabAgentId` | 一个字节都不写 | 写进去会变成 shell 的输入 |
+| 投递中 PTY 退出 | emit 失败 → 保留标记，下次挂载重试 | 静默清标记 = 指令永久丢失 |
+| tab 重挂载（切走再切回） | 已清标记 ⇒ 不重发 | 未清 ⇒ agent 再干一遍 |
+
+### 5. Tests Required
+
+- `shared/utils/__tests__/agentPromptCommand.test.ts`：`planAgentSessionLaunch` 的两分支 +
+  空数组算「没有交互式形态」+ 多行原样保留。
+- `features/work-items/hooks/__tests__/useRunSingleWorkItem.test.ts`：headless CLI 必须走
+  `initialPrompt`（**断言 `taskCommand` 为 `undefined`** —— 这条是本次事故的反例）。
+- `features/terminal/api/__tests__/taskTerminal.test.ts`：`initialPrompt` 落进 tab data；
+  两个都给时 `taskCommand` 赢。
+- `features/terminal/components/__tests__/TerminalViewBase.initialPrompt.test.tsx`：
+  `pi\r` → bracketed paste 正文 → 单独 `\r` → 回调一次；有 `taskCommand` / 无 `tabAgentId` 时零写入。
