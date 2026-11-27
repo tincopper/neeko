@@ -100,3 +100,23 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 505: fix(run-single): 打开 agent TUI 再投递指令（不再用 headless -p）
+<!-- trellis-session: v=2 fp=b89dd7a13fe2fccd -->
+
+**Date**: 2026-11-27
+**Task**: fix(run-single): 打开 agent TUI 再投递指令（不再用 headless -p）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**

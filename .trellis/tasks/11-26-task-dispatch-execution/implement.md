@@ -206,3 +206,71 @@
 - 队长刚起来时输入框可能还没就绪 ⇒ 首条上下文有概率丢失（400ms 静置是经验值）。丢失时
   Run 记为 `failed` + `warning`，用户可在团队面板补一句话。真正的解法是「队长 ready 信号」，
   属另一个域（会话可观测性）。
+
+---
+
+## 追加修复（2026-11-27）：Run with agent 打开的是**空白终端**
+
+### 复现证据
+
+`~/.neeko/neeko.log`（用户点「Run with agent」那一刻）：
+
+```text
+[PTY] Task command mode: pi -p 'Complete the work item below, …
+[PTY] Shell spawned, PID: Some(68110)
+```
+
+PTY 起来了、`pi` 也启动了 —— 但 `-p` 是 pi 的 **headless/print** 形态：不画 TUI、跑完才输出、
+工具审批无人应答。用户看到的是一块空白终端（截图里的红框），于是报告「根本打不开对应的 agent」。
+
+### 根因
+
+`buildAgentPromptCommand` 在没有 `interactive_prompt_args` 时**回落到 `prompt_args`**（headless）。
+内置配置里只有 `opencode` 声明了交互式形态（`--prompt`）；`pi`（`-p`）、`claude`（`--bare -p`）
+都会落到 headless。而「Run with agent」的语义是**开会话**（US-RUN-1），不是一次性问答。
+
+### 修法（两种启动形态，数据驱动）
+
+| 形态 | 判据 | 落点 |
+| --- | --- | --- |
+| `prefill` | `interactive_prompt_args` 非空（opencode） | 一条命令：`opencode --prompt '<指令>'`（既有行为，不变） |
+| `typed` | 没有交互式 prefill（pi / claude / 其它） | 先开 TUI（`buildAgentCommand`），再把指令作为**第一条用户消息**打进去 |
+
+`typed` 的写入是三笔，顺序即契约（与团队投递同一条实测结论）：
+
+```text
+pi\r                                  ← 拉起 TUI
+ESC[200~ <工作项指令> ESC[201~        ← bracketed paste（多行原样，不在第一个换行处提交）
+\r                                    ← 单独一笔提交
+```
+
+### 落地清单
+
+| # | 落点 | 内容 |
+| --- | --- | --- |
+| 1 | `shared/utils/agentPromptCommand.ts` | 新增纯函数 `planAgentSessionLaunch` + `AgentSessionLaunch`；判据只看 `interactive_prompt_args`，不按 CLI 名分支 |
+| 2 | `shared/types/tab.ts` + `shared/store/editorStore.ts` | `TerminalTabData.initialPrompt`（`clear` 合并规则：一次性） |
+| 3 | `features/terminal/api/taskTerminal.ts` | `taskCommand` 与 `initialPrompt` 二选一（两个都给时 `taskCommand` 赢） |
+| 4 | `features/terminal/utils/agentAutoLaunch.ts`（新） | `scheduleAgentAutoLaunch` + `pasteIntoAgent`（三笔写入 + 150ms）；从 `TerminalViewBase` 抽出（那条 537 行基线只许缩小） |
+| 5 | `features/terminal/components/TerminalView.tsx` | 读 `initialPrompt` → 下传 → 投递成功后 `updateTab(..., { initialPrompt: undefined })` 清标记 |
+| 6 | `features/work-items/hooks/useRunSingleWorkItem.ts` | 改用 `planAgentSessionLaunch`（不再无条件拼 headless 命令） |
+
+### 测试账（追加）
+
+- `agentPromptCommand.test.ts` +4：headless 的 CLI（`pi -p` / `claude --bare -p`）必须走 `typed`；
+  声明了交互式形态才拼命令；空数组 = 不能收初始提示；多行原样保留。
+- `useRunSingleWorkItem.test.ts` +1（并修正 fixture）：无交互式 prefill ⇒ **断言 `taskCommand` 为
+  `undefined`** + `initialPrompt` 带标题与正文。
+- `taskTerminal.test.ts` +2：`initialPrompt` 落进 tab data；两个都给时 `taskCommand` 赢。
+- `TerminalViewBase.initialPrompt.test.tsx`（新，3 条）：`pi\r` → bracketed paste → 单独 `\r` →
+  回调一次；有 `taskCommand` / 无 `tabAgentId` 时**零写入**。
+- 变异验证（两次，转红后还原）：`planAgentSessionLaunch` 恒返回 `prefill` ⇒ 4 条红；
+  `pasteIntoAgent` 去掉 bracketed paste ⇒ Base 用例红。
+- 全量：`npx vitest run` **8233 passed（878 文件）**；`pnpm check:quick` **30/30**。
+
+### 未做（记录在案）
+
+- 编辑器工具栏的 AI 动作（`useFileEditorState.sendAfterBoot`）**刻意**继续用 headless
+  `prompt_args`：那是「一次性问答」语义（不去占一个 TUI），与「开会话」不是同一档。
+- 已有的 `single` 执行记录不会因终端退出而更新状态（没有 terminal-exit → run 快照的同步链路）；
+  本次修的是「点下去看得见 agent」，状态闭环仍属后续。
