@@ -21,8 +21,8 @@
 use crate::common::error::AppError;
 use crate::work_items::store::WorkItemStore;
 use crate::work_items::types::{
-    truncate_label, CreateWorkItem, NewRun, Priority, RunSnapshot, StagePlan, UpdateWorkItem,
-    WorkItem, WorkItemRun,
+    truncate_label, CreateWorkItem, NewRun, Priority, RunSnapshot, RunState, StagePlan,
+    UpdateWorkItem, WorkItem, WorkItemRun,
 };
 
 /// 工作项管理器：本域**唯一**的写入口。
@@ -216,6 +216,60 @@ impl WorkItemManager {
     /// 已经上线，所以这条形状先定下来，`run-single` 落地时只接线、不改表。
     pub fn record_run(&self, input: NewRun) -> Result<WorkItemRun, AppError> {
         self.record_run_at(input, now_millis())
+    }
+
+    /// 一条执行记录（按 run id）。
+    ///
+    /// 与 [`Self::runs`] 的分工：那条是「这个工作项派过几次活」（列表读面），本方法是
+    /// 「这条记录现在指向哪里」（刷新一条 team 快照的前置读）。
+    pub fn run(&self, run_id: &str) -> Result<WorkItemRun, AppError> {
+        self.store
+            .get_run(run_id)?
+            .ok_or_else(|| AppError::NotFound(format!("run `{run_id}` is not stored")))
+    }
+
+    /// 刷新一条执行记录的**快照**（team 刷新路径的唯一写入口）。
+    ///
+    /// # 只写快照，不写身份
+    ///
+    /// `mode` / `ref` / `created_at` 由创建时固定（见 `store::update_run_snapshot`）。
+    /// 刷新时改它们就是把「一条 single 记录」变成「一条 team 记录」，而那种改写会让
+    /// 详情面板的档位徽标与跳转目标互相矛盾。
+    ///
+    /// # 判据归属
+    ///
+    /// `state` / `label` 由**调用方**算（当前唯一调用方是 app 组合根的 team 刷新：它向
+    /// 团队域读任务计数）。本域**不**认识 `TeamTask`，也不在这里写第二套完成判定。
+    pub fn refresh_run(
+        &self,
+        run_id: &str,
+        state: RunState,
+        label: &str,
+    ) -> Result<WorkItemRun, AppError> {
+        self.refresh_run_at(run_id, state, label, now_millis())
+    }
+
+    fn refresh_run_at(
+        &self,
+        run_id: &str,
+        state: RunState,
+        label: &str,
+        now: i64,
+    ) -> Result<WorkItemRun, AppError> {
+        let mut run = self.run(run_id)?;
+        run.snapshot = RunSnapshot {
+            state,
+            // 与 store 的截断同一个函数：返回给调用方的对象必须与落库的那一行逐字相同。
+            label: truncate_label(label),
+            captured_at: now,
+        };
+        if !self.store.update_run_snapshot(&run)? {
+            // 读到了又写不到 = 期间被删（或工作项被删后 CASCADE 了）。如实报 NotFound。
+            return Err(AppError::NotFound(format!(
+                "run `{run_id}` disappeared before its snapshot could be refreshed"
+            )));
+        }
+        Ok(run)
     }
 
     fn record_run_at(&self, input: NewRun, now: i64) -> Result<WorkItemRun, AppError> {
@@ -718,5 +772,102 @@ mod tests {
     #[test]
     fn now_millis_keeps_the_epoch_zero_as_an_unreachable_fallback() {
         assert!(now_millis() > 0);
+    }
+
+    /// team 记录能落库：`mode = team` + `ref.kind = team` 由**独立**写入方（应用组合根）
+    /// 提交，manager 不做档位政策（那是命令入口的事）。
+    #[test]
+    fn a_team_run_is_stored_with_its_team_pointer() {
+        let manager = manager();
+        let created = manager.create_at(create_input("T"), T0).unwrap();
+
+        let run = manager
+            .record_run_at(
+                NewRun {
+                    work_item_id: created.id.clone(),
+                    mode: RunMode::Team,
+                    run_ref: RunRef {
+                        kind: RunRefKind::Team,
+                        id: "tm_1".to_owned(),
+                        sub: None,
+                    },
+                    state: RunState::Running,
+                    label: "refactor".to_owned(),
+                },
+                T0 + 1,
+            )
+            .unwrap();
+
+        assert_eq!(run.mode, RunMode::Team);
+        assert_eq!(run.run_ref.kind, RunRefKind::Team);
+        assert_eq!(run.run_ref.id, "tm_1");
+        assert_eq!(manager.run(&run.id).unwrap(), run, "按 id 读得回同一行");
+    }
+
+    /// 刷新只改快照三列（档位 / 指针 / 创建时间原样），且把 `capturedAt` 推到注入的“现在”。
+    #[test]
+    fn refreshing_a_run_updates_only_the_snapshot() {
+        let manager = manager();
+        let created = manager.create_at(create_input("T"), T0).unwrap();
+        let original = manager.record_run_at(new_run(&created.id), T0 + 1).unwrap();
+
+        let refreshed = manager
+            .refresh_run_at(&original.id, RunState::Done, "3/3 done", T0 + 99)
+            .unwrap();
+
+        assert_eq!(refreshed.mode, original.mode);
+        assert_eq!(refreshed.run_ref, original.run_ref);
+        assert_eq!(refreshed.created_at, original.created_at);
+        assert_eq!(refreshed.snapshot.state, RunState::Done);
+        assert_eq!(refreshed.snapshot.label, "3/3 done");
+        assert_eq!(refreshed.snapshot.captured_at, T0 + 99);
+        assert_eq!(manager.runs(&created.id).unwrap(), vec![refreshed]);
+    }
+
+    /// 刷一条不存在的记录是 `NotFound`（不是静默成功，也不是 `Unknown`）。
+    #[test]
+    fn refreshing_a_missing_run_is_not_found() {
+        let manager = manager();
+        let err = manager
+            .refresh_run_at("run_missing", RunState::Running, "x", T0)
+            .expect_err("未知记录必须失败");
+        assert!(
+            matches!(err, AppError::NotFound(ref message) if message.contains("run_missing")),
+            "实际：{err:?}"
+        );
+    }
+
+    /// 刷新同样截断 `label`：返回给调用方的对象与落库那一行逐字相同（不出现
+    /// 「面板 130 字、重启后 120 字」两份真相源）。
+    #[test]
+    fn refreshing_truncates_the_label_like_the_insert_does() {
+        let manager = manager();
+        let created = manager.create_at(create_input("T"), T0).unwrap();
+        let original = manager.record_run_at(new_run(&created.id), T0 + 1).unwrap();
+
+        let long = "长".repeat(crate::work_items::types::RUN_LABEL_MAX_CHARS + 10);
+        let refreshed = manager
+            .refresh_run_at(&original.id, RunState::Running, &long, T0 + 2)
+            .unwrap();
+
+        assert_eq!(
+            refreshed.snapshot.label.chars().count(),
+            crate::work_items::types::RUN_LABEL_MAX_CHARS
+        );
+        assert_eq!(manager.run(&original.id).unwrap(), refreshed);
+    }
+
+    /// 父项删掉后按 id 读那条记录是 `NotFound`（CASCADE 之后不得返回旧值）。
+    #[test]
+    fn a_run_vanishes_with_its_work_item() {
+        let manager = manager();
+        let created = manager.create_at(create_input("T"), T0).unwrap();
+        let run = manager.record_run_at(new_run(&created.id), T0 + 1).unwrap();
+        manager.delete(&created.id).unwrap();
+
+        let err = manager
+            .run(&run.id)
+            .expect_err("父项删掉后记录必须一起消失");
+        assert!(matches!(err, AppError::NotFound(_)), "实际：{err:?}");
     }
 }

@@ -225,6 +225,39 @@ impl WorkItemStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// 读一条执行记录（按 run id）。不存在返回 `Ok(None)` —— `NotFound` 是 manager 的判断。
+    ///
+    /// 用途只有一处：team 快照刷新要知道「这条记录现在指向哪个 team / 当前是什么状态」。
+    /// 列表读面（`list_runs`）按父项走，不需要它。
+    pub fn get_run(&self, run_id: &str) -> Result<Option<WorkItemRun>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(&format!("{SELECT_RUN} WHERE id = ?1"))?;
+        let mut rows = stmt.query_map(params![run_id], map_run_row)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    /// 只覆盖一条执行记录的**快照三列**，返回是否命中。
+    ///
+    /// # 为什么不是整行覆盖
+    ///
+    /// `mode` / `ref_*` / `created_at` 是这条记录的**身份**。让刷新路径也能改它们，等于给
+    /// 「把一条 single 记录改写成 team」留了一个后门 —— 而那种改写会让详情面板的跳转
+    /// 目标与档位互相矛盾，且没有任何 UI 会显示它发生过。
+    pub fn update_run_snapshot(&self, run: &WorkItemRun) -> Result<bool> {
+        let label = truncate_label(&run.snapshot.label);
+        let conn = self.conn()?;
+        let hit = conn.execute(
+            "UPDATE work_item_run SET state = ?2, label = ?3, captured_at = ?4 WHERE id = ?1",
+            params![
+                run.id,
+                run.snapshot.state.as_str(),
+                label,
+                run.snapshot.captured_at,
+            ],
+        )?;
+        Ok(hit > 0)
+    }
+
     /// 追加一条执行记录。
     ///
     /// 父行不存在时由外键拒绝（`PRAGMA foreign_keys=ON`）。第二个闸门是 `label` 截断：
@@ -573,6 +606,78 @@ mod tests {
         let stored = store.list_runs("wi_1").unwrap().remove(0);
         assert_eq!(
             stored.snapshot.label.chars().count(),
+            crate::work_items::types::RUN_LABEL_MAX_CHARS
+        );
+    }
+
+    /// `get_run` 按 run id 读一行；未知 id 是 `None`（不是错误 —— `NotFound` 是 manager 的判据）。
+    #[test]
+    fn get_run_reads_one_row_by_id() {
+        let store = store();
+        store.insert(&sample_item("wi_1", "p1", 1)).unwrap();
+        let run = sample_run("run_1", "wi_1", 10);
+        store.insert_run(&run).unwrap();
+
+        assert_eq!(store.get_run("run_1").unwrap(), Some(run));
+        assert_eq!(store.get_run("run_missing").unwrap(), None);
+    }
+
+    /// 快照刷新只动 `state` / `label` / `captured_at`，档位与指针（记录身份）一律不动。
+    ///
+    /// 反例（本用例挡的正是它）：把刷新写成整行覆盖 —— 一条 `single` 记录可以被“刷新”
+    /// 成指向团队的记录，而详情面板只会照着它渲染，没有任何界面会显示这件事发生过。
+    #[test]
+    fn updating_a_run_snapshot_leaves_the_pointer_alone() {
+        let store = store();
+        store.insert(&sample_item("wi_1", "p1", 1)).unwrap();
+        let original = sample_run("run_1", "wi_1", 10);
+        store.insert_run(&original).unwrap();
+
+        let mut next = original.clone();
+        next.mode = RunMode::Team;
+        next.run_ref = RunRef {
+            kind: RunRefKind::Team,
+            id: "tm_hijack".to_owned(),
+            sub: None,
+        };
+        next.snapshot = RunSnapshot {
+            state: RunState::Done,
+            label: "已完成".to_owned(),
+            captured_at: 500,
+        };
+        assert!(
+            store.update_run_snapshot(&next).unwrap(),
+            "命中的行要返回 true"
+        );
+
+        let read = store.get_run("run_1").unwrap().expect("must exist");
+        assert_eq!(read.mode, RunMode::Single, "刷新不得改档位");
+        assert_eq!(read.run_ref, original.run_ref, "刷新不得改指针");
+        assert_eq!(read.created_at, original.created_at, "刷新不得改创建时间");
+        assert_eq!(read.snapshot, next.snapshot, "快照三列要整组更新");
+
+        let mut ghost = original;
+        ghost.id = "run_missing".to_owned();
+        assert!(
+            !store.update_run_snapshot(&ghost).unwrap(),
+            "打到 0 行必须如实返回 false（静默吞掉会让 manager 无法判 NotFound）"
+        );
+    }
+
+    /// 快照刷新同样截断 `label` —— 上界不依赖调用方记得截。
+    #[test]
+    fn update_run_snapshot_truncates_the_label() {
+        let store = store();
+        store.insert(&sample_item("wi_1", "p1", 1)).unwrap();
+        store.insert_run(&sample_run("run_1", "wi_1", 10)).unwrap();
+
+        let mut run = store.get_run("run_1").unwrap().expect("must exist");
+        run.snapshot.label = "长".repeat(crate::work_items::types::RUN_LABEL_MAX_CHARS + 3);
+        store.update_run_snapshot(&run).unwrap();
+
+        let read = store.get_run("run_1").unwrap().expect("must exist");
+        assert_eq!(
+            read.snapshot.label.chars().count(),
             crate::work_items::types::RUN_LABEL_MAX_CHARS
         );
     }
