@@ -22,6 +22,9 @@ const api = vi.hoisted(() => ({
   deleteWorkItem: vi.fn(),
   listWorkItemRuns: vi.fn(),
   recordWorkItemRun: vi.fn(),
+  // team 两档（dispatch / 刷新）—— 同 `WorkItemRunsSection.test`：工厂是整块替换。
+  dispatchWorkItemToTeam: vi.fn(),
+  refreshWorkItemTeamRun: vi.fn(),
 }));
 
 /** agent 列表：详情里的执行区会拉它来填下拉（本文件不测下拉行为，只求不打真 IPC）。 */
@@ -150,6 +153,19 @@ describe('WorkItemDetail — 字段', () => {
   });
 });
 
+describe('WorkItemDetail — 工作台信息架构', () => {
+  it('把本地工作项组织成 Progress、metadata、Description 和 Activity 分区', async () => {
+    renderDetail();
+
+    const detail = screen.getByRole('region', { name: 'Work item detail' });
+    expect(within(detail).getByRole('region', { name: 'Work item progress' })).toBeInTheDocument();
+    expect(within(detail).getByRole('region', { name: 'Work item metadata' })).toBeInTheDocument();
+    expect(within(detail).getByRole('region', { name: 'Description' })).toBeInTheDocument();
+    expect(within(detail).getByRole('region', { name: 'Execution activity' })).toBeInTheDocument();
+    expect(await within(detail).findByText('No runs yet')).toBeInTheDocument();
+  });
+});
+
 describe('WorkItemDetail — 执行区', () => {
   it('三个执行入口都可见：Run with agent 可点，另两档置灰且各自写明原因', async () => {
     renderDetail();
@@ -158,8 +174,10 @@ describe('WorkItemDetail — 执行区', () => {
     for (const label of ['Dispatch to team', 'Run flow…']) {
       expect(screen.getByRole('button', { name: label })).toBeDisabled();
     }
-    // 两档不可用的理由不同，所以不共用一句话。
-    expect(screen.getByText(/Assign to team:/)).toBeInTheDocument();
+    // 两档不可用的理由不同，所以不共用一句话：`team` 缺的是「此刻没有能当队长的 CLI」
+    // （本文件的 `invoke` 是空桩 ⇒ 候选清单为空），`flow` 缺的是引擎本身。
+    // 候选清单是异步拉的（`team_launchable_agents`）——「为什么灰」的那句话在清单落地后才渲染。
+    expect(await screen.findByText(/No CLI can lead a team right now/)).toBeInTheDocument();
     expect(screen.getByText(/the fixed-flow engine is not implemented/)).toBeInTheDocument();
 
     expect(await screen.findByText('No runs yet')).toBeInTheDocument();
@@ -207,7 +225,7 @@ describe('WorkItemDetail — 执行区', () => {
 
     // 新快照那一行没有标记 —— 否则「已过期"变成每行都有的噪声。
     expect(within(newRow).getByText('新快照')).toBeInTheDocument();
-    expect(within(newRow).queryByText('· Stale')).not.toBeInTheDocument();
+    expect(within(newRow).queryByText('stale')).not.toBeInTheDocument();
   });
 
   it('点刷新重读时钟：时间走过去之后同一枚快照才标过期', async () => {

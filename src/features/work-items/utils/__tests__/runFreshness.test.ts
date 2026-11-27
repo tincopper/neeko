@@ -40,9 +40,19 @@ describe('isStale', () => {
 });
 
 describe('formatCapturedAt', () => {
-  it('绝对时间（跟随时区本地化），不是「N 分钟前」', () => {
-    const at = Date.UTC(2026, 10, 2, 12, 34, 56);
+  /**
+   * 固定宽度 `MM/DD HH:mm`（本地时区）：
+   * - 用**本地**分量算期望值，所以断言与运行机器的时区无关；
+   * - 断言**形状**（两位月/日/时/分）而不是某个字面量 —— 后者会随 `TZ` 变红。
+   */
+  it('固定宽度 MM/DD HH:mm（本地时区），毫秒与秒不进字符串', () => {
+    const at = new Date(2026, 10, 2, 12, 34, 56, 789).getTime();
 
-    expect(formatCapturedAt(at)).toBe(new Date(at).toLocaleString());
+    expect(formatCapturedAt(at)).toBe('11/02 12:34');
+    expect(formatCapturedAt(at)).toMatch(/^\d{2}\/\d{2} \d{2}:\d{2}$/);
+  });
+
+  it('非法时间退回占位符（不输出 `NaN/NaN`）', () => {
+    expect(formatCapturedAt(Number.NaN)).toBe('—');
   });
 });

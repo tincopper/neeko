@@ -1,18 +1,18 @@
 import { ExternalLink, X } from 'lucide-react';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import { Button } from '@/ui/Button';
 
 import type { ShowToast } from '../hooks/useRunSingleWorkItem';
-import type { StagePlan } from '../types';
+import type { StagePlan, TeamRunTarget } from '../types';
 import type { TaskItem } from '../viewModel';
 
 import PrTaskSection, { NO_EXTERNAL_LINK, type PrExternalLink } from './PrTaskSection';
 import StageRail from './StageRail';
 import TaskSourceBadge from './TaskSourceBadge';
-import { LabelChips, PriorityChip } from './WorkItemChips';
+import { LabelChips, PriorityChip, StageChip } from './WorkItemChips';
 import WorkItemRunsSection from './WorkItemRunsSection';
 
 /**
@@ -85,10 +85,12 @@ interface WorkItemDetailProps {
   /** 删除由宿主执行（`actions.remove` + 撤销窗口）；本组件只发信号。 */
   onDelete: () => void;
   onClose: () => void;
+  /** 打开某条 team 记录指向的团队面板（跨域动作，由 app 层 wrapper 注入）。 */
+  onOpenTeam?: (target: TeamRunTarget) => void;
 }
 
 const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
-  ({ item, plan, projectId, showToast, onMove, onEdit, onDelete, onClose }) => {
+  ({ item, plan, projectId, showToast, onMove, onEdit, onDelete, onClose, onOpenTeam }) => {
     const isLocal = item.source === 'local';
     /**
      * PR / MR 的外部链接状态（由 `PrTaskSection` 上报；本地工作项永远是空态）。
@@ -97,6 +99,11 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
      * `viewPr` 便宜（同一条 PR 拉两次 = 两个 `gh` 进程）。
      */
     const [externalLink, setExternalLink] = useState<PrExternalLink>(NO_EXTERNAL_LINK);
+
+    useEffect(() => {
+      // 详情组件会在本地工作项之间复用；切换条目时，旧 PR 的地址不能短暂留在新条目的头部。
+      setExternalLink(NO_EXTERNAL_LINK);
+    }, [item.id]);
 
     const handleOpenExternal = useCallback(() => {
       const url = externalLink.url;
@@ -113,11 +120,17 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
         data-task-source={item.source}
         className="flex h-full min-h-0 flex-col"
       >
-        <header className="flex shrink-0 items-start gap-2 border-b border-border px-2.5 py-1.5">
+        <header className="flex shrink-0 items-start gap-2 border-b border-border px-3 py-2.5">
           <TaskSourceBadge source={item.source} />
-          <h3 className="min-w-0 flex-1 text-meta font-semibold break-words text-text-primary">
-            {item.title}
-          </h3>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold leading-snug break-words text-text-primary">
+              {item.title}
+            </h3>
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 text-micro text-text-muted">
+              <span>{isLocal ? 'Local work item' : 'External work item'}</span>
+              {isLocal ? <StageChip stage={item.stage} /> : null}
+            </div>
+          </div>
           {/* 工具栏：主动作在左、退路在右。本地工作项没有外链，只渲染 Close。 */}
           <div
             role="group"
@@ -159,49 +172,87 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-auto px-2.5 py-2">
+        <div className="min-h-0 flex-1 overflow-auto px-3 py-3">
           {isLocal ? (
             <>
-              <StageRail plan={plan} current={item.stage} onMove={onMove} />
+              <section
+                aria-label="Work item progress"
+                className="rounded-md bg-bg-tertiary px-2.5 py-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
+                    Progress
+                  </h4>
+                  <span className="text-micro text-text-muted">{item.stage}</span>
+                </div>
+                <div className="mt-1.5">
+                  <StageRail plan={plan} current={item.stage} onMove={onMove} />
+                </div>
+              </section>
 
-              <dl className="mt-2 grid grid-cols-[auto_1fr] items-start gap-x-2 gap-y-1 text-meta">
-                <dt className="text-text-muted">Priority</dt>
-                <dd className="min-w-0">
-                  {item.priority === null ? (
-                    <span className="text-text-muted">Not set</span>
-                  ) : (
-                    <PriorityChip priority={item.priority} />
-                  )}
-                </dd>
-                <dt className="text-text-muted">Assignee</dt>
-                <dd className="min-w-0 break-words text-text-primary">
-                  {item.assignee === null ? (
-                    <span className="text-text-muted">Unassigned</span>
-                  ) : (
-                    item.assignee
-                  )}
-                </dd>
-                <dt className="text-text-muted">Labels</dt>
-                <dd className="flex min-w-0 flex-wrap gap-1">
-                  {item.labels.length === 0 ? (
-                    <span className="text-text-muted">None</span>
-                  ) : (
-                    <LabelChips labels={item.labels} />
-                  )}
-                </dd>
-              </dl>
+              <section
+                aria-label="Work item metadata"
+                className="mt-3 rounded-md bg-bg-tertiary px-2.5 py-2"
+              >
+                <h4 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
+                  Details
+                </h4>
+                <dl className="mt-1.5 grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-1.5 text-meta">
+                  <dt className="text-text-muted">Priority</dt>
+                  <dd className="min-w-0">
+                    {item.priority === null ? (
+                      <span className="text-text-muted">Not set</span>
+                    ) : (
+                      <PriorityChip priority={item.priority} />
+                    )}
+                  </dd>
+                  <dt className="text-text-muted">Assignee</dt>
+                  <dd className="min-w-0 break-words text-text-primary">
+                    {item.assignee === null ? (
+                      <span className="text-text-muted">Unassigned</span>
+                    ) : (
+                      item.assignee
+                    )}
+                  </dd>
+                  <dt className="text-text-muted">Labels</dt>
+                  <dd className="flex min-w-0 flex-wrap gap-1">
+                    {item.labels.length === 0 ? (
+                      <span className="text-text-muted">None</span>
+                    ) : (
+                      <LabelChips labels={item.labels} />
+                    )}
+                  </dd>
+                </dl>
+              </section>
 
-              <h4 className="mt-3 text-micro font-semibold text-text-secondary">Description</h4>
-              {/* 纯文本按行渲染（`pre-wrap`）：不引 markdown 库，也不把用户的正文魔法成 HTML。 */}
-              <p className="mt-0.5 text-meta break-words whitespace-pre-wrap text-text-primary">
-                {item.body.trim() === '' ? (
-                  <span className="text-text-muted">(no description)</span>
-                ) : (
-                  item.body
-                )}
-              </p>
+              <section aria-label="Description" className="mt-3">
+                <h4 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
+                  Description
+                </h4>
+                {/* 纯文本按行渲染（`pre-wrap`）：不引 markdown 库，也不把用户的正文魔法成 HTML。 */}
+                <p className="mt-1 text-meta leading-relaxed break-words whitespace-pre-wrap text-text-primary">
+                  {item.body.trim() === '' ? (
+                    <span className="text-text-muted">(no description)</span>
+                  ) : (
+                    item.body
+                  )}
+                </p>
+              </section>
 
-              <WorkItemRunsSection item={item} projectId={projectId} showToast={showToast} />
+              <section aria-label="Execution activity" className="mt-4 border-t border-border pt-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h4 className="text-micro font-semibold uppercase tracking-wide text-text-secondary">
+                    Activity
+                  </h4>
+                  <span className="text-micro text-text-muted">Execution history</span>
+                </div>
+                <WorkItemRunsSection
+                  item={item}
+                  projectId={projectId}
+                  showToast={showToast}
+                  onOpenTeam={onOpenTeam}
+                />
+              </section>
             </>
           ) : (
             <PrTaskSection

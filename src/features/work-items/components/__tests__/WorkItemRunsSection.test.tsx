@@ -8,7 +8,7 @@
  *
  * 只 mock 三个真 IPC 入口：agent 列表 / agent 配置 / 工作项 api。
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,11 +16,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({
   listWorkItemRuns: vi.fn(),
   recordWorkItemRun: vi.fn(),
+  // team 两档（dispatch / 刷新）。本文件不测团队分发，给空实现即可 —— 但**必须存在**：
+  // `vi.mock` 的工厂是整块替换，漏一个导出会让组件在渲染期调到 `undefined`。
+  dispatchWorkItemToTeam: vi.fn(),
+  refreshWorkItemTeamRun: vi.fn(),
 }));
 const agentApi = vi.hoisted(() => ({ listAgents: vi.fn(), getAgent: vi.fn() }));
 
+const teamApi = vi.hoisted(() => ({ fetchLaunchableAgents: vi.fn() }));
+
 vi.mock('../../api/workItemsApi', () => api);
 vi.mock('../../../agent/api/agentApi', () => agentApi);
+vi.mock('../../../agent-team/api/teamApi', () => teamApi);
 
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -28,7 +35,7 @@ import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { createAgent, createProject } from '@/testing/factories';
 
-import type { WorkItem, WorkItemRun } from '../../types';
+import type { TeamRunRefreshResult, TeamRunTarget, WorkItem, WorkItemRun } from '../../types';
 import WorkItemRunsSection from '../WorkItemRunsSection';
 
 const PROJECT_ID = 'p1';
@@ -66,9 +73,40 @@ function tabsInSpace() {
   return useEditorStore.getState().tabs[SPACE]?.tabs ?? [];
 }
 
-function mountSection(showToast = vi.fn(), projectId: string | null = PROJECT_ID) {
-  render(<WorkItemRunsSection item={item()} projectId={projectId} showToast={showToast} />);
+function mountSection(
+  showToast = vi.fn(),
+  projectId: string | null = PROJECT_ID,
+  onOpenTeam?: (target: TeamRunTarget) => void,
+) {
+  render(
+    <WorkItemRunsSection
+      item={item()}
+      projectId={projectId}
+      showToast={showToast}
+      onOpenTeam={onOpenTeam}
+    />,
+  );
   return showToast;
+}
+
+function teamRun(overrides: Partial<WorkItemRun> = {}): WorkItemRun {
+  return run({
+    id: 'run_team',
+    mode: 'team',
+    ref: { kind: 'team', id: 'tm_1', sub: null },
+    snapshot: { state: 'running', label: 'refactor', capturedAt: 1_700_000_000_000 },
+    ...overrides,
+  });
+}
+
+function teamTarget(overrides: Partial<TeamRunTarget> = {}): TeamRunTarget {
+  return {
+    teamId: 'tm_1',
+    teamName: 'refactor',
+    projectId: 'p_team',
+    workspaceWorktree: '/worktrees/refactor',
+    ...overrides,
+  };
 }
 
 beforeEach(() => {
@@ -79,15 +117,53 @@ beforeEach(() => {
   agentApi.getAgent.mockReset();
 
   api.listWorkItemRuns.mockResolvedValue([]);
+  teamApi.fetchLaunchableAgents.mockReset();
+  api.dispatchWorkItemToTeam.mockReset();
+  api.refreshWorkItemTeamRun.mockReset();
+
+  teamApi.fetchLaunchableAgents.mockResolvedValue([
+    { agentId: 'claude-code', refusal: null },
+    { agentId: 'omp', refusal: 'no MCP surface' },
+  ]);
+  api.dispatchWorkItemToTeam.mockResolvedValue({
+    teamId: 'tm_1',
+    teamName: 'refactor',
+    leadAgentId: 'claude-code',
+    run: teamRun(),
+    warning: null,
+  });
+  // 默认「团队已不可查」：没写这条用例时，team 记录的 Open 是置灰的（诚实默认）。
+  api.refreshWorkItemTeamRun.mockResolvedValue({
+    run: teamRun({
+      snapshot: { state: 'unknown', label: 'Team no longer available', capturedAt: 2 },
+    }),
+    target: null,
+  } satisfies TeamRunRefreshResult);
+
   api.recordWorkItemRun.mockImplementation((params: { refId: string }) =>
     Promise.resolve(run({ ref: { kind: 'session', id: params.refId, sub: null } })),
   );
   agentApi.listAgents.mockResolvedValue([
-    createAgent({ id: 'opencode', name: 'OpenCode', command: 'opencode' }),
+    // 与内置配置同形：opencode 声明了**交互式 prefill**（`--prompt`），所以「Run with agent」
+    // 走「一条命令」形态（`opencode --prompt '…'`）。没有这一项的 CLI 走
+    // `initialPrompt`（开 TUI 再投递），见 `useRunSingleWorkItem.test`。
+    createAgent({
+      id: 'opencode',
+      name: 'OpenCode',
+      command: 'opencode',
+      interactive_prompt_args: ['--prompt'],
+    }),
     // 没有命令的 agent column进下拉等于给用户一个「点了才知道不行"的选项。
     createAgent({ id: 'mockAgent', name: 'Mock', command: '' }),
   ]);
-  agentApi.getAgent.mockResolvedValue(createAgent({ id: 'opencode', name: 'OpenCode' }));
+  agentApi.getAgent.mockResolvedValue(
+    createAgent({
+      id: 'opencode',
+      name: 'OpenCode',
+      command: 'opencode',
+      interactive_prompt_args: ['--prompt'],
+    }),
+  );
 
   const project = createProject({
     id: PROJECT_ID as ProjectId,
@@ -281,15 +357,204 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     expect(layout.groups[layout.activeGroupId].activeTabId).toBe('tab_a');
   });
 
-  it('team / flow 记录没有 Open（今天没有可跳的目标，不做假按钮）', async () => {
+  it('flow 记录没有 Open（没有引擎也没有视图，不做假按钮）', async () => {
     api.listWorkItemRuns.mockResolvedValue([
-      run({ id: 'run_team', mode: 'team', ref: { kind: 'team', id: 'team_1', sub: null } }),
       run({ id: 'run_flow', mode: 'flow', ref: { kind: 'flow', id: 'flow_1', sub: null } }),
     ]);
     mountSection();
 
     const list = await screen.findByRole('list', { name: 'Runs' });
-    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(list).queryByRole('button', { name: 'Open' })).not.toBeInTheDocument();
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    // 连「Open」与「Open team」两个名字都不给：flow 这一档今天没有可跳的目标。
+    expect(within(list).queryByRole('button', { name: /^Open/ })).not.toBeInTheDocument();
+  });
+
+  it('team 记录：Open team 用刷新带回的团队地址（不是当前激活项目）', async () => {
+    api.listWorkItemRuns.mockResolvedValue([teamRun()]);
+    api.refreshWorkItemTeamRun.mockResolvedValue({
+      run: teamRun({ snapshot: { state: 'running', label: '1 open · 0/1 done', capturedAt: 3 } }),
+      target: teamTarget(),
+    } satisfies TeamRunRefreshResult);
+    const user = userEvent.setup();
+    const onOpenTeam = vi.fn();
+    mountSection(vi.fn(), PROJECT_ID, onOpenTeam);
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const open = await within(list).findByRole('button', { name: 'Open team' });
+    await waitFor(() => expect(open).toBeEnabled());
+    await user.click(open);
+
+    // 地址原样交出去：`projectId` 是**团队自己的**（`p_team`），与面板的 `p1` 不同。
+    expect(onOpenTeam).toHaveBeenCalledWith(
+      expect.objectContaining({ teamId: 'tm_1', projectId: 'p_team' }),
+    );
+    // 刷新后的快照即时生效（不必等整份列表重拉）。
+    expect(within(list).getByText('1 open · 0/1 done')).toBeInTheDocument();
+  });
+
+  it('team 记录已被删除：Open team 置灰并说明（不弹错、不隐藏）', async () => {
+    api.listWorkItemRuns.mockResolvedValue([teamRun()]);
+    mountSection(vi.fn(), PROJECT_ID, vi.fn());
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    expect(await within(list).findByText('Team no longer available')).toBeInTheDocument();
+    expect(within(list).getByText('No longer available')).toBeInTheDocument();
+    expect(within(list).queryByText('Failed')).not.toBeInTheDocument();
+    const open = within(list).getByRole('button', { name: 'Open team' });
+    expect(open).toBeDisabled();
+    expect(open).toHaveAttribute('title', 'That team is no longer available');
+  });
+
+  it('陈旧快照提供手动刷新入口，并沿用详情级刷新动作', async () => {
+    const user = userEvent.setup();
+    const now = 1_700_000_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    api.listWorkItemRuns.mockResolvedValue([
+      run({ snapshot: { state: 'running', label: 'stale run', capturedAt: now - 60_001 } }),
+    ]);
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    expect(within(list).getByText('· Stale')).toBeInTheDocument();
+    await user.click(within(list).getByRole('button', { name: 'Refresh run snapshot' }));
+
+    expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it('未注入 onOpenTeam（独立渲染）：按钮置灰并说明原因', async () => {
+    api.listWorkItemRuns.mockResolvedValue([teamRun()]);
+    api.refreshWorkItemTeamRun.mockResolvedValue({
+      run: teamRun(),
+      target: teamTarget(),
+    } satisfies TeamRunRefreshResult);
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const open = await within(list).findByRole('button', { name: 'Open team' });
+    await waitFor(() =>
+      expect(open).toHaveAttribute('title', 'The team panel is not available here'),
+    );
+  });
+});
+
+describe('WorkItemRunsSection — 密度与层级（2026-11-27 重排）', () => {
+  /**
+   * 旧版每行是一个两行的浮块 + `gap-1`：四条记录就占掉半个面板，右侧 `size="sm"` 的 Open
+   * 比摘要还显眼。现在「列表是一个块」（一条外框 + 行间 1px 分隔线），行是**单行**。
+   *
+   * 两条断言都按结构判：删掉 `divide-y` 或把 `li` 改回 `flex-col` 都会转红。
+   */
+  it('记录是「一个块」：外框 + 行间分隔线，不是一排浮块', async () => {
+    api.listWorkItemRuns.mockResolvedValue([run(), run({ id: 'run_2' })]);
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    expect(list).toHaveClass('divide-y');
+    expect(list).toHaveClass('border');
+    // 行距由分隔线给，不再用 `gap`（那会把「一个块」还原成「一排块」）。
+    expect(list).not.toHaveClass('gap-1');
+  });
+
+  it('行是单行：元信息与摘要同一基线（不是上下两段）', async () => {
+    api.listWorkItemRuns.mockResolvedValue([run()]);
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const [row] = within(list).getAllByRole('listitem');
+    expect(row).toHaveClass('items-center');
+    expect(row).not.toHaveClass('flex-col');
+    // 摘要在同一行里吃剩余宽度（`truncate`），不是自己占一整段。
+    expect(within(row).getByText('OpenCode')).toHaveClass('truncate');
+  });
+
+  it('标题带条数（一眼看出有几条执行记录）', async () => {
+    api.listWorkItemRuns.mockResolvedValue([run(), run({ id: 'run_2' })]);
+    mountSection();
+
+    const heading = await screen.findByRole('heading', { level: 4, name: /Runs/ });
+    // JSX 里的换行不会变成空格：断言归一化后的文本（`Runs` + 计数）。
+    expect(heading.textContent?.replace(/\s+/g, '')).toBe('Runs(2)');
+  });
+});
+
+describe('WorkItemRunsSection — Dispatch to team', () => {
+  it('队长候选只列可启动的 CLI；缺省选项目 selected_agents[0]', async () => {
+    mountSection();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const lead = screen.getByRole('combobox', { name: 'Select lead CLI' });
+    await waitFor(() => expect(within(lead).getAllByRole('option')).toHaveLength(1));
+    expect(within(lead).getByRole('option', { name: 'claude-code' })).toBeInTheDocument();
+    // 被拒的那个 CLI 不进候选（`refusal !== null` 的行前端不展示 —— 后端也不会放行）。
+    expect(within(lead).queryByRole('option', { name: 'omp' })).not.toBeInTheDocument();
+    expect(lead).toHaveValue('claude-code');
+    expect(screen.getByRole('button', { name: 'Dispatch to team' })).toBeEnabled();
+  });
+
+  it('点一下：用同一段工作项指令派活，并重读记录列表', async () => {
+    const user = userEvent.setup();
+    api.listWorkItemRuns.mockResolvedValueOnce([]).mockResolvedValue([teamRun()]);
+    mountSection();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Dispatch to team' }));
+
+    expect(api.dispatchWorkItemToTeam).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        workItemId: 'wi_1',
+        projectId: PROJECT_ID,
+        agentId: 'claude-code',
+        initialPrompt: expect.stringContaining('Title: 修复登录态过期'),
+      }),
+    );
+    // 记录是跨端的另一份事实：不重读就不会出现在列表里。
+    expect(await screen.findByText('team')).toBeInTheDocument();
+    expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it('部分成功（warning）：原样 toast，并且仍然重读（团队真的存在）', async () => {
+    const warning = 'team `tm_1` is open and its lead is running, but the context failed';
+    api.dispatchWorkItemToTeam.mockResolvedValue({
+      teamId: 'tm_1',
+      teamName: 'refactor',
+      leadAgentId: 'claude-code',
+      run: null,
+      warning,
+    });
+    const user = userEvent.setup();
+    const showToast = mountSection();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Dispatch to team' }));
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(warning, 'error'));
+    expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it('一个可当队长的 CLI 都没有：按钮置灰、写明原因，且一次 IPC 都不发', async () => {
+    teamApi.fetchLaunchableAgents.mockResolvedValue([
+      { agentId: 'omp', refusal: 'no MCP surface' },
+    ]);
+    mountSection();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const dispatchButton = screen.getByRole('button', { name: 'Dispatch to team' });
+    expect(dispatchButton).toBeDisabled();
+    expect(screen.getByText(/No CLI can lead a team right now/)).toBeInTheDocument();
+    // 队长下拉也说明「没有可启动的」，而不是一个空下拉。
+    expect(
+      within(screen.getByRole('combobox', { name: 'Select lead CLI' })).getByRole('option', {
+        name: 'No launchable lead',
+      }),
+    ).toBeInTheDocument();
+    expect(api.dispatchWorkItemToTeam).not.toHaveBeenCalled();
   });
 });

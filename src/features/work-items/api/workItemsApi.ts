@@ -9,11 +9,14 @@ import { invoke } from '@tauri-apps/api/core';
 
 import type {
   CreateWorkItemParams,
+  DispatchWorkItemToTeamParams,
   RecordWorkItemRunParams,
   StagePlan,
+  TeamRunRefreshResult,
   UpdateWorkItemParams,
   WorkItem,
   WorkItemRun,
+  WorkItemTeamDispatchResult,
 } from '../types';
 
 /** 阶段轨定义（后端的 `StagePlan::default()`）。 */
@@ -81,4 +84,38 @@ export function recordWorkItemRun(params: RecordWorkItemRunParams): Promise<Work
     runState: params.runState,
     label: params.label,
   });
+}
+
+/**
+ * 把一个 Local 工作项派给**新团队**（`work_item_team_dispatch`）。
+ *
+ * 这一条命令做完五件事：校验工作项归属 → 建队 → 起队长 → 把 `initialPrompt` 交给队长 →
+ * 记一条 `mode = team` 的执行记录。拆成五条 IPC 会让「团队已经起来了」与「hub 还不知道」
+ * 之间的窗口变成一个前端状态机（而它必然漏掉某条失败路径）。
+ *
+ * 返回里可能同时有 `teamId` 与 `warning`：那是**部分成功**（团队在跑、上下文没投进去，
+ * 或记录没写上）。调用方必须两样都呈现，不能只看 `run` 是否存在。
+ */
+export function dispatchWorkItemToTeam(
+  params: DispatchWorkItemToTeamParams,
+): Promise<WorkItemTeamDispatchResult> {
+  return invoke<WorkItemTeamDispatchResult>('work_item_team_dispatch', {
+    workItemId: params.workItemId,
+    projectId: params.projectId,
+    agentId: params.agentId,
+    projectPath: params.projectPath,
+    workspaceWorktree: params.workspaceWorktree ?? null,
+    teamName: params.teamName ?? null,
+    initialPrompt: params.initialPrompt,
+  });
+}
+
+/**
+ * 刷新一条 team 执行记录：向团队域读任务计数，投影成快照，顺便带回团队地址。
+ *
+ * **不轮询**（design §4.6）：只在「打开详情」与「手动刷新」两个瞬间调。`single` 记录
+ * 会被后端拒绝（那条的指针是终端 tab，向团队域提问只会得到「查无此队」）。
+ */
+export function refreshWorkItemTeamRun(runId: string): Promise<TeamRunRefreshResult> {
+  return invoke<TeamRunRefreshResult>('work_item_team_refresh', { runId });
 }

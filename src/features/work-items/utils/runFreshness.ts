@@ -35,12 +35,21 @@ export function isStale(
 }
 
 /**
- * 快照时间的**绝对**呈现（`toLocaleString`），不是「N 分钟前」。
+ * 快照时间的**绝对**呈现，不是「N 分钟前」。
  *
  * 相对时间需要一个「现在」，而渲染期读时钟是非纯渲染（同一份 props 两次渲染会得到两个字符串）；
  * 靠定时器刷新相对时间又正是 design §4.6 禁止的自动轮询。所以时间只呈现绝对值，
  * 悬停时由调用方补完整 ISO。
+ *
+ * # 为什么是 `MM/DD HH:mm` 而不是 `toLocaleString()`
+ *
+ * `toLocaleString()` 的长度随时区 / 语言而变（`2026/11/27 12:03:00` 有 19 个字符，在 300px 的
+ * 详情岛里比摘要还占地方），而执行记录是**一行一条**的密度型列表。固定宽度的 `MM/DD HH:mm`
+ * 让每一行的时间列对齐，也把秒这种没人读的精度去掉。跨年时年份进 `title`（ISO 全文）。
  */
 export function formatCapturedAt(at: number): string {
-  return new Date(at).toLocaleString();
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return '—';
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }

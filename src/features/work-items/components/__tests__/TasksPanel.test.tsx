@@ -27,6 +27,10 @@ const api = vi.hoisted(() => ({
   transitionWorkItem: vi.fn(),
   deleteWorkItem: vi.fn(),
   listWorkItemRuns: vi.fn(),
+  recordWorkItemRun: vi.fn(),
+  // team 两档（dispatch / 刷新）—— 工厂是整块替换，漏一个导出就会在渲染期调到 `undefined`。
+  dispatchWorkItemToTeam: vi.fn(),
+  refreshWorkItemTeamRun: vi.fn(),
 }));
 
 /** agent 列表：详情里的执行区会拉它来填下拉（本文件不测下拉行为，只求不打真 IPC）。 */

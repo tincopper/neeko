@@ -13,6 +13,7 @@ import { useWorkItemDialogSubmit } from '../hooks/useWorkItemDialogSubmit';
 import { GITHUB_PR_PROVIDER_LABEL } from '../providers/githubPr';
 import { GITLAB_PROVIDER_LABEL } from '../providers/gitlabMr';
 import { LINEAR_PROVIDER_LABEL } from '../providers/linearIssues';
+import type { TeamRunTarget } from '../types';
 import { filterWorkItems } from '../utils/filterWorkItems';
 import {
   localStorageOrNull,
@@ -75,10 +76,16 @@ interface TasksPanelProps {
    * 填进 GitLab 段。
    */
   isGitlabWorkspace?: boolean;
+  /**
+   * 打开某条 team 执行记录指向的团队面板（跨域动作，由 app 层 wrapper 注入）。
+   *
+   * 面板不认识团队域 / dock / 终端：它只把「用户点了这一行的 [Open team]」这件事交出去。
+   */
+  onOpenTeam?: (target: TeamRunTarget) => void;
 }
 
 const TasksPanel: React.FC<TasksPanelProps> = React.memo(
-  ({ projectId, repoLabel = '', isGitlabWorkspace = false }) => {
+  ({ projectId, repoLabel = '', isGitlabWorkspace = false, onOpenTeam }) => {
     const {
       items,
       loading,
@@ -240,6 +247,7 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
                     onEdit={handleEdit}
                     onDelete={panel.removeSelected}
                     onClose={panel.closeDetail}
+                    onOpenTeam={onOpenTeam}
                   />
                 )
               }

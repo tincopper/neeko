@@ -143,3 +143,78 @@ export interface UpdateWorkItemParams {
   /** `''` = 清空。 */
   assignee?: string;
 }
+
+// ═══════════════════════════════════════════════════════════════════
+// 派给团队（`work_item_team_dispatch` / `work_item_team_refresh`）
+// ═══════════════════════════════════════════════════════════════════
+
+/**
+ * `work_item_team_dispatch` 的入参（镜像 Rust 侧 `DispatchRequest` 的线上键）。
+ *
+ * # 为什么指令文本由**前端**拼
+ *
+ * `initialPrompt` 就是 [`renderWorkItemInstruction`](./utils/workItemInstruction.ts) 的输出 ——
+ * 单 Agent 与团队两档必须交出去**同一段意图文本**。在后端另写一份渲染，会让「同一个工作项
+ * 派给 agent 与派给团队拿到的描述不同」，而两个界面都看不出差别。
+ *
+ * # 为什么带 `projectPath` + `workspaceWorktree`
+ *
+ * 团队根是执行落点、`(projectId, workspaceWorktree)` 是身份 —— 两者都来自**同一个激活单元**，
+ * 不由后端从 work item 反推（工作项不存路径）。第 8 章「单一派生点」的同一只纪律。
+ */
+export interface DispatchWorkItemToTeamParams {
+  workItemId: string;
+  /** 工作项所属项目（后端会校验它确实是这条工作项的项目）。 */
+  projectId: string;
+  /** 队长 CLI（来自 `team_launchable_agents(role=lead)` 的候选）。 */
+  agentId: string;
+  /** 团队根（执行落点，绝对路径）。 */
+  projectPath: string;
+  /** 同一个工作区的工作树分量；`null` = 主 checkout。 */
+  workspaceWorktree?: string | null;
+  /** 团队显示名；`null` = 后端取工作区目录名。 */
+  teamName?: string | null;
+  /** 交给队长的第一段用户上下文（工作项指令，见上）。 */
+  initialPrompt: string;
+}
+
+/**
+ * 团队记录的**可寻址身份**（打开团队面板要它）。
+ *
+ * 来自团队域（`Team` 行），不是从「当前激活项目」推的：用户派完活再切项目时，后者会把面板
+ * 与终端落到另一棵树下面。
+ */
+export interface TeamRunTarget {
+  teamId: string;
+  teamName: string;
+  /** `''` = v16 之前的旧行（前端按「不知道」处理）。 */
+  projectId: string;
+  /** `null` = 主 checkout。 */
+  workspaceWorktree: string | null;
+}
+
+/**
+ * 一次「派给新团队」的结果。
+ *
+ * `run` 为 `null` 只可能是**记录没写上**：那时团队仍在跑（`teamId` 照常给出），
+ * `warning` 说明账为什么没记上。这种部分成功不能压成「失败」—— 用户唯一的补救路径是去团队
+ * 面板看那个队。
+ */
+export interface WorkItemTeamDispatchResult {
+  teamId: string;
+  teamName: string;
+  leadAgentId: string;
+  run: WorkItemRun | null;
+  /** 部分成功的可读说明（投递失败 / 记录失败）；`null` = 一切正常。 */
+  warning: string | null;
+}
+
+/**
+ * 刷新一条 team 执行记录的结果。
+ *
+ * `target` 为 `null` = 团队已不可查（被删）—— 同一时刻 `run.snapshot.state === 'unknown'`。
+ */
+export interface TeamRunRefreshResult {
+  run: WorkItemRun;
+  target: TeamRunTarget | null;
+}

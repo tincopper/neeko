@@ -14,10 +14,12 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 import {
   createWorkItem,
   deleteWorkItem,
+  dispatchWorkItemToTeam,
   getStagePlan,
   listWorkItemRuns,
   listWorkItems,
   recordWorkItemRun,
+  refreshWorkItemTeamRun,
   transitionWorkItem,
   updateWorkItem,
 } from '../workItemsApi';
@@ -159,5 +161,59 @@ describe('workItemsApi', () => {
     });
     // 线上键里**没有** `state`：它会被 Rust 侧的 `tauri::State` 吃掉，执行状态就永远不在。
     expect(Object.keys(payload as object)).not.toContain('state');
+  });
+
+  it('dispatchWorkItemToTeam 用一条命令带上全部事实（指令文本由前端拼好）', async () => {
+    mockInvoke.mockResolvedValue({ teamId: 'tm_1' });
+
+    await dispatchWorkItemToTeam({
+      workItemId: 'wi_1',
+      projectId: 'p1',
+      agentId: 'claude-code',
+      projectPath: '/repo',
+      workspaceWorktree: null,
+      initialPrompt: 'Title: 修个 bug',
+    });
+
+    const [command, payload] = mockInvoke.mock.calls[0];
+    expect(command).toBe('work_item_team_dispatch');
+    expect(payload).toEqual({
+      workItemId: 'wi_1',
+      projectId: 'p1',
+      agentId: 'claude-code',
+      projectPath: '/repo',
+      // 显式 `null`（不是省略键）：`Option<String>` 的「没给」由后端一步判定。
+      workspaceWorktree: null,
+      teamName: null,
+      initialPrompt: 'Title: 修个 bug',
+    });
+  });
+
+  it('dispatchWorkItemToTeam 传了工作树与团队名就原样带上', async () => {
+    mockInvoke.mockResolvedValue({ teamId: 'tm_1' });
+
+    await dispatchWorkItemToTeam({
+      workItemId: 'wi_1',
+      projectId: 'p1',
+      agentId: 'claude-code',
+      projectPath: '/worktrees/feature',
+      workspaceWorktree: '/worktrees/feature',
+      teamName: 'refactor',
+      initialPrompt: 'x',
+    });
+
+    const [, payload] = mockInvoke.mock.calls[0];
+    expect(payload).toMatchObject({
+      workspaceWorktree: '/worktrees/feature',
+      teamName: 'refactor',
+    });
+  });
+
+  it('refreshWorkItemTeamRun 只传 runId（团队 id 在记录里，不由前端重述）', async () => {
+    mockInvoke.mockResolvedValue({ run: { id: 'run_1' }, target: null });
+
+    await refreshWorkItemTeamRun('run_1');
+
+    expect(mockInvoke).toHaveBeenCalledWith('work_item_team_refresh', { runId: 'run_1' });
   });
 });

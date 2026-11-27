@@ -14,6 +14,13 @@ export { default as UnitSessionList } from './components/UnitSessionList';
  */
 export { default as ProjectTeamEntries } from './components/ProjectTeamEntries';
 export { useActivateSession } from './hooks/useActivateSession';
+/**
+ * 「切项目 + 切单元」的唯一序列（`activateUnit` 的 React 绑定）。
+ *
+ * 导出的理由与 `useActivateSession` 同：跨域动作（打开团队面板 / 接管会话）必须先让那个
+ * 单元成为当前态，而「怎么切」只有这一处实现。
+ */
+export { useActivateUnit } from './hooks/useActivateUnit';
 export { useLiveSessionsBridge } from './hooks/useLiveSessionsBridge';
 /**
  * 拆除一个单元的全部会话（关 tab 空间 → 后端结束进程并摘条目）。
