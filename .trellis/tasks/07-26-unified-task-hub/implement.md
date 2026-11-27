@@ -713,7 +713,8 @@ stageRail / **workItemInstruction**）与两个新 hook（`useRunSingleWorkItem`
 3. [x] **详情工作台**：调整 `WorkItemDetail` 的对象头、Stage/metadata/Description/Activity 层级，确保 `WorkItemsSplitView` 的右侧岛和独立滚动不变。
 4. [x] **执行区**：沿用并整理 `WorkItemRunsSection`、`WorkItemRunsActions`、`WorkItemRunRow` 的连续 Activity 呈现；补齐 team 候选加载/失败语义、unknown 状态文案和 team 快照局部失败保留。
 5. [x] **创建/编辑表单**：调整 `WorkItemForm` 与 `WorkItemDialog` 的字段分段、密度和 footer 层级；沿用现有 `CreateWorkItemParams` / `UpdateWorkItemParams`，并保持表单 memo。
-6. [x] **回归与收尾**：work-items 相关 Vitest 413 条通过，组件大小和 diff whitespace 检查通过；`pnpm check:quick` 已通过。
+6. [x] **回归与收尾**：work-items 相关 Vitest 409 条通过，组件大小和 diff whitespace 检查通过；`pnpm check:quick` 已通过。
+7. [x] **Tasks 视觉减噪（2026-11-27）**：移除 provider 未连接 / workspace 不匹配提示；Tasks 内的装饰性分割线改用表面层级、圆角和留白表达。相关组件测试通过，`pnpm check:quick` 已通过。
 
 ### 预期修改文件
 
