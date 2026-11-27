@@ -197,3 +197,4 @@
 - [x] 相关组件测试覆盖新的结构与关键交互，work-items 回归测试通过，且 `pnpm check:quick` 通过。
 - [x] Tasks 内容区不显示 provider 未连接 / workspace 不匹配提示；装饰性分割线改用表面、圆角和留白表达。
 - [x] 工作项详情使用右侧浮动卡片：看板保持完整宽度，详情独立滚动并支持拖动宽度。
+- [x] Runs 状态来自对应执行域：single 使用 live-sessions 的 agent 状态，team 使用团队域刷新结果；Tasks 不自行推断状态。

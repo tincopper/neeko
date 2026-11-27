@@ -1087,7 +1087,7 @@ Backlog  ───  Ready  ───  In Progress  ───  Review  ─── 
 | 面板头部 | `TasksPanelHeader` | 将标题/视图/搜索/来源/动作组织成工作台工具栏；动作组保持 New 为主、Refresh 为次 | `TaskView`、GitHub 偏好、搜索和刷新回调 |
 | 看板 | `BoardView` / `WorkItemCard` | 强化列头、卡片层级、选中锚点和空列信息 | stage 分组、provider 映射、右键 Move |
 | 详情 | `WorkItemDetail` | 形成「对象头部 → 状态与元数据 → 描述 → Runs → 本地动作」层级 | Local/PR 分流、Stage Rail、删除/编辑/外链 |
-| 执行 | `WorkItemRunsSection` / `WorkItemRunsActions` / `WorkItemRunRow` | 将执行入口和快照记录呈现为同一 Activity 区块，降低按钮噪声 | `WorkItemRun` 字段、刷新策略、陈旧判定、跳转目标 |
+| 执行 | `WorkItemRunsSection` / `WorkItemRunsActions` / `WorkItemRunRow` | 将执行入口和执行域状态呈现为同一 Activity 区块，降低按钮噪声 | `WorkItemRun` 字段、team 刷新策略、live-sessions 状态来源、陈旧判定、跳转目标 |
 | 表单 | `WorkItemForm` / `WorkItemDialog` | 以主要字段、补充字段、提交区三段重排表单，提升窄屏可读性 | 现有载荷、校验、错误回填、取消和提交中状态 |
 
 ### 12.3 详情信息架构
@@ -1112,6 +1112,7 @@ PR/MR 保持只读分支：对象头部、来源状态、分支/作者/统计、
 - 详情头部动作始终可见；正文可独立滚动，执行记录不把看板或整个主岛撑高。
 - 窄宽度下优先保留标题、状态、执行入口和跳转按钮；标签/摘要允许换行或截断。
 - 视觉测试断言结构和语义 token，不断言浏览器具体像素；新的组件行为用 React Testing Library 覆盖，避免快照锁死布局实现。
+- **Runs 状态来源**：single 行通过 terminal tab 的 `ptySessionId` 与 `live-sessions` 快照匹配，直接展示 `SessionState`；找不到会话时显示 `unknown`。team 行只使用 `work_item_team_refresh` 返回的快照。Tasks 不根据时间、tab 是否打开、label 或本地计时器推断完成/失败。
 
 ### 12.5 回滚与兼容
 

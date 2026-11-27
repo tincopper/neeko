@@ -716,6 +716,7 @@ stageRail / **workItemInstruction**）与两个新 hook（`useRunSingleWorkItem`
 6. [x] **回归与收尾**：work-items 相关 Vitest 409 条通过，组件大小和 diff whitespace 检查通过；`pnpm check:quick` 已通过。
 7. [x] **Tasks 视觉减噪（2026-11-27）**：移除 provider 未连接 / workspace 不匹配提示；Tasks 内的装饰性分割线改用表面层级、圆角和留白表达。相关组件测试通过，`pnpm check:quick` 已通过。
 8. [x] **浮动详情卡片（2026-11-27）**：详情改为右侧 overlay 浮动卡片，主看板不压窄，详情与拖动手柄保持交互；Board/List 共用，回归测试与 `pnpm check:quick` 通过。
+9. [x] **Runs 执行域状态（2026-11-27）**：single Run 通过 `tab id → ptySessionId → live-sessions` 显示 agent 实时状态；team 保持团队域刷新；不再使用 Tasks 自行定义的运行状态。
 
 ### 预期修改文件
 

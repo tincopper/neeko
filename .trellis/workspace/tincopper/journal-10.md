@@ -200,3 +200,23 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 510: fix(tasks): Runs 状态接入 agent 执行域
+<!-- trellis-session: v=2 fp=f21c2211f5ed007d -->
+
+**Date**: 2026-11-27
+**Task**: fix(tasks): Runs 状态接入 agent 执行域
+**Branch**: `multi-agent`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
