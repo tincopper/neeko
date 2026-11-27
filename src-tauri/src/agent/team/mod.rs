@@ -21,6 +21,7 @@ pub mod execution;
 #[cfg(test)]
 pub(crate) mod fixtures;
 pub mod identity;
+pub mod launch;
 pub mod lease;
 pub mod manager;
 pub mod mcp;
@@ -48,6 +49,7 @@ pub use execution::{
     apply_effect, plan_close, plan_member_spawn, CloseOutcome, ClosePlan, ConfigDirPlan, Effect,
     EffectOutcome, MemberExecutor, SpawnPlan,
 };
+pub use launch::{start_team, StartTeamInput, TeamStart};
 pub use lease::{lease_expired, next_reclaim_count, should_auto_release};
 pub use manager::{TaskCounts, TeamManager, TeamWake};
 pub use options::{default_options, options_for, TeamDefaults, TeamOptions};

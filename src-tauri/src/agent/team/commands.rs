@@ -73,12 +73,11 @@
 //! 一条「重试起进程」的入口 —— 那是下一步，不在本命令里偷偷做回滚（回滚会删掉用户刚
 //! 建的队，而失败原因可能只是 CLI 二进制没装）。
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::agent::team::admission::{self, LaunchableAgent};
-use crate::agent::team::bootstrap::{self, new_team_id, plan_team};
 use crate::agent::team::execution;
+use crate::agent::team::launch::no_endpoint;
 use crate::agent::team::manager::now_millis;
 use crate::agent::team::options::{self, TeamOptions};
 use crate::agent::team::resume::{self, TeamResumeReport};
@@ -144,101 +143,29 @@ pub async fn start_team_session(
     name: Option<String>,
     config: Option<TeamConfig>,
 ) -> Result<TeamSession, AppError> {
-    // 端点门面 = 成员 MCP 配置里的 URL + 签发凭证的端口 + 起进程的执行者。
-    // 三样同源（一次取出，不可能只拿半个）；没有端点就没有工具面，也就没有队长 ——
-    // 在**任何写入之前**拒绝，不留死团队。
-    let surface = state.team_surface().ok_or_else(no_endpoint)?;
-
-    // 项目的存在性同样是「能不能做这件事」的前置条件，所以与端点同一台阶：
-    // 未知 id ⇒ 可读的 `NotFound`，且**早于**路径规范化与建队写入。
-    // 这一步同时取代了原来那条晚到的失败（执行层拿路径反查不到项目），
-    // 并且把「项目认不认这个根」这件事从执行层的猜变成命令层的断言。
-    state.project_environment(&project_id)?;
-
-    // 工作区地址：`(project_id, workspace_worktree)` → 已校验的 [`WorkspaceRef`]。
-    // 它同时回答两件事：这个工作树确实属于这个项目；团队根该是哪个（`repo.root()`）。
-    // **在写入之前**拒绝未注册的地址（与端点 / 项目环境同一台阶：都是「有没有能力做这件事」）。
-    //
-    // 走 `resolve_workspace_target`（地址 → 已解析 ref 的唯一入口）：地址是一个值对象，
-    // 命令层不持有 `(project_id, worktree_path)` 两个散参（护栏 A1）。
-    let workspace =
-        crate::common::git::WorkspaceSession::of(project_id.clone(), workspace_worktree.clone());
-    let (_target, repo) = state.resolve_workspace_target(&workspace).await?;
-
-    // 信任根（红线 8）+ 配置校验：两者都是 I/O 或依赖规范化后的根 ⇒ 同一个阻塞池任务
-    // （红线 3）。顺序即契约：先有根，再判「默认 worktree 是否落在根内」。
-    let runtime = Arc::clone(&state.runtime);
-    let config = config.unwrap_or_default();
-    let config_for_check = config.clone();
-    let root = runtime
-        .spawn_blocking(move || -> Result<PathBuf, AppError> {
-            let root = canonical_project_root(&project_path)?;
-            bootstrap::validate_config(&config_for_check, &root)?;
-            Ok(root)
-        })
-        .await
-        .map_err(|err| AppError::Unknown(format!("resolving the project path failed: {err}")))??;
-
-    // 团队根必须**就是**调用方点名的工作区：两个事实（跑在哪 / 记成哪个单元）指向不同的
-    // 目录时，历史归属与侧栏分组会各说一套，而两套界面都在「说实话」。
-    if root != Path::new(repo.root()) {
-        return Err(AppError::InvalidInput(format!(
-            "the team root must be the workspace you named: `project_path` resolves to {} but the \
-             workspace `{}` is {}",
-            root.display(),
-            repo.key(),
-            repo.root()
-        )));
-    }
-
-    // 纯计划：准入拒绝（包括「起得来但连不上工具面」）全部发生在写库之前。
-    // `workspace_worktree` 用 **`repo` 给出的身份**（而不是前端原样传的字符串）：
-    // 地址的规范化只在一处发生（`WorkspaceRef::resolve`），团队行存的是那个身份。
-    let now = now_millis();
-    let plan = plan_team(
-        &agent_id,
-        &project_id,
-        &root,
-        repo.worktree_path().map(PathBuf::from),
-        name.as_deref(),
-        &new_team_id(now),
-        now,
-        &config,
-    )?;
-
-    // 团队 + 队长一次写入。
-    let manager = Arc::clone(&state.team_manager);
-    let (team, lead) = (plan.team.clone(), plan.lead.clone());
-    runtime
-        .spawn_blocking(move || manager.create_team_with_lead(team, lead))
-        .await
-        .map_err(|err| AppError::Unknown(format!("creating the team failed: {err}")))??;
-
-    // 与成员**完全同一条**执行路径：签发凭证（并认门）→ 起 PTY → 回填句柄。
-    // 这里只调动作、不碰工具回复的类型 —— 本地入口不该依赖 MCP 的词汇。
-    // 返回的句柄**只用于本次响应**（前端据此立刻开队长 tab）；它不再进成员行 ——
-    // 之后要问「队长在哪」一律走 `live_sessions`（归属已在登记时写入）。
-    // `None` = 新开一个对话（建队的第一句话没有「原来的会话」可续）。
-    let terminal_id = execution::start_member(
-        surface.credentials.as_ref(),
-        surface.executor.as_ref(),
-        &plan.lead.id,
-        None,
+    // 编排整体在 [`crate::agent::team::launch::start_team`]：Tasks 面板的「派给新团队」
+    // 是同一个动作，只是它还要把工作项上下文交给队长（那里传 `initial_prompt`）。
+    // 本命令**不传** —— Team 面板建队时用户自己的第一句话在队长 tab 里打。
+    let started = crate::agent::team::launch::start_team(
+        &state,
+        crate::agent::team::launch::StartTeamInput {
+            project_id,
+            agent_id,
+            project_path,
+            workspace_worktree,
+            name,
+            config,
+            initial_prompt: None,
+        },
     )
     .await?;
 
-    log::info!(
-        "[agent-team] team {} started with lead {} ({})",
-        plan.team.id,
-        plan.lead.id,
-        agent_id
-    );
     Ok(TeamSession {
-        team_id: plan.team.id,
-        member_id: plan.lead.id,
-        terminal_id: Some(terminal_id),
-        endpoint_url: surface.endpoint_url,
-        lead_agent_id: plan.lead.agent_id,
+        team_id: started.team_id,
+        member_id: started.member_id,
+        terminal_id: Some(started.terminal_id),
+        endpoint_url: started.endpoint_url,
+        lead_agent_id: started.lead_agent_id,
     })
 }
 
@@ -736,46 +663,6 @@ fn require_id(value: String, field: &str) -> Result<String, AppError> {
     Ok(trimmed.to_owned())
 }
 
-/// 一条统一的拒绝：「团队端点没起来」。
-///
-/// 三个写入口（建队 / 恢复 / 关闭）拿到**同一句**话：它们缺的是同一个东西（凭证面与执行者
-/// 都由端点提供），给几种措辞只会让排查者以为是几个故障。所以文案刻意不绑定某一个动作。
-fn no_endpoint() -> AppError {
-    AppError::Unsupported(
-        "the team mcp endpoint is not running, so a lead or member could not reach the tool \
-         surface; refusing an action that would leave a team with no way to be driven"
-            .to_string(),
-    )
-}
-
-/// 项目路径 → 规范化后的团队根。
-///
-/// **调用契约：必须在阻塞池里调**（`canonicalize` 是 `std::fs`，红线 3）。本函数不自己
-/// `spawn`，与 `plan_member_spawn` / `TeamManager` 的取舍一致 —— 谁在 async 上下文里，
-/// 谁负责把同步 I/O 挪出去。
-///
-/// 三条都在这一层判，因为它们共用同一个 I/O：
-/// ① 存在且是目录（否则成员 PTY 的 `cwd` 起不来）；
-/// ② `canonicalize`（`..` / 符号链接在 `starts_with` 判据下会产生与肉眼相反的答案，红线 8）；
-/// ③ 规范化后仍是绝对路径（Windows 的 `\\?\` 前缀由 `canonicalize` 自己给出，这里只复核）。
-fn canonical_project_root(raw: &str) -> Result<PathBuf, AppError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::InvalidInput(
-            "project_path must not be empty".to_string(),
-        ));
-    }
-    let path = Path::new(trimmed);
-    let canonical = std::fs::canonicalize(path)
-        .map_err(|err| AppError::Io(format!("project path {trimmed} is not usable: {err}")))?;
-    if !canonical.is_dir() {
-        return Err(AppError::InvalidInput(format!(
-            "project path {trimmed} is not a directory"
-        )));
-    }
-    Ok(canonical)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -895,32 +782,6 @@ mod tests {
             }
         }
         names
-    }
-
-    /// 夹具路径由 manifest 目录推导（红线 13：不许手写平台相关的绝对路径）。
-    const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-
-    #[test]
-    fn a_project_root_is_canonicalized() {
-        let root = canonical_project_root(ROOT).expect("manifest 目录可用");
-        assert!(root.is_absolute());
-        // 规范化是幂等的：这正是「同一棵树只有一种字符串身份」的要求。
-        assert_eq!(
-            root,
-            canonical_project_root(&root.to_string_lossy()).expect("再规范化一次")
-        );
-    }
-
-    #[test]
-    fn an_empty_or_missing_project_root_is_refused() {
-        let err = canonical_project_root("  ").expect_err("空路径必须拒绝");
-        assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
-
-        // 夹具由 manifest 目录推导（红线 13：不写平台相关的绝对路径）。
-        let missing = Path::new(ROOT).join("this-directory-does-not-exist");
-        let err =
-            canonical_project_root(&missing.to_string_lossy()).expect_err("不存在的路径必须拒绝");
-        assert!(matches!(err, AppError::Io(_)), "{err:?}");
     }
 
     /// 命令载荷的**线上键名**必须与前端镜像一致（camelCase）。
@@ -1115,15 +976,6 @@ mod tests {
                  副作用用 `execution::Effect`，结果用 `execution::EffectOutcome`"
             );
         }
-    }
-
-    /// 文件（不是目录）不能当团队根：成员 PTY 的 cwd 会是它，`create_session` 会失败得
-    /// 更难懂。判据放在这里，错误就有可读来源。
-    #[test]
-    fn a_file_is_not_a_team_root() {
-        let file = Path::new(ROOT).join("Cargo.toml");
-        let err = canonical_project_root(&file.to_string_lossy()).expect_err("文件不是目录");
-        assert!(matches!(err, AppError::InvalidInput(_)), "{err:?}");
     }
 
     /// 空白 id 是**入参错误**，不是 `NotFound`：两者对面板的含义完全不同
