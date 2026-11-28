@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react';
+import { ArrowUpRight, RefreshCw, Users } from 'lucide-react';
 import React from 'react';
 
 import { cn } from '@/lib/utils';
@@ -17,11 +17,27 @@ import type { RunDisplayState } from '../utils/runStatus';
  * 小半个面板，而右侧那颗 `size="sm"` 的 Open 按钮比摘要还显眼。现在收紧成**单行**：
  *
  * ```text
- * [single] Running 11/27 12:03  Pi                          [Open]
+ * [single] Running 11/27 12:03  Pi                      [↻] [↗]
  * ```
  *
  * 元信息（档位 / 状态 / 时间 / 陈旧）一律 `shrink-0`，只有摘要吃剩余宽度并 `truncate` ——
  * 窄面板里先压摘要，不让「这是什么状态」被裁掉。
+ *
+ * # 动作区统一贴右，且全部是图标（2026-11-28）
+ *
+ * 旧版把两颗按钮拆在两端：陈旧的 ↻ 跟在「· Stale」后面、混在元信息中间，Open 单独贴在行尾。
+ * 结果是同一行的动作被切成两处，用户扫行时得先找到「哪里能点」，而两处还各自用不同的形态
+ * （一个图标 + 一个文字按钮）。现在合成一个**贴右的动作区**，一律图标：
+ *
+ * | 位置 | 是什么 | 为什么在那里 |
+ * | --- | --- | --- |
+ * | 元信息（档位 / 状态 / 时间 / · Stale） | 事实 | 左对齐、等宽、`shrink-0` |
+ * | 摘要 | 内容 | 唯一吃剩余宽度并 `truncate` 的一格 |
+ * | 动作区（↻ / ↗） | 可点的东西 | 贴右、图标、等高，与文字混排会让按钮比摘要还重 |
+ *
+ * 文字按钮在这么窄的一格里会把自己变成视觉重心（「Open」比旁边 10px 的摘要显眼得多），
+ * 而图标天然等高、可对齐；完整句子留给 `title`，可访问名留给 `aria-label`。
+ * 两档的可点目标不同（`↗` = 跳转、`↗` + 团队图标 = 开团队面板），所以图标不共用。
  *
  * # 为什么它是纯呈现
  *
@@ -118,10 +134,10 @@ interface WorkItemRunRowProps {
   now: number;
   /** 刷新这条记录的快照（宿主按一次详情刷新处理，避免行组件各自发 IPC）。 */
   onRefresh: () => void;
-  /** 点 [Open]：宿主负责 `activateTab`（tabKey 的铸造点不在本组件）。 */
+  /** 点 [↗]：宿主负责 `activateTab`（tabKey 的铸造点不在本组件）。 */
   onOpen: (tabId: string) => void;
   /**
-   * 点 [Open team]：宿主负责切项目/工作树并打开团队面板。
+   * 点 [↗]（团队图标）：宿主负责切项目/工作树并打开团队面板。
    *
    * `undefined` = 未注入（测试 / 独立渲染）：按钮置灰并说明，不隐藏。
    */
@@ -138,25 +154,29 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
       两档各有一个**真的**目标：`session` 指向终端 tab、`team` 指向团队面板。
       `flow` 没有引擎也没有视图，所以它不给按钮（放一个就是假按钮）。
       已关闭的 tab / 已删除的团队同理：留着按钮但置灰 + 一句 title，比「点了没反应」诚实。
+
+      形态一律是 `size-6` 图标按钮：文字按钮在这张列表里比摘要还重，而图标能与 ↻ 等高对齐。
     */
     const action =
       run.ref.kind === 'session' ? (
         <Button
           variant="ghost"
           size="xs"
-          className="shrink-0"
+          className="size-6 shrink-0 px-1"
           disabled={!tabOpen}
+          aria-label="Open"
           title={tabOpen ? 'Switch to that terminal' : 'That session is closed'}
           onClick={() => onOpen(run.ref.id)}
         >
-          Open
+          <ArrowUpRight aria-hidden="true" className="size-3" />
         </Button>
       ) : run.ref.kind === 'team' ? (
         <Button
           variant="ghost"
           size="xs"
-          className="shrink-0"
+          className="size-6 shrink-0 px-1"
           disabled={teamTarget === null || onOpenTeam === undefined}
+          aria-label="Open team"
           title={
             onOpenTeam === undefined
               ? 'The team panel is not available here'
@@ -169,7 +189,7 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
             onOpenTeam(teamTarget);
           }}
         >
-          Open team
+          <Users aria-hidden="true" className="size-3" />
         </Button>
       ) : null;
 
@@ -187,14 +207,20 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
         </span>
         {/* 陈旧标记：只说明「这枚快照可能旧了」，不参与任何完成判定（design §4.6）。 */}
         {stale ? (
-          <>
-            <span
-              data-stale="true"
-              className="shrink-0 text-micro text-accent-yellow"
-              title="Stale"
-            >
-              · Stale
-            </span>
+          <span data-stale="true" className="shrink-0 text-micro text-accent-yellow" title="Stale">
+            · Stale
+          </span>
+        ) : null}
+        {/* 摘要吃剩余宽度：窄面板里先压它，不让状态/时间被裁掉。 */}
+        <span className="min-w-0 flex-1 truncate text-micro text-text-secondary" title={label}>
+          {label}
+        </span>
+        {/*
+          动作区：**一个**贴右的图标组，不把可点的东西拆到行的两端。
+          刷新只对陈旧快照有意义，所以它出现在这里但不总在。
+        */}
+        <span data-testid="run-actions" className="flex shrink-0 items-center gap-0.5">
+          {stale ? (
             <Button
               variant="ghost"
               size="xs"
@@ -205,13 +231,9 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
             >
               <RefreshCw aria-hidden="true" className="size-3" />
             </Button>
-          </>
-        ) : null}
-        {/* 摘要吃剩余宽度：窄面板里先压它，不让状态/时间被裁掉。 */}
-        <span className="min-w-0 flex-1 truncate text-micro text-text-secondary" title={label}>
-          {label}
+          ) : null}
+          {action}
         </span>
-        {action}
       </li>
     );
   },

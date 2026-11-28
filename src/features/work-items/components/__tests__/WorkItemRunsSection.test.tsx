@@ -397,6 +397,38 @@ describe('WorkItemRunsSection — 执行状态来源', () => {
   });
 });
 
+describe('WorkItemRunsSection — 动作区（2026-11-28）', () => {
+  /**
+   * 旧版把动作拆到行两端：陈旧的 ↻ 挤在「· Stale」后面（混在元信息中间），Open 单独贴行尾，
+   * 而且一个是图标、一个是文字按钮。同一行的可点目标必须能一次扫到，形态也要一致 ——
+   * 否则用户得先找「哪里能点」，再分辨两种长得不一样的按钮。
+   */
+  it('按钮全部图标化，且集中在行尾的同一个动作区里', async () => {
+    // 默认 `capturedAt` 足够旧 ⇒ 陈旧态，两颗按钮（刷新 + 跳转）都在。
+    api.listWorkItemRuns.mockResolvedValue([run()]);
+    mountSection();
+
+    const list = await screen.findByRole('list', { name: 'Runs' });
+    const row = within(list).getByRole('listitem');
+
+    // 一个动作区，两颗按钮都在里面（不拆到行两端）。
+    const zone = within(row).getByTestId('run-actions');
+    expect(within(zone).getByRole('button', { name: 'Refresh run snapshot' })).toBeInTheDocument();
+    expect(within(zone).getByRole('button', { name: 'Open' })).toBeInTheDocument();
+    expect(within(row).getAllByRole('button')).toHaveLength(2);
+    for (const button of within(zone).getAllByRole('button')) {
+      expect(button).toHaveClass('size-6');
+    }
+
+    // 纯图标：可访问名来自 `aria-label`，行内没有任何可见的按钮文案。
+    expect(within(row).queryByText('Open')).not.toBeInTheDocument();
+    expect(within(row).queryByText('Open team')).not.toBeInTheDocument();
+
+    // 「贴右」的机制：摘要是唯一吃剩余宽度的那一格，动作区因此被推到行尾。
+    expect(within(row).getByText('OpenCode')).toHaveClass('flex-1');
+  });
+});
+
 describe('WorkItemRunsSection — 跳转按钮', () => {
   it('tab 已关闭：Open 置灰并说明「该会话已关闭」（不给一个点了没反应的按钮）', async () => {
     api.listWorkItemRuns.mockResolvedValue([run()]);
