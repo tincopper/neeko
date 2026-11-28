@@ -2094,16 +2094,23 @@ const WorktreeBranchStatusBarWidget = () => { ... };
 ### 判据四：记录列表是**柔和表面中的单行记录**
 
 ```text
-<ul class="rounded-md bg-bg-tertiary p-1 gap-1">       ← 表面 + 留白，不画外框/横线
-  <li class="rounded-md bg-bg-secondary flex items-center"> [single] Running 11/27 12:03  Pi [Open] </li>
+<ul class="rounded-md bg-bg-tertiary p-1 gap-1">         ← 表面 + 留白，不画外框/横线
+  <li class="rounded-md bg-bg-secondary flex items-center">
+    [single] Running 11/27 12:03  Pi            [↻] [↗]
+    └─ 元信息（事实）─┘  └─ 摘要 ─┘           └ 动作区（贴右、图标）
+  </li>
 ```
 
 - 执行区已经位于 Activity 表面内，记录列表用 `bg-bg-tertiary` + `p-1` 承接，行用 `bg-bg-secondary` + 圆角区分；
 - 不使用 `divide-y`、外框或行间横线。连续横线会把窄详情切成条带，留白与相邻表面足够表达层级；
 - 行内元信息（档位 / 状态 / 时间 / 陈旧）一律 `shrink-0`，**只有摘要**吃剩余宽度并 `truncate`
   —— 窄面板里先压摘要，不让状态被裁掉；
-- 跳转按钮降到 `variant="ghost" size="xs"`（`h-7`）；`size="sm"` 的实心按钮在这张列表里
-  比摘要更重，视觉上会变成「按钮列表」；
+- **动作区是一个贴右的图标组，不拆到行两端**：同一行的可点目标要能一次扫到。旧版把陈旧的
+  `↻` 挤在「· Stale」后面（混在元信息中间）、`Open` 文字按钮贴行尾 —— 两处、两种形态。
+  现在统一 `variant="ghost" size="xs" className="size-6 px-1"` + 单颗 `size-3` 图标，
+  完整句子在 `title`，可访问名在 `aria-label`。文字按钮在这张列表里比摘要更重，会把自己变成视觉重心；
+- 刷新只对陈旧快照有意义，所以它出现在动作区里但**不总在**；跳转每一档都可能没有目标
+  （`flow` / 已关闭的 tab / 已删除的团队），此时置灰 + `title` 说明，而不是隐藏；
 - 时间用固定宽度 `MM/DD HH:mm`（`runFreshness.formatCapturedAt`），不用 `toLocaleString()`
   —— 后者 19 个字符且宽度随时区变，把每一行的时间列对齐不了。
 
@@ -2148,8 +2155,8 @@ GitHub 的专属状态仍由头部开关表达。只有实际读失败（可重�
 - `components/__tests__/WorkItemRunsActions.test.tsx`：两个 `group` / 可见文字是名字前缀 /
   三档可见（Flow 恒置灰 + title）/ 理由同容器三句 / 点击与选择器回调。
 - `components/__tests__/WorkItemRunsSection.test.tsx`：列表 `bg-bg-tertiary` + `gap-1` + 无外框/横线 /
-  行 `items-center` 且非 `flex-col` / 标题带计数 / single 走 live-sessions / 未 hydrate 不宣称状态 /
-  已 hydrate 且查不到 ⇒ `unknown`。
+  行 `items-center` 且非 `flex-col` / 标题带计数 / **动作区全部图标且集中在行尾同一容器** /
+  single 走 live-sessions / 未 hydrate 不宣称状态 / 已 hydrate 且查不到 ⇒ `unknown`。
 - `utils/__tests__/runStatus.test.ts`：五个 `SessionState` 原样透传 / 身份判据与 `tabSession` 一致 /
   `runDisplayState` 三档 + `hydrated` 分支 / `openRunTabIds` 只认活跃 Workspace。
 - `utils/__tests__/runFreshness.test.ts`：`MM/DD HH:mm` 形状 + 非法时间占位符。
