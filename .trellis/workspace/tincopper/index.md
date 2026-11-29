@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 514
+- **Total Sessions**: 515
 - **Last Active**: 2026-11-29
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~311 | Active |
+| `journal-10.md` | ~333 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 515 | 2026-11-29 | feat(work-items): P2 single 记录可打开原始 transcript | `9e86d4a2` | `main` |
 | 514 | 2026-11-29 | feat(agent-team): 步骤轨迹稳定 id + 游标分页（P1 执行历史） | `476245d0`, `ebfb504a` | `main` |
 | 513 | 2026-11-29 | fix(work-items): 执行结束语义修正 + 执行历史设计评审入档 | `e0506595`, `6e65db37` | `multi-agent` |
 | 512 | 2026-11-29 | feat(tasks): 工作项状态机落地并记录契约 | `648d1288`, `0d570a7b` | `multi-agent` |

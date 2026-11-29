@@ -309,3 +309,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 515: feat(work-items): P2 single 记录可打开原始 transcript
+<!-- trellis-session: v=2 fp=c1d15f5a7511ac16 -->
+
+**Date**: 2026-11-29
+**Task**: feat(work-items): P2 single 记录可打开原始 transcript
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9e86d4a2` | feat(work-items): open the original transcript of a single run |
+
+### Status
+
+[OK] **Completed**
