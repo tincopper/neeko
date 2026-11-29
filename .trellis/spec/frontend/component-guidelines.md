@@ -2198,3 +2198,24 @@ GitHub 的专属状态仍由头部开关表达。只有实际读失败（可重�
 - `hooks/__tests__/useSettleFinishedRuns.test.ts`：`stopped` 不报（收起视图不是结束）/
   `failed → failed` / 非终态不报 / `null` 不报 / 已终态快照不重复报 / 同一 run 只报一次 /
   team 不走这条路。
+
+### 判据九：不可用的入口要说「我该做什么」，不是一个布尔
+
+置灰的按钮只说「不能点」，用户下一步该做什么得自己猜。而「为什么不能点」往往有**五种以上
+互不相同**的原因，各自的出路完全不同 —— 压成一句「不可用」，最贵的后果是把「开个开关就能看」
+读成「这次执行什么都没留下」。
+
+工作项执行记录的原始 transcript 入口是第一条落地这条判据的：
+
+| 结果 | 出路 |
+| --- | --- |
+| `not-reported` | 去设置里打开 agent CLI hooks（主开关默认关，见 `notification/types.rs`） |
+| `gone` | 重跑一次，或去看终端 |
+| `plain-shell` | 换成 agent 会话重跑 |
+| `unknown` | 等会话列表到位（未 hydrate 不宣称「没了」） |
+| `unsupported` | 这一档的历史在别处（团队板 / flow run） |
+
+判据形状：**判定与渲染分开**。`utils/runStatus.ts::transcriptAvailabilityOf` 是唯一判定点
+（返回判别联合，不是 `T | null`），`RunRowActions` 只把 `kind` 映射成一句 `title`。
+`Record<Exclude<Kind, 'available'>, string>` 让新增一种不可用**编译失败**，而不是静默落到
+某个兜底文案。

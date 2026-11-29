@@ -53,29 +53,68 @@ export function liveSessionForSingleRun(
 }
 
 /**
- * 这条 single 记录的**原生会话地址**（`agentId` + CLI 自己的会话 id）。
+ * 「这条 single 记录能不能打开原始 transcript」——**一个**判定，六种结果。
  *
- * `null` 有三种来源，处理方式**相同**（置灰 + 说明），但含义不同：
+ * # 为什么不是 `TranscriptTarget | null`
  *
- * | 来源 | 含义 |
- * | --- | --- |
- * | 不是 single / 没有会话 | 这档没有 transcript 可看（team 的历史在任务板上） |
- * | 会话没上报 `nativeSessionId` | CLI 没装 hook / 还没上报 —— 「还不知道」，不是「没有」 |
- * | 会话没有 agent | 纯 shell 终端：CLI 不产生会话文件 |
+ * `null` 把五件**用户该做的事完全不同**的情况压成一句含糊的「不可用」：
  *
- * 复合键的铸造归 `conversationIdOf`（conversation 域的唯一入口），本函数只交出两段身份，
- * 让调用方自己拼 `agentId:nativeId` 会把格式变成第二个契约（红线 12 同一条纪律）。
+ * | 结果 | 用户看到 | 用户该做什么 |
+ * | --- | --- | --- |
+ * | `available` | 可点 | 点它 |
+ * | `not-reported` | CLI 还没上报会话 id | 去设置里打开 agent CLI hooks |
+ * | `gone` | 那条会话已经不在了 | 重跑一次，或去看终端 |
+ * | `plain-shell` | 纯 shell 没有 transcript | 换成 agent 会话重跑 |
+ * | `unknown` | 会话列表还没到 | 等一秒 |
+ * | `unsupported` | 这一档的历史在别处 | 去团队板 / 终端 |
+ *
+ * 一句话糊住这五种，最贵的后果是 `not-reported` 被读成「这次执行什么都没留下」——
+ * 而真相是「打开一个开关就能看」（hook 主开关默认关，见 `notification/types.rs`）。
+ *
+ * # `hydrated` 参与判定
+ *
+ * 未 hydrate 时 `session === null` 不代表「会话没了」（判据七第 2 条），所以先报
+ * `unknown`，不宣称 `gone` —— 启动窗口里说「那条会话已经不在了」是假事实。
  */
-export function transcriptTargetOf(
+export type TranscriptAvailability =
+  | { kind: 'available'; target: TranscriptTarget }
+  /** team / flow：历史在任务板或 flow run 上，不在这条记录里。 */
+  | { kind: 'unsupported' }
+  /** live-sessions 快照还没到：现在下任何结论都是猜。 */
+  | { kind: 'unknown' }
+  /** 会话已经不在注册表里（重启 / 关闭 / 进程没了）。 */
+  | { kind: 'gone' }
+  /** 纯 shell 终端：没有 agent，也就没有 CLI 会话文件。 */
+  | { kind: 'plain-shell' }
+  /** 会话在，但 CLI 还没上报原生 id（没装 hook / 这一版不上报）。 */
+  | { kind: 'not-reported' };
+
+/**
+ * 判定一条记录的 transcript 可用性（**唯一**判定点，行组件只渲染）。
+ *
+ * 顺序即契约：先排除「这一档根本没有」与「还不知道」，再看会话是否还在，最后看这个会话
+ * 有没有可寻址的原生 id。反过来判会在启动窗口里把 `unknown` 说成 `gone`。
+ */
+export function transcriptAvailabilityOf(
   run: WorkItemRun,
   session: SessionView | null,
-): TranscriptTarget | null {
-  if (run.mode !== 'single' || session === null) return null;
-  const { agentId, nativeSessionId, workspaceKey } = session;
-  if (agentId === null || nativeSessionId === null) return null;
-  // 单元地址取自**会话自己**的 `workspaceKey`（后端铸造的唯一 key）：记录是历史，用户可能
-  // 已经切到别的项目 / 工作树，用激活单元落键会把 tab 登记到另一棵树下面。
-  return { agentId, nativeSessionId, workspaceKey };
+  hydrated: boolean,
+): TranscriptAvailability {
+  if (run.mode !== 'single' || run.ref.kind !== 'session') return { kind: 'unsupported' };
+  if (!hydrated) return { kind: 'unknown' };
+  if (session === null) return { kind: 'gone' };
+  if (session.agentId === null) return { kind: 'plain-shell' };
+  if (session.nativeSessionId === null) return { kind: 'not-reported' };
+  return {
+    kind: 'available',
+    // 单元地址取自**会话自己**的 `workspaceKey`（后端铸造的唯一 key）：记录是历史，用户可能
+    // 已经切到别的项目 / 工作树，用激活单元落键会把 tab 登记到另一棵树下面。
+    target: {
+      agentId: session.agentId,
+      nativeSessionId: session.nativeSessionId,
+      workspaceKey: session.workspaceKey,
+    },
+  };
 }
 
 /**

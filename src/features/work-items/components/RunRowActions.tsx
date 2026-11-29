@@ -4,7 +4,7 @@ import React from 'react';
 import { Button } from '@/ui/Button';
 
 import type { TeamRunTarget, WorkItemRun } from '../types';
-import type { TranscriptTarget } from '../utils/runStatus';
+import type { TranscriptAvailability, TranscriptTarget } from '../utils/runStatus';
 
 /**
  * 一条执行记录**行尾的动作区**（贴右、一律图标、等高）。
@@ -26,6 +26,24 @@ import type { TranscriptTarget } from '../utils/runStatus';
  * 文字按钮在这张列表里比摘要还重，所以一律图标：完整句子在 `title`，可访问名在
  * `aria-label`。置灰而不隐藏 —— 一个消失的按钮无法解释自己为什么不在。
  */
+/**
+ * 五种「不可点」各自的**下一步**（`available` 不在表里：它可点，`title` 另给）。
+ *
+ * 一句话糊住所有情况是最省事的写法，代价见 `transcriptAvailabilityOf` 的文档：
+ * `not-reported` 只差用户开一个开关，笼统的「不可用」会把「开个开关就能看」读成
+ * 「这次执行什么都没留下」。
+ */
+const TRANSCRIPT_HINT: Record<
+  Exclude<TranscriptAvailability['kind'], 'available' | 'unsupported'>,
+  string
+> = {
+  unknown: 'Waiting for the session list…',
+  gone: 'That session is gone — nothing left to open',
+  'plain-shell': 'Plain shell sessions have no transcript',
+  'not-reported':
+    'This CLI has not reported a session id yet — turn on agent CLI hooks in Settings → Notifications',
+};
+
 interface RunRowActionsProps {
   run: WorkItemRun;
   /** 快照是否陈旧（决定 `↻` 是否出现）。 */
@@ -34,8 +52,8 @@ interface RunRowActionsProps {
   tabOpen: boolean;
   /** 团队地址（`null` = 查不到 / 已删除）。 */
   teamTarget: TeamRunTarget | null;
-  /** 原始 transcript 地址（`null` = 还不知道）。 */
-  transcript: TranscriptTarget | null;
+  /** 原始 transcript 的可用性（六种结果，判定在 `transcriptAvailabilityOf`）。 */
+  transcript: TranscriptAvailability;
   onRefresh: () => void;
   onOpen: (tabId: string) => void;
   onOpenTeam?: (target: TeamRunTarget) => void;
@@ -101,32 +119,35 @@ const RunRowActions: React.FC<RunRowActionsProps> = React.memo(
       与 `↗` 的分工：`↗` 回到那条终端（进程还在时），这条回到 CLI 自己记的会话文件
       （进程没了也还在）。两件事、两个域，所以两个图标。
 
-      `transcript === null` 时说「还不知道」而不是「没有」—— 后者会让人以为这条执行
-      什么都没留下，而真相往往只是这个 CLI 没装 hook。
+      # 置灰的每一句都要说出「我该做什么」
+
+      五种不可用各有不同的下一步（见 `transcriptAvailabilityOf` 的表）。最贵的一种是
+      `not-reported`：它其实只差用户去设置里打开一个开关，而一句笼统的「不可用」会让人
+      以为这次执行什么都没留下。
     */
     const transcriptAction =
-      run.ref.kind === 'session' ? (
+      transcript.kind === 'unsupported' ? null : (
         <Button
           variant="ghost"
           size="xs"
           className="size-6 shrink-0 px-1"
-          disabled={transcript === null || onOpenTranscript === undefined}
+          disabled={transcript.kind !== 'available' || onOpenTranscript === undefined}
           aria-label="Open transcript"
           title={
             onOpenTranscript === undefined
               ? 'The transcript viewer is not available here'
-              : transcript === null
-                ? 'No native session id yet (this CLI may not report one)'
-                : 'Open the original conversation transcript'
+              : transcript.kind === 'available'
+                ? 'Open the original conversation transcript'
+                : TRANSCRIPT_HINT[transcript.kind]
           }
           onClick={() => {
-            if (transcript === null || onOpenTranscript === undefined) return;
-            onOpenTranscript(transcript);
+            if (transcript.kind !== 'available' || onOpenTranscript === undefined) return;
+            onOpenTranscript(transcript.target);
           }}
         >
           <ScrollText aria-hidden="true" className="size-3" />
         </Button>
-      ) : null;
+      );
 
     return (
       <span data-testid="run-actions" className="flex shrink-0 items-center gap-0.5">

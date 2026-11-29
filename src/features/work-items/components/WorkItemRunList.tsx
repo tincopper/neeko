@@ -3,7 +3,11 @@ import React from 'react';
 import type { SessionView } from '@/shared/types/liveSessions';
 
 import type { TeamRunRefreshResult, TeamRunTarget, WorkItemRun } from '../types';
-import { runDisplayState, transcriptTargetOf, type TranscriptTarget } from '../utils/runStatus';
+import {
+  runDisplayState,
+  transcriptAvailabilityOf,
+  type TranscriptTarget,
+} from '../utils/runStatus';
 
 import WorkItemRunRow from './WorkItemRunRow';
 
@@ -76,7 +80,7 @@ const WorkItemRunList: React.FC<WorkItemRunListProps> = React.memo(
               key={record.id}
               run={record}
               state={runDisplayState(record, session, hydrated)}
-              transcript={transcriptTargetOf(record, session)}
+              transcript={transcriptAvailabilityOf(record, session, hydrated)}
               tabOpen={record.ref.kind === 'session' && openTabIds.has(record.ref.id)}
               teamTarget={teamTargets[record.id]?.target ?? null}
               now={now}

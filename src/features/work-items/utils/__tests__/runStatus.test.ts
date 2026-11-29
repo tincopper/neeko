@@ -11,7 +11,7 @@ import {
   liveSessionsForRuns,
   openRunTabIds,
   runDisplayState,
-  transcriptTargetOf,
+  transcriptAvailabilityOf,
 } from '../runStatus';
 
 const WORKSPACE = WorkspaceSession.of('p1', null);
@@ -145,12 +145,12 @@ describe('openRunTabIds', () => {
 });
 
 /**
- * 原始 transcript 的地址（P2）：三段都来自**会话自己**，不从激活项目推。
+ * transcript 的**可用性判定**（P2）：六种结果，每种对应一句不同的、可行动的话。
  *
- * `null` 的三种来源在 UI 上表现相同（置灰 + 说明），但含义不同 —— 尤其是
- * 「CLI 还没上报 nativeSessionId」，那是「还不知道」，不是「没有 transcript」。
+ * 最贵的一种是 `not-reported`：它只差用户去设置里开一个开关，而一句笼统的「不可用」
+ * 会让人以为这次执行什么都没留下。
  */
-describe('transcriptTargetOf', () => {
+describe('transcriptAvailabilityOf', () => {
   const session = (overrides: Partial<SessionView> = {}): SessionView => ({
     ...createSessionView({ sessionId: 'pty_1' }),
     agentId: 'claude-code',
@@ -158,39 +158,50 @@ describe('transcriptTargetOf', () => {
     ...overrides,
   });
 
-  it('交出三段身份：agentId + nativeSessionId + 会话自己的 workspaceKey', () => {
-    expect(transcriptTargetOf(run(), session())).toEqual({
-      agentId: 'claude-code',
-      nativeSessionId: 'native-42',
-      workspaceKey: WorkspaceSession.of('p1', null).key,
+  it('可用的三种身份都来自会话自己（含会话自己的单元地址）', () => {
+    expect(transcriptAvailabilityOf(run(), session(), true)).toEqual({
+      kind: 'available',
+      target: {
+        agentId: 'claude-code',
+        nativeSessionId: 'native-42',
+        workspaceKey: WorkspaceSession.of('p1', null).key,
+      },
     });
   });
 
   it('单元地址取自会话而不是当前激活单元（记录是历史，用户可能已经切走）', () => {
     const other = WorkspaceSession.of('p2', '/w/other');
-    expect(transcriptTargetOf(run(), session({ workspaceKey: other.key }))?.workspaceKey).toBe(
-      other.key,
-    );
+    const result = transcriptAvailabilityOf(run(), session({ workspaceKey: other.key }), true);
+    expect(result.kind === 'available' && result.target.workspaceKey).toBe(other.key);
   });
 
-  it('CLI 还没上报 nativeSessionId ⇒ null（「还不知道」，不是「没有」）', () => {
-    expect(transcriptTargetOf(run(), session({ nativeSessionId: null }))).toBeNull();
+  it('CLI 还没上报原生 id ⇒ not-reported（「开个开关就能看」，不是「没有」）', () => {
+    expect(transcriptAvailabilityOf(run(), session({ nativeSessionId: null }), true)).toEqual({
+      kind: 'not-reported',
+    });
   });
 
-  it('纯 shell 终端（没有 agent）⇒ null', () => {
-    expect(transcriptTargetOf(run(), session({ agentId: null }))).toBeNull();
+  it('纯 shell（没有 agent）⇒ plain-shell', () => {
+    expect(transcriptAvailabilityOf(run(), session({ agentId: null }), true)).toEqual({
+      kind: 'plain-shell',
+    });
   });
 
-  it('会话查不到 ⇒ null', () => {
-    expect(transcriptTargetOf(run(), null)).toBeNull();
+  it('会话不在注册表里 ⇒ gone', () => {
+    expect(transcriptAvailabilityOf(run(), null, true)).toEqual({ kind: 'gone' });
   });
 
-  it('team 记录不走这条路（它的历史在任务板上）', () => {
+  it('未 hydrate ⇒ unknown（启动窗口里不宣称「会话没了」）', () => {
+    expect(transcriptAvailabilityOf(run(), null, false)).toEqual({ kind: 'unknown' });
+  });
+
+  it('team / flow ⇒ unsupported（历史在任务板 / flow run 上）', () => {
     expect(
-      transcriptTargetOf(
+      transcriptAvailabilityOf(
         run({ mode: 'team', ref: { kind: 'team', id: 'team_1', sub: null } }),
         session(),
+        true,
       ),
-    ).toBeNull();
+    ).toEqual({ kind: 'unsupported' });
   });
 });

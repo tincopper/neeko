@@ -719,13 +719,17 @@ describe('WorkItemRunsSection — 原始 transcript', () => {
     });
   });
 
-  it('CLI 还没上报 nativeSessionId：置灰并说「还不知道」（不是「没有」）', async () => {
+  it('CLI 还没上报 nativeSessionId：置灰，并指出「去设置里开 hook」这条出路', async () => {
     mountWithTranscript(vi.fn(), null);
 
     const button = await screen.findByRole('button', { name: 'Open transcript' });
     expect(button).toBeDisabled();
-    // 文案必须区分「还没上报」与「查过了没有」——后者会让人以为这条执行什么都没留下。
-    expect(button).toHaveAttribute('title', expect.stringContaining('may not report one'));
+    // 文案必须区分「还没上报」与「查过了没有」——后者会让人以为这条执行什么都没留下，
+    // 而真相是「打开一个开关就能看」（hook 主开关默认关，见 notification/types.rs）。
+    expect(button).toHaveAttribute(
+      'title',
+      expect.stringContaining('turn on agent CLI hooks in Settings'),
+    );
   });
 
   it('未注入 onOpenTranscript（独立渲染）：按钮置灰并说明', async () => {

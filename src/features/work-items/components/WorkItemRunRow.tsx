@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 
 import type { RunMode, TeamRunTarget, WorkItemRun } from '../types';
 import { formatCapturedAt, isStale } from '../utils/runFreshness';
-import type { RunDisplayState, TranscriptTarget } from '../utils/runStatus';
+import type { RunDisplayState, TranscriptAvailability, TranscriptTarget } from '../utils/runStatus';
 
 import RunRowActions from './RunRowActions';
 
@@ -143,13 +143,11 @@ interface WorkItemRunRowProps {
    */
   onOpenTeam?: (target: TeamRunTarget) => void;
   /**
-   * 这条 single 记录的**原生会话**地址（`agentId` + CLI 自己的会话 id）。
+   * 这条记录能不能打开原始 transcript（六种结果的判定在 `transcriptAvailabilityOf`）。
    *
-   * `null` = 执行域还不知道（CLI 没装 hook / 还没上报）⇒ 入口置灰并说明。
-   * **不要**把 `null` 读成「这条会话没有 transcript」：那是「暂时查不到」，
-   * 与「查过了、确实没有」是两件事（`native_session_id` 的文档同口径）。
+   * 本组件只渲染，不判 —— 每种结果对应一句不同的、**可行动**的话。
    */
-  transcript: TranscriptTarget | null;
+  transcript: TranscriptAvailability;
   /**
    * 点 [≣]：打开这条会话的原始 transcript（conversation 域的中央 tab）。
    *
