@@ -19,6 +19,20 @@ import type { RunState, WorkItemRun } from '../types';
 export type RunDisplayState = RunState | SessionState;
 
 /**
+ * 一条 single 记录的原始 transcript 地址。
+ *
+ * 三段缺一不可：`agentId` + `nativeSessionId` 拼 conversation 域的复合键（铸造点是
+ * `conversationIdOf`），`workspaceKey` 决定 tab 落在哪个单元 —— 三者都来自**会话自己**
+ * （执行域的事实），不从「当前激活项目」推。
+ */
+export interface TranscriptTarget {
+  agentId: string;
+  nativeSessionId: string;
+  /** `WorkspaceSession.key()`（后端铸造；消费侧只用 `fromKey` 反解，不自己拼）。 */
+  workspaceKey: string;
+}
+
+/**
  * 从 single Run 指向的 terminal tab 求出 live-sessions 权威条目。
  *
  * `ref.id` 是导航用的 tab id；agent 状态身份是 tab.data.ptySessionId。身份判定**复用**共享
@@ -36,6 +50,32 @@ export function liveSessionForSingleRun(
   if (tab?.data.kind !== 'terminal') return null;
 
   return tabSession(tab, sessions);
+}
+
+/**
+ * 这条 single 记录的**原生会话地址**（`agentId` + CLI 自己的会话 id）。
+ *
+ * `null` 有三种来源，处理方式**相同**（置灰 + 说明），但含义不同：
+ *
+ * | 来源 | 含义 |
+ * | --- | --- |
+ * | 不是 single / 没有会话 | 这档没有 transcript 可看（team 的历史在任务板上） |
+ * | 会话没上报 `nativeSessionId` | CLI 没装 hook / 还没上报 —— 「还不知道」，不是「没有」 |
+ * | 会话没有 agent | 纯 shell 终端：CLI 不产生会话文件 |
+ *
+ * 复合键的铸造归 `conversationIdOf`（conversation 域的唯一入口），本函数只交出两段身份，
+ * 让调用方自己拼 `agentId:nativeId` 会把格式变成第二个契约（红线 12 同一条纪律）。
+ */
+export function transcriptTargetOf(
+  run: WorkItemRun,
+  session: SessionView | null,
+): TranscriptTarget | null {
+  if (run.mode !== 'single' || session === null) return null;
+  const { agentId, nativeSessionId, workspaceKey } = session;
+  if (agentId === null || nativeSessionId === null) return null;
+  // 单元地址取自**会话自己**的 `workspaceKey`（后端铸造的唯一 key）：记录是历史，用户可能
+  // 已经切到别的项目 / 工作树，用激活单元落键会把 tab 登记到另一棵树下面。
+  return { agentId, nativeSessionId, workspaceKey };
 }
 
 /**

@@ -18,9 +18,9 @@ import { useTeamRunSnapshots } from '../hooks/useTeamRunSnapshots';
 import { useWorkItemRuns } from '../hooks/useWorkItemRuns';
 import { useWorkItemsStore } from '../store/workItemsStore';
 import type { RunMode, TeamRunTarget, WorkItem } from '../types';
-import { runDisplayState } from '../utils/runStatus';
+import type { TranscriptTarget } from '../utils/runStatus';
 
-import WorkItemRunRow from './WorkItemRunRow';
+import WorkItemRunList from './WorkItemRunList';
 import WorkItemRunsActions from './WorkItemRunsActions';
 
 /**
@@ -79,10 +79,16 @@ interface WorkItemRunsSectionProps {
    * 一条「看得见但不可点」的按钮比一个消失的按钮更容易解释。
    */
   onOpenTeam?: (target: TeamRunTarget) => void;
+  /**
+   * 打开某条 single 记录的**原始 transcript**（conversation 域的中央 tab）。
+   *
+   * `undefined` = 未注入（测试 / 独立渲染）：入口置灰并说明，不隐藏。
+   */
+  onOpenTranscript?: (target: TranscriptTarget) => void;
 }
 
 const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
-  ({ item, projectId, showToast, onOpenTeam }) => {
+  ({ item, projectId, showToast, onOpenTeam, onOpenTranscript }) => {
     const { id: workItemId } = item;
     const { runs, loading, error, reload } = useWorkItemRuns(workItemId);
     const agents = usePromptCapableAgents();
@@ -260,33 +266,19 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
           </p>
         )}
 
-        {loading ? (
-          <p role="status" className="mt-1.5 text-micro text-text-muted">
-            Loading runs…
-          </p>
-        ) : displayRuns.length === 0 ? (
-          <p className="mt-1.5 text-micro text-text-muted">No runs yet</p>
-        ) : (
-          <ul aria-label="Runs" className="mt-2 flex flex-col gap-1 rounded-md bg-bg-tertiary p-1">
-            {displayRuns.map((record) => (
-              <WorkItemRunRow
-                key={record.id}
-                run={record}
-                state={runDisplayState(
-                  record,
-                  projections.sessions.byRunId.get(record.id) ?? null,
-                  projections.sessions.hydrated,
-                )}
-                tabOpen={record.ref.kind === 'session' && projections.openTabIds.has(record.ref.id)}
-                teamTarget={snapshots.byRunId[record.id]?.target ?? null}
-                now={now}
-                onRefresh={handleReload}
-                onOpen={handleOpenRun}
-                onOpenTeam={onOpenTeam}
-              />
-            ))}
-          </ul>
-        )}
+        <WorkItemRunList
+          runs={displayRuns}
+          loading={loading}
+          byRunId={projections.sessions.byRunId}
+          hydrated={projections.sessions.hydrated}
+          openTabIds={projections.openTabIds}
+          teamTargets={snapshots.byRunId}
+          now={now}
+          onRefresh={handleReload}
+          onOpen={handleOpenRun}
+          onOpenTeam={onOpenTeam}
+          onOpenTranscript={onOpenTranscript}
+        />
       </section>
     );
   },

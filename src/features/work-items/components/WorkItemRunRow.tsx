@@ -1,12 +1,12 @@
-import { ArrowUpRight, RefreshCw, Users } from 'lucide-react';
 import React from 'react';
 
 import { cn } from '@/lib/utils';
-import { Button } from '@/ui/Button';
 
 import type { RunMode, TeamRunTarget, WorkItemRun } from '../types';
 import { formatCapturedAt, isStale } from '../utils/runFreshness';
-import type { RunDisplayState } from '../utils/runStatus';
+import type { RunDisplayState, TranscriptTarget } from '../utils/runStatus';
+
+import RunRowActions from './RunRowActions';
 
 /**
  * 一条执行记录（design §4.6 的一行：mode 徽标 · 状态 · 时间 · 摘要 · 跳转）。
@@ -142,56 +142,38 @@ interface WorkItemRunRowProps {
    * `undefined` = 未注入（测试 / 独立渲染）：按钮置灰并说明，不隐藏。
    */
   onOpenTeam?: (target: TeamRunTarget) => void;
+  /**
+   * 这条 single 记录的**原生会话**地址（`agentId` + CLI 自己的会话 id）。
+   *
+   * `null` = 执行域还不知道（CLI 没装 hook / 还没上报）⇒ 入口置灰并说明。
+   * **不要**把 `null` 读成「这条会话没有 transcript」：那是「暂时查不到」，
+   * 与「查过了、确实没有」是两件事（`native_session_id` 的文档同口径）。
+   */
+  transcript: TranscriptTarget | null;
+  /**
+   * 点 [≣]：打开这条会话的原始 transcript（conversation 域的中央 tab）。
+   *
+   * `undefined` = 未注入：按钮置灰并说明，不隐藏。
+   */
+  onOpenTranscript?: (target: TranscriptTarget) => void;
 }
 
 const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
-  ({ run, tabOpen, teamTarget, state, now, onRefresh, onOpen, onOpenTeam }) => {
+  ({
+    run,
+    tabOpen,
+    teamTarget,
+    state,
+    now,
+    onRefresh,
+    onOpen,
+    onOpenTeam,
+    transcript,
+    onOpenTranscript,
+  }) => {
     const { capturedAt, label } = run.snapshot;
     const stale = isStale(capturedAt, now);
     const timeTitle = new Date(capturedAt).toISOString();
-
-    /*
-      两档各有一个**真的**目标：`session` 指向终端 tab、`team` 指向团队面板。
-      `flow` 没有引擎也没有视图，所以它不给按钮（放一个就是假按钮）。
-      已关闭的 tab / 已删除的团队同理：留着按钮但置灰 + 一句 title，比「点了没反应」诚实。
-
-      形态一律是 `size-6` 图标按钮：文字按钮在这张列表里比摘要还重，而图标能与 ↻ 等高对齐。
-    */
-    const action =
-      run.ref.kind === 'session' ? (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="size-6 shrink-0 px-1"
-          disabled={!tabOpen}
-          aria-label="Open"
-          title={tabOpen ? 'Switch to that terminal' : 'That session is closed'}
-          onClick={() => onOpen(run.ref.id)}
-        >
-          <ArrowUpRight aria-hidden="true" className="size-3" />
-        </Button>
-      ) : run.ref.kind === 'team' ? (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="size-6 shrink-0 px-1"
-          disabled={teamTarget === null || onOpenTeam === undefined}
-          aria-label="Open team"
-          title={
-            onOpenTeam === undefined
-              ? 'The team panel is not available here'
-              : teamTarget === null
-                ? 'That team is no longer available'
-                : 'Open the team panel'
-          }
-          onClick={() => {
-            if (teamTarget === null || onOpenTeam === undefined) return;
-            onOpenTeam(teamTarget);
-          }}
-        >
-          <Users aria-hidden="true" className="size-3" />
-        </Button>
-      ) : null;
 
     return (
       <li
@@ -215,25 +197,18 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
         <span className="min-w-0 flex-1 truncate text-micro text-text-secondary" title={label}>
           {label}
         </span>
-        {/*
-          动作区：**一个**贴右的图标组，不把可点的东西拆到行的两端。
-          刷新只对陈旧快照有意义，所以它出现在这里但不总在。
-        */}
-        <span data-testid="run-actions" className="flex shrink-0 items-center gap-0.5">
-          {stale ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="size-6 shrink-0 px-1"
-              aria-label="Refresh run snapshot"
-              title="Refresh run snapshot"
-              onClick={onRefresh}
-            >
-              <RefreshCw aria-hidden="true" className="size-3" />
-            </Button>
-          ) : null}
-          {action}
-        </span>
+        {/* 动作区：贴右的图标组，判据与文案都在 `RunRowActions`（三个域三个入口）。 */}
+        <RunRowActions
+          run={run}
+          stale={stale}
+          tabOpen={tabOpen}
+          teamTarget={teamTarget}
+          transcript={transcript}
+          onRefresh={onRefresh}
+          onOpen={onOpen}
+          onOpenTeam={onOpenTeam}
+          onOpenTranscript={onOpenTranscript}
+        />
       </li>
     );
   },

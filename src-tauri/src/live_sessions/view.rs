@@ -49,6 +49,14 @@ pub struct SessionView {
     pub turn_count: u32,
     /// 用户是否已经开始在这个会话里输入（侧栏只列 `true` 的条目）。
     pub has_user_input: bool,
+    /// CLI 自己的会话 id（`--resume` 与 conversation 域的复合键都用它）。
+    ///
+    /// `None` = 这个 CLI 没装 hook / 还没上报 —— 那不是「不支持」，而是「还不知道」：
+    /// 读者必须按「暂时拿不到」处理（禁用入口），不得据此宣称「这条会话没有 transcript」。
+    ///
+    /// 它是 **conversation 域的寻址键**（`conversationIdOf(agentId, nativeSessionId)`），
+    /// 不是本域的状态，也不是 run 身份（红线 12：身份不从别的 id 借）。
+    pub native_session_id: Option<String>,
 }
 
 impl SessionView {
@@ -77,6 +85,7 @@ impl SessionView {
             updated_at: entry.updated_at,
             turn_count: entry.turn_count,
             has_user_input: entry.has_user_input,
+            native_session_id: entry.native_session_id.clone(),
         }
     }
 }
@@ -278,7 +287,29 @@ mod tests {
         assert_eq!(session["hasUserInput"], false, "刚登记 = 还没人用过");
         assert!(session["workspaceKey"].is_string());
         assert_eq!(session["agentId"], serde_json::Value::Null);
+        // 没装 hook 的会话没有原生 id：wire 上必须是 `null`，不是缺键 ——
+        // 缺键与 null 在 TS 里都是 undefined，但把「还没上报」写成缺键会让
+        // 消费侧的 `in` 判断静默走另一条分支。
+        assert_eq!(session["nativeSessionId"], serde_json::Value::Null);
         assert!(json["version"].is_u64());
+    }
+
+    /// 原生会话 id 必须原样上 wire：它是 conversation 域的寻址键。
+    ///
+    /// 变异验证：`from_entry` 里把它填成 `None`（或漏填）→ 本用例必红。
+    #[test]
+    fn the_view_carries_the_native_session_id_when_the_cli_reported_one() {
+        let registry = registry();
+        let mut session = entry("t1", "/proj", None);
+        session.agent_id = Some("claude-code".into());
+        session.native_session_id = Some("native-42".into());
+        registry.register(session);
+
+        let view = registry.snapshot_view();
+        assert_eq!(
+            view.sessions[0].native_session_id.as_deref(),
+            Some("native-42")
+        );
     }
 
     /// wire 上的标题**永远非空**：没有真标题时是身份标签，而不是空串。

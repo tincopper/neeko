@@ -15,6 +15,7 @@ import { GITLAB_PROVIDER_LABEL } from '../providers/gitlabMr';
 import { LINEAR_PROVIDER_LABEL } from '../providers/linearIssues';
 import type { TeamRunTarget } from '../types';
 import { filterWorkItems } from '../utils/filterWorkItems';
+import type { TranscriptTarget } from '../utils/runStatus';
 import {
   localStorageOrNull,
   readViewPreference,
@@ -82,10 +83,12 @@ interface TasksPanelProps {
    * 面板不认识团队域 / dock / 终端：它只把「用户点了这一行的 [Open team]」这件事交出去。
    */
   onOpenTeam?: (target: TeamRunTarget) => void;
+  /** 打开某条 single 记录的原始 transcript（conversation 域的中央 tab）。 */
+  onOpenTranscript?: (target: TranscriptTarget) => void;
 }
 
 const TasksPanel: React.FC<TasksPanelProps> = React.memo(
-  ({ projectId, repoLabel = '', isGitlabWorkspace = false, onOpenTeam }) => {
+  ({ projectId, repoLabel = '', isGitlabWorkspace = false, onOpenTeam, onOpenTranscript }) => {
     const {
       items,
       loading,
@@ -240,6 +243,7 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
                     onDelete={panel.removeSelected}
                     onClose={panel.closeDetail}
                     onOpenTeam={onOpenTeam}
+                    onOpenTranscript={onOpenTranscript}
                   />
                 )
               }

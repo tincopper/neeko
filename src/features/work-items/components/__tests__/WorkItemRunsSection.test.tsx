@@ -38,6 +38,7 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { createAgent, createProject } from '@/testing/factories';
 
 import type { TeamRunRefreshResult, TeamRunTarget, WorkItem, WorkItemRun } from '../../types';
+import type { TranscriptTarget } from '../../utils/runStatus';
 import WorkItemRunsSection from '../WorkItemRunsSection';
 
 const PROJECT_ID = 'p1';
@@ -79,6 +80,7 @@ function mountSection(
   showToast = vi.fn(),
   projectId: string | null = PROJECT_ID,
   onOpenTeam?: (target: TeamRunTarget) => void,
+  onOpenTranscript?: (target: TranscriptTarget) => void,
 ) {
   render(
     <WorkItemRunsSection
@@ -86,6 +88,7 @@ function mountSection(
       projectId={projectId}
       showToast={showToast}
       onOpenTeam={onOpenTeam}
+      onOpenTranscript={onOpenTranscript}
     />,
   );
   return showToast;
@@ -101,7 +104,10 @@ function teamRun(overrides: Partial<WorkItemRun> = {}): WorkItemRun {
   });
 }
 
-function liveSession(state: SessionState): SessionView {
+function liveSession(
+  state: SessionState,
+  nativeSessionId: string | null = 'native-1',
+): SessionView {
   return {
     sessionId: 'pty_1',
     kind: 'terminal',
@@ -115,6 +121,7 @@ function liveSession(state: SessionState): SessionView {
     updatedAt: '2026-11-27T10:00:00Z',
     turnCount: 1,
     hasUserInput: true,
+    nativeSessionId,
   };
 }
 
@@ -404,7 +411,7 @@ describe('WorkItemRunsSection — 动作区（2026-11-28）', () => {
    * 否则用户得先找「哪里能点」，再分辨两种长得不一样的按钮。
    */
   it('按钮全部图标化，且集中在行尾的同一个动作区里', async () => {
-    // 默认 `capturedAt` 足够旧 ⇒ 陈旧态，两颗按钮（刷新 + 跳转）都在。
+    // 默认 `capturedAt` 足够旧 ⇒ 陈旧态，三颗按钮（刷新 + transcript + 跳转）都在。
     api.listWorkItemRuns.mockResolvedValue([run()]);
     mountSection();
 
@@ -415,7 +422,8 @@ describe('WorkItemRunsSection — 动作区（2026-11-28）', () => {
     const zone = within(row).getByTestId('run-actions');
     expect(within(zone).getByRole('button', { name: 'Refresh run snapshot' })).toBeInTheDocument();
     expect(within(zone).getByRole('button', { name: 'Open' })).toBeInTheDocument();
-    expect(within(row).getAllByRole('button')).toHaveLength(2);
+    expect(within(zone).getByRole('button', { name: 'Open transcript' })).toBeInTheDocument();
+    expect(within(row).getAllByRole('button')).toHaveLength(3);
     for (const button of within(zone).getAllByRole('button')) {
       expect(button).toHaveClass('size-6');
     }
@@ -662,5 +670,77 @@ describe('WorkItemRunsSection — Dispatch to team', () => {
       }),
     ).toBeInTheDocument();
     expect(api.dispatchWorkItemToTeam).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 原始 transcript 入口（P2）。
+ *
+ * 与 [Open] 的分工：[Open] 回到那条终端（进程还在时），这条回到 CLI 自己记的会话文件
+ * （进程没了也还在）。两者是不同域的两件事，所以两个图标。
+ */
+describe('WorkItemRunsSection — 原始 transcript', () => {
+  function mountWithTranscript(
+    onOpenTranscript: (target: TranscriptTarget) => void,
+    nativeSessionId: string | null = 'native-1',
+  ) {
+    api.listWorkItemRuns.mockResolvedValue([run()]);
+    useEditorStore.getState().addTab({
+      id: 'tab_1',
+      scope: { kind: 'workspace', session: activeWorkspaceSession(PROJECT_ID as ProjectId) },
+      title: 'OpenCode',
+      data: { kind: 'terminal', agentId: 'opencode', ptySessionId: 'pty_1' },
+    });
+    useLiveSessionsStore
+      .getState()
+      .apply({ version: 1, sessions: [liveSession('running', nativeSessionId)] });
+    render(
+      <WorkItemRunsSection
+        item={item()}
+        projectId={PROJECT_ID}
+        showToast={vi.fn()}
+        onOpenTranscript={onOpenTranscript}
+      />,
+    );
+  }
+
+  it('点 [Open transcript] 交出三段身份（含会话自己的单元地址）', async () => {
+    const onOpenTranscript = vi.fn();
+    mountWithTranscript(onOpenTranscript);
+
+    const button = await screen.findByRole('button', { name: 'Open transcript' });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+
+    expect(onOpenTranscript).toHaveBeenCalledWith({
+      agentId: 'opencode',
+      nativeSessionId: 'native-1',
+      workspaceKey: SPACE,
+    });
+  });
+
+  it('CLI 还没上报 nativeSessionId：置灰并说「还不知道」（不是「没有」）', async () => {
+    mountWithTranscript(vi.fn(), null);
+
+    const button = await screen.findByRole('button', { name: 'Open transcript' });
+    expect(button).toBeDisabled();
+    // 文案必须区分「还没上报」与「查过了没有」——后者会让人以为这条执行什么都没留下。
+    expect(button).toHaveAttribute('title', expect.stringContaining('may not report one'));
+  });
+
+  it('未注入 onOpenTranscript（独立渲染）：按钮置灰并说明', async () => {
+    api.listWorkItemRuns.mockResolvedValue([run()]);
+    useEditorStore.getState().addTab({
+      id: 'tab_1',
+      scope: { kind: 'workspace', session: activeWorkspaceSession(PROJECT_ID as ProjectId) },
+      title: 'OpenCode',
+      data: { kind: 'terminal', agentId: 'opencode', ptySessionId: 'pty_1' },
+    });
+    useLiveSessionsStore.getState().apply({ version: 1, sessions: [liveSession('running')] });
+    render(<WorkItemRunsSection item={item()} projectId={PROJECT_ID} showToast={vi.fn()} />);
+
+    const button = await screen.findByRole('button', { name: 'Open transcript' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', expect.stringContaining('not available here'));
   });
 });

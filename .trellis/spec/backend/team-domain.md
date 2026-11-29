@@ -1599,3 +1599,46 @@ lead → **首层任务**的派发实线 + 任务 DAG（`dependsOn` 虚线）+ �
 
 **变异验证**（三处都能被抓）：把过滤改回 `actor OR subject` → `task_events_only_reads_the_task_side` 红；
 把 `id <` 改成 `id <=` → 跨页用例红；把 `has_more` 恒 `false` → 跨页用例红。
+
+## 2.8 single 档的原始 transcript：地址来自执行域，不来自激活项目（2026-11-30）
+
+`WorkItemRun.ref.id` 是终端 **tab id**（见 `work-items-domain.md` §5.4），它回答「回到那条
+终端」，**不**回答「这次执行留下了什么」。后者在 conversation 域：CLI 自己写的会话文件。
+
+### 2.8.1 `SessionView.native_session_id` 上 wire
+
+live-sessions 一直持有 `native_session_id`（`--resume` 的入参），但它**没上 wire**，
+于是前端只能靠 tab 反查，而 tab 在重启后不存在。
+
+现在 `SessionView` 带上它，语义严格：
+
+| 值 | 含义 | 消费侧 |
+| --- | --- | --- |
+| `Some(id)` | CLI 上报过（hook 或 resume 回填） | 可打开 transcript |
+| `None` | **还没上报**（没装 hook / 这一版 CLI 不上报） | 禁用入口 |
+
+`None` **不是**「这条会话没有 transcript」。把它读成「没有」，会让「CLI 还没说话」变成
+「这次执行什么都没留下」—— 一句假事实。判据：
+`the_view_carries_the_native_session_id_when_the_cli_reported_one` 与 wire 上的
+`nativeSessionId: null`（不是缺键：缺键与 `null` 在 TS 里都是 `undefined`，但缺键会让
+消费侧的 `in` 判断静默走另一条分支）。
+
+### 2.8.2 复合键与单元地址各只有一个铸造点
+
+| 片段 | 唯一铸造点 |
+| --- | --- |
+| `agentId:nativeId` | `conversationIdOf`（前端）/ `parse_conversation_id`（Rust） |
+| 单元地址 | `SessionView.workspaceKey`（后端铸造）→ `WorkspaceSession.fromKey`（严格 codec） |
+
+**不要**用激活项目顶替 `workspaceKey`：执行记录是历史，用户可能已经切到别的项目 / 工作树，
+用激活单元落键会把 tab 登记到另一棵树下面（进程接得上、只是归属错位）。
+
+### 2.8.3 两个入口是两个域，不共用一个图标
+
+| 图标 | 目标 | 域 |
+| --- | --- | --- |
+| `↗` | 那条终端 tab（进程还在时） | terminal |
+| `≣` | CLI 自己记的会话文件（进程没了也还在） | conversation |
+
+判据（前端）：`transcriptTargetOf` 的三段都取自会话自己 /
+`nativeSessionId === null` 时交出 `null`（「还不知道」）/ 纯 shell 与 team 档都不给地址。

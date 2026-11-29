@@ -75,6 +75,16 @@ export interface SessionView {
    * `isListedSession`：还要求已有**真标题**，占位标签不算）。
    */
   hasUserInput: boolean;
+  /**
+   * CLI 自己的会话 id（`--resume` 与 conversation 域的复合键都用它）。
+   *
+   * `null` = 这个 CLI 没装 hook / 还没上报 —— 那是「还不知道」，不是「不支持」：
+   * 消费侧据此**禁用**入口，不得宣称「这条会话没有 transcript」。
+   *
+   * 复合键走 `conversationIdOf(agentId, nativeSessionId)`（唯一铸造点），
+   * 不要自己拼 `agentId:nativeId`。
+   */
+  nativeSessionId: string | null;
 }
 
 /**

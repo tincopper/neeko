@@ -2,6 +2,7 @@ import React from 'react';
 
 import type { ShowToast } from '../hooks/useRunSingleWorkItem';
 import type { StagePlan, TeamRunTarget } from '../types';
+import type { TranscriptTarget } from '../utils/runStatus';
 import type { TaskItem } from '../viewModel';
 
 import WorkItemDetail from './WorkItemDetail';
@@ -39,10 +40,23 @@ interface WorkItemDetailPaneProps {
   onClose: () => void;
   /** 打开某条 team 记录指向的团队面板（本组件只转发）。 */
   onOpenTeam?: (target: TeamRunTarget) => void;
+  /** 打开某条 single 记录的原始 transcript（本组件只转发）。 */
+  onOpenTranscript?: (target: TranscriptTarget) => void;
 }
 
 const WorkItemDetailPane: React.FC<WorkItemDetailPaneProps> = React.memo(
-  ({ item, plan, projectId, showToast, onMove, onEdit, onDelete, onClose, onOpenTeam }) => {
+  ({
+    item,
+    plan,
+    projectId,
+    showToast,
+    onMove,
+    onEdit,
+    onDelete,
+    onClose,
+    onOpenTeam,
+    onOpenTranscript,
+  }) => {
     return (
       <WorkItemDetail
         item={item}
@@ -54,6 +68,7 @@ const WorkItemDetailPane: React.FC<WorkItemDetailPaneProps> = React.memo(
         onDelete={onDelete}
         onClose={onClose}
         onOpenTeam={onOpenTeam}
+        onOpenTranscript={onOpenTranscript}
       />
     );
   },

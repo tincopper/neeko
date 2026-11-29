@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionState, SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { createSessionView } from '@/testing/factories';
 
 import type { WorkItemRun } from '../../types';
 import {
@@ -10,6 +11,7 @@ import {
   liveSessionsForRuns,
   openRunTabIds,
   runDisplayState,
+  transcriptTargetOf,
 } from '../runStatus';
 
 const WORKSPACE = WorkspaceSession.of('p1', null);
@@ -139,5 +141,56 @@ describe('openRunTabIds', () => {
   it('App 空间 tab（无 Workspace 身份）不算作可跳转目标', () => {
     const appTab = tab({ id: 'tab_app', scope: { kind: 'app' } as Tab['scope'] });
     expect(openRunTabIds([appTab], WORKSPACE).size).toBe(0);
+  });
+});
+
+/**
+ * 原始 transcript 的地址（P2）：三段都来自**会话自己**，不从激活项目推。
+ *
+ * `null` 的三种来源在 UI 上表现相同（置灰 + 说明），但含义不同 —— 尤其是
+ * 「CLI 还没上报 nativeSessionId」，那是「还不知道」，不是「没有 transcript」。
+ */
+describe('transcriptTargetOf', () => {
+  const session = (overrides: Partial<SessionView> = {}): SessionView => ({
+    ...createSessionView({ sessionId: 'pty_1' }),
+    agentId: 'claude-code',
+    nativeSessionId: 'native-42',
+    ...overrides,
+  });
+
+  it('交出三段身份：agentId + nativeSessionId + 会话自己的 workspaceKey', () => {
+    expect(transcriptTargetOf(run(), session())).toEqual({
+      agentId: 'claude-code',
+      nativeSessionId: 'native-42',
+      workspaceKey: WorkspaceSession.of('p1', null).key,
+    });
+  });
+
+  it('单元地址取自会话而不是当前激活单元（记录是历史，用户可能已经切走）', () => {
+    const other = WorkspaceSession.of('p2', '/w/other');
+    expect(transcriptTargetOf(run(), session({ workspaceKey: other.key }))?.workspaceKey).toBe(
+      other.key,
+    );
+  });
+
+  it('CLI 还没上报 nativeSessionId ⇒ null（「还不知道」，不是「没有」）', () => {
+    expect(transcriptTargetOf(run(), session({ nativeSessionId: null }))).toBeNull();
+  });
+
+  it('纯 shell 终端（没有 agent）⇒ null', () => {
+    expect(transcriptTargetOf(run(), session({ agentId: null }))).toBeNull();
+  });
+
+  it('会话查不到 ⇒ null', () => {
+    expect(transcriptTargetOf(run(), null)).toBeNull();
+  });
+
+  it('team 记录不走这条路（它的历史在任务板上）', () => {
+    expect(
+      transcriptTargetOf(
+        run({ mode: 'team', ref: { kind: 'team', id: 'team_1', sub: null } }),
+        session(),
+      ),
+    ).toBeNull();
   });
 });

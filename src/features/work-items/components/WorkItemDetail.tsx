@@ -7,6 +7,7 @@ import { Button } from '@/ui/Button';
 
 import type { ShowToast } from '../hooks/useRunSingleWorkItem';
 import type { StagePlan, TeamRunTarget } from '../types';
+import type { TranscriptTarget } from '../utils/runStatus';
 import type { TaskItem } from '../viewModel';
 
 import PrTaskSection, { NO_EXTERNAL_LINK, type PrExternalLink } from './PrTaskSection';
@@ -84,10 +85,23 @@ interface WorkItemDetailProps {
   onClose: () => void;
   /** 打开某条 team 记录指向的团队面板（跨域动作，由 app 层 wrapper 注入）。 */
   onOpenTeam?: (target: TeamRunTarget) => void;
+  /** 打开某条 single 记录的原始 transcript（conversation 域的中央 tab）。 */
+  onOpenTranscript?: (target: TranscriptTarget) => void;
 }
 
 const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
-  ({ item, plan, projectId, showToast, onMove, onEdit, onDelete, onClose, onOpenTeam }) => {
+  ({
+    item,
+    plan,
+    projectId,
+    showToast,
+    onMove,
+    onEdit,
+    onDelete,
+    onClose,
+    onOpenTeam,
+    onOpenTranscript,
+  }) => {
     const isLocal = item.source === 'local';
     /**
      * PR / MR 的外部链接状态（由 `PrTaskSection` 上报；本地工作项永远是空态）。
@@ -251,6 +265,7 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
                   projectId={projectId}
                   showToast={showToast}
                   onOpenTeam={onOpenTeam}
+                  onOpenTranscript={onOpenTranscript}
                 />
               </section>
             </>
