@@ -1308,7 +1308,7 @@ Run      一次派发（work_item_run 现在的行）
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
 | P0 | 语义修正（`unknown` / `stopped` 不算结束、推进先于快照） | ✅ 2026-11-30 |
-| P1 | 接通已有 team 历史：稳定事件 ID + cursor 分页 + 工作项内只读入口 | ⬜ 不动数据模型 |
+| P1 | 接通已有 team 历史：稳定事件 ID + cursor 分页（`11-29-execution-history`） | ✅ 2026-11-30（工作项内只读入口归 P2） |
 | P2 | single 关联与结果：复用 conversation transcript，不支持则诚实降级 | ⬜ |
 | P3 | Run/Attempt 分层 + 人工决策（approve / reject / retry）绑定结果版本 | ⬜ 唯一需要迁移 |
 

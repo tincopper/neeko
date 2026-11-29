@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/team-domain.md", "reason": "步骤轨迹读面、审计表结构与分页契约"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增读命令的薄层与阻塞池边界"}
+{"file": ".trellis/spec/backend/persistence-and-cache.md", "reason": "team_event 表与索引、只追加表的读法"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "IPC wrapper 形状与 camelCase 契约"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "分页/边界用例与临时资源边界"}

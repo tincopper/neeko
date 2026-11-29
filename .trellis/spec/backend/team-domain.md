@@ -1534,3 +1534,68 @@ lead → **首层任务**的派发实线 + 任务 DAG（`dependsOn` 虚线）+ �
 
 建队成功、队长没起来 ⇒ 库里留下一支「有队长行、无进程」的团队，这是**刻意接受**的可查询状态
 （同 `team_spawn` 的失败语义）。回滚会删掉用户刚建的队，而失败原因可能只是 CLI 二进制没装。
+
+## 2.7 步骤轨迹的读面：稳定身份 + 游标分页（2026-11-30）
+
+`team_event` 一直是「任务每一步做了什么」的唯一记录，但读面有两个缺口，导致它**看不全也认
+不稳**：视图不带 `id`（前端只能按下标认行），且只有「最近 50 条」这一档（超过 50 步的长任务，
+前面发生的事在 UI 上永久不可见）。
+
+### 2.7.1 两个读面，一份判据
+
+| 命令 | 载荷 | 用途 |
+| --- | --- | --- |
+| `team_task_detail` | `TaskDetail`（正文 + 最近 `MAX_TASK_EVENTS` 条 + `eventsTruncated`） | 点开一次拉一屏 |
+| `team_task_events` | `TaskEventsPage { events, hasMore }` | 一路往回翻 |
+
+两条命令**不合并**：详情带正文（可能是一整篇派活文档），合成一条会让每次翻页都重传正文。
+
+### 2.7.2 `MemberEventView.id` 是什么、不是什么
+
+`id` = `team_event.id`（`AUTOINCREMENT`，写入顺序即时间顺序），用途只有两个：列表 key 与
+翻页游标。
+
+- **不是**任务身份（那是 `TaskRef { team_id, id }`）；
+- **不是** run 身份（那是 `WorkItemRun.id`）；
+- **不是**成员身份。
+
+红线 12 的同一条纪律：身份不从别的 id 借。拿审计行 id 去定位任务，得到的是「另一条链上的
+一个数」。
+
+### 2.7.3 游标是 `id < before_id`，不是 offset
+
+这张表**只追加**：翻页期间新事件插在最前面，offset 分页会把看过的行重新交回来（或把没看过的
+挤掉）。`before_id` 以「上一页最旧那条」为界，翻过的部分无论期间追加多少行都是稳定的。
+
+- `before_id = None` → 最新一页；
+- 严格早于：传上一页最旧那条的 id，它自己不得再出现；
+- `limit` 夹到 `1..=MAX_TASK_EVENTS`（超上界**夹住**，不报错 —— 报错会把分页推回给每个调用方）；
+- 多读一行判 `has_more`（不额外 `COUNT(*)`：只追加的大表上那是全表扫）。
+
+### 2.7.4 只按 `subject` 过滤（不要照抄 `member_events`）
+
+`member_events` 用 `actor = ? OR subject = ?`，因为「别人对我动手」那一列对**成员**成立
+（队长关成员：`actor = lead`、`subject = member`）。
+
+对**任务**不成立：任务永远不是审计的 `actor`。照抄会多一个永不命中的条件；更糟的是，一旦有人
+回填 `actor = <task id>` 的行（脚本、迁移），任务轨迹里就会冒出「任务自己干的事」这种不存在的
+语义。
+
+判据：`task_events_only_reads_the_task_side`（造一条 `actor = t1 / subject = t2` 的噪声行，
+断言它不出现）。
+
+### 2.7.5 未知任务必须 `NotFound`，不许返回空页
+
+空页会被读成「这条任务没有历史」，而真实原因是「任务没了 / 记录不可查」—— 两句在 UI 上的后果
+完全不同（前者让人以为活没干，后者该提示记录已不可查）。
+
+### 2.7.6 测试
+
+- `store::task_events`：跨页无重复无遗漏（120 条 / 每页 50 / 三页，断言并集 = 全集且严格降序）/
+  游标严格早于 / 只按 `subject` / 刚好装满一页不算还有。
+- `view::task_events`：未知任务与未知团队都 `NotFound` / `limit` 超上界被夹住。
+- 前端 `TeamTaskCenterView`：截断时出现「Load earlier steps」/ 点击追加且按 `id` 去重 /
+  `hasMore=false` 后按钮消失 / 翻页失败保留已加载行 + 可重试错误。
+
+**变异验证**（三处都能被抓）：把过滤改回 `actor OR subject` → `task_events_only_reads_the_task_side` 红；
+把 `id <` 改成 `id <=` → 跨页用例红；把 `has_more` 恒 `false` → 跨页用例红。
