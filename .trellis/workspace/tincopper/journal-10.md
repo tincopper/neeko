@@ -263,3 +263,26 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 513: fix(work-items): 执行结束语义修正 + 执行历史设计评审入档
+<!-- trellis-session: v=2 fp=fe69763c5f82a8fa -->
+
+**Date**: 2026-11-29
+**Task**: fix(work-items): 执行结束语义修正 + 执行历史设计评审入档
+**Branch**: `multi-agent`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e0506595` | fix(work-items): stop calling a dead session a finished run |
+| `6e65db37` | docs(task): record the execution-history design review |
+
+### Status
+
+[OK] **Completed**
