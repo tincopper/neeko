@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 511
+- **Total Sessions**: 512
 - **Last Active**: 2026-11-29
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~242 | Active |
+| `journal-10.md` | ~265 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 512 | 2026-11-29 | feat(tasks): 工作项状态机落地并记录契约 | `648d1288`, `0d570a7b` | `multi-agent` |
 | 511 | 2026-11-29 | feat(tasks): 工作项状态机（自动流转 + 人工闸门） | - | `multi-agent` |
 | 510 | 2026-11-27 | fix(tasks): Runs 状态接入 agent 执行域 | - | `multi-agent` |
 | 509 | 2026-11-27 | polish(tasks): 详情改为右侧浮动卡片 | - | `multi-agent` |

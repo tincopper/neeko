@@ -240,3 +240,26 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 512: feat(tasks): 工作项状态机落地并记录契约
+<!-- trellis-session: v=2 fp=2c712ef59bf33f3b -->
+
+**Date**: 2026-11-29
+**Task**: feat(tasks): 工作项状态机落地并记录契约
+**Branch**: `multi-agent`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `648d1288` | feat(work-items): drive the stage machine from execution events |
+| `0d570a7b` | docs(spec): record the work-item state machine contract |
+
+### Status
+
+[OK] **Completed**
