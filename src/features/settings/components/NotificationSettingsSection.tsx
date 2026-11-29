@@ -8,7 +8,8 @@
  *   未显式覆盖的事件在勾选变更时写入显式布尔值。
  * 持久化走既有 config.json 域薄命令；保存失败回滚本地态并提示。
  *
- * 外部 CLI hooks 的开关面与状态呈现在 [`CliHooksSection`]（按职责拆出，见组件规模红线）。
+ * 外部 CLI hooks 的开关面**不在这里**：它决定的是 agent 能力（状态 / 标题 / 恢复），
+ * 已移到 Settings → Agents（`AgentHooksSettingsSection`）。
  */
 
 import { BellOff, Check } from 'lucide-react';
@@ -27,8 +28,6 @@ import {
 } from '@/shared/types/notification';
 import { runConfigWrite } from '@/shared/utils/configWriteGate';
 import { Button, Switch } from '@/ui';
-
-import CliHooksSection from './CliHooksSection';
 
 /** 类别开关字段与展示名（与后端三层开关第二层一一对应）。 */
 const CLASS_ROWS: Array<{ field: 'actionRequired' | 'completed' | 'failed'; label: string }> = [
@@ -66,8 +65,6 @@ const NotificationSettingsSection: React.FC = () => {
    * 基线仍取 ref（渲染期闭包在快速连点下是旧值），失败回读磁盘现值 —— 单一事实源在磁盘。
    */
   const settingsRef = useRef<NotificationSettings | null>(null);
-  /** 主开关每次成功落盘后递增：驱动 [`CliHooksSection`] 同步文件面（它自有该知识）。 */
-  const [hooksSyncToken, setHooksSyncToken] = useState(0);
   const { notify } = useNotify();
 
   const publish = useCallback((next: NotificationSettings) => {
@@ -91,13 +88,8 @@ const NotificationSettingsSection: React.FC = () => {
       if (!base) return;
       const next = { ...base, ...patch };
       publish(next);
-      const hooksToggled = patch.cliHooks !== undefined && patch.cliHooks !== base.cliHooks;
       void runConfigWrite(async () => {
         await saveNotificationSettings(next);
-        // 开关变更后联动文件面（agent 域命令）：先持久化意图，再安装/卸载 —— 顺序即
-        // 「设置是意图、文件是事实」的收敛方向；失败时把意图回滚为磁盘前值并提示。
-        // 具体同步逻辑在 CliHooksSection（它持有逐 CLI 覆盖表与状态），此处只递 token。
-        if (hooksToggled) setHooksSyncToken((n) => n + 1);
       }).catch(async () => {
         const current = await getNotificationSettings();
         publish(current);
@@ -183,12 +175,6 @@ const NotificationSettingsSection: React.FC = () => {
           </SettingRow>
         );
       })}
-
-      <CliHooksSection
-        master={settings.cliHooks}
-        onMasterChange={(checked) => void update({ cliHooks: checked })}
-        syncToken={hooksSyncToken}
-      />
 
       <div className="flex items-center gap-3 mt-4">
         <Button

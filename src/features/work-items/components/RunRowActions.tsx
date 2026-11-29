@@ -41,7 +41,7 @@ const TRANSCRIPT_HINT: Record<
   gone: 'That session is gone — nothing left to open',
   'plain-shell': 'Plain shell sessions have no transcript',
   'not-reported':
-    'This CLI has not reported a session id yet — turn on agent CLI hooks in Settings → Notifications',
+    'This CLI has not reported a session id yet — turn on agent CLI hooks in Settings → Agents',
 };
 
 interface RunRowActionsProps {

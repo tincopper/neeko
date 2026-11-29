@@ -34,6 +34,14 @@ export interface NotificationSettings {
    * 落在 config.json 的 `agentHookSources` 键（见 `agent/hooks/install/config/settings.rs`
    * 的分工说明）—— 写进本类型会让核心域出现 CLI 名字（父任务 design T4 禁止的形态）。 */
   cliHooks: boolean;
+  /**
+   * 「是否已经向用户征询过装 hook」（默认 `false`）。
+   *
+   * 与 `cliHooks` 是两件事：那个是「同意了吗」，这个是「问过没有」。只有一个布尔时，
+   * 用户拒绝后每次进入相关界面都要再问一遍（骚扰），或者默认就当问过（于是永远没人
+   * 被告知有这条能力）。
+   */
+  cliHooksPrompted: boolean;
   /** 节流与合并窗口（秒）——UI 高级项。 */
   throttleSecs: number;
   mergeWindowSecs: number;
@@ -104,6 +112,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   eventOverrides: {},
   suppressWhenFocused: true,
   cliHooks: false,
+  cliHooksPrompted: false,
   throttleSecs: 2,
   mergeWindowSecs: 3,
   bodyMaxChars: 200,

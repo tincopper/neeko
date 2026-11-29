@@ -1074,3 +1074,35 @@ rows.filter((r) => !r.selfSupplied)
 所以判据不是「投影文件放生产者还是消费者」，而是「**让谁依赖谁**」。
 新增消费者时按此判定；若你选择把投影放进 `ingest/`，必须在同一 diff 里说明为什么它值得
 让 hooks 依赖你的域。
+
+## 6. 两个布尔：`cli_hooks`（同意了吗）vs `cli_hooks_prompted`（问过没有）（2026-11-30）
+
+只有一个布尔时，「用户拒绝过」与「从没问过」是同一种状态，于是二选一：
+
+- 每次进入相关界面都再问一遍（骚扰）；
+- 干脆不问（这条能力永远不可发现）。
+
+`cli_hooks_prompted` 补上第二维。两条纪律：
+
+| 字段 | 语义 | 参与 `effective()` | 默认 |
+| --- | --- | --- | --- |
+| `cli_hooks` | 用户**同意**了吗（权限） | ✅ | `false` |
+| `cli_hooks_prompted` | 我们**问过**了吗（交互历史） | ❌ | `false` |
+
+- 老配置无 `cli_hooks_prompted` ⇒ serde `default` 补 `false` ⇒ 会被问一次。补 `true` 等于
+  假装问过，那正是「用户从不知道有这条能力」的成因。
+- **默认值不变**：`cli_hooks` 仍 `false`。问过 ≠ 同意；同意仍然要求用户显式点一下。
+- 判据：`settings_serializes_with_camel_case_keys`（两个键都在 wire 上）+
+  `a_config_without_the_prompted_key_is_treated_as_never_asked`（补 false 且归一化不动它）。
+
+### 6.1 入口归位：它属于 Agents，不属于 Notifications
+
+主开关住在 `NotificationSettings` 是因为它**最早的用户是通知**，但它决定的是「Neeko 能不能
+读到 agent 的状态 / 标题 / 恢复入口」—— 与「系统横幅要不要弹」是两件事。设置面已移到
+Settings → Agents（`AgentHooksSettingsSection`），数据面仍是同一个字段：本组件只是换入口，
+**不复制权限事实**。
+
+写入必须**在全局门内先读现值再合并**（`runConfigWrite` + `getNotificationSettings`）：
+`saveNotificationSettings` 是整份 load-modify-save，拿挂载快照当基线会把别的面板期间改过的
+键吃掉，且没有任何报错。判据：
+`merges onto the value read inside the write gate, not the mount snapshot`。

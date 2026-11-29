@@ -3,6 +3,7 @@ import React from 'react';
 import type { AgentConfig, AppConfig } from '@/shared/types';
 import { Switch } from '@/ui';
 
+import AgentHooksSettingsSection from './AgentHooksSettingsSection';
 import BuiltInAgentsSection from './BuiltInAgentsSection';
 import CustomAgentsSection from './CustomAgentsSection';
 
@@ -84,6 +85,9 @@ const AgentsPanel: React.FC<AgentsPanelProps> = ({
       </div>
 
       {/* ── Built-in Agents ───────────────────────────────────────────── */}
+      {/* 外部 CLI 状态上报：入口在这里，而不是「通知」分区（见组件文档）。 */}
+      <AgentHooksSettingsSection />
+
       <BuiltInAgentsSection
         builtinAgents={builtinAgents}
         skillPathEditingAgentId={skillPathEditingAgentId}

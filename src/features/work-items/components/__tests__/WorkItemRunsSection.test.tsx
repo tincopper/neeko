@@ -728,7 +728,7 @@ describe('WorkItemRunsSection — 原始 transcript', () => {
     // 而真相是「打开一个开关就能看」（hook 主开关默认关，见 notification/types.rs）。
     expect(button).toHaveAttribute(
       'title',
-      expect.stringContaining('turn on agent CLI hooks in Settings'),
+      expect.stringContaining('turn on agent CLI hooks in Settings → Agents'),
     );
   });
 

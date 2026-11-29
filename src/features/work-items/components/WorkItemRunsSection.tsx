@@ -20,6 +20,7 @@ import { useWorkItemsStore } from '../store/workItemsStore';
 import type { RunMode, TeamRunTarget, WorkItem } from '../types';
 import type { TranscriptTarget } from '../utils/runStatus';
 
+import AgentHooksHint from './AgentHooksHint';
 import WorkItemRunList from './WorkItemRunList';
 import WorkItemRunsActions from './WorkItemRunsActions';
 
@@ -242,6 +243,9 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
             <RefreshCw aria-hidden="true" className="size-3" />
           </button>
         </header>
+
+        {/* 一次性提示：hooks 关着且没问过时，解释「为什么读不到会话」并给一次选择。 */}
+        {displayRuns.some((record) => record.mode === 'single') ? <AgentHooksHint /> : null}
 
         <WorkItemRunsActions
           agentId={agentId}

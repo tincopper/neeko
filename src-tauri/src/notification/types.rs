@@ -162,6 +162,15 @@ pub struct NotificationSettings {
     /// 故此处刻意不写具体落点函数名 —— 联动契约（主开关 vs 逐 CLI 覆盖的分工）见
     /// `.trellis/spec/backend/agent-hooks-domain.md`「两个开关的分工」。
     pub cli_hooks: bool,
+    /// 「是否已经向用户征询过装 hook」（默认 `false`）。
+    ///
+    /// 与 [`Self::cli_hooks`] 是**两件事**：那个是「同意了吗」，这个是「问过没有」。
+    /// 只有一个布尔时，用户拒绝后每次进入相关界面都要再问一遍（骚扰），或者默认就当问过
+    ///（于是永远没人被告知有这条能力）。两个布尔才能表达「问过一次、答案是不要」。
+    ///
+    /// 它**不参与** `effective()` 判定（那只看 `cli_hooks` 与逐 CLI 覆盖）—— 它是交互历史，
+    /// 不是权限。
+    pub cli_hooks_prompted: bool,
     /// 同实例同事件最小间隔秒数（默认 2）。u64 而非 Duration：serde 进 config.json 友好。
     pub throttle_secs: u64,
     /// Completed 类合并窗口秒数（默认 3）。
@@ -180,6 +189,7 @@ impl Default for NotificationSettings {
             event_overrides: HashMap::new(),
             suppress_when_focused: true,
             cli_hooks: false,
+            cli_hooks_prompted: false,
             throttle_secs: 2,
             merge_window_secs: 3,
             body_max_chars: 200,
@@ -210,6 +220,7 @@ impl NotificationSettings {
             event_overrides,
             suppress_when_focused,
             cli_hooks,
+            cli_hooks_prompted,
             throttle_secs,
             merge_window_secs,
             body_max_chars,
@@ -221,6 +232,7 @@ impl NotificationSettings {
             failed,
             suppress_when_focused,
             cli_hooks,
+            cli_hooks_prompted,
             throttle_secs: if (1..=3600).contains(&throttle_secs) {
                 throttle_secs
             } else {
@@ -396,11 +408,30 @@ mod tests {
             "mergeWindowSecs",
             "bodyMaxChars",
             "eventOverrides",
+            "cliHooks",
+            "cliHooksPrompted",
         ] {
             assert!(
                 keys.iter().any(|k| *k == expected),
                 "missing camel key {expected}"
             );
         }
+
+        // 两个布尔都必须上 wire：只有 `cliHooks` 时前端无法表达「问过、答案是不要」，
+        // 症状是每次进入执行区都再问一遍（骚扰）或永远没人被问（能力不可发现）。
+        assert_eq!(json["cliHooks"], serde_json::Value::Bool(false));
+        assert_eq!(json["cliHooksPrompted"], serde_json::Value::Bool(false));
+    }
+
+    /// 老配置没有 `cliHooksPrompted` 键 ⇒ 补 `false`（于是会被问一次）。
+    ///
+    /// 这是刻意的：旧用户从来没被问过，补 `true` 等于假装问过。
+    #[test]
+    fn a_config_without_the_prompted_key_is_treated_as_never_asked() {
+        let json = serde_json::json!({ "cliHooks": false });
+        let settings: NotificationSettings = serde_json::from_value(json).expect("decode");
+        assert!(!settings.cli_hooks_prompted);
+        // 归一化不得动它（它是交互历史，不是需要夹取的数值）。
+        assert!(!settings.normalized().cli_hooks_prompted);
     }
 }
