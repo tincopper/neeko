@@ -377,3 +377,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 518: fix(work-items): transcript 置灰改为可行动提示（判据九）
+<!-- trellis-session: v=2 fp=fd17b8608bf065be -->
+
+**Date**: 2026-11-29
+**Task**: fix(work-items): transcript 置灰改为可行动提示（判据九）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b94c441b` | fix(work-items): tell the user what to do when the transcript entry is grey |
+
+### Status
+
+[OK] **Completed**
