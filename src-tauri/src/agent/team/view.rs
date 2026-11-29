@@ -338,13 +338,24 @@ pub struct TaskDetail {
 /// 任务步骤轨迹的读取上界（与 `MAX_MEMBER_EVENTS` 同一量级）。
 pub const MAX_TASK_EVENTS: usize = 50;
 
-/// 一条审计记录的**成员详情视图**（**不**带 `id` / `team_id`：抽屉已经知道它在看谁）。
+/// 一条审计记录的**成员详情视图**（**不**带 `team_id`：抽屉已经知道它在看谁）。
 ///
 /// `kind` 是开集字符串（见 `store::TeamEventRecord` 的文档）—— 前端不得把它当封闭枚举用，
 /// 未知类别要能原样显示，否则一次新增事件类型会让抽屉里的那一行变成空白。
+///
+/// # 为什么带 `id`（2026-11-30）
+///
+/// 没有它，读者只能按**数组下标**认行：翻页时新事件插到最前面会让所有下标平移（React key
+/// 漂移、去重无从谈起），「这条我看过了」也只能靠内容比较。`id` 是 `team_event` 的
+/// `AUTOINCREMENT` 主键，写入顺序即时间顺序，也是分页游标本身。
+///
+/// 它**不是**任务身份也不是 run 身份：审计行身份只用来定位「这一行」，别拿它当
+/// `TaskRef` 或 `runId` 用（红线 12：身份不从别的 id 借）。
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberEventView {
+    /// 审计行 id（`team_event.id`，稳定且单调递增）。
+    pub id: i64,
     /// 发生时间（epoch 毫秒）。
     pub at: i64,
     /// 事件类别（`claim` / `update` / `signal` / `close_member` …）。
@@ -355,6 +366,22 @@ pub struct MemberEventView {
     pub subject: Option<String>,
     /// 附加上下文（后端写的短文本）。
     pub detail: Option<String>,
+}
+
+/// 审计行 → 视图（**唯一**投影点：详情、成员抽屉、分页三个读面共用）。
+///
+/// `append_event` 之后的行一定有 id；读路径的记录来自 `SELECT`，所以 `None` 只可能来自
+/// 一条未落库的记录。退化成 0 而不是 panic：一条事件缺 id 可以忍，整个详情页炸掉不行
+/// （与 `cursor::into_entry` 的时间戳降级同一口径）。
+fn event_view(record: crate::agent::team::store::TeamEventRecord) -> MemberEventView {
+    MemberEventView {
+        id: record.id.unwrap_or_default(),
+        at: record.at,
+        kind: record.kind,
+        actor: record.actor,
+        subject: record.subject,
+        detail: record.detail,
+    }
 }
 
 /// 成员详情的载荷（`team_member_detail`，**点开一个成员才拉**）。
@@ -544,31 +571,70 @@ pub fn list_teams_scoped(manager: &TeamManager, project_id: Option<&str>) -> Tea
 /// 要么遍历全部队 —— 两种都会让「点开 A 队的 t1，看到 B 队的正文」成为可能
 /// （判据：`task_detail_rejects_a_pair_that_does_not_belong`）。
 pub fn task_detail(manager: &TeamManager, key: &TaskRef) -> Result<TaskDetail, AppError> {
-    let task = manager
-        .task(key)
-        .ok_or_else(|| AppError::NotFound(format!("task `{key}` is not loaded")))?;
-    // 步骤轨迹：`member_events` 的过滤是 `actor = ? OR subject = ?` —— 任务 id 作
-    // 第二参数恰好取出「以它为对象」的审计行（claim / update / 信号 / 回收都是
-    // 以任务为 subject）。这不是巧合当 API 用：那正是这张表的主读法之一。
+    let task = require_task(manager, key)?;
+    // 步骤轨迹：走 `task_events`（**只**按 `subject` 过滤）—— 任务不是审计的 actor，
+    // 借用成员那条 `actor OR subject` 只会在有人回填 `actor = <task id>` 时把
+    // 「任务自己干的事」这种不存在的语义读出来。
     let (events, truncated) =
         manager
             .store()
-            .member_events(&task.team_id, &task.id, MAX_TASK_EVENTS)?;
-    let events = events
-        .into_iter()
-        .map(|record| MemberEventView {
-            at: record.at,
-            kind: record.kind,
-            actor: record.actor,
-            subject: record.subject,
-            detail: record.detail,
-        })
-        .collect();
+            .task_events(&task.team_id, &task.id, None, MAX_TASK_EVENTS)?;
+    let events = events.into_iter().map(event_view).collect();
     Ok(TaskDetail {
         body: task.body.clone(),
         card: TaskCard::from_task(&task),
         events,
         events_truncated: truncated,
+    })
+}
+
+/// 读一个必须存在的任务（`NotFound` 带完整寻址键）。
+///
+/// 抽出来是因为「详情」与「步骤轨迹分页」两条读路径都要先过这道门 —— 各自 `ok_or_else`
+/// 会让拒绝文案有机会分叉，而分叉后的表现是「同一个任务在详情里能打开、在轨迹里说没有」。
+fn require_task(manager: &TeamManager, key: &TaskRef) -> Result<TeamTask, AppError> {
+    manager
+        .task(key)
+        .ok_or_else(|| AppError::NotFound(format!("task `{key}` is not loaded")))
+}
+
+/// 一个任务步骤轨迹的**一页**（`team_task_events`，向前翻页）。
+///
+/// # 为什么不是「详情再带一个 `before` 参数」
+///
+/// 详情是「点开一次拉一屏」的载荷（含正文），轨迹是「一路往回翻」的载荷。合成一条命令会让
+/// 每次翻页都重传正文，而正文可能是一整篇派活文档 —— 那正是详情单独成命令要避免的东西。
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskEventsPage {
+    /// 本页事件（最新在前）。
+    pub events: Vec<MemberEventView>,
+    /// 还有更早的一页（`events` 已按上界收敛）。
+    pub has_more: bool,
+}
+
+/// 读一个任务的一页步骤轨迹（`before_id = None` ⇒ 最新一页）。
+///
+/// 未知 `(team_id, task_id)` → `NotFound`，**不返回空页**：空页会被读成「这条任务没有历史」，
+/// 而真实原因是「任务没了」—— 那两句在 UI 上的后果完全不同（前者让人以为活没干，后者该提示
+/// 记录已不可查）。
+pub fn task_events(
+    manager: &TeamManager,
+    key: &TaskRef,
+    before_id: Option<i64>,
+    limit: Option<usize>,
+) -> Result<TaskEventsPage, AppError> {
+    let task = require_task(manager, key)?;
+    // 上界夹取而不是报错：调用方要 5000 条时给它一页（它按 `hasMore` 继续翻），
+    // 报错只会把「分页」这件事推回给每个调用方各自实现一遍。
+    let limit = limit.unwrap_or(MAX_TASK_EVENTS).clamp(1, MAX_TASK_EVENTS);
+    let (events, has_more) =
+        manager
+            .store()
+            .task_events(&task.team_id, &task.id, before_id, limit)?;
+    Ok(TaskEventsPage {
+        events: events.into_iter().map(event_view).collect(),
+        has_more,
     })
 }
 
@@ -635,16 +701,7 @@ pub fn member_detail(
         manager
             .store()
             .member_events(&member.team_id, member_id, MAX_MEMBER_EVENTS)?;
-    let events = records
-        .into_iter()
-        .map(|record| MemberEventView {
-            at: record.at,
-            kind: record.kind,
-            actor: record.actor,
-            subject: record.subject,
-            detail: record.detail,
-        })
-        .collect();
+    let events = records.into_iter().map(event_view).collect();
 
     Ok(MemberDetail {
         member: row,
@@ -874,6 +931,56 @@ mod tests {
         );
         assert!(detail.events.len() >= 2);
         assert!(!detail.events_truncated);
+    }
+
+    /// 步骤轨迹的**分页**：游标严格向前，且未知任务不返回空页。
+    ///
+    /// 「未知任务返回空页」是最容易被写出来的一种实现，而它在 UI 上的含义是
+    /// 「这条任务没有历史」—— 与真实原因（任务没了 / 记录不可查）完全不同。
+    #[test]
+    fn task_events_pages_and_rejects_unknown_tasks() {
+        let manager = seeded();
+        let key = TaskRef::new(TEAM, "t1");
+        manager.create_task(task("t1")).expect("t1");
+        manager.claim_task(&key, W1, 900).expect("claim");
+        manager
+            .update_task(&key, W1, TeamTaskState::Done, Some("done"), None, 1_000)
+            .expect("update");
+
+        let first = task_events(&manager, &key, None, None).expect("first page");
+        assert!(first.events.len() >= 2, "claim + update 都在轨迹里");
+        assert!(!first.has_more);
+        // 每条都带审计行 id，且严格降序（前端按它去重与翻页）。
+        let ids: Vec<i64> = first.events.iter().map(|event| event.id).collect();
+        assert!(ids.windows(2).all(|pair| pair[0] > pair[1]), "{ids:?}");
+
+        // 游标取最旧一条：再往前没有了。
+        let oldest = *ids.last().expect("at least one");
+        let empty = task_events(&manager, &key, Some(oldest), None).expect("tail");
+        assert!(empty.events.is_empty(), "严格早于最旧一条 = 没有内容");
+        assert!(!empty.has_more);
+
+        // 未知任务 / 未知团队都必须 `NotFound`，不许返回空页冒充「没有历史」。
+        for key in [TaskRef::new(TEAM, "t404"), TaskRef::new("tm_404", "t1")] {
+            let err = task_events(&manager, &key, None, None).expect_err("未知任务必须失败");
+            assert!(matches!(err, AppError::NotFound(_)), "实际：{err:?}");
+        }
+    }
+
+    /// `limit` 超上界被**夹住**，不是报错也不是照单全收。
+    #[test]
+    fn task_events_clamps_the_page_size() {
+        let manager = seeded();
+        let key = TaskRef::new(TEAM, "t1");
+        manager.create_task(task("t1")).expect("t1");
+        manager.claim_task(&key, W1, 900).expect("claim");
+
+        let page = task_events(&manager, &key, None, Some(5000)).expect("page");
+        assert!(
+            page.events.len() <= MAX_TASK_EVENTS,
+            "超过上界要被夹到 {} 条以内",
+            MAX_TASK_EVENTS
+        );
     }
 
     /// 任务详情的**线上键集**就是跨栈契约：与 `src/shared/types/team.ts::TaskDetail`

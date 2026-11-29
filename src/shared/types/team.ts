@@ -453,6 +453,19 @@ export interface TaskDetail extends TaskCard {
 }
 
 /**
+ * 一个任务步骤轨迹的**一页**（`team_task_events`，向前翻页）。
+ *
+ * 与 [`TaskDetail`] 的分工：详情是「点开拉一屏」（含派活正文），轨迹是「一路往回翻」。
+ * 合成一条命令会让每次翻页都重传正文。
+ */
+export interface TaskEventsPage {
+  /** 本页事件（最新在前）。 */
+  events: MemberEventView[];
+  /** 还有更早的一页（`events` 已按后端上界收敛）。 */
+  hasMore: boolean;
+}
+
+/**
  * 任务行本体 —— `team_task_retry` 的返回值（与 Rust `types::TeamTask` 的 serde 输出
  * 逐字一致，`rename_all = "camelCase"`）。
  *
@@ -471,6 +484,15 @@ export interface TeamTask extends TaskCard {
  * 未知类别必须原样显示，不得当成空字符串或丢行。
  */
 export interface MemberEventView {
+  /**
+   * 审计行 id（`team_event.id`，稳定且单调递增）。
+   *
+   * 用途只有两个：列表 key 与翻页游标。它**不是**任务身份也不是 run 身份 ——
+   * 审计行身份只用来定位「这一行」（红线 12：身份不从别的 id 借）。
+   *
+   * 没有它就只能按下标认行：翻页时新事件插在最前面会让所有下标平移，去重也无从谈起。
+   */
+  id: number;
   /** 发生时间（epoch 毫秒）。 */
   at: number;
   /** 事件类别（`claim` / `update` / `signal` / `close_member` …）。 */

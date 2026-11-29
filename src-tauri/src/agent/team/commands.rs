@@ -8,6 +8,7 @@
 //! | `team_list` | 读 | **这台机器上**的团队清单（重启后重开自己的队靠它；有界 + `truncated`）|
 //! | `team_snapshot` | 读 | 团队行 + 花名册 + 任务板列（**无 `body`**，红线 4）|
 //! | `team_task_detail` | 读 | 列视图 + 派活正文（点开才拉）|
+//! | `team_task_events` | 读 | 一个任务的步骤轨迹，按 `id` 游标向前翻页 |
 //! | `team_task_retry` | 写 | 失败 / 冻结的任务重试回 `pending`（人工重试 = 新预算；可改派；`done` 拒绝）|
 //! | `team_member_detail` | 读 | 成员行 + 它的任务 + 待批队列 + 最近 50 条事件（点开才拉）|
 //! | `team_launchable_agents` | 读 | **这台机器上**每个可选 agent 一条 `{ agentId, refusal }`（面板置灰依据）|
@@ -82,7 +83,7 @@ use crate::agent::team::manager::now_millis;
 use crate::agent::team::options::{self, TeamOptions};
 use crate::agent::team::resume::{self, TeamResumeReport};
 use crate::agent::team::types::{MemberRole, RolePreset, TaskRef, TeamConfig, TeamState, TeamTask};
-use crate::agent::team::view::{self, MemberDetail, TaskDetail, TeamSnapshot};
+use crate::agent::team::view::{self, MemberDetail, TaskDetail, TaskEventsPage, TeamSnapshot};
 use crate::common::error::AppError;
 use crate::common::runtime::run_blocking_result;
 use crate::AppStateWrapper;
@@ -591,6 +592,36 @@ pub async fn team_task_detail(
     run_blocking_result(move || view::task_detail(&manager, &TaskRef::new(team_id, task_id))).await
 }
 
+/// 一个任务的**步骤轨迹**（`team_task_events`，向前翻页）。
+///
+/// # 为什么不是 `team_task_detail` 的一个参数
+///
+/// 详情是「点开拉一屏」的载荷（含派活正文），轨迹是「一路往回翻」的载荷。合成一条命令会让
+/// 每次翻页都重传正文 —— 而正文可能是一整篇文档，正是详情单独成命令要避免的东西。
+///
+/// # 游标是上一页最旧那条的 `id`
+///
+/// 审计表只追加：翻页期间新事件插在最前面，offset 分页会把看过的行重新交回来。`before_id`
+/// 以「上一页最旧那条」为界，翻过的部分是稳定的。
+///
+/// 未知 `(team_id, task_id)` → `NotFound`，**不返回空页**（空页会被读成「没有历史」）。
+#[tauri::command]
+pub async fn team_task_events(
+    state: tauri::State<'_, AppStateWrapper>,
+    team_id: String,
+    task_id: String,
+    before_id: Option<i64>,
+    limit: Option<usize>,
+) -> Result<TaskEventsPage, AppError> {
+    let team_id = require_id(team_id, "team_id")?;
+    let task_id = require_id(task_id, "task_id")?;
+    let manager = Arc::clone(&state.team_manager);
+    run_blocking_result(move || {
+        view::task_events(&manager, &TaskRef::new(team_id, task_id), before_id, limit)
+    })
+    .await
+}
+
 /// 重试一个失败 / 冻结的任务（**本机用户**的面板入口）。
 ///
 /// 与队长经 MCP 调 `task_retry` 是**同一条** `manager::retry_task` 判据：状态门
@@ -830,6 +861,7 @@ mod tests {
             tasks_truncated: false,
             awaiting_approval: Vec::new(),
             events: vec![view::MemberEventView {
+                id: 7,
                 at: 1,
                 kind: "claim".into(),
                 actor: "w1@tm_1".into(),

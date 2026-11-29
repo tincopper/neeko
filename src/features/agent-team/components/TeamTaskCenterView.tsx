@@ -4,15 +4,15 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { useConfig } from '@/shared/contexts';
 import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
-import type { TaskDetail } from '@/shared/types/team';
+import type { MemberEventView, TaskDetail } from '@/shared/types/team';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import { MarkdownPreview } from '@/ui/MarkdownPreview';
 
-import { fetchTaskDetail } from '../api/teamApi';
+import { fetchTaskDetail, fetchTaskEvents } from '../api/teamApi';
 import { useTaskRetry } from '../hooks/useTaskRetry';
 import { canRetry } from '../utils/taskBoard';
 
-import Chip from './Chip';
+import TaskActivityLog from './TaskActivityLog';
 
 /**
  * 团队**任务详情**的中央 tab 视图（替代旧的底部抽屉）。
@@ -38,6 +38,18 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
   const [detail, setDetail] = React.useState<TaskDetail | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  /**
+   * 步骤轨迹的**已加载累积**（最新在前）。
+   *
+   * 为什么不直接用 `detail.events`：翻页是「往回接」，重拉详情会把用户已经翻出来的部分
+   * 丢掉（详情载荷永远是最近一页）。所以轨迹在这里单独累积，`detail` 只负责首屏那一页。
+   */
+  const [events, setEvents] = React.useState<MemberEventView[]>([]);
+  /** 还有更早的一页（首屏来自 `eventsTruncated`，之后由每页的 `hasMore` 接管）。 */
+  const [hasMore, setHasMore] = React.useState(false);
+  /** 翻页失败（与首屏 `error` 分开：一次翻页失败不该把整页换成错误态）。 */
+  const [pagingError, setPagingError] = React.useState<string | null>(null);
+  const [paging, setPaging] = React.useState(false);
   // 只读订阅主题（别调旧 owner hook：第二个 owner 会翻转主题闪黑，见 `configProjection`）。
   const theme = useConfig((c) => c.theme);
   /** 在飞代数：换队 / 换任务 / 卸载后，迟到的响应不许再 setState（也避免重复加载）。 */
@@ -58,6 +70,9 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
       .then((next) => {
         if (mine !== loadSeq.current) return;
         setDetail(next);
+        setEvents(next.events);
+        setHasMore(next.eventsTruncated);
+        setPagingError(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -81,6 +96,36 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
 
   // R6：产物路径点击复制（交接改引用制 —— 路径就是要被下一个成员使用的实体）。
   const copy = useCopyToClipboard();
+
+  /**
+   * 往前翻一页步骤轨迹（游标 = 当前最旧那条的 `id`）。
+   *
+   * 三条必须守住的：① 代数守卫（卸载 / 换任务后的响应不得落 state）；② 按 `id` 去重
+   * （同一页被点了两次、或后端在两次请求之间补了行，都不该出现重复行）；③ 失败**保留**
+   * 已加载的行 —— 一次网络抖动把用户翻出来的历史清空是最糟的失败形态。
+   */
+  const loadEarlier = React.useCallback(() => {
+    const oldest = events.at(-1);
+    if (oldest === undefined || paging) return;
+    const mine = loadSeq.current;
+    setPaging(true);
+    setPagingError(null);
+    fetchTaskEvents(teamId, taskId, oldest.id)
+      .then((page) => {
+        if (mine !== loadSeq.current) return;
+        setEvents((previous) => {
+          const seen = new Set(previous.map((event) => event.id));
+          return [...previous, ...page.events.filter((event) => !seen.has(event.id))];
+        });
+        setHasMore(page.hasMore);
+        setPaging(false);
+      })
+      .catch((err: unknown) => {
+        if (mine !== loadSeq.current) return;
+        setPagingError(invokeErrorMessage(err, 'Could not load earlier steps'));
+        setPaging(false);
+      });
+  }, [events, paging, taskId, teamId]);
 
   // 详情头部的「重试」：判据 canRetry 与看板卡片同源（failed / blocked 才渲染）。
   // 成功后除了 hook 里的快照刷新，还要 reload 本地详情 —— 这个 tab 的数据是自持的
@@ -196,38 +241,15 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
               </section>
             ) : null}
 
-            {/* 步骤轨迹（最新在前；每一步可见，不被最后一条覆盖） */}
-            <section aria-label="Activity log" className="flex flex-col gap-1.5">
-              <h3 className="text-meta font-semibold text-text-secondary">
-                Activity log
-                {detail.eventsTruncated ? (
-                  <span className="ml-1.5 text-micro font-normal text-text-muted">
-                    (showing the latest {detail.events.length})
-                  </span>
-                ) : null}
-              </h3>
-              {detail.events.length === 0 ? (
-                <p className="text-micro text-text-muted">No steps recorded yet.</p>
-              ) : (
-                <ol className="flex flex-col gap-1">
-                  {detail.events.map((step, index) => (
-                    <li
-                      key={`${step.at}-${step.kind}-${index}`}
-                      className="flex items-center gap-2 rounded-md border border-border bg-bg-primary px-2 py-1.5"
-                    >
-                      <span className="shrink-0 font-mono text-micro text-text-muted">
-                        {new Date(step.at).toLocaleTimeString()}
-                      </span>
-                      <Chip tone="accent">{step.kind}</Chip>
-                      <span className="min-w-0 flex-1 truncate text-micro text-text-secondary">
-                        {step.actor}
-                        {step.detail ? `: ${step.detail}` : ''}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </section>
+            {/* 步骤轨迹：状态（累积 / 是否还有 / 翻页错误）在宿主，呈现抽到
+                `TaskActivityLog`（本文件只负责载荷与分页编排）。 */}
+            <TaskActivityLog
+              events={events}
+              hasMore={hasMore}
+              paging={paging}
+              pagingError={pagingError}
+              onLoadEarlier={loadEarlier}
+            />
           </div>
         )}
       </div>

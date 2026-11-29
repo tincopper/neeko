@@ -963,6 +963,57 @@ impl TeamStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// 读**一个任务**的步骤轨迹（最新在前），支持按 `id` 游标向前翻页。
+    ///
+    /// # 为什么只按 `subject`
+    ///
+    /// 任务永远不是审计的 `actor`（actor 是成员或 `system`）。`member_events` 用
+    /// `actor = ? OR subject = ?` 是因为「别人对我动手」那一列对**成员**成立；对任务不成立，
+    /// 照抄只会多一个永不命中的条件，且在有人回填 `actor = <task id>` 的行时让任务轨迹里
+    /// 冒出「任务自己干的事」这种不存在的语义。
+    ///
+    /// # 为什么游标是 `id` 而不是 offset
+    ///
+    /// 这张表**只追加**：翻页期间新事件会插在最前面，offset 分页会把已经看过的那几行重新
+    /// 交回来（或把没看过的挤掉）。`id < before_id` 以「上一页最旧那条」为界，翻页期间
+    /// 无论追加多少行，已经翻过的部分都是稳定的。
+    ///
+    /// # 多读一行判 `has_more`
+    ///
+    /// 与 [`Self::member_events`] 同一手法：`limit + 1` 的那一条只作为「还有更早的」证据，
+    /// 不交给调用方 —— 额外一次 `COUNT(*)` 在只追加的大表上要扫全表。
+    pub fn task_events(
+        &self,
+        team_id: &str,
+        task_id: &str,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> Result<(Vec<TeamEventRecord>, bool)> {
+        let conn = self.conn()?;
+        let over = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+        let mut stmt = conn.prepare(
+            "SELECT id, team_id, at, actor, kind, subject, detail
+             FROM team_event
+             WHERE team_id = ?1 AND subject = ?2 AND (?3 IS NULL OR id < ?3)
+             ORDER BY id DESC LIMIT ?4",
+        )?;
+        let rows = stmt.query_map(params![team_id, task_id, before_id, over], |row| {
+            Ok(TeamEventRecord {
+                id: row.get(0)?,
+                team_id: row.get(1)?,
+                at: row.get(2)?,
+                actor: row.get(3)?,
+                kind: row.get(4)?,
+                subject: row.get(5)?,
+                detail: row.get(6)?,
+            })
+        })?;
+        let mut events = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let has_more = events.len() > limit;
+        events.truncate(limit);
+        Ok((events, has_more))
+    }
+
     /// 读**一名成员**的审计记录（最新在前），至多 `limit` 行；第二个返回值 = 是否还有更早的。
     ///
     /// # 为什么过滤条件是 `actor = ? OR subject = ?`
@@ -2430,6 +2481,156 @@ mod tests {
         let (all, truncated) = store.member_events("tm_1", "w1@tm_1", 2).unwrap();
         assert_eq!(all.len(), 2);
         assert!(!truncated);
+    }
+
+    /// 步骤轨迹按 `subject` 分页：跨页无重复、无遗漏，且严格从新到旧。
+    ///
+    /// 这条用例是「能看完 50 步以上的长任务」的判据 —— 没有游标时读者只能拿最近 50 条，
+    /// 前面发生的事在 UI 上永久不可见。
+    #[test]
+    fn task_events_pages_through_without_gaps_or_duplicates() {
+        let store = seeded_store();
+        for index in 0..120 {
+            store
+                .append_event(&TeamEventRecord {
+                    id: None,
+                    team_id: "tm_1".into(),
+                    at: 100 + index,
+                    actor: "w1@tm_1".into(),
+                    kind: "update".into(),
+                    subject: Some("t1".into()),
+                    detail: Some(format!("step {index}")),
+                })
+                .unwrap();
+        }
+
+        let mut seen: Vec<i64> = Vec::new();
+        let mut before: Option<i64> = None;
+        let mut pages = 0;
+        loop {
+            let (page, has_more) = store.task_events("tm_1", "t1", before, 50).unwrap();
+            assert!(page.len() <= 50, "一页不得超过上界");
+            // 页内严格降序（`id` 是写入顺序，同毫秒也不会乱）。
+            for pair in page.windows(2) {
+                assert!(pair[0].id > pair[1].id, "页内必须严格从新到旧");
+            }
+            seen.extend(page.iter().filter_map(|event| event.id));
+            pages += 1;
+            if !has_more {
+                break;
+            }
+            before = seen.last().copied();
+            assert!(pages < 10, "分页不得死循环");
+        }
+
+        assert_eq!(pages, 3, "120 条 / 每页 50 = 三页");
+        assert_eq!(seen.len(), 120, "跨页不得丢行");
+        let unique: std::collections::HashSet<_> = seen.iter().copied().collect();
+        assert_eq!(unique.len(), 120, "跨页不得重复");
+        assert!(
+            seen.windows(2).all(|pair| pair[0] > pair[1]),
+            "整体必须严格降序"
+        );
+    }
+
+    /// 游标是**严格早于**：拿上一页最旧那条的 id 当 `before`，它自己不得再出现。
+    #[test]
+    fn task_events_before_id_is_strictly_exclusive() {
+        let store = seeded_store();
+        for index in 0..3 {
+            store
+                .append_event(&TeamEventRecord {
+                    id: None,
+                    team_id: "tm_1".into(),
+                    at: 10 + index,
+                    actor: "w1@tm_1".into(),
+                    kind: "update".into(),
+                    subject: Some("t1".into()),
+                    detail: None,
+                })
+                .unwrap();
+        }
+
+        let (all, _) = store.task_events("tm_1", "t1", None, 50).unwrap();
+        let oldest = all.last().unwrap().id.unwrap();
+
+        let (page, has_more) = store.task_events("tm_1", "t1", Some(oldest), 50).unwrap();
+        assert!(page.is_empty(), "比最旧一条更早的没有东西了");
+        assert!(!has_more);
+
+        let (page, _) = store
+            .task_events("tm_1", "t1", Some(all[1].id.unwrap()), 50)
+            .unwrap();
+        assert_eq!(
+            page.iter().filter_map(|event| event.id).collect::<Vec<_>>(),
+            vec![oldest],
+            "只取严格更早的那一条"
+        );
+    }
+
+    /// **只**按 `subject` 过滤：任务永远不是审计的 `actor`。
+    ///
+    /// 照抄 `member_events` 的 `actor = ? OR subject = ?` 会多出一个永不命中的条件 ——
+    /// 更糟的是，一旦哪天有人写了 `actor = "t1"` 的行（例如脚本回填），任务轨迹里就会
+    /// 冒出「任务自己干的事」这种不存在的语义。
+    #[test]
+    fn task_events_only_reads_the_task_side() {
+        let store = seeded_store();
+        store
+            .append_event(&TeamEventRecord {
+                id: None,
+                team_id: "tm_1".into(),
+                at: 10,
+                actor: "w1@tm_1".into(),
+                kind: "claim".into(),
+                subject: Some("t1".into()),
+                detail: None,
+            })
+            .unwrap();
+        store
+            .append_event(&TeamEventRecord {
+                id: None,
+                team_id: "tm_1".into(),
+                at: 20,
+                actor: "t1".into(),
+                kind: "noise".into(),
+                subject: Some("t2".into()),
+                detail: None,
+            })
+            .unwrap();
+
+        let (events, _) = store.task_events("tm_1", "t1", None, 50).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["claim"],
+            "`actor = 任务 id` 的噪声行不得出现在任务轨迹里"
+        );
+    }
+
+    /// 行数刚好等于上界时**不算**还有更早的（否则「Load earlier」永远亮着）。
+    #[test]
+    fn task_events_reports_no_more_when_the_page_is_exactly_full() {
+        let store = seeded_store();
+        for index in 0..2 {
+            store
+                .append_event(&TeamEventRecord {
+                    id: None,
+                    team_id: "tm_1".into(),
+                    at: 10 + index,
+                    actor: "w1@tm_1".into(),
+                    kind: "update".into(),
+                    subject: Some("t1".into()),
+                    detail: None,
+                })
+                .unwrap();
+        }
+
+        let (events, has_more) = store.task_events("tm_1", "t1", None, 2).unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(!has_more, "刚好装满一页不等于还有更早的");
     }
 
     /// 同 id 覆盖写：状态与摘要都要更新（这是 task_update 的落库路径）。

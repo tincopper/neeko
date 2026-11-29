@@ -1,5 +1,6 @@
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -59,6 +60,7 @@ function wireTaskDetail(): Record<string, unknown> {
     body: '# 派活正文',
     events: [
       {
+        id: 2,
         at: 1_700_000_100_000,
         kind: 'claim',
         actor: 'w1@tm_1',
@@ -66,6 +68,7 @@ function wireTaskDetail(): Record<string, unknown> {
         detail: '开始处理',
       },
       {
+        id: 1,
         at: 1_700_000_200_000,
         kind: 'update',
         actor: 'w1@tm_1',
@@ -255,5 +258,105 @@ describe('TeamTaskCenterView — 交接改引用制（R6）', () => {
     renderView();
 
     expect(await screen.findByText('(truncated at 4KB)')).toBeInTheDocument();
+  });
+});
+
+/**
+ * 步骤轨迹翻页（`team_task_events`）。
+ *
+ * 这三条钉住的是「50 步以上的长任务能不能看完」：没有游标时读者只能拿最近 50 条，前面发生的
+ * 事在 UI 上永久不可见 —— 而那正是本任务要修的缺口。
+ */
+describe('TeamTaskCenterView — 步骤轨迹翻页', () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+  });
+
+  const step = (id: number) => ({
+    id,
+    at: 1_700_000_000_000 + id,
+    kind: `step-${id}`,
+    actor: 'w1@tm_1',
+    subject: 't1',
+    detail: null,
+  });
+
+  /** 详情给两条 + `eventsTruncated`；翻页接口按 `beforeId` 返回更早的一页。 */
+  function wirePaging(
+    pages: Record<string, { events: ReturnType<typeof step>[]; hasMore: boolean }>,
+  ) {
+    mockInvoke.mockImplementation(async (cmd, args) => {
+      if (cmd === 'team_task_detail') {
+        return {
+          ...wireTaskDetail(),
+          events: [step(5), step(4)],
+          eventsTruncated: true,
+        } as unknown as TaskDetail;
+      }
+      if (cmd === 'team_task_events') {
+        const before = (args as { beforeId: number | null }).beforeId;
+        const page = pages[String(before)];
+        if (page === undefined) throw new Error(`unexpected beforeId ${String(before)}`);
+        return page;
+      }
+      return undefined;
+    });
+  }
+
+  it('截断时给「Load earlier steps」，点击后追加更早的一页', async () => {
+    wirePaging({ '4': { events: [step(3), step(2)], hasMore: true } });
+    renderView();
+
+    const trace = await screen.findByRole('region', { name: 'Activity log' });
+    expect(trace).toHaveTextContent('step-5');
+
+    const button = await screen.findByRole('button', { name: /load earlier steps/i });
+    await userEvent.click(button);
+
+    // 追加：已加载的仍在，更早的接在尾部
+    expect(trace).toHaveTextContent('step-5');
+    expect(trace).toHaveTextContent('step-3');
+    expect(trace).toHaveTextContent('step-2');
+    // 游标是上一页最旧那条
+    expect(mockInvoke).toHaveBeenCalledWith('team_task_events', {
+      teamId: 'tm_1',
+      taskId: 't1',
+      beforeId: 4,
+    });
+  });
+
+  it('翻到没有更早的时候按钮消失（不留下一个点了没反应的按钮）', async () => {
+    wirePaging({ '4': { events: [step(3)], hasMore: false } });
+    renderView();
+
+    await userEvent.click(await screen.findByRole('button', { name: /load earlier steps/i }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /load earlier steps/i })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('翻页失败保留已加载的行，并给出可重试的错误', async () => {
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'team_task_detail') {
+        return {
+          ...wireTaskDetail(),
+          events: [step(5), step(4)],
+          eventsTruncated: true,
+        } as unknown as TaskDetail;
+      }
+      if (cmd === 'team_task_events') throw new Error('boom');
+      return undefined;
+    });
+    renderView();
+
+    const trace = await screen.findByRole('region', { name: 'Activity log' });
+    await userEvent.click(await screen.findByRole('button', { name: /load earlier steps/i }));
+
+    // 已加载的行不许被一次失败清空
+    expect(trace).toHaveTextContent('step-5');
+    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    // 按钮还在（可重试）
+    expect(screen.getByRole('button', { name: /load earlier steps/i })).toBeInTheDocument();
   });
 });

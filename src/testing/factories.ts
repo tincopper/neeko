@@ -316,6 +316,7 @@ export function createTeamSession(overrides?: Partial<TeamSession>): TeamSession
 /** 一条审计记录的成员视图夹具。 */
 export function createMemberEvent(overrides?: Partial<MemberEventView>): MemberEventView {
   return {
+    id: 1,
     at: 1_700_000_000_000,
     kind: 'claim',
     actor: 'w1@tm_1',

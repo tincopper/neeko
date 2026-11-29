@@ -9,6 +9,7 @@ import type {
   RoleList,
   RolePreset,
   TaskDetail,
+  TaskEventsPage,
   TeamConfig,
   TeamList,
   TeamOptions,
@@ -230,6 +231,34 @@ export function deleteTeam(teamId: string): Promise<void> {
  */
 export function fetchTaskDetail(teamId: string, taskId: string): Promise<TaskDetail> {
   return invoke<TaskDetail>('team_task_detail', { teamId, taskId });
+}
+
+/**
+ * 一个任务的**步骤轨迹**（`team_task_events`，向前翻页）。
+ *
+ * # 为什么与 `fetchTaskDetail` 分成两条
+ *
+ * 详情是「点开拉一屏」（含派活正文，可能是一整篇文档），轨迹是「一路往回翻」。合成一条会让
+ * 每次翻页都重传正文。
+ *
+ * # 游标是上一页最旧那条的 `id`
+ *
+ * 审计表只追加：翻页期间新事件插在最前面，用 offset 会把看过的行重新交回来。`beforeId`
+ * 以「上一页最旧那条」为界 —— 调用方传 `events[events.length - 1].id` 即可。
+ *
+ * `beforeId` 缺省 = 最新一页；`limit` 缺省由后端取 `MAX_TASK_EVENTS`（超上界会被夹住，
+ * 不报错）。
+ */
+export function fetchTaskEvents(
+  teamId: string,
+  taskId: string,
+  beforeId?: number,
+): Promise<TaskEventsPage> {
+  return invoke<TaskEventsPage>('team_task_events', {
+    teamId,
+    taskId,
+    beforeId: beforeId ?? null,
+  });
 }
 
 /**
