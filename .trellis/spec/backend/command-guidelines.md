@@ -671,3 +671,92 @@ let bytes = reader_bytes::read_file_bytes(
 ).await?;
 Ok(tauri::ipc::Response::new(bytes))            // 二进制流；短读由前端续读补齐
 ```
+
+---
+
+## 场景：工作项状态机的命令边界 2026-11-29
+
+### 1. Scope / Trigger
+
+- Trigger：Tasks 的 stage 原来只有人手入口（Stage Rail / 右键 Move to），执行起来之后卡片不动
+  —— 看板的 In Progress 列不再代表「正在做」。需要「执行事件自动推进 + 闸门节点人工确认」。
+- Scope：`src-tauri/src/work_items/{types,manager,commands}.rs`、`src-tauri/src/lib.rs` 的命令清单。
+
+### 2. Signatures
+
+```rust
+// 数据（IPC 与落库共用一份）
+pub enum StageDriver { Manual, RunStarted, RunSettled }
+pub struct StageTransition { pub from: String, pub to: String, pub driver: StageDriver }
+pub struct StagePlan { pub stages: Vec<String>, pub transitions: Vec<StageTransition>, pub gates: Vec<String> }
+impl StagePlan { pub fn is_gated(&self, stage: &str) -> bool; pub fn edge(&self, from: &str, to: &str) -> Option<&StageTransition> }
+
+// 判定（manager，唯一实现）
+fn next_auto_stage(plan: &StagePlan, stage: &str, event: StageEvent) -> Option<String>
+fn advance_item(&self, work_item_id: &str, event: StageEvent, now: i64) -> Result<Option<WorkItem>, AppError>
+
+// 命令
+#[tauri::command] pub fn work_item_run_refresh(state, run_id: String, run_state: String, label: String) -> Result<WorkItemRun, AppError>
+```
+
+### 3. Contracts
+
+1. **触发点只有两个，都在 manager 的写路径上**：`record_run_at`（落库后 → `RunStarted`）与
+   `refresh_run_at`（快照**首次**进终态 → `RunSettled`）。命令层不判、不调 `transition`。
+2. **`work_item_run_refresh` 是 single 档的 settle 入口**：`single` 记录的 `ref.id` 是终端 **tab id**，
+   tab ↔ PTY session 的映射只存在于前端 tab 的 `data.ptySessionId`。把它搬进后端等于让后端再养
+   一份会与 `live_sessions` 注册表独立漂移的镜像 —— 所以由前端**报事实**，阶段机仍在 Rust。
+3. **幂等**：只有「非终态 → 终态」那一次驱动推进；重复报告不再写 `updated_at`，也不二次推进。
+4. **自动推进失败不阻断主流程**：`record_run_at` / `refresh_run_at` 里的推进错误只 `let _ =` 丢弃
+   —— 「账记上了」「快照写回了」是更重要的事实，下一轮刷新还有机会。
+5. **只向前 + 闸门停 + 跨 manual**：`next_auto_stage` 沿阶段序向后（index 增大）走，
+   `plan.is_gated(current)` 立即停，沿途 `Manual` 边可跨过、其它自动边立即停。
+6. **语义进数据，不进名字**：禁止在 Rust 或 TS 里写 `stage == "Review"`；默认轨的驱动表在
+   `StagePlan::default()` 里逐条声明，`from_stages()` 生成的自定义轨全 `Manual`、无闸门。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 错误 / 风险 |
+|---|---|---|
+| `single` run 落库，工作项在 `Ready` | 自动到 `In Progress` | 不推进会让看板说谎 |
+| 工作项在 `Backlog` 直接起 run | 跨过 `Backlog → Ready` 的 manual 边到 `In Progress` | 把 groom 当闸门会拦掉「直接开干」 |
+| 工作项在 `Review`（闸门）起 run / run 结束 | 阶段不变 | 自动离开闸门 = 替用户宣布完成 |
+| 同一 run 重复 settle | 只推进一次 | 无幂等 ⇒ 卡片被推两步 |
+| 非终态刷新（`running` → `awaiting`） | 不推进 | 执行还在跑 |
+| 自定义轨（`from_stages`） | 全 manual，无自动推进 | 按名字猜阶段会让自定义轨失效 |
+| 未知 stage（不在轨上） | `next_auto_stage` 返回 `None` | 猜一个「最像的」位置 = 谎报进度 |
+| `run_state` 非法文本 | `InvalidInput`，消息含可选值 | 与 `work_item_run_record` 同一解析 |
+
+### 5. Good/Base/Bad Cases
+
+- Good：`Ready` 上 `record_run` → `In Progress`；run settle → `Review`（闸门）；人点 `Done`。
+- Base：`Backlog` 上直接 `record_run` → 直接到 `In Progress`（跨 manual groom 边）。
+- Bad：在 `record_run_at` 里按 `stage == "Ready"` 判断能不能推进；或在 `work_item_transition`
+  之外新增一条「自动设置 stage」的 SQL 写路径。
+
+### 6. Tests Required
+
+- `work_items::manager::tests`：`the_default_plan_declares_drivers_and_gates` /
+  `a_custom_plan_has_no_automatic_edges` / `recording_a_run_advances_ready_to_in_progress` /
+  `run_started_crosses_a_manual_groom_edge` / `run_settled_lands_on_the_review_gate` /
+  `a_gated_stage_is_never_left_automatically` / `a_settle_event_does_not_cross_a_start_edge` /
+  `settling_a_run_twice_advances_only_once` / `a_running_refresh_does_not_advance_the_stage`。
+- `work_items::commands::tests`：阶段轨线上键（`stages` / `transitions[].driver` / `gates`）。
+- 前端：见 `frontend/component-guidelines.md` 判据八。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+```rust
+// ① 按阶段名判断（自定义轨立刻失效），② 自动改 stage 绕过 transition 的合法性判据
+if item.stage == "In Progress" { item.stage = "Review".into(); self.store.update(&item)?; }
+```
+
+#### Correct
+```rust
+// 判据只与阶段轨有关，走唯一入口；闸门与驱动方式都是 plan 上的数据
+if let Some(target) = next_auto_stage(&Self::stage_plan(), &item.stage, event) {
+    item.stage = target;
+    self.store.update(&item)?;
+}
+```

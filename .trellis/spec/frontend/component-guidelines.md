@@ -2160,3 +2160,36 @@ GitHub 的专属状态仍由头部开关表达。只有实际读失败（可重�
 - `utils/__tests__/runStatus.test.ts`：五个 `SessionState` 原样透传 / 身份判据与 `tabSession` 一致 /
   `runDisplayState` 三档 + `hydrated` 分支 / `openRunTabIds` 只认活跃 Workspace。
 - `utils/__tests__/runFreshness.test.ts`：`MM/DD HH:mm` 形状 + 非法时间占位符。
+
+### 判据八：阶段推进是后端的判定，前端只报事实与展示数据
+
+工作项阶段（stage）与执行状态（run state）是**两条轴**：前者属于 work-items 域（人侧进度），
+后者属于执行域。把它们连起来的是**后端状态机**（`work_items/manager.rs::next_auto_stage`），
+前端既不复制判据，也不按阶段名猜语义。
+
+四条硬约束：
+
+1. **驱动方式与闸门来自数据**：`StagePlan.transitions[].driver`（`manual` / `run_started` /
+   `run_settled`）与 `StagePlan.gates` 由后端下发。前端**禁止**写 `stage === 'Review'` 这类
+   名字匹配 —— 阶段轨是可配置的自由文本，名字匹配会让自定义轨立刻失效。
+2. **前端只报「执行结束」这一个事实**：`hooks/useSettleFinishedRuns.ts` 在匹配到的 live-session
+   进终态（`failed` / `stopped`）时调 `work_item_run_refresh`，然后让宿主重读 runs + items。
+   **该不该推进、推到哪、闸门允许不允许，全部由后端回答**；前端不调 `transition`、不乐观改
+   stage（阶段属于后端真相，猜一个目标只会多一条回滚分支）。
+3. **不可判定的输入不回报**：`ready` / `running` / `awaitingApproval` 都不算「结束」；
+   会话查不到（`null`）也不猜 —— 没有事实可报时保持沉默，与判据七第 2 条同一条纪律。
+4. **呈现只暴露数据位**：`StageRail` 节点带 `data-gated` / `data-driver`，`title` 说明
+   「离开要你确认」/「跑完自动到这里」。闸门是**节点属性**（不是边的属性）：用户问的是
+   「这个阶段要不要我点头」。
+
+**为什么 `stopped → done`（不是 `failed`）**：标签是「执行结束」，不是「执行失败」。用户关掉
+终端也会走到这里，阶段落到 Review 闸门正是「看一眼再决定」的位置 —— 宣布完成是人的事。
+
+### 测试
+
+- `utils/__tests__/stageRail.test.ts`：`isGated` / `enterDriver` 只读下发数据 / 轨首项 `null` /
+  `stageNodes` 透传 `gated` + `driver`。
+- `components/__tests__/StageRail.test.tsx`：`data-gated` 只出现在闸门节点 / `data-driver` 逐节点正确 /
+  `title` 说清「自动到达」与「要你确认」。
+- `hooks/__tests__/useSettleFinishedRuns.test.ts`：`stopped → done` / `failed → failed` /
+  非终态不报 / `null` 不报 / 已终态快照不重复报 / 同一 run 只报一次 / team 不走这条路。
