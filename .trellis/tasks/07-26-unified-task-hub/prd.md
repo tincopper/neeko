@@ -68,6 +68,7 @@
 - [x] Local Tasks 默认内置设计：本地工作项无需连接即可使用，支持 stage 轨道
 - [x] 第三方 Provider 作为可选扩展：GitHub / GitLab / Linear / Jira 需用户主动添加
 - [x] 状态流转可视化：详情面板展示 stage rail 与 transition 操作
+- [x] 工作项状态机：执行事件自动推进阶段（run 起到 In Progress、run 止到 Review），闸门节点（如 Review）必须人工确认才能离开；驱动者与闸门由后端数据下发，前端不按阶段名猜
 - [x] 看板首页（Board View）：卡片列式展示工作项状态分布，支持 Board / List 切换
 - [x] Settings → Integrations 页面设计：Provider 卡片管理、连接状态流转、项目绑定映射（Source Strip 从 Tasks 面板移入 Settings）
 - [x] **MVP Provider 范围已确认**（2026-11-01，design §8.1）：MVP = **Local + GitHub PR**；MVP+1 = GitHub Issue；V1 = GitLab；V1.1 / V1.2 = Linear / Jira

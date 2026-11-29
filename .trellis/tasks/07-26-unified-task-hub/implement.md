@@ -761,3 +761,5 @@ pnpm check:quick
 - 一期不给 `TeamTask` 加工作项引用列，不在团队板做 source badge（二期）
 - 一期不做 flow 引擎（只留入口与契约）；不做团队结果自动写回 GitHub/Linear
 - 第一期不强制 rename `features/task` 目录与全部 IPC
+
+10. [x] **工作项状态机（2026-11-29）**：`StagePlan` 增加 `driver` / `gates`，`next_auto_stage` 实现「只向前 + 闸门停 + 跨 manual」；`record_run` 驱动 `RunStarted`、`refresh_run` 驱动 `RunSettled`；新增 `work_item_run_refresh` 供前端回报 single 会话终态；Stage Rail 显示闸门与到达方式。Rust 76 条 work_items 用例、前端 443 条、`check:quick` 全绿。

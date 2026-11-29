@@ -1117,3 +1117,98 @@ PR/MR 保持只读分支：对象头部、来源状态、分支/作者/统计、
 ### 12.5 回滚与兼容
 
 本轮只修改前端呈现层。若视觉回归，可按组件粒度回退 `TasksPanelHeader`、`WorkItemDetail`、`WorkItemRuns*` 和 `WorkItemForm`，不涉及 SQLite 迁移、IPC 命令或 WorkItemRun 序列化。
+## 13. 工作项状态机（2026-11-29）
+
+### 13.1 为什么需要它（原设计的缺口）
+
+§11.5 把 stage 定义成**纯人工**的看板轴（Stage Rail / 右键 Move to），而 §4.6 又把「执行」作为
+主要工作方式放进来 —— 两者之间**没有任何契约**。后果不是「实现漏了一处」，而是设计少了一条：
+
+| 症状 | 根因 |
+| --- | --- |
+| agent 在跑，卡片仍躺在 Backlog | 执行域不知道 stage，stage 也不知道执行域 |
+| 「In Progress」列名在说谎 | 真正在干的活可能不在这一列 |
+| 跑完 / 跑挂之后 stage 一动不动 | 完成与否只由人手追认，看板永远是滞后视图 |
+| 卡片上并排显示 run 状态与 stage | 两个正交轴没有任何语义桥，用户会读成一件事 |
+
+### 13.2 模型：两条轴，一个翻译器
+
+| 轴 | 归属 | 值 | 谁写 |
+| --- | --- | --- | --- |
+| 执行状态 | 执行域（`live-sessions` / 团队） | `ready` / `running` / `awaitingApproval` / `failed` / `stopped` | 执行域 |
+| 工作项阶段 | work-items 域（SQLite） | 阶段轨里的自由文本 | 状态机 + 人工 |
+
+状态机**不复制执行状态**，只把「执行域确知的两个事实」翻译成一次阶段推进：
+
+- `RunStarted`：一条 `WorkItemRun` 真的落库了（终端 / 团队起来了）；
+- `RunSettled`：这条 run 的快照**首次**进入终态（`done` / `failed` / `unknown`）。
+
+**没有 `RunSucceeded`**：agent 会话到终态 ≠ 活干完了。那一步永远是闸门阶段上的人手确认。
+
+### 13.3 数据：驱动者与闸门（语义进数据，不进名字）
+
+`StagePlan` 扩两处（`src-tauri/src/work_items/types.rs`）：
+
+```rust
+pub struct StageTransition { from, to, driver: StageDriver }
+pub enum StageDriver { Manual, RunStarted, RunSettled }
+pub struct StagePlan { stages: Vec<String>, transitions: Vec<StageTransition>, gates: Vec<String> }
+```
+
+默认轨：
+
+```text
+Backlog ─manual─▶ Ready ─runStarted─▶ In Progress ─runSettled─▶ Review ─manual─▶ Done
+        ◀manual─        ◀manual─                     ◀manual─           ◀manual─
+gates = ["Review"]
+```
+
+- **判据绝不写成 `stage == "In Progress"`**：阶段轨是可配置的自由文本，名字匹配会让自定义轨
+  立刻失效（红线 15 的同源纪律：语言/阶段差异落数据）。
+- **闸门属于节点**（`gates`），不属于边：用户说的「这个节点要不要人工介入」就是它。
+- **自定义轨（`StagePlan::from_stages`）默认全 `manual`、无闸门**：自动流转必须显式声明。
+
+### 13.4 判定：`next_auto_stage`（唯一实现）
+
+`src-tauri/src/work_items/manager.rs`，三条规则：
+
+1. **只向前**（阶段序下标增大）。自动事件永不把卡片往回推 —— 回退是人的判断。
+2. **遇到闸门就停**：`plan.is_gated(stage)` 的阶段不得被自动离开（`Review → Done` 要人点头）。
+3. **沿途 `manual` 边可跨过，别的自动边不行**：`Backlog --manual--> Ready --runStarted--> In Progress`
+   里 `Backlog → Ready` 只是一次可选的人工 groom，不该拦住「跑了活」；遇到另一类自动边则停，
+   说明这条路不是本事件的路。
+
+### 13.5 触发点与 IPC
+
+| 事件 | 触发点 | 通道 |
+| --- | --- | --- |
+| `RunStarted` | `record_run_at` 落库之后（single 与 team 同一条路径） | 无新命令 |
+| `RunSettled`（team） | `refresh_run_at` 首次进终态 | `work_item_team_refresh`（既有） |
+| `RunSettled`（single） | 前端观测到会话终态 | **新命令** `work_item_run_refresh` |
+
+**为什么 single 的 settle 由前端报**：`WorkItemRun.ref.id` 是终端 **tab id**，而 tab → PTY session
+的映射只存在于编辑器 tab 的 `data.ptySessionId` 里。把它搬进后端等于让后端再养一份会与会话
+注册表独立漂移的镜像。所以边界是：**前端只报事实，状态机只在 manager 里跑**（同
+`live_sessions` 的 `report_*` 家族）。
+
+**幂等**：只有「快照从非终态进入终态」那一刻驱动推进，重复报告不再写一次。
+
+### 13.6 前端呈现
+
+| 位置 | 行为 |
+| --- | --- |
+| `utils/stageRail.ts` | `isGated` / `enterDriver` 只读后端下发的数据（不看名字） |
+| `StageRail.tsx` | 节点带 `data-gated` / `data-driver`，`title` 说明「离开要你确认」/「自动到达」 |
+| `hooks/useSettleFinishedRuns.ts` | 把 single run 的终态回报一次，成功后让宿主重读 runs + items |
+| `WorkItemRunsSection` | 一次 run 起/止后重读工作项列表（阶段可能已被后端推进） |
+
+`stopped` → `done`（不是 `failed`）：标签是「执行结束」，不是「执行失败」；用户关掉终端也会走到
+这里，阶段落到 Review 闸门正是「看一眼再决定」的位置，而 Done 只能人工过。
+
+### 13.7 明确不做
+
+- **不做 `RunFailed → Blocked`**：没有 Blocked 阶段，失败同样落 Review 让人判断。
+- **不做自动回退**：回退永远是 `manual`。
+- **不引入 `pending_stage` 落库字段**：闸门阶段的「等待你确认」由 `gates` + 当前 stage 派生，
+  不造第二份状态。
+- **不做定时轮询**：settle 由 live-sessions 事件驱动（沿用全局 bridge）。

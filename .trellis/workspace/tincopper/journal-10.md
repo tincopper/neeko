@@ -220,3 +220,23 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 511: feat(tasks): 工作项状态机（自动流转 + 人工闸门）
+<!-- trellis-session: v=2 fp=0f761aca02a19b99 -->
+
+**Date**: 2026-11-29
+**Task**: feat(tasks): 工作项状态机（自动流转 + 人工闸门）
+**Branch**: `multi-agent`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
