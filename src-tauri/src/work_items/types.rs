@@ -211,6 +211,33 @@ impl TryFrom<&str> for RunState {
 // 阶段轨（纯函数，唯一判据）
 // ═══════════════════════════════════════════════════════════════════
 
+/// 一条边的**驱动者**：谁能让这次流转发生。
+///
+/// 状态机的全部「自动 vs 人工」判据只有这一处。把「哪些阶段要人确认」写成阶段名匹配
+/// （`stage == "Review"`）会让自定义阶段轨立刻失效 —— 所以语义必须作为数据下发。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageDriver {
+    /// 只有人显式操作能走这条边（groom / 确认 / 回退）。
+    Manual,
+    /// 执行开始（一条 `WorkItemRun` 落库）自动走。
+    RunStarted,
+    /// 执行结束（run 快照进终态）自动走。
+    RunSettled,
+}
+
+impl StageDriver {
+    /// 落库 / 上线文本（唯一来源）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::RunStarted => "run_started",
+            Self::RunSettled => "run_settled",
+        }
+    }
+}
+
 /// 一条**可执行**的阶段流转（`from` → `to`）。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -219,6 +246,8 @@ pub struct StageTransition {
     pub from: String,
     /// 终点 stage。
     pub to: String,
+    /// 谁驱动这条边（见 [`StageDriver`]）。
+    pub driver: StageDriver,
 }
 
 /// 本地工作项的阶段轨（design §3.2.1 的 `progress`）。
@@ -233,11 +262,43 @@ pub struct StagePlan {
     /// 可执行流转。缺省只连**相邻**两两且双向：跨阶段直达会让「经过 Review」变成
     /// 一句没人执行的承诺（design §11.5 的灰色圆）。
     pub transitions: Vec<StageTransition>,
+    /// **闸门阶段**：离开它必须人工确认，自动事件不得穿过（design §13）。
+    ///
+    /// 单独一列而不是塞进 `stages` 的对象化形状：阶段序被看板列 / 表单下拉 / Stage Rail
+    /// 三处按字符串消费，改成对象会让这三处同时改形状，而收益只是少一个数组。
+    pub gates: Vec<String>,
 }
 
 impl Default for StagePlan {
+    /// 默认轨的驱动表（design §13）：
+    ///
+    /// ```text
+    /// Backlog ─manual─▶ Ready ─runStarted─▶ In Progress ─runSettled─▶ Review ─manual─▶ Done
+    /// ```
+    ///
+    /// 只有 `Review` 是闸门：执行结束后自动落到 Review（「跑完了，去看」），而「真的做完了」
+    /// 永远是人说的。回退边一律 manual —— 自动把卡片往回推等于替用户否定自己刚才的判断。
     fn default() -> Self {
-        Self::from_stages(DEFAULT_STAGES.iter().copied().map(str::to_owned).collect())
+        let stages: Vec<String> = DEFAULT_STAGES.iter().copied().map(str::to_owned).collect();
+        let mut plan = Self::from_stages(stages);
+        // 驱动表是**数据**：逐条写出来（而不是按名字推导），自定义轨照这个形状加边即可。
+        let drivers = [
+            ("Backlog", "Ready", StageDriver::Manual),
+            ("Ready", "In Progress", StageDriver::RunStarted),
+            ("In Progress", "Review", StageDriver::RunSettled),
+            ("Review", "Done", StageDriver::Manual),
+        ];
+        for (from, to, driver) in drivers {
+            if let Some(edge) = plan
+                .transitions
+                .iter_mut()
+                .find(|edge| edge.from == from && edge.to == to)
+            {
+                edge.driver = driver;
+            }
+        }
+        plan.gates = vec!["Review".to_owned()];
+        plan
     }
 }
 
@@ -254,13 +315,34 @@ impl StagePlan {
             transitions.push(StageTransition {
                 from: from.clone(),
                 to: to.clone(),
+                driver: StageDriver::Manual,
             });
-            transitions.push(StageTransition { from: to, to: from });
+            transitions.push(StageTransition {
+                from: to,
+                to: from,
+                driver: StageDriver::Manual,
+            });
         }
+        // 自定义轨默认全人工、无闸门：自动流转需要显式声明，不能靠位置猜。
         Self {
             stages,
             transitions,
+            gates: Vec::new(),
         }
+    }
+
+    /// 离开 `stage` 是否需要人工确认。
+    #[must_use]
+    pub fn is_gated(&self, stage: &str) -> bool {
+        self.gates.iter().any(|gated| gated == stage)
+    }
+
+    /// `from → to` 那条边（不是相邻边则为 `None`）。
+    #[must_use]
+    pub fn edge(&self, from: &str, to: &str) -> Option<&StageTransition> {
+        self.transitions
+            .iter()
+            .find(|edge| edge.from == from && edge.to == to)
     }
 
     /// 这个 stage 是否属于本轨（`create` 的输入校验用）。

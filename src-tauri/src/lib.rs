@@ -265,6 +265,7 @@ macro_rules! neeko_invoke_handler {
             $crate::work_items::commands::work_item_delete,
             $crate::work_items::commands::work_item_run_list,
             $crate::work_items::commands::work_item_run_record,
+            $crate::work_items::commands::work_item_run_refresh,
             // ── work item → team（组合根编排：建队 + 交上下文 + 记 team Run）─────
             $crate::app::work_item_dispatch::work_item_team_dispatch,
             $crate::app::work_item_dispatch::work_item_team_refresh,

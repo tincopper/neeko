@@ -13,8 +13,10 @@ import {
   type ShowToast,
 } from '../hooks/useRunSingleWorkItem';
 import { useRunTeamWorkItem } from '../hooks/useRunTeamWorkItem';
+import { useSettleFinishedRuns } from '../hooks/useSettleFinishedRuns';
 import { useTeamRunSnapshots } from '../hooks/useTeamRunSnapshots';
 import { useWorkItemRuns } from '../hooks/useWorkItemRuns';
+import { useWorkItemsStore } from '../store/workItemsStore';
 import type { RunMode, TeamRunTarget, WorkItem } from '../types';
 import { runDisplayState } from '../utils/runStatus';
 
@@ -145,7 +147,10 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
       setNow(Date.now());
       reload();
       refreshTeamSnapshots();
-    }, [reload, refreshTeamSnapshots]);
+      // 阶段机住在后端：一次 run 的起 / 止可能已经把工作项推进了一个阶段，列表得跟着重读。
+      // 不乐观改本地——阶段属于后端真相，猜一个目标只会多一条回滚分支。
+      if (projectId !== null) void useWorkItemsStore.getState().load(projectId);
+    }, [projectId, reload, refreshTeamSnapshots]);
 
     /**
      * 列表里显示的是**刷新后的**快照（`byRunId` 里的那份），没刷到的用库里的那份。
@@ -171,6 +176,8 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
      * [`useRunRowProjections`](../hooks/useRunRowProjections.ts) —— 本组件的职责是编排动作与列表。
      */
     const projections = useRunRowProjections(runs, session);
+    // 执行结束是一条**可回报的事实**；「该不该推进 stage、推到哪」全由后端状态机决定。
+    useSettleFinishedRuns(runs, projections.sessions.byRunId, handleReload);
     const handleOpenRun = useCallback(
       (tabId: string) => {
         if (session === null) return;

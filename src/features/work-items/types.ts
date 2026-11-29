@@ -11,15 +11,25 @@
 /** stage 是数据（后端下发阶段集），不是联合类型 —— 自定义阶段不应引发前端改动。 */
 export type WorkItemStage = string;
 
+/** 一条边的**驱动者**：谁能让这次流转发生（design §13）。
+ *
+ * 状态机的全部「自动 vs 人工」判据只在这一处。判据必须来自数据（后端下发），不能在前端
+ * 写成 `stage === 'Review'` 之类名字匹配 —— 那样自定义阶段轨立刻失效。
+ */
+export type StageDriver = 'manual' | 'run_started' | 'run_settled';
+
 export interface StageTransition {
   from: WorkItemStage;
   to: WorkItemStage;
+  driver: StageDriver;
 }
 
 /** 阶段轨：顺序 + 允许的直接流转（相邻两两，见 design §11.5）。 */
 export interface StagePlan {
   stages: WorkItemStage[];
   transitions: StageTransition[];
+  /** **闸门阶段**：离开它必须人工确认，自动事件不得穿过（design §13）。 */
+  gates: WorkItemStage[];
 }
 
 export type WorkItemPriority = 'p0' | 'p1' | 'p2' | 'p3';

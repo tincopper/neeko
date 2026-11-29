@@ -3,7 +3,7 @@ import React, { useCallback } from 'react';
 import { cn } from '@/lib/utils';
 
 import type { StagePlan } from '../types';
-import { stageNodes, type StageNodeStatus } from '../utils/stageRail';
+import { stageNodes, type StageNode, type StageNodeStatus } from '../utils/stageRail';
 
 /**
  * 阶段轨（design §11.5）：实心 = 当前 stage、空心可点 = 可直接流转、灰 = 需先经过中间阶段。
@@ -45,17 +45,36 @@ const DOT_CLASS: Record<StageNodeStatus, string> = {
 interface RailNodeProps {
   stage: string;
   status: StageNodeStatus;
+  gated: boolean;
+  driver: StageNode['driver'];
   onMove: (stage: string) => void;
 }
 
-const RailNode: React.FC<RailNodeProps> = React.memo(({ stage, status, onMove }) => {
+/** 到达这个节点的驱动方式（给 `title`：不占宽度，但悬停能说清楚）。 */
+const DRIVER_HINT: Record<NonNullable<StageNode['driver']>, string> = {
+  manual: 'moved by hand',
+  run_started: 'moves here automatically when a run starts',
+  run_settled: 'moves here automatically when a run ends',
+};
+
+const RailNode: React.FC<RailNodeProps> = React.memo(({ stage, status, gated, driver, onMove }) => {
   const handleClick = useCallback(() => onMove(stage), [onMove, stage]);
+  const hint = [
+    driver === null ? null : DRIVER_HINT[driver],
+    gated ? 'needs your confirmation to leave' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <button
       type="button"
       data-stage={stage}
       data-status={status}
+      // 闸门 / 驱动方式都是**后端下发的数据**，这里只负责展示（判据在 stageRail.ts + manager.rs）。
+      data-gated={gated ? 'true' : undefined}
+      data-driver={driver ?? undefined}
+      title={hint === '' ? undefined : hint}
       // 只有 current 带 `aria-current`：读屏据此说「当前步骤」，reachable 与 locked 都不是。
       aria-current={status === 'current' ? 'step' : undefined}
       // current / locked 不可点：`disabled` 同时挡住鼠标与键盘，且不触发 `onMove`。
@@ -99,7 +118,14 @@ const StageRail: React.FC<StageRailProps> = React.memo(({ plan, current, onMove 
       data-current-stage={current}
     >
       {nodes.map((node) => (
-        <RailNode key={node.stage} stage={node.stage} status={node.status} onMove={onMove} />
+        <RailNode
+          key={node.stage}
+          stage={node.stage}
+          status={node.status}
+          gated={node.gated}
+          driver={node.driver}
+          onMove={onMove}
+        />
       ))}
     </div>
   );

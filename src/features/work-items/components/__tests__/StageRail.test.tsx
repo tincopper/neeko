@@ -87,3 +87,46 @@ describe('StageRail — 画不出来时不猜位置', () => {
     expect(node('Backlog')).toHaveAttribute('data-status', 'locked');
   });
 });
+
+/**
+ * 状态机的两个数据位（design §13）：`gated` = 离开要人点头，`driver` = 这条边谁驱动的。
+ *
+ * 组件**不判**任何一条 —— 它只把后端下发的值画出来（判据在 `utils/stageRail.ts` +
+ * `work_items/manager.rs`）。所以这里只断言「数据到了 DOM 上」与「提示文案说清楚了」。
+ */
+const STATE_MACHINE_PLAN: StagePlan = {
+  stages: ['Backlog', 'Ready', 'In Progress', 'Review', 'Done'],
+  transitions: [
+    { from: 'Backlog', to: 'Ready', driver: 'manual' },
+    { from: 'Ready', to: 'Backlog', driver: 'manual' },
+    { from: 'Ready', to: 'In Progress', driver: 'run_started' },
+    { from: 'In Progress', to: 'Ready', driver: 'manual' },
+    { from: 'In Progress', to: 'Review', driver: 'run_settled' },
+    { from: 'Review', to: 'In Progress', driver: 'manual' },
+    { from: 'Review', to: 'Done', driver: 'manual' },
+    { from: 'Done', to: 'Review', driver: 'manual' },
+  ],
+  gates: ['Review'],
+};
+
+describe('StageRail — 状态机数据', () => {
+  it('闸门阶段带 data-gated，并说明「离开要你确认」', () => {
+    render(<StageRail plan={STATE_MACHINE_PLAN} current="In Progress" onMove={vi.fn()} />);
+
+    expect(node('Review')).toHaveAttribute('data-gated', 'true');
+    expect(node('Review')).toHaveAttribute(
+      'title',
+      expect.stringContaining('needs your confirmation to leave'),
+    );
+    expect(node('In Progress')).not.toHaveAttribute('data-gated');
+  });
+
+  it('每个节点暴露到达它的驱动方式（自动 / 人工）', () => {
+    render(<StageRail plan={STATE_MACHINE_PLAN} current="In Progress" onMove={vi.fn()} />);
+
+    expect(node('In Progress')).toHaveAttribute('data-driver', 'run_started');
+    expect(node('Review')).toHaveAttribute('data-driver', 'run_settled');
+    expect(node('Backlog')).not.toHaveAttribute('data-driver');
+    expect(node('Ready')).toHaveAttribute('title', expect.stringContaining('moved by hand'));
+  });
+});

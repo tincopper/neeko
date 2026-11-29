@@ -12,6 +12,7 @@
 //! | `work_item_delete` | 写 | 删工作项（执行记录 CASCADE）|
 //! | `work_item_run_list` | 读 | 一个工作项的执行记录（`created_at DESC`）|
 //! | `work_item_run_record` | 写 | 记一条执行记录（**本期只接受 `mode = single`**）|
+//! | `work_item_run_refresh` | 写 | 执行域把**实时**状态写回快照（single 的 settle / team 的刷新）|
 //!
 //! 八条都只做「取 `State` → 调 manager」：校验与业务判据全在
 //! [`crate::work_items::manager::WorkItemManager`]（红线 6）。本文件**不出现** SQL、
@@ -190,6 +191,35 @@ pub fn work_item_run_record(
             label,
         },
     )
+}
+
+/// 把执行域的**实时**状态写回一条执行记录的快照。
+///
+/// # 为什么由前端报告
+///
+/// `single` 记录的 `ref.id` 是**终端 tab id**（见 `RecordWorkItemRunParams` 的说明），
+/// 而 tab ↔ PTY session 的映射只存在于编辑器 tab 的 `data.ptySessionId` 里 —— 后端没有
+/// 这份对应关系。要把它搬到后端，就得让后端再维护一份「哪个 tab 对应哪个会话」的镜像，
+/// 而那个镜像会与会话注册表独立漂移。
+///
+/// 所以边界是：**前端只报事实（这条 run 的执行会话已经结束、执行域给的状态是什么），
+/// 阶段机仍然只在 manager 里跑**。同 `live_sessions` 的 `report_*` 家族。
+///
+/// # 幂等
+///
+/// 只有「快照从非终态进入终态」那一刻会驱动阶段机（`refresh_run_at`），重复报告不会
+/// 反复推进阶段。
+#[tauri::command]
+pub fn work_item_run_refresh(
+    state: tauri::State<AppStateWrapper>,
+    run_id: String,
+    run_state: String,
+    label: String,
+) -> Result<WorkItemRun, AppError> {
+    let run_state = parse_run_state(&run_state)?;
+    state
+        .work_item_manager
+        .refresh_run(&run_id, run_state, &label)
 }
 
 /// `work_item_run_record` 的扁平入参（命令层装配 → 本文件的转换函数 → manager）。

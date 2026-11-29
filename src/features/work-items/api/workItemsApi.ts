@@ -111,6 +111,24 @@ export function dispatchWorkItemToTeam(
 }
 
 /**
+ * 把执行域的**实时**状态写回一条执行记录的快照（`work_item_run_refresh`）。
+ *
+ * 只允许跑 `single` 记录的 settle：前端是唯一知道「这条 run 的 tab 对应哪个 PTY 会话」的
+ * 一方（tab 的 `data.ptySessionId`），后端没有这份映射，也不该为它再养一份镜像。
+ * 阶段机仍在后端：这里只报事实，不判定该不该流转。
+ *
+ * `runState` 是执行域给的终态（`done` / `failed`），只有「快照首次进终态」那一次会驱动
+ * 阶段机，重复报告不会反复推进。
+ */
+export function refreshWorkItemRun(
+  runId: string,
+  runState: string,
+  label: string,
+): Promise<WorkItemRun> {
+  return invoke<WorkItemRun>('work_item_run_refresh', { runId, runState, label });
+}
+
+/**
  * 刷新一条 team 执行记录：向团队域读任务计数，投影成快照，顺便带回团队地址。
  *
  * **不轮询**（design §4.6）：只在「打开详情」与「手动刷新」两个瞬间调。`single` 记录

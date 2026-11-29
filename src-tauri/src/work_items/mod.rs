@@ -18,6 +18,6 @@ pub use manager::WorkItemManager;
 pub use store::WorkItemStore;
 pub use types::{
     CreateWorkItem, NewRun, Priority, RunMode, RunRef, RunRefKind, RunSnapshot, RunState,
-    StagePlan, StageTransition, UpdateWorkItem, WorkItem, WorkItemRun, DEFAULT_STAGES,
+    StageDriver, StagePlan, StageTransition, UpdateWorkItem, WorkItem, WorkItemRun, DEFAULT_STAGES,
     RUN_LABEL_MAX_CHARS,
 };

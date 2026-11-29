@@ -21,9 +21,32 @@
 use crate::common::error::AppError;
 use crate::work_items::store::WorkItemStore;
 use crate::work_items::types::{
-    truncate_label, CreateWorkItem, NewRun, Priority, RunSnapshot, RunState, StagePlan,
-    UpdateWorkItem, WorkItem, WorkItemRun,
+    truncate_label, CreateWorkItem, NewRun, Priority, RunSnapshot, RunState, StageDriver,
+    StagePlan, UpdateWorkItem, WorkItem, WorkItemRun,
 };
+
+/// 驱动阶段机的执行事件（design §13）。
+///
+/// 只有两类，因为执行域只确知两件事：**一条执行真的起来了**、**它不再跑了**。
+/// 「活干完了没有」不是执行域能回答的（agent 会话到终态 ≠ 工作完成），所以没有 `RunSucceeded`
+/// —— 那一步永远是闸门阶段上的人手确认。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageEvent {
+    /// 一条 `WorkItemRun` 落库（终端 / 团队真的起来了）。
+    RunStarted,
+    /// run 快照进终态（`done` / `failed` / `unknown`）。
+    RunSettled,
+}
+
+impl StageEvent {
+    /// 事件对应的 [`StageDriver`]（两边词表必须一一对应，测试钉住）。
+    const fn driver(self) -> StageDriver {
+        match self {
+            Self::RunStarted => StageDriver::RunStarted,
+            Self::RunSettled => StageDriver::RunSettled,
+        }
+    }
+}
 
 /// 工作项管理器：本域**唯一**的写入口。
 pub struct WorkItemManager {
@@ -257,6 +280,8 @@ impl WorkItemManager {
         now: i64,
     ) -> Result<WorkItemRun, AppError> {
         let mut run = self.run(run_id)?;
+        // 先记下旧状态：状态机的触发条件是「**首次**进终态」，重复刷新不得反复推进阶段。
+        let previous = run.snapshot.state;
         run.snapshot = RunSnapshot {
             state,
             // 与 store 的截断同一个函数：返回给调用方的对象必须与落库的那一行逐字相同。
@@ -268,6 +293,11 @@ impl WorkItemManager {
             return Err(AppError::NotFound(format!(
                 "run `{run_id}` disappeared before its snapshot could be refreshed"
             )));
+        }
+        if !is_terminal(previous) && is_terminal(state) {
+            // 执行结束 ⇒ 让阶段机走一步。失败不阻断快照写回：一次阶段推进失败不该让
+            // 「这条 run 已经结束」这个事实进不了库（下一轮刷新还会再试）。
+            let _ = self.advance_item(&run.work_item_id, StageEvent::RunSettled, now);
         }
         Ok(run)
     }
@@ -297,7 +327,38 @@ impl WorkItemManager {
             created_at: now,
         };
         self.store.insert_run(&run)?;
+        // 执行真的起来了 ⇒ 阶段机自动走一步（design §13）。失败不阻断记账：终端已经在跑，
+        // 而「账记上了」与「阶段跟上了」是两件事，后者下一轮刷新还有机会。
+        let _ = self.advance_item(&run.work_item_id, StageEvent::RunStarted, now);
         Ok(run)
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // 状态机
+    // ══════════════════════════════════════════════════════════════════
+
+    /// 把一个执行事件应用到工作项的阶段上（**唯一**的自动流转入口）。
+    ///
+    /// 返回 `None` = 没有可走的路（已在目标之后 / 被闸门拦住 / 当前阶段不在轨上），
+    /// 与「走了但目标相同」是同一件事：阶段没变。
+    fn advance_item(
+        &self,
+        work_item_id: &str,
+        event: StageEvent,
+        now: i64,
+    ) -> Result<Option<WorkItem>, AppError> {
+        let mut item = self.require(work_item_id)?;
+        let Some(target) = next_auto_stage(&Self::stage_plan(), &item.stage, event) else {
+            return Ok(None);
+        };
+        item.stage = target;
+        item.updated_at = now;
+        if !self.store.update(&item)? {
+            return Err(AppError::NotFound(format!(
+                "work item `{work_item_id}` disappeared before it could advance"
+            )));
+        }
+        Ok(Some(item))
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -396,6 +457,39 @@ fn render_targets(plan: &StagePlan, stage: &str) -> String {
     } else {
         targets.join(" | ")
     }
+}
+
+/// 一次执行事件该把工作项推到哪个阶段（**纯函数**，状态机的全部判据）。
+///
+/// # 三条规则
+///
+/// 1. **只向前**（阶段序下标增大）：自动事件永不把卡片往回推 —— 回退是人的判断。
+/// 2. **遇到闸门就停**：`plan.is_gated(stage)` 的阶段不得被自动离开（`Review → Done` 这类
+///    「要人点头」的节点）。
+/// 3. **沿途 `manual` 边可以跨过，别的自动边不行**：`Backlog --manual--> Ready --runStarted-->
+///    In Progress` 里 `Backlog → Ready` 只是一次可选的人工 groom，不该拦住「跑了活」。
+///    但遇到**另一类**自动边（如 `runSettled`）时必须停 —— 那说明这条路不是本事件的路。
+fn next_auto_stage(plan: &StagePlan, stage: &str, event: StageEvent) -> Option<String> {
+    let stages = &plan.stages;
+    let start = stages.iter().position(|known| known == stage)?;
+    for index in start..stages.len().saturating_sub(1) {
+        if plan.is_gated(&stages[index]) {
+            return None;
+        }
+        let edge = plan.edge(&stages[index], &stages[index + 1])?;
+        if edge.driver == event.driver() {
+            return Some(stages[index + 1].clone());
+        }
+        if edge.driver != StageDriver::Manual {
+            return None;
+        }
+    }
+    None
+}
+
+/// 终态 = 执行域不会再动（`done` / `failed` / `unknown`）。
+const fn is_terminal(state: RunState) -> bool {
+    matches!(state, RunState::Done | RunState::Failed | RunState::Unknown)
 }
 
 #[cfg(test)]
@@ -869,5 +963,158 @@ mod tests {
             .run(&run.id)
             .expect_err("父项删掉后记录必须一起消失");
         assert!(matches!(err, AppError::NotFound(_)), "实际：{err:?}");
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // 阶段机（design §13）
+    // ══════════════════════════════════════════════════════════════════
+
+    /// 缺省轨的驱动表与闸门：只有 `Review` 要人确认，其余向前推进由执行事件驱动。
+    #[test]
+    fn the_default_plan_declares_drivers_and_gates() {
+        let plan = WorkItemManager::stage_plan();
+        let driver = |from: &str, to: &str| plan.edge(from, to).map(|edge| edge.driver);
+
+        assert_eq!(
+            driver("Ready", "In Progress"),
+            Some(StageDriver::RunStarted)
+        );
+        assert_eq!(
+            driver("In Progress", "Review"),
+            Some(StageDriver::RunSettled)
+        );
+        assert_eq!(driver("Backlog", "Ready"), Some(StageDriver::Manual));
+        assert_eq!(driver("Review", "Done"), Some(StageDriver::Manual));
+        // 回退边一律人工：自动把卡片往回推等于替用户否定自己刚才的判断。
+        assert_eq!(driver("In Progress", "Ready"), Some(StageDriver::Manual));
+        assert!(plan.is_gated("Review"));
+        assert!(!plan.is_gated("In Progress"));
+    }
+
+    /// 自定义轨（`from_stages`）默认全人工、无闸门：自动流转必须显式声明。
+    #[test]
+    fn a_custom_plan_has_no_automatic_edges() {
+        let plan = StagePlan::from_stages(vec!["Todo".to_owned(), "Doing".to_owned()]);
+
+        assert!(
+            plan.transitions
+                .iter()
+                .all(|edge| edge.driver == StageDriver::Manual),
+            "未声明的边不得自带自动驱动"
+        );
+        assert!(plan.gates.is_empty());
+        assert_eq!(next_auto_stage(&plan, "Todo", StageEvent::RunStarted), None);
+    }
+
+    /// `Ready` 上记一条执行记录 ⇒ 自动进 `In Progress`（执行真的起来了）。
+    #[test]
+    fn recording_a_run_advances_ready_to_in_progress() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Ready".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+
+        manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        assert_eq!(manager.get(&item.id).unwrap().stage, "In Progress");
+    }
+
+    /// 从 `Backlog` 直接跑：`Backlog → Ready` 只是可选的人工 groom，不该拦住「跑了活」。
+    #[test]
+    fn run_started_crosses_a_manual_groom_edge() {
+        let manager = manager();
+        let item = manager.create_at(create_input("T"), T0).unwrap();
+        assert_eq!(item.stage, DEFAULT_STAGES[0], "新建默认在首项");
+
+        manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        assert_eq!(manager.get(&item.id).unwrap().stage, "In Progress");
+    }
+
+    /// 执行结束 ⇒ 自动落到闸门阶段 `Review`（「跑完了，去看」）。
+    #[test]
+    fn run_settled_lands_on_the_review_gate() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Ready".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+        let run = manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        manager
+            .refresh_run_at(&run.id, RunState::Done, "done", T0 + 2)
+            .unwrap();
+
+        let advanced = manager.get(&item.id).unwrap();
+        assert_eq!(advanced.stage, "Review");
+        assert_eq!(advanced.updated_at, T0 + 2, "推进也要刷新 updated_at");
+    }
+
+    /// `Review` 是闸门：自动事件**不得**把它推走，「真的做完了」只能由人说。
+    #[test]
+    fn a_gated_stage_is_never_left_automatically() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Review".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+
+        let run = manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+        assert_eq!(
+            manager.get(&item.id).unwrap().stage,
+            "Review",
+            "重跑不离开闸门"
+        );
+
+        manager
+            .refresh_run_at(&run.id, RunState::Done, "done", T0 + 2)
+            .unwrap();
+        assert_eq!(manager.get(&item.id).unwrap().stage, "Review");
+    }
+
+    /// `runSettled` 不得跨过另一类自动边（`Backlog` 上收到一个「结束」没有可走的路）。
+    #[test]
+    fn a_settle_event_does_not_cross_a_start_edge() {
+        let plan = WorkItemManager::stage_plan();
+        assert_eq!(
+            next_auto_stage(&plan, DEFAULT_STAGES[0], StageEvent::RunSettled),
+            None
+        );
+    }
+
+    /// 同一终态重复刷新只推进一次（`refresh_run_at` 只在「首次进终态」时驱动机器）。
+    #[test]
+    fn settling_a_run_twice_advances_only_once() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Ready".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+        let run = manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        manager
+            .refresh_run_at(&run.id, RunState::Done, "done", T0 + 2)
+            .unwrap();
+        let once = manager.get(&item.id).unwrap();
+        manager
+            .refresh_run_at(&run.id, RunState::Done, "done", T0 + 3)
+            .unwrap();
+        let twice = manager.get(&item.id).unwrap();
+
+        assert_eq!(twice.stage, once.stage);
+        assert_eq!(twice.updated_at, once.updated_at, "重复报告不得再写一次");
+    }
+
+    /// 非终态刷新（`running` → `awaiting`）不推进阶段：执行还在跑。
+    #[test]
+    fn a_running_refresh_does_not_advance_the_stage() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Ready".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+        let run = manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        manager
+            .refresh_run_at(&run.id, RunState::Awaiting, "waiting", T0 + 2)
+            .unwrap();
+
+        assert_eq!(manager.get(&item.id).unwrap().stage, "In Progress");
     }
 }
