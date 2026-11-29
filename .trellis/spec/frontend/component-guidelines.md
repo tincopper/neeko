@@ -2182,8 +2182,12 @@ GitHub 的专属状态仍由头部开关表达。只有实际读失败（可重�
    「离开要你确认」/「跑完自动到这里」。闸门是**节点属性**（不是边的属性）：用户问的是
    「这个阶段要不要我点头」。
 
-**为什么 `stopped → done`（不是 `failed`）**：标签是「执行结束」，不是「执行失败」。用户关掉
-终端也会走到这里，阶段落到 Review 闸门正是「看一眼再决定」的位置 —— 宣布完成是人的事。
+**为什么 `stopped` 不算结束（2026-11-30 修正）**：`stopped` 只说「这个进程不在了」—— 正常
+退出、用户关掉 tab、进程被回收全落这一档。把它当完成，会让「关个终端」变成「任务进验收
+队列」；同理 `unknown`（团队被删 / 会话丢了）也不是结束 —— 查不到 ≠ 干完了。
+
+于是「成功」永远不从会话状态推导：要么是执行域的显式声明（team 的板子），要么是人说的。
+`single` 档今天只能报失败。
 
 ### 测试
 
@@ -2191,5 +2195,6 @@ GitHub 的专属状态仍由头部开关表达。只有实际读失败（可重�
   `stageNodes` 透传 `gated` + `driver`。
 - `components/__tests__/StageRail.test.tsx`：`data-gated` 只出现在闸门节点 / `data-driver` 逐节点正确 /
   `title` 说清「自动到达」与「要你确认」。
-- `hooks/__tests__/useSettleFinishedRuns.test.ts`：`stopped → done` / `failed → failed` /
-  非终态不报 / `null` 不报 / 已终态快照不重复报 / 同一 run 只报一次 / team 不走这条路。
+- `hooks/__tests__/useSettleFinishedRuns.test.ts`：`stopped` 不报（收起视图不是结束）/
+  `failed → failed` / 非终态不报 / `null` 不报 / 已终态快照不重复报 / 同一 run 只报一次 /
+  team 不走这条路。

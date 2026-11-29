@@ -280,8 +280,16 @@ impl WorkItemManager {
         now: i64,
     ) -> Result<WorkItemRun, AppError> {
         let mut run = self.run(run_id)?;
-        // 先记下旧状态：状态机的触发条件是「**首次**进终态」，重复刷新不得反复推进阶段。
+        // 先记下旧状态：状态机的触发条件是「**首次**进入一次结束」，重复刷新不得反复推进阶段。
         let previous = run.snapshot.state;
+
+        // 先推进阶段，**再**写快照。顺序不能交换：推进失败时快照仍是未结束态，下一轮刷新
+        // 还会满足「首次结束」条件而重试；反过来写（先落快照）会让那一步永久丢失 ——
+        // 快照已经说「结束了」，而「首次」这个判据再也不会成立。
+        if !settles_the_run(previous) && settles_the_run(state) {
+            self.advance_item(&run.work_item_id, StageEvent::RunSettled, now)?;
+        }
+
         run.snapshot = RunSnapshot {
             state,
             // 与 store 的截断同一个函数：返回给调用方的对象必须与落库的那一行逐字相同。
@@ -293,11 +301,6 @@ impl WorkItemManager {
             return Err(AppError::NotFound(format!(
                 "run `{run_id}` disappeared before its snapshot could be refreshed"
             )));
-        }
-        if !is_terminal(previous) && is_terminal(state) {
-            // 执行结束 ⇒ 让阶段机走一步。失败不阻断快照写回：一次阶段推进失败不该让
-            // 「这条 run 已经结束」这个事实进不了库（下一轮刷新还会再试）。
-            let _ = self.advance_item(&run.work_item_id, StageEvent::RunSettled, now);
         }
         Ok(run)
     }
@@ -327,9 +330,18 @@ impl WorkItemManager {
             created_at: now,
         };
         self.store.insert_run(&run)?;
-        // 执行真的起来了 ⇒ 阶段机自动走一步（design §13）。失败不阻断记账：终端已经在跑，
-        // 而「账记上了」与「阶段跟上了」是两件事，后者下一轮刷新还有机会。
-        let _ = self.advance_item(&run.work_item_id, StageEvent::RunStarted, now);
+        // 执行真的起来了 ⇒ 阶段机自动走一步（design §13）。
+        //
+        // 这一步失败**没有补偿路径**：`RunStarted` 的触发条件是「一条 run 落库」，而落库只
+        // 发生一次 —— 记上账之后不会再有第二个事件把它推到 In Progress。所以失败只记日志，
+        // 不假称「下次刷新会重试」。真实后果：卡片停在原阶段，用户看得见、也能手动拖。
+        if let Err(err) = self.advance_item(&run.work_item_id, StageEvent::RunStarted, now) {
+            log::warn!(
+                "work item `{}` recorded run `{}` but could not advance its stage: {err}",
+                run.work_item_id,
+                run.id
+            );
+        }
         Ok(run)
     }
 
@@ -487,9 +499,14 @@ fn next_auto_stage(plan: &StagePlan, stage: &str, event: StageEvent) -> Option<S
     None
 }
 
-/// 终态 = 执行域不会再动（`done` / `failed` / `unknown`）。
-const fn is_terminal(state: RunState) -> bool {
-    matches!(state, RunState::Done | RunState::Failed | RunState::Unknown)
+/// 一次结束**是**什么：只有「声明完成」与「失败」两种。
+///
+/// `Unknown` **不**算：它只说执行域里查不到了（团队被删 / 会话丢了），而不是「活干完了」。
+/// 把查不到当结束，会把「用户删了一个团队」记成一次完成，阶段被自动推进验收队列。
+///
+/// `Queued` / `Running` / `Awaiting` 更不算 —— 执行还在跑。
+const fn settles_the_run(state: RunState) -> bool {
+    matches!(state, RunState::Done | RunState::Failed)
 }
 
 #[cfg(test)]
@@ -1047,6 +1064,45 @@ mod tests {
         let advanced = manager.get(&item.id).unwrap();
         assert_eq!(advanced.stage, "Review");
         assert_eq!(advanced.updated_at, T0 + 2, "推进也要刷新 updated_at");
+    }
+
+    /// **`unknown` 不是「执行结束」**：它只说执行域里查不到了（团队被删 / 会话丢了）。
+    ///
+    /// 把查不到当结束，会把「用户删了一个团队」记成「活干完了」，阶段被自动推到 Review
+    /// —— 一条从未完成的执行就这样进了验收队列。
+    #[test]
+    fn an_unknown_refresh_does_not_settle_the_run() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Ready".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+        let run = manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        manager
+            .refresh_run_at(&run.id, RunState::Unknown, "no longer available", T0 + 2)
+            .unwrap();
+
+        assert_eq!(
+            manager.get(&item.id).unwrap().stage,
+            "In Progress",
+            "查不到 ≠ 结束了：不得自动推进"
+        );
+    }
+
+    /// 失败**是**一次结束：落到 Review 闸门让人看一眼（不是替用户宣布完成）。
+    #[test]
+    fn a_failed_refresh_settles_the_run() {
+        let manager = manager();
+        let mut input = create_input("T");
+        input.stage = Some("Ready".to_owned());
+        let item = manager.create_at(input, T0).unwrap();
+        let run = manager.record_run_at(new_run(&item.id), T0 + 1).unwrap();
+
+        manager
+            .refresh_run_at(&run.id, RunState::Failed, "failed", T0 + 2)
+            .unwrap();
+
+        assert_eq!(manager.get(&item.id).unwrap().stage, "Review");
     }
 
     /// `Review` 是闸门：自动事件**不得**把它推走，「真的做完了」只能由人说。

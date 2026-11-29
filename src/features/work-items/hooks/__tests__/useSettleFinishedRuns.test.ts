@@ -55,14 +55,10 @@ function mount(
 }
 
 describe('useSettleFinishedRuns', () => {
-  it('会话结束（stopped）回报 done，并通知宿主重读', async () => {
-    const onSettled = vi.fn();
-    mount([run()], new Map([['run_1', session('stopped')]]), onSettled);
+  it('会话终止（stopped）**不**回报：收起视图不是执行结束', () => {
+    mount([run()], new Map([['run_1', session('stopped')]]));
 
-    await vi.waitFor(() =>
-      expect(api.refreshWorkItemRun).toHaveBeenCalledWith('run_1', 'done', 'opencode'),
-    );
-    await vi.waitFor(() => expect(onSettled).toHaveBeenCalled());
+    expect(api.refreshWorkItemRun).not.toHaveBeenCalled();
   });
 
   it('执行域报错回报 failed（不把失败画成完成）', async () => {
@@ -89,13 +85,13 @@ describe('useSettleFinishedRuns', () => {
   it('快照已是终态（已经报过）时不再回报', () => {
     mount(
       [run({ snapshot: { state: 'done', label: 'opencode', capturedAt: 1 } })],
-      new Map([['run_1', session('stopped')]]),
+      new Map([['run_1', session('failed')]]),
     );
     expect(api.refreshWorkItemRun).not.toHaveBeenCalled();
   });
 
   it('同一个 run 只回报一次（重复渲染不重复 IPC）', () => {
-    const sessions = new Map<string, SessionView | null>([['run_1', session('stopped')]]);
+    const sessions = new Map<string, SessionView | null>([['run_1', session('failed')]]);
     const { rerender } = renderHook(() => useSettleFinishedRuns([run()], sessions, vi.fn()));
 
     rerender();
@@ -107,7 +103,7 @@ describe('useSettleFinishedRuns', () => {
   it('team 记录不走这条路（它的快照由后端团队刷新写）', () => {
     mount(
       [run({ mode: 'team', ref: { kind: 'team', id: 'team_1', sub: null } })],
-      new Map([['run_1', session('stopped')]]),
+      new Map([['run_1', session('failed')]]),
     );
     expect(api.refreshWorkItemRun).not.toHaveBeenCalled();
   });

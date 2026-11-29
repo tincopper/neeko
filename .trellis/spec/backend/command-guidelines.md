@@ -702,13 +702,17 @@ fn advance_item(&self, work_item_id: &str, event: StageEvent, now: i64) -> Resul
 ### 3. Contracts
 
 1. **触发点只有两个，都在 manager 的写路径上**：`record_run_at`（落库后 → `RunStarted`）与
-   `refresh_run_at`（快照**首次**进终态 → `RunSettled`）。命令层不判、不调 `transition`。
+   `refresh_run_at`（快照**首次**进「一次结束」→ `RunSettled`）。命令层不判、不调 `transition`。
 2. **`work_item_run_refresh` 是 single 档的 settle 入口**：`single` 记录的 `ref.id` 是终端 **tab id**，
    tab ↔ PTY session 的映射只存在于前端 tab 的 `data.ptySessionId`。把它搬进后端等于让后端再养
    一份会与 `live_sessions` 注册表独立漂移的镜像 —— 所以由前端**报事实**，阶段机仍在 Rust。
-3. **幂等**：只有「非终态 → 终态」那一次驱动推进；重复报告不再写 `updated_at`，也不二次推进。
-4. **自动推进失败不阻断主流程**：`record_run_at` / `refresh_run_at` 里的推进错误只 `let _ =` 丢弃
-   —— 「账记上了」「快照写回了」是更重要的事实，下一轮刷新还有机会。
+3. **幂等**：只有「未结束 → 一次结束」那一次驱动推进；重复报告不再写 `updated_at`，也不二次推进。
+   **「一次结束」只有 `done` / `failed`**：`unknown`（团队被删 / 会话丢了）与 `stopped`
+   （进程退出 / 用户关掉 tab）都**不是**结束 —— 查不到 ≠ 干完了，收起视图 ≠ 执行结束。
+   上一版把两者都算结束，实测后果是「关个终端」或「删个团队」把工作项推进验收队列。
+4. **推进先于快照写**：`refresh_run_at` 先 `advance_item`、成功后才写快照。反过来写会让
+   「首次结束」这个判据永久失效（快照已说结束，推进却丢了）。`record_run_at` 的 `RunStarted`
+   没有补偿路径（落库只发生一次），失败只记 `log::warn` —— 不要写「下次刷新会重试」。
 5. **只向前 + 闸门停 + 跨 manual**：`next_auto_stage` 沿阶段序向后（index 增大）走，
    `plan.is_gated(current)` 立即停，沿途 `Manual` 边可跨过、其它自动边立即停。
 6. **语义进数据，不进名字**：禁止在 Rust 或 TS 里写 `stage == "Review"`；默认轨的驱动表在
@@ -723,6 +727,8 @@ fn advance_item(&self, work_item_id: &str, event: StageEvent, now: i64) -> Resul
 | 工作项在 `Review`（闸门）起 run / run 结束 | 阶段不变 | 自动离开闸门 = 替用户宣布完成 |
 | 同一 run 重复 settle | 只推进一次 | 无幂等 ⇒ 卡片被推两步 |
 | 非终态刷新（`running` → `awaiting`） | 不推进 | 执行还在跑 |
+| `unknown`（团队被删 / 会话丢了） | 不推进 | 查不到 ≠ 干完了 |
+| `stopped`（进程退出 / 用户关掉 tab） | 不推进 | 收起视图 ≠ 执行结束 |
 | 自定义轨（`from_stages`） | 全 manual，无自动推进 | 按名字猜阶段会让自定义轨失效 |
 | 未知 stage（不在轨上） | `next_auto_stage` 返回 `None` | 猜一个「最像的」位置 = 谎报进度 |
 | `run_state` 非法文本 | `InvalidInput`，消息含可选值 | 与 `work_item_run_record` 同一解析 |
@@ -740,6 +746,7 @@ fn advance_item(&self, work_item_id: &str, event: StageEvent, now: i64) -> Resul
   `a_custom_plan_has_no_automatic_edges` / `recording_a_run_advances_ready_to_in_progress` /
   `run_started_crosses_a_manual_groom_edge` / `run_settled_lands_on_the_review_gate` /
   `a_gated_stage_is_never_left_automatically` / `a_settle_event_does_not_cross_a_start_edge` /
+  `an_unknown_refresh_does_not_settle_the_run` / `a_failed_refresh_settles_the_run` /
   `settling_a_run_twice_advances_only_once` / `a_running_refresh_does_not_advance_the_stage`。
 - `work_items::commands::tests`：阶段轨线上键（`stages` / `transitions[].driver` / `gates`）。
 - 前端：见 `frontend/component-guidelines.md` 判据八。

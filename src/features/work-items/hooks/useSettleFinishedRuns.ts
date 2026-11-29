@@ -25,26 +25,28 @@ import type { RunState, WorkItemRun } from '../types';
  * | `ready` | 空闲，等下一次输入 | 不报（agent 还活着） |
  * | `running` / `awaitingApproval` | 还在跑 / 等审批 | 不报 |
  * | `failed` | 执行域报错 | 报 `failed` |
- * | `stopped` | 会话终止（正常退出或用户关掉） | 报 `done` |
+ * | `stopped` | 会话终止（进程退出或用户关掉 tab） | **不报** |
  *
- * `stopped` 映射成 `done`（而不是 `failed`）是刻意的：标签是「执行结束」，不是「执行失败」。
- * 用户关掉终端也会走到这里，阶段会落到 Review 闸门 —— 那正是「看一眼再决定」的位置，
- * 而**不是**替用户宣布完成（Done 只能人工过）。
+ * `stopped` 不报是刻意的：它只说「这个进程不在了」，**不是**「活干完了」。会话正常退出、
+ * 用户关掉 tab、进程被回收全都落这一档 —— 把它当成完成，会让「关个终端」变成
+ * 「任务进验收队列」（2026-11-30 修正：上一版就是这么写的）。
  *
- * # 为什么只报一次
- *
- * `reported` 记已报过的 run id。后端那边也有幂等（只有快照首次进终态才驱动机器），
- * 两层各自成立：这里防止同一秒内重复 IPC，后端防止重复报告把阶段推两步。
+ * 于是这里只剩一件事：执行域**显式报错**时把失败记上（好让人看到它挂了）。成功永远不由
+ * 会话状态推导 —— 它要么是执行域的显式声明（team 的板子），要么是人说的。
  */
-const SETTLED_SESSION_STATES = new Set<SessionView['state']>(['failed', 'stopped']);
-
 /** 快照已是终态 = 已经报过（或团队刷新写过），不需要再问执行域。 */
 function isTerminalSnapshot(state: RunState): boolean {
   return state === 'done' || state === 'failed' || state === 'unknown';
 }
 
-function settledRunState(session: SessionView): RunState {
-  return session.state === 'failed' ? 'failed' : 'done';
+/**
+ * 会话状态 → 要回报的 run 状态（**唯一**映射点，`null` = 不回报）。
+ *
+ * 目前只有 `failed` 一种：成功不由会话状态推导（见文件头）。将来若执行域真的能声明成功
+ * （例如 CLI 输出可验证的完成信号），新档加在这里 —— 不要在调用点另写一份判据。
+ */
+function settledRunState(session: SessionView): RunState | null {
+  return session.state === 'failed' ? 'failed' : null;
 }
 
 export function useSettleFinishedRuns(
@@ -61,10 +63,12 @@ export function useSettleFinishedRuns(
 
       const session = agentSessionByRunId.get(run.id);
       // `null` = 执行域里查不到这条会话（已关闭 / 重启过）：没有可报的事实，不猜。
-      if (!session || !SETTLED_SESSION_STATES.has(session.state)) continue;
+      if (!session) continue;
+      const settled = settledRunState(session);
+      if (settled === null) continue;
 
       reported.current.add(run.id);
-      void refreshWorkItemRun(run.id, settledRunState(session), run.snapshot.label)
+      void refreshWorkItemRun(run.id, settled, run.snapshot.label)
         .then(() => onSettled())
         .catch((err: unknown) => reportFrontendError('work-items.settleRun', err));
     }
