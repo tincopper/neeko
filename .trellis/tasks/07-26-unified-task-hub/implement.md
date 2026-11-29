@@ -763,3 +763,6 @@ pnpm check:quick
 - 第一期不强制 rename `features/task` 目录与全部 IPC
 
 10. [x] **工作项状态机（2026-11-29）**：`StagePlan` 增加 `driver` / `gates`，`next_auto_stage` 实现「只向前 + 闸门停 + 跨 manual」；`record_run` 驱动 `RunStarted`、`refresh_run` 驱动 `RunSettled`；新增 `work_item_run_refresh` 供前端回报 single 会话终态；Stage Rail 显示闸门与到达方式。Rust 76 条 work_items 用例、前端 443 条、`check:quick` 全绿。
+
+11. [x] **语义修正（2026-11-30）**：`unknown` / `stopped` 不再驱动 `RunSettled`；`refresh_run_at` 改为推进先于快照写；`RunStarted` 失败改为如实 `log::warn`（无补偿路径）。Rust `work_items` 78 条、前端 441 条、`check:quick` 28 条护栏全绿。
+12. [ ] **P1 执行历史（未开始）**：团队事件稳定 ID + cursor 分页 + 工作项内只读入口，零数据模型改动。判据见 design §14。
