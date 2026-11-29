@@ -70,3 +70,17 @@
 - [x] PRD 的 Acceptance Criteria 全部勾选
 - [x] `pnpm check:quick` 全绿 + `cargo test --lib agent::team` 全绿
 - [x] 无新增表、无迁移、无状态机行为变化
+
+## 收尾记录（2026-11-30）
+
+**P1（本任务原定范围）已完成**：`team_task_events` + `MemberEventView.id` + 详情翻页。
+**P2（追加）已完成**：`SessionView.nativeSessionId` 上 wire + single 记录的原始 transcript 入口。
+
+**验收**：`cargo test --lib agent::team` 523 通过、`cargo test --lib live_sessions` 150 通过、
+前端 work-items + agent-team + wrappers 942 通过、`pnpm check:quick` 26 条护栏全通过。
+
+**变异验证**（三处都被抓）：`subject` → `actor OR subject`、`id <` → `id <=`、
+`has_more` 恒 `false`。
+
+**明确未做**：single 的步骤轨迹与结果（需要执行域先产结构化事件）、`Run/Attempt` 分层与
+人工决策（P3，需迁移）、关闭/归档/硬清除的保留策略。

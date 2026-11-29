@@ -967,6 +967,36 @@ mod tests {
         }
     }
 
+    /// 成员详情的事件形状与任务轨迹**同一个类型**：只多 `id`，其余键不漂移。
+    ///
+    /// 两条读路径共用 `MemberEventView`，所以「给任务那边加了 id、成员那边忘了」
+    /// 这种半改法必须在本用例里红 —— 它会让前端对同一种行按两种形状读。
+    #[test]
+    fn the_member_detail_event_keys_are_the_documented_ones() {
+        let manager = seeded();
+        manager.create_task(task("t1")).expect("t1");
+        manager
+            .claim_task(&TaskRef::new(TEAM, "t1"), W1, 900)
+            .expect("claim");
+
+        let detail = member_detail(&manager, W1, &NoSessions).expect("detail");
+        let json = serde_json::to_value(&detail).expect("serialize");
+        let event = &json["events"][0];
+        let mut keys: Vec<&str> = event
+            .as_object()
+            .expect("event object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec!["actor", "at", "detail", "id", "kind", "subject"],
+            "事件形状是跨栈契约：新增/改名都会让前端按错的形状读"
+        );
+        assert!(event["id"].is_i64(), "id 必须是审计行号（分页游标）");
+    }
+
     /// `limit` 超上界被**夹住**，不是报错也不是照单全收。
     #[test]
     fn task_events_clamps_the_page_size() {

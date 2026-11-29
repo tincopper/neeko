@@ -63,14 +63,30 @@ team_task_events(team_id, task_id, before_id: Option<i64>, limit: Option<usize>)
 
 ## Acceptance Criteria
 
-- [ ] `MemberEventView` 带 `id`，`team_task_detail` 与 `team_member_detail` 都返回它。
-- [ ] `team_task_events` 已注册进 `neeko_invoke_handler!`，`before_id` / `limit` 语义与 R2 一致。
-- [ ] 50 条以上的任务：连点「Load earlier」能读到第 1 条，中途无重复、无遗漏。
-- [ ] `limit` 超过上限被夹住（不是报错、不是照单全收）。
-- [ ] 未知任务 / 未知团队返回 `NotFound`，不返回空页冒充「没有历史」。
-- [ ] `TaskDetail` 与 `MemberDetail` 的既有线上键不漂移（只新增 `id`）。
-- [ ] 前端：翻页追加、按钮消失、失败保留已加载行三条行为有测试。
-- [ ] `pnpm check:quick` 通过。
+- [x] `MemberEventView` 带 `id`，`team_task_detail` 与 `team_member_detail` 都返回它。
+- [x] `team_task_events` 已注册进 `neeko_invoke_handler!`，`before_id` / `limit` 语义与 R2 一致。
+- [x] 50 条以上的任务：连点「Load earlier」能读到第 1 条，中途无重复、无遗漏。
+- [x] `limit` 超过上限被夹住（不是报错、不是照单全收）。
+- [x] 未知任务 / 未知团队返回 `NotFound`，不返回空页冒充「没有历史」。
+- [x] `TaskDetail` 与 `MemberDetail` 的既有线上键不漂移（只新增 `id`）。
+- [x] 前端：翻页追加、按钮消失、失败保留已加载行三条行为有测试。
+- [x] `pnpm check:quick` 通过。
+
+## 交付记录（2026-11-30）
+
+| 期 | 内容 | 提交 |
+| --- | --- | --- |
+| P1（本任务范围） | 事件稳定 id + cursor 分页 + 详情翻页 | `476245d0` + `ebfb504a`（spec） |
+| P2（本任务追加，原计划在 hub 任务） | single 记录可打开原始 transcript（`SessionView.nativeSessionId` + `→` 入口） | `9e86d4a2` |
+
+**为什么 P2 在这里做**：它和 P1 是同一个问题的两面 —— 「一次执行留下什么，从哪里看」。
+分成两个任务会让 `SessionView` 的 wire 改动和消费它的入口各缺一半。
+
+**仍然没做（不在本任务）**：
+- single 的**步骤轨迹**：live-sessions 只产状态、不产步骤，需要执行域先产出结构化事件。
+- single 的**结果**（diff stat / commit 挂到 Review 闸门）。
+- `Run / Attempt` 身份分层 + 人工决策（P3，唯一需要迁移的一期）。
+- 引用在关闭 / 归档 / 硬清除后的保留策略。
 
 ## 已知边界（诚实标注）
 
