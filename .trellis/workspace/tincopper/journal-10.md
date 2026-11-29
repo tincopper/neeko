@@ -331,3 +331,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 516: chore(execution-history): P1+P2 收尾归档
+<!-- trellis-session: v=2 fp=cab8b4934598b13a -->
+
+**Date**: 2026-11-29
+**Task**: chore(execution-history): P1+P2 收尾归档
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `97e9c847` | test(agent-team): pin the member-detail event shape |
+
+### Status
+
+[OK] **Completed**
