@@ -286,3 +286,26 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 514: feat(agent-team): 步骤轨迹稳定 id + 游标分页（P1 执行历史）
+<!-- trellis-session: v=2 fp=adfb0cfd3aebcd8a -->
+
+**Date**: 2026-11-29
+**Task**: feat(agent-team): 步骤轨迹稳定 id + 游标分页（P1 执行历史）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `476245d0` | feat(agent-team): give step events a stable id and a page cursor |
+| `ebfb504a` | docs(spec): record the step-event read surface and its cursor |
+
+### Status
+
+[OK] **Completed**
