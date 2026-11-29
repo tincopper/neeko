@@ -399,3 +399,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 519: feat(settings): CLI hooks 首次征询 + 入口归位（A+C）
+<!-- trellis-session: v=2 fp=882f5c81b2016fb1 -->
+
+**Date**: 2026-11-29
+**Task**: feat(settings): CLI hooks 首次征询 + 入口归位（A+C）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ef11ce02` | feat(settings): ask once before writing agent CLI configs, and move the switch |
+
+### Status
+
+[OK] **Completed**
