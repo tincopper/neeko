@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 523
+- **Total Sessions**: 524
 - **Last Active**: 2026-11-30
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~511 | Active |
+| `journal-10.md` | ~533 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 524 | 2026-11-30 | fix(live-sessions): 窗口 10s→2s（声明过期，不是判定完成）+ 撤诉不写穿 | `5c160cba` | `main` |
 | 523 | 2026-11-30 | fix(live-sessions): 真机回归 —— 清空观察后必须重新仲裁 | `ea13562f` | `main` |
 | 522 | 2026-11-30 | feat(live-sessions): S3+S4+S5 仲裁接管、静默推断删除、Unverified 落地 | `649529d9` | `main` |
 | 521 | 2026-11-30 | feat(live-sessions): S2 轮次坐标 + 观察来源映射（未改判定） | `7b85d75d` | `main` |

@@ -509,3 +509,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 524: fix(live-sessions): 窗口 10s→2s（声明过期，不是判定完成）+ 撤诉不写穿
+<!-- trellis-session: v=2 fp=2a88313a758af56a -->
+
+**Date**: 2026-11-30
+**Task**: fix(live-sessions): 窗口 10s→2s（声明过期，不是判定完成）+ 撤诉不写穿
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5c160cba` | fix(live-sessions): make the running claim expire in two seconds |
+
+### Status
+
+[OK] **Completed**
