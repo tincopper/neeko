@@ -64,6 +64,10 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
    于是调用点**不可能**把"进程退出"说成推断，也不可能把"失败"说成推断。
 7. **没有时间判定进仲裁**。`at` 只用于同 rank 内"谁更新"。什么时候撤诉由生产者决定
    （`wiring::pty` 的 `RUNNING_WINDOW`），不在 `arbitrate` 里。
+   `RUNNING_WINDOW = 2s` 的语义是「**一条活动证据最多还能支撑多久的「在动」声明**」，
+   不是「多久算完成」。所以它不是安全阈值而是**体感参数**：调大只会更久地谎称在跑，
+   调小只会更早承认不知道。别为了"保守"把它调成十秒级 —— 拿十秒前的证据声称「运行中」
+   与"从静默推出完成"是同一类错误（2026-11-30 用户实测追问点）。
 8. **输出推断在类型上就说不出"完成"**：`apply_activity` 没有 `Signal` 参数。
    想让它判完成必须先改签名 —— 这不是注释约定，是调不出来。
 9. **用户输入是轮次边界，不是一条 `Running` 观察**。`report_user_input` /
@@ -79,7 +83,7 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
 | hook 说完成，随后有输出 | 仍 `Ready`（rank 5 > 1） | 若输出 rank 更高 ⇒ 绿点永不灭 |
 | 下一轮 `TurnStarted` 后输出 | 推断胜出 | 若旧观察不作废 ⇒ 需要权威门 |
 | 进程退出后任何迟到信号 | 状态不变、观察数不增 | 终态吸收若在轮次过滤之后 ⇒ 被翻供 |
-| 纯 PTY 安静超过 `RUNNING_WINDOW` | 撤诉 → `Unverified` | 若"判完成" ⇒ 思考 3 秒被判做完 |
+| 纯 PTY 安静超过 `RUNNING_WINDOW`（2s） | 撤诉 → `Unverified` | 若"判完成" ⇒ 思考 3 秒被判做完；窗口过大 ⇒ 证据早已陈旧仍在声称在跑 |
 | 纯 shell 刚打开、还没输出 | `Unverified` | 若预设 `Running` ⇒ 开个空 shell 就是"在干活" |
 | 用户按 Enter | 翻轮、清观察，状态等新证据 | 若记一条 `Running`（rank 高于 Activity）⇒ 纯 PTY 永久卡在运行中 |
 | 无待审批时的 `ApprovalResolved` | 噪声，不记观察 | 若记 ⇒ 空闲会话被推成 `Running` |
@@ -101,7 +105,8 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
   **照样留痕**，只是输掉）、`authoritative_completion_ignores_output_until_user_input`、
   `the_turn_advances_only_on_a_strong_turn_started`、
   `a_stray_approval_receipt_does_not_wake_an_idle_session`。
-- `wiring::pty::tests`：`output_activity_only_ever_claims_running`、
+- `wiring::pty::tests`：`output_activity_only_ever_claims_running`（含窗口量级断言：秒级而非十秒级）、
+  `activity_withdraws_to_unverified_when_the_output_stops`（有输出 → 安静 ⇒ 未知）、
   `activity_flows_from_unverified_to_running`、`cli_reported_state_wins_over_byte_silence_inference`、
   `repaint_without_a_status_channel_reads_as_running`。
 - `cursor::tests::unverified_never_survives_a_restart`（投影有损但有界）。

@@ -881,6 +881,29 @@ fn an_approval_round_trip_returns_to_running() {
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
 }
 
+/// 撤诉不写穿：`Unverified` 落库投影成 `Running`，「运行中 → 未知」在库里什么都不改。
+///
+/// 这条是**性能契约**而不是语义契约：撤诉每安静一个窗口就发生一次（2s），写一次就是一次
+/// 纯浪费的 SELECT + UPSERT（红线 3 取向）。语义上等价，所以只能用「存了几次」来判。
+#[test]
+fn withdrawing_activity_never_writes_through() {
+    let (registry, store) = registry();
+    registry.register(entry("s1", "/proj"));
+    let after_register = store.saves.lock().expect("infallible: saves").len();
+
+    assert!(registry.apply_activity("s1"));
+    let after_activity = store.saves.lock().expect("infallible: saves").len();
+    assert_eq!(after_activity, after_register, "中间态不落盘");
+
+    assert!(registry.revoke_activity("s1"));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
+    assert_eq!(
+        store.saves.lock().expect("infallible: saves").len(),
+        after_activity,
+        "撤诉同样不落盘（投影后库里没变）"
+    );
+}
+
 /// **不变量**：`state` 恒等于 `arbitrate(observations, turn)`。
 ///
 /// 用户提交会翻轮并清空观察。清空之后若不再仲裁，`state` 就停在上一轮的结论上 ——

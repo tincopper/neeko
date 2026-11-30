@@ -177,9 +177,13 @@ impl Registry {
             }
             entry.state = next;
             entry.updated_at = Utc::now();
-            (true, true)
+            // **永不写穿**：撤诉能产生的状态只有 `Unverified`（终态在函数开头就短路了），
+            // 而它落库投影成 `Running`（`cursor::from_entry`）—— 「运行中 → 未知」在库里
+            // 一个字节都没变。这条路径的调用频率是"每安静一个窗口"（2s），写一次就是一次
+            // 纯浪费的 SELECT + UPSERT（红线 3 取向）。
+            (true, false)
         });
-        // 与 `apply_signal` 同一条收尾：变了才 bump + 写穿（撤诉是一次真实的状态变化）。
+        // 与 `apply_signal` 同一条收尾：变了才 bump（撤诉是一次真实的状态变化）。
         match outcome {
             None => {
                 log::debug!(
