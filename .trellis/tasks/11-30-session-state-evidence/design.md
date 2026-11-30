@@ -290,3 +290,42 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
 - Rust 全量 **3534 通过 / 0 失败**（`live_sessions` 166 条）
 - `clippy --all-targets -D warnings` 干净；`pnpm check:quick` 26 条护栏全通过
 - 前端定向：`SessionStatusIcon` 11 条、`runStatus` 25 条、`SessionList` 38 条
+
+### 11.4 真机回归与修复（2026-11-30）
+
+S4+S5 交付后**全量 3533 条测试全绿**，但真机第一件事就是坏的：纯 shell 打完一条命令，
+状态永久停在「运行中」，10 秒窗口到了也不撤诉。
+
+**根因是两个各自"看起来对"的实现叠在一起**：
+
+| 环节 | 单独看 | 合起来 |
+| --- | --- | --- |
+| `mark_entry_user_activity` 翻轮 + `observations.clear()` | 观察作废是对的 | **没有重新仲裁** ⇒ `state` 停在上一轮的 `Running` |
+| `revoke_activity` 在"没有 Activity 观察可删"时提前返回 | 幂等、省一次仲裁 | 陈旧状态**永远修不回来** |
+
+用户每敲一条命令就触发一次（`report_live_session_activity` 挂在 `sendInput` 上），而撤诉
+只能删"本轮 Activity 观察"——本轮早就空了。两条路都堵死，于是永久 Running。
+
+**为什么既有用例没抓到**：它们各自断言"翻轮后观察为空"与"撤诉后状态正确"，
+**没有一个断言两者之间的关系**。缺的不是覆盖率，是一条全局不变量。
+
+**修法**：
+
+1. `mark_entry_user_activity` 清空观察后立即重新仲裁（并据此算 `changed` ——
+   运行中 → 未知是一次真实的可见变化）；
+2. `revoke_activity` 删完观察**无条件**重新仲裁，不提前返回；
+3. 新增不变量用例 `state_always_equals_the_arbitrated_result`（10 步混合操作，
+   每步比对 `state` 与 `arbitrate(observations, turn)`）。
+
+**变异验证**（还原修复 → 用例必红）：
+
+| 还原哪一处 | 结果 |
+| --- | --- |
+| 去掉 `mark_entry_user_activity` 的重新仲裁 | `state_always_equals_the_arbitrated_result` 第 2 步红（`Running` vs `Unverified`） |
+| 给 `revoke_activity` 加回提前返回 | 单点用例仍绿（它只覆盖"有观察可删"的形态）—— 所以第 1 条才是承重的 |
+
+第二条的变异**没有被单点用例抓到**，说明「撤诉要幂等」这条只能靠不变量用例守；
+`revoke_activity` 的幂等性因此保留为防御，而不是可证明的必要条件（诚实标注）。
+
+**验证**：Rust 全量 **3538 通过 / 0 失败**（`live_sessions` 171 条）；
+`clippy -D warnings` 干净；`pnpm check:quick` 全通过。

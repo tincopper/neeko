@@ -830,13 +830,13 @@ fn authoritative_completion_ignores_output_until_user_input() {
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
     // 用户真正提交输入：开启新一轮，上一轮的 hook 结论随之作废（不需要"清门"）。
-    // 返回值是 `false` —— 状态没变、可见性早就置过，没什么可持久化/可 emit 的。
-    assert!(!registry.report_terminal_input("t1", ""));
+    // 返回值是 `true`：可见状态从「就绪」变成「未知」——那是一次真实的 UI 变化。
+    assert!(registry.report_terminal_input("t1", ""));
     let entry = &registry.snapshot()[0];
     assert_eq!(entry.turn, 1, "用户输入 = 轮次边界（完成事件不开轮）");
     assert!(entry.observations.is_empty(), "旧轮次的事实立即失效");
     // 用户输入本身不宣称"正在运行"——那是旧实现唯一能做的，也是纯 PTY 会永久卡住的成因。
-    assert_eq!(entry.state, SessionState::Ready);
+    assert_eq!(entry.state, SessionState::Unverified, "新的一轮还没有证据");
 
     // 新一轮的输出推断重新获得发言权 —— 而它只会说"在动"，说不出"结束了"。
     assert!(registry.apply_activity("t1"));
@@ -879,6 +879,144 @@ fn an_approval_round_trip_returns_to_running() {
 
     assert!(registry.apply("s1", Signal::ApprovalResolved));
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+}
+
+/// **不变量**：`state` 恒等于 `arbitrate(observations, turn)`。
+///
+/// 用户提交会翻轮并清空观察。清空之后若不再仲裁，`state` 就停在上一轮的结论上 ——
+/// 而撤诉只能"删掉本轮 Activity 观察再仲裁"，没有观察可删时它会提前返回，于是
+/// **纯 shell 打完一条命令后永久停在「运行中」**（2026-11-30 真机反馈的根因）。
+#[test]
+fn clearing_observations_re_arbitrates_the_state() {
+    let (registry, _store) = registry();
+    // 夹具不预设状态（生产 `register_terminal` 已不再预设 `Running`）：直接构造。
+    registry.register(
+        SessionEntry::new(
+            "t1",
+            SessionKind::Terminal,
+            None,
+            WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        )
+        .with_user_input(true),
+    );
+
+    // 有输出 ⇒ 运行中（本轮唯一一条观察）。
+    assert!(registry.apply_activity("t1"));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+
+    // 用户提交 ⇒ 新一轮，旧观察作废 ⇒ **状态必须跟着观察一起失效**。
+    registry.report_terminal_input("t1", "ls");
+    let entry = registry.snapshot()[0].clone();
+    assert!(entry.observations.is_empty());
+    assert_eq!(
+        entry.state,
+        SessionState::Unverified,
+        "没有证据了就不能继续声称在运行"
+    );
+
+    // 撤诉在没有 Activity 观察时也必须把状态拉回仲裁结果（而不是提前返回）。
+    assert!(!registry.revoke_activity("t1"), "已经是对的，无需改动");
+    assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
+}
+
+/// 撤诉在"本轮没有 Activity 观察"时仍然同步状态 —— 幂等且不收窄判据。
+#[test]
+fn revoke_always_resyncs_even_without_an_activity_observation() {
+    let (registry, _store) = registry();
+    registry.register(
+        SessionEntry::new(
+            "t1",
+            SessionKind::Terminal,
+            None,
+            WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        )
+        .with_user_input(true),
+    );
+
+    registry.apply_activity("t1");
+    // hook 开了新轮：Activity 观察属于旧轮，本轮只有 hook 的 Running。
+    registry.report_authoritative("t1", None, Signal::TurnStarted);
+    assert_eq!(
+        registry.snapshot()[0].state,
+        SessionState::Running,
+        "hook 仍在说在跑"
+    );
+
+    // 撤诉只影响本轮 Activity；本轮没有它，于是**什么都不该变**（也不该提前返回后
+    // 留下不一致的状态）。
+    assert!(!registry.revoke_activity("t1"));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+}
+
+/// **全局不变量**：任意操作序列之后，`state` 必须等于 `arbitrate(observations, turn)`。
+///
+/// 这条比单点用例更值钱：它是"状态只有一个判定者"的机器表述。清空观察而不同步状态
+/// 的那次缺陷（纯 shell 打完命令永久显示运行中）正是它被破坏的形态 —— 当时没有这条，
+/// 所以 3533 条测试全绿而真机是坏的。
+#[test]
+fn state_always_equals_the_arbitrated_result() {
+    use crate::live_sessions::evidence::arbitrate;
+
+    let (registry, _store) = registry();
+    registry.register(
+        SessionEntry::new(
+            "t1",
+            SessionKind::Terminal,
+            None,
+            WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        )
+        .with_user_input(true),
+    );
+
+    // 一串能触发全部入口的操作（顺序刻意混合：输出 / 用户提交 / hook / 撤诉）。
+    type Step = Box<dyn Fn(&Registry)>;
+    let steps: Vec<Step> = vec![
+        Box::new(|r: &Registry| {
+            r.apply_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.apply_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.report_terminal_input("t1", "ls");
+        }),
+        Box::new(|r: &Registry| {
+            r.apply_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.revoke_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.report_authoritative("t1", None, Signal::TurnStarted);
+        }),
+        Box::new(|r: &Registry| {
+            r.report_authoritative("t1", None, Signal::TurnFinished);
+        }),
+        Box::new(|r: &Registry| {
+            r.apply_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.report_terminal_input("t1", "");
+        }),
+        Box::new(|r: &Registry| {
+            r.revoke_activity("t1");
+        }),
+    ];
+
+    for (index, step) in steps.iter().enumerate() {
+        step(&registry);
+        let entry = registry.snapshot()[0].clone();
+        let expected =
+            arbitrate(&entry.observations, entry.turn).unwrap_or(SessionState::Unverified);
+        assert_eq!(
+            entry.state, expected,
+            "第 {index} 步之后 state 与仲裁结果分叉（turn={}, obs={:?}）",
+            entry.turn, entry.observations
+        );
+    }
 }
 
 /// design §6 的等价性证明：**门没了，结论不变**。
@@ -936,7 +1074,7 @@ fn authoritative_approval_waits_for_user_activity() {
     assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
 
     // 用户输入开新一轮：审批那条观察随旧轮次作废，状态由新证据回答。
-    assert!(!registry.report_terminal_input("t1", ""));
+    assert!(registry.report_terminal_input("t1", ""));
     assert!(registry.apply_activity("t1"));
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
 }

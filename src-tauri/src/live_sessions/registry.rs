@@ -165,13 +165,11 @@ impl Registry {
                 return (false, false);
             }
             let turn = entry.turn;
-            let before = entry.observations.len();
             entry.observations.retain(|o| {
                 !(o.source == crate::live_sessions::evidence::Source::Activity && o.turn == turn)
             });
-            if entry.observations.len() == before {
-                return (false, false);
-            }
+            // 没有观察可删也照样仲裁：撤诉是**幂等的状态同步**，不是"有东西可删才做事"。
+            // 提前返回会让「state 与观察不一致」的形态永久留着（见 `mark_entry_user_activity`）。
             let next = crate::live_sessions::evidence::arbitrate(&entry.observations, turn)
                 .unwrap_or(SessionState::Unverified);
             if next == entry.state {
@@ -826,11 +824,19 @@ fn mark_entry_user_activity(entry: &mut SessionEntry) -> bool {
         changed = true;
     }
     // 只翻轮：上一轮的 hook / CLI 结论立即失效，而**不**替用户宣称"正在运行"。
-    //
-    // 翻轮**不算** `changed`：轮次坐标既不持久化也不上 wire（它只影响后续仲裁），
-    // 算进去会让每条输入都触发一次写穿 —— 而这条通道的调用频率是"每次提交"。
     entry.turn = entry.turn.saturating_add(1);
     entry.observations.clear();
+    // 观察清空之后必须**重新仲裁**：`state` 恒等于 `arbitrate(observations, turn)`，
+    // 否则它就停在上一轮的结论上，而撤诉只会在"有 Activity 观察可删"时生效 ——
+    // 于是纯 shell 打完一条命令后永久停在「运行中」（2026-11-30 真机反馈的根因）。
+    let next = crate::live_sessions::evidence::arbitrate(&entry.observations, entry.turn)
+        .unwrap_or(SessionState::Unverified);
+    if next != entry.state {
+        entry.state = next;
+        // 这是一次真实的可见变化（运行中 → 未知），所以算 `changed`；
+        // 纯翻轮本身不算（轮次既不持久化也不上 wire）。
+        changed = true;
+    }
     changed
 }
 

@@ -43,24 +43,32 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
 
 ### 3. Contracts
 
-1. **`state` 只有一个写者**：`registry::apply_transition`。它做两件事 ——
+1. **`state` 恒等于 `arbitrate(observations, turn)`**（`unwrap_or(Unverified)`）。
+   这是本域**唯一**的全局不变量，比任何单点规则都重要：任何"改了观察却不重新仲裁"的
+   路径都会让状态停在旧结论上，而那种缺陷没有编译错误、也没有单点用例能抓到
+   （见下方 §9 的事故）。护栏：`state_always_equals_the_arbitrated_result`
+   （跑一串混合操作，每步之后比对）。
+2. **`state` 只有一个写者**：`registry::apply_transition`。它做两件事 ——
    记一条观察，然后问 `arbitrate`。任何绕过它写 `entry.state` 的代码都是第二个真相源。
-2. **观察带轮次**。旧轮次的观察在翻轮时**立即作废**（`record` 里 `retain(turn >= new)`）。
+   另有两处**必须同步仲裁**的例外（它们不是第二个写者，而是同一个不变量的另外两个执行点）：
+   `mark_entry_user_activity`（清空观察 ⇒ 立即重新仲裁）与 `revoke_activity`
+   （删 Activity 观察 ⇒ 重新仲裁，**即使没有观察可删**）。
+3. **观察带轮次**。旧轮次的观察在翻轮时**立即作废**（`record` 里 `retain(turn >= new)`）。
    这条是「不需要权威门」的全部理由：hook 写 `turn = N`，下一轮 `N+1` 开始后它自动退场，
    推断重新获得发言权 —— 不需要门，也不需要复位。
-3. **规则顺序承重**：`arbitrate` = **终态吸收（跨轮）→ 当前轮过滤 → rank/at**。
+4. **规则顺序承重**：`arbitrate` = **终态吸收（跨轮）→ 当前轮过滤 → rank/at**。
    把终态吸收放到轮次过滤之后，上一轮的 `Stopped` 会被本轮的任意输出翻供。
-4. **只有 rank ≥ `Screen` 的来源能翻轮**。输出活动持续不断，若它也能翻轮，每翻一次就把
+5. **只有 rank ≥ `Screen` 的来源能翻轮**。输出活动持续不断，若它也能翻轮，每翻一次就把
    hook / Cli 的真事实冲掉。`TurnFinished` 不翻轮（它属于当前轮）。
-5. **硬事实按信号定来源**（`source_of`）：`Exited` / `Closed` → `Process`，`Failed` → `Hook`。
+6. **硬事实按信号定来源**（`source_of`）：`Exited` / `Closed` → `Process`，`Failed` → `Hook`。
    于是调用点**不可能**把"进程退出"说成推断，也不可能把"失败"说成推断。
-6. **没有时间判定进仲裁**。`at` 只用于同 rank 内"谁更新"。什么时候撤诉由生产者决定
+7. **没有时间判定进仲裁**。`at` 只用于同 rank 内"谁更新"。什么时候撤诉由生产者决定
    （`wiring::pty` 的 `RUNNING_WINDOW`），不在 `arbitrate` 里。
-7. **输出推断在类型上就说不出"完成"**：`apply_activity` 没有 `Signal` 参数。
+8. **输出推断在类型上就说不出"完成"**：`apply_activity` 没有 `Signal` 参数。
    想让它判完成必须先改签名 —— 这不是注释约定，是调不出来。
-8. **用户输入是轮次边界，不是一条 `Running` 观察**。`report_user_input` /
+9. **用户输入是轮次边界，不是一条 `Running` 观察**。`report_user_input` /
    `report_terminal_input` 只做 `turn += 1` + 清空观察。理由见 §4 的反例。
-9. **注册不预设状态**。`SessionEntry::new` / `wiring::pty::register_terminal` 都从
+10. **注册不预设状态**。`SessionEntry::new` / `wiring::pty::register_terminal` 都从
    `Unverified` 开始 —— "进程活着"不等于"在干活"。
 
 ### 4. Validation & Error Matrix
@@ -149,3 +157,33 @@ SessionEntry::new(..)   // state = Unverified
 **`unverified` ≠ `unknown`**：前者是"会话活着，但这一轮没证据"（出路：装 hooks），
 后者是"查过了，执行域里没有这条"（出路：找会话）。混用等于对用户说假话。
 侧栏只省略 `ready` / `stopped` 的状态点 —— `unverified` **可见**。
+
+### 9. 事故：「任务跑完还是一直显示运行中」（2026-11-30 真机）
+
+S4+S5 交付后**全量 3533 条测试全绿**，真机上手第一件事就是坏的那个 —— 纯 shell 打完
+一条命令，状态永久停在「运行中」，10 秒窗口到了也不撤诉。
+
+**根因是两个各自"看起来对"的实现叠在一起**：
+
+| 环节 | 单独看 | 合起来 |
+| --- | --- | --- |
+| `mark_entry_user_activity` 翻轮 + `observations.clear()` | 观察作废是对的 | **没有重新仲裁** ⇒ `state` 停在上一轮的 `Running` |
+| `revoke_activity` 在"没有 Activity 观察可删"时提前返回 | 幂等、省一次仲裁 | 于是那个陈旧状态**永远修不回来** |
+
+用户每敲一条命令就触发一次（`report_live_session_activity` 挂在 `sendInput` 上），
+而撤诉只能"删掉本轮 Activity 观察"，本轮早就空了 —— 两条路都堵死。
+
+**为什么单点用例没抓到**：它们各自断言"翻轮后观察为空"与"撤诉后状态正确"，
+没有一个断言**两者之间的关系**。缺的不是覆盖率，是一条全局不变量。
+
+**修法与钉子**：
+
+1. `mark_entry_user_activity` 清空观察后立即重新仲裁（并据此算 `changed` ——
+   运行中 → 未知是一次真实的可见变化）；
+2. `revoke_activity` 删完观察**无条件**重新仲裁，不提前返回；
+3. 新增 `state_always_equals_the_arbitrated_result`：跑一串混合操作（输出 / 用户提交 /
+   hook / 撤诉），**每一步之后**比对 `state` 与 `arbitrate(observations, turn)`。
+   已做变异验证：还原任一处修复，该用例在第 2 步即红。
+
+**教训（写进本文件而不是只写在任务里）**：当一个域只有一个"派生状态"时，
+要钉的是「派生值 ≡ 源的函数」这条不变量，而不是每个入口各自的行为。

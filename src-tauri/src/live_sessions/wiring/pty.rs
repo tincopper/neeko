@@ -208,6 +208,15 @@ impl OutputActivity {
         Self::started_at_with(start, None)
     }
 
+    /// 忘掉"最后一次输出"的时间戳（仅测试：等价于「输出已经停了很久」，不 sleep 墙钟）。
+    ///
+    /// 配合 `started_at(now - 2×window)` 使用：`elapsed` 约为 2 个窗口，而 `last_ms = 0`
+    /// 让 `quiet` 也约为 2 个窗口 —— 于是无需等待即可模拟"刚刚安静下来"。
+    #[cfg(test)]
+    fn forget_last_output(&self) {
+        self.last_ms.store(0, Ordering::Relaxed);
+    }
+
     /// 同上，但带一个自报通道（测试用）。
     #[cfg(test)]
     fn started_at_with(start: Instant, channel: Option<&'static StatusChannel>) -> Self {
@@ -529,6 +538,30 @@ mod tests {
         assert!(RUNNING_WINDOW >= Duration::from_secs(5));
     }
 
+    /// 真实序列：有输出 ⇒ 运行中；**安静下来** ⇒ 未知（不是"一直运行中"）。
+    ///
+    /// 这是 2026-11-30 用户实测反馈的回归用例：「任务跑完还是一直显示运行中」。
+    /// 撤诉必须真的把状态改回去，否则纯 shell 永远停在绿点。
+    #[test]
+    fn activity_withdraws_to_unverified_when_the_output_stops() {
+        let registry = fresh_registry();
+        register_terminal(&registry, "t1", &registration(None));
+        // 时间原点前移 2×窗口：`forget_last_output()` 之后 `quiet` 立刻超过窗口。
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
+
+        activity.observe(b"$ ls\n");
+        assert!(activity.poll(&registry, None, "t1"), "有输出 ⇒ 运行中");
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+
+        activity.forget_last_output();
+        assert!(activity.poll(&registry, None, "t1"), "安静下来 ⇒ 撤诉");
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Unverified,
+            "安静不能证明完成，也不能继续声称在跑"
+        );
+    }
+
     /// 探针幂等：同一活动状态反复 `poll` 只有第一次 bump（100ms tick 不得变成 IPC 风暴）。
     #[test]
     fn polling_a_stable_state_bumps_once() {
@@ -586,7 +619,8 @@ mod tests {
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
         // 用户输入开新一轮，上一轮的 hook 结论作废；**新的输出**重新算数。
-        assert!(!registry.report_terminal_input("t1", ""));
+        // 返回值是 `true`：可见状态从「就绪」变成「未知」。
+        assert!(registry.report_terminal_input("t1", ""));
         activity.observe(b"y");
         assert!(activity.poll(&registry, None, "t1"), "用户输入后推断恢复");
         assert_eq!(registry.snapshot()[0].state, SessionState::Running);
