@@ -150,6 +150,15 @@ pub struct SessionEntry {
     pub updated_at: DateTime<Utc>,
     /// 已完成的回合数。
     pub turn_count: u32,
+    /// **当前轮次**（`0` = 会话刚注册，还没有任何一轮开始）。
+    ///
+    /// 观察（`evidence::Observation`）带这个坐标，仲裁据此判断"哪条事实还作数"。
+    /// 只有 rank ≥ [`evidence::Source::Screen`] 的来源能推进它（见 `evidence::turn_after`）——
+    /// 输出活动不能翻轮，否则持续输出的纯 PTY 会把 hook / OSC 的真事实一直冲掉。
+    ///
+    /// 它与 `turn_count` 是两件事：`turn_count` 是**已完成**的回合数（持久化用），
+    /// 本字段是**当前**轮次（仲裁用）。两者在同一次 `TurnFinished` 上分别 +1 与不变。
+    pub turn: u32,
     /// 用户是否已经在这个会话里**发出过输入**（= 侧栏该把它列出来的时刻）。
     ///
     /// 一旦置位就不再回落：发送那一刻标题已经拿到，用户就该在侧栏看到这条会话 ——
@@ -194,6 +203,7 @@ impl SessionEntry {
             started_at: now,
             updated_at: now,
             turn_count: 0,
+            turn: 0,
             has_user_input: false,
             awaiting_user_activity: false,
         }

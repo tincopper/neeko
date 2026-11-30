@@ -6,8 +6,9 @@
 //!
 //! | 来源 | 事实强度 | 覆盖面 |
 //! | --- | --- | --- |
-//! | [`Source::Hook`] | CLI 显式事件（`turn_completed` / 审批 / 失败） | 8 个受支持 CLI，需用户装 hook |
-//! | [`Source::Osc`] | CLI 在字节流里的结构化自报（`ESC]7501;state=working`） | 今天只有 `codex` |
+//! | [`Source::Hook`] | CLI 显式 hook 事件（`turn_completed` / 审批 / 失败） | 8 个受支持 CLI，需用户装 hook |
+//! | [`Source::Process`] | 进程退出 / 会话关闭（退出码） | 所有 PTY |
+//! | [`Source::Cli`] | CLI 自己的**结构化**上报：字节流里的 OSC（`ESC]7501;state=working`）或 chat 事件流 | `codex` 的 OSC；chat 会话的事件流 |
 //! | [`Source::Screen`] | 屏幕形状（herdr 那一类规则） | **尚未实现**，且只允许用于纯 PTY |
 //! | [`Source::Activity`] | 输出活动 —— 只能说明「刚刚有东西在动」 | 所有 PTY |
 //!
@@ -34,21 +35,33 @@
 //!   不接线，生产行为零变化。
 
 use crate::live_sessions::entry::SessionState;
+use crate::live_sessions::state::Signal;
 
 /// 一条状态观察的**来源**。
 ///
-/// 顺序即优先级（见 [`Source::rank`]）：`Hook > Osc > Screen > Activity`。
+/// 顺序即优先级（见 [`Source::rank`]）：`Process > Hook > Cli > Screen > Activity`。
 /// 新增一种来源 = 加一个 variant + 一处 rank + 一条顺序用例，**不改 [`arbitrate`]**。
+///
+/// # 为什么 `Process` 在最前
+///
+/// 进程退出是**所有来源里最硬的事实**：它不需要任何解释、也不可能被"下一轮开始了"推翻。
+/// 它只产生终态（`Failed` / `Stopped`），而终态本身是跨轮次吸收的（见 [`arbitrate`]），
+/// 所以 rank 在这里只是"多个终态同时存在时听谁的"的次序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Source {
     /// 输出活动推断。**只能说明「刚刚有东西在动」**，不能说明一轮结束了。
     Activity,
     /// 屏幕形状规则（尚未实现）。只允许用于纯 PTY，且不得宣告"这一轮结束了"。
     Screen,
-    /// CLI 在字节流里的结构化自报。
-    Osc,
-    /// CLI hook 显式上报。最强的事实。
+    /// CLI 自己的**结构化**上报：OSC 状态播报，或 chat 事件流里的回合事件。
+    ///
+    /// 两者归一类是因为**可信度相同**（都是 CLI 自己按协议说的，不是我们猜的），
+    /// 而它们从不同时会话上并存（一个是 terminal，一个是 chat）。
+    Cli,
+    /// CLI hook 显式上报。比 `Cli` 更强：它带归属与事件语义，且能跨 TUI 重绘。
     Hook,
+    /// 进程退出 / 会话关闭。最硬的事实，只产生终态。
+    Process,
 }
 
 impl Source {
@@ -59,8 +72,9 @@ impl Source {
         match self {
             Self::Activity => 1,
             Self::Screen => 2,
-            Self::Osc => 3,
+            Self::Cli => 3,
             Self::Hook => 4,
+            Self::Process => 5,
         }
     }
 }
@@ -76,6 +90,72 @@ pub struct Observation {
     pub turn: u32,
     /// 何时说的（epoch 毫秒，**只用于同 rank 内的先后**，不用于过期判定）。
     pub at: i64,
+}
+
+/// 一条信号从某个入口进来时，该记成哪个来源的观察（**唯一**映射点）。
+///
+/// # 为什么按信号分而不是按调用点分
+///
+/// 同一个 `Signal::Failed` 可能来自 hook、OSC、chat 流或进程退出码 —— 调用点有四个，
+/// 语义只有一个。按调用点分会让"同一条事实在不同入口有不同可信度"，而那是无法自证的分歧。
+///
+/// # 三条规则
+///
+/// | 信号 | 来源 | 理由 |
+/// | --- | --- | --- |
+/// | `Exited` / `Closed` | [`Source::Process`] | 进程不在了，这是最硬的事实 |
+/// | `Failed` | [`Source::Hook`] | 失败只可能被"显式上报"，没有谁从静默里推出失败 |
+/// | `TurnStarted` / `TurnFinished` / 审批 | 看调用方声明 | 这是唯一"谁说的"真正影响可信度的一组 |
+///
+/// 所以第三类由调用方给出 [`Source`]，其余三类由信号本身决定 —— 这样调用点不可能把
+/// `Failed` 说成"输出推断出来的"。
+#[must_use]
+pub const fn source_of(signal: Signal, declared: Source) -> Source {
+    match signal {
+        Signal::Exited | Signal::Closed => Source::Process,
+        Signal::Failed => Source::Hook,
+        _ => declared,
+    }
+}
+
+/// 这条信号是否开启新一轮（`TurnStarted` 才是）。
+#[must_use]
+pub const fn starts_turn(signal: Signal) -> bool {
+    matches!(signal, Signal::TurnStarted)
+}
+
+/// 信号 + 入口 → 观察。**唯一**构造点。
+///
+/// 返回的 `Observation.turn` 是**观察所属的轮次**，由调用方传入（它知道当前轮）。
+#[must_use]
+pub const fn observation_of(
+    signal: Signal,
+    declared: Source,
+    turn: u32,
+    state: SessionState,
+    at: i64,
+) -> Observation {
+    Observation {
+        state,
+        source: source_of(signal, declared),
+        turn,
+        at,
+    }
+}
+
+/// 这条观察是否**开启新一轮**。
+///
+/// 只有 rank ≥ [`Source::Screen`] 的来源能翻轮（design §10 决定 3）：输出活动持续不断，
+/// 若它也能翻轮，每翻一次就把 hook / OSC 的真事实冲掉 —— 那正是"看起来一直在跑"的成因。
+///
+/// 返回新轮次（`turn + 1`）或原轮次。`TurnFinished` 等**不**翻轮：它们属于当前轮。
+#[must_use]
+pub const fn turn_after(current: u32, source: Source, starts_turn: bool) -> u32 {
+    if starts_turn && source.rank() >= Source::Screen.rank() {
+        current.saturating_add(1)
+    } else {
+        current
+    }
 }
 
 /// 在给定观察集合里选出**当前该采用的状态**。
@@ -129,7 +209,13 @@ mod tests {
     /// 顺序只有一处定义：改 rank 必须同时改这条用例。
     #[test]
     fn source_priority_is_documented_order() {
-        let ordered = [Source::Activity, Source::Screen, Source::Osc, Source::Hook];
+        let ordered = [
+            Source::Activity,
+            Source::Screen,
+            Source::Cli,
+            Source::Hook,
+            Source::Process,
+        ];
         for pair in ordered.windows(2) {
             assert!(
                 pair[0].rank() < pair[1].rank(),
@@ -173,8 +259,8 @@ mod tests {
     #[test]
     fn later_observation_wins_within_the_same_rank() {
         let observations = [
-            observation(Running, Source::Osc, 1, 100),
-            observation(Ready, Source::Osc, 1, 200),
+            observation(Running, Source::Cli, 1, 100),
+            observation(Ready, Source::Cli, 1, 200),
         ];
         assert_eq!(arbitrate(&observations, 1), Some(Ready));
     }
@@ -200,7 +286,7 @@ mod tests {
 
         let observations = [
             observation(Failed, Source::Hook, 1, 100),
-            observation(Running, Source::Osc, 3, 300),
+            observation(Running, Source::Cli, 3, 300),
         ];
         assert_eq!(arbitrate(&observations, 3), Some(Failed));
     }
@@ -217,13 +303,61 @@ mod tests {
         assert_eq!(arbitrate(&observations, 3), None);
     }
 
+    /// 只有 rank ≥ Screen 的来源能翻轮（决定 3）。
+    #[test]
+    fn only_strong_sources_advance_the_turn() {
+        assert_eq!(turn_after(3, Source::Activity, true), 3, "输出不翻轮");
+        assert_eq!(turn_after(3, Source::Screen, true), 4);
+        assert_eq!(turn_after(3, Source::Cli, true), 4);
+        assert_eq!(turn_after(3, Source::Hook, true), 4);
+        assert_eq!(
+            turn_after(3, Source::Hook, false),
+            3,
+            "非 TurnStarted 不翻轮"
+        );
+    }
+
+    /// 信号 → 来源的映射：调用点不能把"进程退出"说成推断，也不能把"失败"说成推断。
+    #[test]
+    fn the_signal_decides_the_source_for_hard_facts() {
+        // 入口声明什么都无所谓：硬事实按信号定来源。
+        for declared in [Source::Activity, Source::Cli, Source::Hook] {
+            assert_eq!(source_of(Signal::Exited, declared), Source::Process);
+            assert_eq!(source_of(Signal::Closed, declared), Source::Process);
+            assert_eq!(source_of(Signal::Failed, declared), Source::Hook);
+        }
+        // 回合状态才由调用方声明来源。
+        assert_eq!(
+            source_of(Signal::TurnStarted, Source::Activity),
+            Source::Activity
+        );
+        assert_eq!(source_of(Signal::TurnFinished, Source::Cli), Source::Cli);
+    }
+
+    /// 只有 `TurnStarted` 开新一轮。
+    #[test]
+    fn only_turn_started_starts_a_turn() {
+        assert!(starts_turn(Signal::TurnStarted));
+        for signal in [
+            Signal::TurnFinished,
+            Signal::ApprovalRequested,
+            Signal::ApprovalResolved,
+            Signal::Failed,
+            Signal::Exited,
+            Signal::Closed,
+            Signal::Created,
+        ] {
+            assert!(!starts_turn(signal), "{signal:?} 不该开新一轮");
+        }
+    }
+
     /// 仲裁与输入顺序无关：交换任意两条同类观察，结论不变。
     #[test]
     fn arbitration_is_order_independent() {
         let forward = [
             observation(Running, Source::Activity, 1, 100),
             observation(Ready, Source::Hook, 1, 50),
-            observation(Running, Source::Osc, 1, 150),
+            observation(Running, Source::Cli, 1, 150),
         ];
         let mut backward = forward;
         backward.reverse();

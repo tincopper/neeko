@@ -115,6 +115,44 @@ fn registry() -> (Registry, Arc<RecordingStore>) {
 
 /// 夹具：生产路径经 `set_title` 写入标题；这里直接给字段，省掉每条用例一次额外写入。
 /// 值必须满足 `title::admit` 的不变量（`Placeholder` ⇒ 空标题），否则夹具会造出
+/// 轮次坐标：只有 `TurnStarted` 且来源够强才推进（S2 接线，design §10 决定 3）。
+///
+/// 这条判据是"单向门可以删除"的前提 —— 如果轮次推不动，S3 删门之后 hook 的结论会
+/// 永久压制推断（正是旧 bug）。反过来若输出也能翻轮，纯 PTY 会一直冲掉真事实。
+#[test]
+fn the_turn_advances_only_on_a_strong_turn_started() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+
+    // 纯 shell（无 agent）→ `apply_activity` 是 Activity 来源：不翻轮。
+    registry.apply_activity("s1", Signal::TurnStarted);
+    assert_eq!(registry.entry("s1").unwrap().turn, 0, "输出推断不翻轮");
+
+    // chat / hook 入口的 `TurnStarted`（声明 Cli）→ 翻轮。
+    registry.apply("s1", Signal::TurnStarted);
+    assert_eq!(registry.entry("s1").unwrap().turn, 1);
+
+    // `TurnFinished` 不翻轮：它属于当前轮。
+    registry.apply("s1", Signal::TurnFinished);
+    assert_eq!(registry.entry("s1").unwrap().turn, 1);
+
+    // 再开一轮。
+    registry.apply("s1", Signal::TurnStarted);
+    assert_eq!(registry.entry("s1").unwrap().turn, 2);
+}
+
+/// 硬事实按信号定来源：进程退出与失败不受调用点声明影响。
+#[test]
+fn hard_facts_keep_their_source_regardless_of_the_entry_point() {
+    use crate::live_sessions::evidence::{source_of, Source};
+
+    // 从"活动推断"入口进来的失败，来源仍然是 Hook（失败不可能被推断出来）。
+    assert_eq!(source_of(Signal::Failed, Source::Activity), Source::Hook);
+    // 从任何入口进来的退出，来源都是 Process。
+    assert_eq!(source_of(Signal::Exited, Source::Hook), Source::Process);
+    assert_eq!(source_of(Signal::Closed, Source::Activity), Source::Process);
+}
+
 /// 生产不可能出现的状态。
 ///
 /// 默认是**已列出**的会话（`has_user_input = true`）：只有列出的会话才落盘，

@@ -155,7 +155,14 @@ impl Registry {
             {
                 return (false, false);
             }
-            apply_transition(entry, signal)
+            // 推断入口：`apply` 与 `apply_activity` 的差别就是"谁说的"，
+            // 而 `evidence::source_of` 会把硬事实（退出 / 失败）从这条声明里拿回来。
+            let declared = if from_activity {
+                crate::live_sessions::evidence::Source::Activity
+            } else {
+                crate::live_sessions::evidence::Source::Cli
+            };
+            apply_transition(entry, signal, declared)
         });
         match outcome {
             None => {
@@ -283,7 +290,9 @@ impl Registry {
                 entry.has_user_input = true;
                 changed = true;
             }
-            let (state_changed, _) = apply_transition(entry, signal);
+            // hook 是权威上报入口：声明的来源就是 `Hook`。
+            let (state_changed, _) =
+                apply_transition(entry, signal, crate::live_sessions::evidence::Source::Hook);
             changed |= state_changed;
             // 只有非终止的「等待用户」态需要门。终止态已被状态机永久吸收，
             // 再置门只会让字段语义失真。
@@ -776,7 +785,25 @@ fn mark_entry_user_activity(entry: &mut SessionEntry) -> bool {
 }
 
 /// 应用一条状态信号并返回 `(是否变化, 是否写穿)`。
-fn apply_transition(entry: &mut SessionEntry, signal: Signal) -> (bool, bool) {
+///
+/// # 轮次与观察（S2 接线，仍以旧转移表为准）
+///
+/// 每次进入本函数先推进 `entry.turn`（只有 `TurnStarted` 且来源够强才 +1，见
+/// `evidence::turn_after`），再记一条观察。**观察目前不参与判定** —— 状态仍由 `reduce`
+/// 决定，观察只作为对照数据存在，这样 S2 落地时生产行为零变化（design §8 的 S2 约定）。
+///
+/// S3 会把 `reduce(...)` 换成 `arbitrate(...)`，届时这两行就是唯一的判定入口。
+fn apply_transition(
+    entry: &mut SessionEntry,
+    signal: Signal,
+    declared: crate::live_sessions::evidence::Source,
+) -> (bool, bool) {
+    let source = crate::live_sessions::evidence::source_of(signal, declared);
+    entry.turn = crate::live_sessions::evidence::turn_after(
+        entry.turn,
+        source,
+        crate::live_sessions::evidence::starts_turn(signal),
+    );
     match reduce(entry.state, signal) {
         Some(next) if next != entry.state => {
             entry.state = next;

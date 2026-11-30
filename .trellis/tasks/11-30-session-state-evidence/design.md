@@ -180,7 +180,26 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
 | 步 | 状态 |
 | --- | --- |
 | S1 `evidence.rs`（`Source` / `Observation` / `arbitrate` + 9 条用例） | ✅ 已落地，未接线 |
-| S2 轮次计数进 `SessionEntry`，两条写路径开始写观察 | ⬜ |
+| S2 `turn` 进 `SessionEntry` + `evidence::source_of` / `turn_after` 唯一映射 + 接线（仍以 `reduce` 为准） | ✅ 2026-11-30 |
 | S3 删除 `awaiting_user_activity` 与 `apply_activity` 特例 | ⬜ |
 | S4 删除静默推断（`IDLE_AFTER` 降为纯 PTY 的 `RUNNING_WINDOW`） | ⬜ |
 | S5 `SessionState::Unverified` + 前端两处 `Record` + 持久化投影 | ⬜ |
+
+### 11.1 S2 实施记录（2026-11-30）
+
+| 改动 | 落点 |
+| --- | --- |
+| `SessionEntry.turn`（当前轮次，与"已完成回合数" `turn_count` 是两件事） | `entry.rs`；`cursor::into_entry` 恢复时固定 `0`（进程没了，轮次坐标是编造的） |
+| `Source` 补 `Process`（进程退出 = 最硬的事实），`Osc` 改名 `Cli`（同时覆盖 chat 事件流） | `evidence.rs`，rank 变为 `Process > Hook > Cli > Screen > Activity` |
+| `source_of` / `starts_turn` / `observation_of` / `turn_after` | `evidence.rs`，**唯一**映射点 |
+| `apply_transition` 接收"谁说的"，并推进 `turn` | `registry.rs`；三个入口分别声明 `Activity` / `Cli` / `Hook` |
+
+**仍然以旧 `reduce` 为准**（design §8 的 S2 约定）：`turn` 已正确推进，观察尚未参与判定，
+所以生产行为零变化 —— 全量 `pnpm test:rust` **3531 通过 / 0 失败**就是这条的机器证据。
+
+两处设计修正（S1 时未预见）：
+
+1. **`Osc` 不足以覆盖 chat**：chat 会话的状态来自事件流（`StreamEvent`），不是 OSC。
+   两者可信度相同（都是 CLI 按协议说的），故合并为 `Cli`，避免"同一种事实两个名字"。
+2. **必须有 `Process`**：`Exited` / `Closed` 与 `Failed` 若都落 `Hook`，就无法表达
+   "进程退出比 hook 更硬"。`source_of` 按信号定来源，使调用点**不可能**把失败说成推断。

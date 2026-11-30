@@ -167,6 +167,9 @@ impl ResumeCursor {
             started_at,
             updated_at,
             turn_count: self.turn_count,
+            // 恢复出来的会话没有"当前轮"：进程已经不在了，任何轮次坐标都是编造的。
+            // `0` 表示"还没有任何一轮开始" —— 与刚注册的会话同档。
+            turn: 0,
             has_user_input: self.has_user_input,
             awaiting_user_activity: false,
         })
