@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "hook 事实的权威性与归因边界"}
+{"file": ".trellis/spec/backend/persistence-and-cache.md", "reason": "live-sessions 写穿与 SessionStatus 投影"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "PTY 读泵热路径与阻塞池边界"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "状态单源与消费侧禁止推断"}
