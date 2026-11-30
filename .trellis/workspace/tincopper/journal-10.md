@@ -443,3 +443,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 521: feat(live-sessions): S2 轮次坐标 + 观察来源映射（未改判定）
+<!-- trellis-session: v=2 fp=7cf7cda33e011bed -->
+
+**Date**: 2026-11-30
+**Task**: feat(live-sessions): S2 轮次坐标 + 观察来源映射（未改判定）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7b85d75d` | feat(live-sessions): carry a turn coordinate and derive observation sources |
+
+### Status
+
+[OK] **Completed**
