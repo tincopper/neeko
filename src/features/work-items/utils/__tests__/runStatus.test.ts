@@ -56,12 +56,16 @@ function session(state: SessionState, workspaceKey = WORKSPACE.key): SessionView
 }
 
 describe('liveSessionForSingleRun', () => {
-  it.each<SessionState>(['ready', 'running', 'awaitingApproval', 'failed', 'stopped'])(
-    'keeps the live-session authority unchanged: %s',
-    (state) => {
-      expect(liveSessionForSingleRun(run(), [tab()], [session(state)])?.state).toBe(state);
-    },
-  );
+  it.each<SessionState>([
+    'ready',
+    'running',
+    'awaitingApproval',
+    'failed',
+    'stopped',
+    'unverified',
+  ])('keeps the live-session authority unchanged: %s', (state) => {
+    expect(liveSessionForSingleRun(run(), [tab()], [session(state)])?.state).toBe(state);
+  });
 
   it('projects all single runs through the same live-session source', () => {
     expect(liveSessionsForRuns([run()], [tab()], [session('running')]).get('run_1')?.state).toBe(
@@ -110,6 +114,19 @@ describe('runDisplayState', () => {
 
   it('single 档 hydrate 后查不到会话 ⇒ unknown（「已不可查」，不是 failed）', () => {
     expect(runDisplayState(run(), null, true)).toBe('unknown');
+  });
+
+  /**
+   * `unknown` 与 `unverified` 是两件不同的事，混用等于对用户说假话：
+   *
+   * - `unknown`：「查过了，执行域里没有这条」—— 会话已经没了；
+   * - `unverified`：「查到了，它活着，但这一轮没有证据说明它在干什么」。
+   *
+   * 前者让人去找会话，后者让人去装 hooks。文案与出路都不同，所以必须能区分。
+   */
+  it('single 档会话活着但没有证据 ⇒ unverified，不与「已不可查」混用', () => {
+    expect(runDisplayState(run(), session('unverified'), true)).toBe('unverified');
+    expect(runDisplayState(run(), session('unverified'), true)).not.toBe('unknown');
   });
 
   it('team / flow 档仍走快照状态，与 hydrate 无关', () => {

@@ -365,12 +365,18 @@ terminal（含纯 shell）一视同仁 —— 落盘的是**侧栏行**，不是
 `title` / `title_source` / `has_user_input` / `native_session_id`；`created_at` → `started_at`，
 `last_activity` → `updated_at`）。
 
-状态投影仍然是单向的词表映射（运行时 5 态 → 持久化 4 态）：
+状态投影仍然是单向的词表映射（运行时 **6 态** → 持久化 4 态）：
 
-| 运行时（5 态） | 持久化 `SessionStatus`（4 态） | 理由 |
+| 运行时（6 态） | 持久化 `SessionStatus`（4 态） | 理由 |
 | --- | --- | --- |
 | `Ready` / `Running` / `AwaitingApproval` | 同名 | 兼容既有 chat 恢复语义 |
+| `Unverified` | **`Running`** | 保守方向：表示"可能还在动，别当成空闲"。有损，但反向投影固定 `Stopped`，所以这一格不跨重启存活（`unverified_never_survives_a_restart`） |
 | `Failed` / `Stopped` | `Closed` | 数据库不需要区分怎么结束的 |
+
+**`Unverified` 是有意的有损**（2026-11-30，任务 `11-30-session-state-evidence`）：运行时它
+表示"这一轮没有新鲜证据"，落库时与 `Running` 同格。可接受的原因是**重启后它必然变成
+`Stopped`** —— 进程真的不在了，那才是正确结论。要为此加第五个持久化状态就是给一个
+不可能跨重启存活的词表位置建列。
 
 **反向（持久化 → 运行时）**：`into_entry` 把行投影回 `SessionEntry`，且 `state` **固定为
 `Stopped`** —— 启动时进程已经没了，凭空造一条 `Ready` 会话就是侧栏幽灵行。反向只用于

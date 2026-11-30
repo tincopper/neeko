@@ -1,0 +1,151 @@
+# Live Sessions 状态：证据与仲裁
+
+> `src-tauri/src/live_sessions/` 的状态来源模型。任务源：`11-30-session-state-evidence`
+> （2026-11-30）。本文只讲**状态从哪来、谁说得算**；持久化投影与写穿策略见
+> [persistence-and-cache.md](./persistence-and-cache.md) §4b。
+
+---
+
+## 场景：会话状态是「证据 + 仲裁」，不是「状态机 + 阈值」
+
+### 1. Scope / Trigger
+
+- **Trigger**：三条真机反馈指向同一个病根 ——
+  ① 任务结束后绿点一直亮着（Codex 完成后仍周期性重绘，静默永远攒不到阈值）；
+  ② 思考 1.5 秒就被判「完成」，agent 继续输出又跳回「运行中」；
+  ③ 有 hook 的会话仍可能被字节推断改写，而且权威门一旦置位**永不复位**（hook 中途失效即冻结）。
+- **Scope**：`live_sessions/{evidence,registry,state,entry}.rs`、`wiring/{pty,hooks,chat}.rs`、
+  前端 `shared/types/liveSessions.ts` / `shared/components/SessionStatusIcon.tsx` /
+  `features/work-items/components/WorkItemRunRow.tsx`。
+
+### 2. Signatures
+
+```rust
+// evidence.rs —— 唯一的判定模块（纯函数 + 无 IO）
+pub enum Source { Activity, Screen, Cli, Hook, Process }   // 顺序即 rank 1..=5
+pub struct Observation { state: SessionState, source: Source, turn: u32, at: i64 }
+
+pub fn arbitrate(observations: &[Observation], turn: u32) -> Option<SessionState>;
+pub fn record(observations: &mut Vec<Observation>, observation: Observation);
+pub fn state_of(signal: Signal) -> Option<SessionState>;      // 信号"声称"什么
+pub fn source_of(signal: Signal, declared: Source) -> Source; // 硬事实按信号定来源
+pub fn starts_turn(signal: Signal) -> bool;                   // 只有 TurnStarted
+pub fn turn_after(current: u32, source: Source, starts: bool) -> u32;
+
+// registry.rs —— 唯一写者
+pub fn apply(&self, session_id: &str, signal: Signal) -> bool;          // Cli 来源
+pub fn apply_activity(&self, session_id: &str) -> bool;                 // Activity，**无 signal 参数**
+pub fn revoke_activity(&self, session_id: &str) -> bool;                // 撤诉 → 可能回到 Unverified
+pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 来源
+```
+
+`SessionEntry` 持 `turn: u32` 与 `observations: Vec<Observation>`（每来源每轮至多一条）。
+
+### 3. Contracts
+
+1. **`state` 只有一个写者**：`registry::apply_transition`。它做两件事 ——
+   记一条观察，然后问 `arbitrate`。任何绕过它写 `entry.state` 的代码都是第二个真相源。
+2. **观察带轮次**。旧轮次的观察在翻轮时**立即作废**（`record` 里 `retain(turn >= new)`）。
+   这条是「不需要权威门」的全部理由：hook 写 `turn = N`，下一轮 `N+1` 开始后它自动退场，
+   推断重新获得发言权 —— 不需要门，也不需要复位。
+3. **规则顺序承重**：`arbitrate` = **终态吸收（跨轮）→ 当前轮过滤 → rank/at**。
+   把终态吸收放到轮次过滤之后，上一轮的 `Stopped` 会被本轮的任意输出翻供。
+4. **只有 rank ≥ `Screen` 的来源能翻轮**。输出活动持续不断，若它也能翻轮，每翻一次就把
+   hook / Cli 的真事实冲掉。`TurnFinished` 不翻轮（它属于当前轮）。
+5. **硬事实按信号定来源**（`source_of`）：`Exited` / `Closed` → `Process`，`Failed` → `Hook`。
+   于是调用点**不可能**把"进程退出"说成推断，也不可能把"失败"说成推断。
+6. **没有时间判定进仲裁**。`at` 只用于同 rank 内"谁更新"。什么时候撤诉由生产者决定
+   （`wiring::pty` 的 `RUNNING_WINDOW`），不在 `arbitrate` 里。
+7. **输出推断在类型上就说不出"完成"**：`apply_activity` 没有 `Signal` 参数。
+   想让它判完成必须先改签名 —— 这不是注释约定，是调不出来。
+8. **用户输入是轮次边界，不是一条 `Running` 观察**。`report_user_input` /
+   `report_terminal_input` 只做 `turn += 1` + 清空观察。理由见 §4 的反例。
+9. **注册不预设状态**。`SessionEntry::new` / `wiring::pty::register_terminal` 都从
+   `Unverified` 开始 —— "进程活着"不等于"在干活"。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 风险 |
+| --- | --- | --- |
+| 本轮无任何观察 | `Unverified` | 拿 `entry.state` 兜底 ⇒ 状态冻结在旧结论（已修） |
+| hook 说完成，随后有输出 | 仍 `Ready`（rank 5 > 1） | 若输出 rank 更高 ⇒ 绿点永不灭 |
+| 下一轮 `TurnStarted` 后输出 | 推断胜出 | 若旧观察不作废 ⇒ 需要权威门 |
+| 进程退出后任何迟到信号 | 状态不变、观察数不增 | 终态吸收若在轮次过滤之后 ⇒ 被翻供 |
+| 纯 PTY 安静超过 `RUNNING_WINDOW` | 撤诉 → `Unverified` | 若"判完成" ⇒ 思考 3 秒被判做完 |
+| 纯 shell 刚打开、还没输出 | `Unverified` | 若预设 `Running` ⇒ 开个空 shell 就是"在干活" |
+| 用户按 Enter | 翻轮、清观察，状态等新证据 | 若记一条 `Running`（rank 高于 Activity）⇒ 纯 PTY 永久卡在运行中 |
+| 无待审批时的 `ApprovalResolved` | 噪声，不记观察 | 若记 ⇒ 空闲会话被推成 `Running` |
+
+### 5. Good/Base/Bad Cases
+
+- **Good**：有 hook 的 agent 会话 —— `turn_started`(rank 5) 与 TUI 重绘(rank 1) 同轮，
+  仲裁恒取 hook；用户提交后翻轮，两者一起退场。
+- **Base**：纯 shell —— 输出 ⇒ `Running`，安静 10s ⇒ 撤诉 ⇒ `Unverified`（不是「就绪」）。
+- **Bad**：给用户输入一条 `Source::User`（rank 4）的 `Running` 观察。纯 PTY 没有更高 rank 的
+  来源，**没有任何东西能推翻它** ⇒ 没装 hook 的会话永久显示"运行中"。
+  （S3 实施时踩过：`User` 已从 `Source` 删除。）
+
+### 6. Tests Required
+
+- `evidence::tests`：rank 顺序、同 rank 取更新、跨轮终态吸收、`record` 的替换与作废、
+  列表有界（≤ 来源数）、`state_of` 全信号、`source_of` 硬事实、`turn_after` 只有强来源翻轮。
+- `registry::tests`：`the_one_way_gate_is_replaced_by_rank_not_by_a_boolean`（并断言推断
+  **照样留痕**，只是输掉）、`authoritative_completion_ignores_output_until_user_input`、
+  `the_turn_advances_only_on_a_strong_turn_started`、
+  `a_stray_approval_receipt_does_not_wake_an_idle_session`。
+- `wiring::pty::tests`：`output_activity_only_ever_claims_running`、
+  `activity_flows_from_unverified_to_running`、`cli_reported_state_wins_over_byte_silence_inference`、
+  `repaint_without_a_status_channel_reads_as_running`。
+- `cursor::tests::unverified_never_survives_a_restart`（投影有损但有界）。
+- 前端：`SessionStatusIcon.test`（6 态两两可区分 + `unverified` 带出路 `title`）、
+  `runStatus.test`（`unverified` 与 `unknown` 不混用）、`SessionList.test`（`unverified` **可见**）。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```rust
+// ① 把"没有证据"当成证据
+let signal = if quiet >= IDLE_AFTER { Signal::TurnFinished } else { Signal::TurnStarted };
+
+// ② 单向门：置位后永不复位，hook 失效即永久冻结
+if from_activity && entry.awaiting_user_activity { return (false, false); }
+
+// ③ 拿旧结论兜底
+let next = arbitrate(&entry.observations, entry.turn).unwrap_or(entry.state);
+
+// ④ 进程活着 ⇒ 在干活
+SessionEntry::new(..).with_state(SessionState::Running)
+```
+
+#### Correct
+
+```rust
+// ① 输出只会说"在动"；到期就撤诉
+if quiet >= RUNNING_WINDOW { registry.revoke_activity(id) } else { registry.apply_activity(id) }
+
+// ② 轮次坐标回答"那条事实还作数吗"，不需要门
+entry.turn = turn_after(entry.turn, source, starts_turn(signal));
+record(&mut entry.observations, observation);   // 旧轮次在这里被裁掉
+
+// ③ 没有观察 = 不知道
+let next = arbitrate(&entry.observations, entry.turn).unwrap_or(SessionState::Unverified);
+
+// ④ 登记不预设状态
+SessionEntry::new(..)   // state = Unverified
+```
+
+### 8. 与前端的分工
+
+前端**只渲染** `state`，不得推断（词表见 `src/shared/types/liveSessions.ts`）。
+`unverified` 在前端有三处必须显式处理，它们都是**有意的编译失败点**（新增状态时先红后绿）：
+
+| 位置 | 为什么 |
+| --- | --- |
+| `SessionStatusIcon.tsx` `STATUS_VISUAL: Record<SessionState, …>` | 缺一档就不给画 |
+| `WorkItemRunRow.tsx` `RUN_STATE_CLASS` / `RUN_STATE_LABEL` / `RUN_STATE_TITLE` | `RunDisplayState` 并集含 `SessionState` |
+| `live_sessions/cursor.rs` `From<SessionState> for SessionStatus` | 落库投影缺一档 |
+
+**`unverified` ≠ `unknown`**：前者是"会话活着，但这一轮没证据"（出路：装 hooks），
+后者是"查过了，执行域里没有这条"（出路：找会话）。混用等于对用户说假话。
+侧栏只省略 `ready` / `stopped` 的状态点 —— `unverified` **可见**。

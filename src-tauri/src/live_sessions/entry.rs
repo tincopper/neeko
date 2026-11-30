@@ -36,10 +36,25 @@ pub enum SessionKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionState {
-    /// 就绪 / 空闲（等待下一轮）。
+    /// 就绪 / 空闲 —— **由来源宣告**（hook 的 `turn_completed` / CLI 的 `idle`）。
+    ///
+    /// 它不能由"安静了"产生。安静只能说明"我们没有证据"，那是 [`Self::Unverified`]。
     Ready,
-    /// 正在处理一轮（terminal：进程活着即为该态，不做「静默 N 秒 ⇒ Idle」推断）。
+    /// 正在处理一轮 —— **由证据产生**（本轮有输出 / CLI 自报 working / 用户刚提交）。
+    ///
+    /// 旧文档说"进程活着即为该态，不做静默推断"，而代码在做静默推断。现在两边一致：
+    /// 没有正向证据就不是这个态。
     Running,
+    /// **我们不知道**：本轮没有（或已没有）新鲜证据。
+    ///
+    /// 这不是错误态，是诚实态。它出现的两种情形：
+    ///
+    /// 1. 会话刚建立 / 用户刚提交，还没有任何来源说过话；
+    /// 2. 纯 PTY 的输出停了超过 `wiring::pty::RUNNING_WINDOW` —— 输出推断只敢说
+    ///    "刚刚有东西在动"，不敢说"这一轮结束了"，所以它到期就撤诉。
+    ///
+    /// 有 hook 的会话几乎见不到它：hook 会明确宣告 `running` / `ready`。
+    Unverified,
     /// 等待用户审批 / 澄清。
     AwaitingApproval,
     /// 失败终止。
@@ -49,7 +64,7 @@ pub enum SessionState {
 }
 
 impl SessionState {
-    /// 是否已终止。终止态**吸收一切迟到信号**（见 [`crate::live_sessions::state::reduce`]）。
+    /// 是否已终止。终止态**吸收一切迟到信号**（见 `registry::apply_transition` 的短路）。
     #[must_use]
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Failed | Self::Stopped)
@@ -176,7 +191,7 @@ pub struct SessionEntry {
 }
 
 impl SessionEntry {
-    /// 新建条目：状态从 [`SessionState::Ready`] 开始，时间戳取当前时刻。
+    /// 新建条目：状态从 [`SessionState::Unverified`] 开始，时间戳取当前时刻。
     ///
     /// 标题恒为**空串的 `Placeholder`** —— 标题只能经注册表的 `upgrade_title` 写入。
     /// 留一个 title 参数就等于开一条绕过准入判据（`title::admit`）的旁路：登记路径
@@ -198,7 +213,8 @@ impl SessionEntry {
             agent_id,
             workspace,
             cwd: cwd.into(),
-            state: SessionState::Ready,
+            // 还没有任何来源说过话 —— 这是"不知道"，不是"就绪"（design §3.3）。
+            state: SessionState::Unverified,
             title: String::new(),
             title_source: TitleSource::Placeholder,
             native_session_id: None,
@@ -286,7 +302,7 @@ mod tests {
     /// 留一个 title 参数就等于开一条绕过准入判据（`title::admit`）的旁路 ——
     /// 而单调升级会让绕过判据的噪声粘住。
     #[test]
-    fn new_entry_starts_ready_with_zero_turns_and_no_title() {
+    fn new_entry_starts_unverified_with_zero_turns_and_no_title() {
         let entry = SessionEntry::new(
             "s1",
             SessionKind::Chat,
@@ -294,7 +310,11 @@ mod tests {
             ws("p1", None),
             "/proj",
         );
-        assert_eq!(entry.state, SessionState::Ready);
+        assert_eq!(
+            entry.state,
+            SessionState::Unverified,
+            "还没有任何来源说过话 —— 不知道，不是就绪"
+        );
         assert_eq!(entry.turn_count, 0);
         assert_eq!(entry.title, "");
         assert_eq!(entry.title_source, TitleSource::Placeholder);

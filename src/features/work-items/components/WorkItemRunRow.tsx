@@ -66,6 +66,8 @@ const RUN_STATE_CLASS: Record<RunDisplayState, string> = {
   ready: 'text-text-muted',
   stopped: 'text-text-muted',
   awaitingApproval: 'text-accent-yellow',
+  // 与 `unknown` 不同：这条执行还活着，只是当前这一轮没有证据说明它在干什么。
+  unverified: 'text-text-muted',
 };
 
 const RUN_STATE_LABEL: Record<RunDisplayState, string> = {
@@ -78,6 +80,8 @@ const RUN_STATE_LABEL: Record<RunDisplayState, string> = {
   ready: 'Ready',
   awaitingApproval: 'Awaiting approval',
   stopped: 'Stopped',
+  // 英文表（执行记录是英文语境）；与侧栏中文「未知」同一档，措辞各随其语境。
+  unverified: 'Unverified',
 };
 
 const RUN_MODE_LABEL: Record<RunMode, string> = {
@@ -89,6 +93,7 @@ const RUN_MODE_LABEL: Record<RunMode, string> = {
 /** 状态色之外，`unknown` 还要一句完整的话在 `title` 里（`Gone` 太短）。 */
 const RUN_STATE_TITLE: Partial<Record<RunDisplayState, string>> = {
   unknown: 'No longer available (the team or session is gone)',
+  unverified: 'No status report from the CLI yet — installing hooks improves this',
 };
 
 /**

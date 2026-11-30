@@ -32,7 +32,14 @@ function agentIconSrc(container: HTMLElement): string | null {
 }
 
 const HIDDEN_SIDEBAR_STATES: SessionState[] = ['ready', 'stopped'];
-const VISIBLE_SIDEBAR_STATES: SessionState[] = ['running', 'awaitingApproval', 'failed'];
+// `unverified` 属于**可见**一档：它是"我们不知道"，不是"不用关注"。省略它会让
+// 没装 hook 的会话看起来一切正常 —— 那正是这次要修的那种谎。
+const VISIBLE_SIDEBAR_STATES: SessionState[] = [
+  'running',
+  'awaitingApproval',
+  'failed',
+  'unverified',
+];
 
 describe('SessionList', () => {
   beforeEach(() => {

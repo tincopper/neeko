@@ -25,8 +25,11 @@ impl From<SessionState> for SessionStatus {
     fn from(state: SessionState) -> Self {
         match state {
             SessionState::Ready => Self::Ready,
-            SessionState::Running => Self::Running,
             SessionState::AwaitingApproval => Self::AwaitingApproval,
+            // `Unverified` 落成 `Running` 是**保守方向**：它表示"可能还在动，
+            // 别当成空闲"。反向投影（`into_entry`）把任何恢复出来的行固定成 `Stopped`，
+            // 所以这一格的有损不会跨重启存活 —— 重启后进程确实不在了。
+            SessionState::Running | SessionState::Unverified => Self::Running,
             // 运行时区分「失败」与「正常结束」，持久化不需要 —— 两者都已不在运行。
             SessionState::Failed | SessionState::Stopped => Self::Closed,
         }
@@ -531,9 +534,33 @@ mod tests {
             ),
             (SessionState::Failed, SessionStatus::Closed),
             (SessionState::Stopped, SessionStatus::Closed),
+            // 有损但有意的两向：落库时保守地算"可能还在动"，恢复时一律"进程没了"。
+            (SessionState::Unverified, SessionStatus::Running),
         ];
         for (runtime, persisted) in cases {
             assert_eq!(SessionStatus::from(runtime), persisted, "{runtime:?}");
         }
+    }
+
+    /// `Unverified` 不跨重启存活：正向落成 `Running`，反向固定 `Stopped`。
+    ///
+    /// 这条钉住 design §5 的结论 —— 损失（`Unverified` 与 `Running` 混一格）可接受，
+    /// 因为重启后进程确实不在了，`Stopped` 才是正确结论。
+    #[test]
+    fn unverified_never_survives_a_restart() {
+        let cursor = ResumeCursor::from_entry(&entry(
+            SessionKind::Terminal,
+            Some("pi"),
+            SessionState::Unverified,
+        ))
+        .expect("listed terminal entry must be persistable");
+        assert_eq!(cursor.status, SessionStatus::Running, "落库取保守方向");
+
+        let restored = cursor.into_entry().expect("可恢复的行");
+        assert_eq!(
+            restored.state,
+            SessionState::Stopped,
+            "重启后进程没了 —— 结论是已停止，不是未知"
+        );
     }
 }

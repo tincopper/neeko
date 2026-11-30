@@ -280,7 +280,11 @@ fn content_events_drive_running_without_turn_start() {
             kind: ChatRegistrationKind::Turn,
         },
     );
-    assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+    assert_eq!(
+        registry.snapshot()[0].state,
+        SessionState::Unverified,
+        "刚建连、还没有事件 ⇒ 不知道"
+    );
 
     assert!(observe(
         &registry,

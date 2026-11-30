@@ -31,14 +31,14 @@
 //! 「已自报」，[`OutputActivity::poll`] 之后只应用它）。
 //!
 //! 为什么必须停掉推断：Codex 完成后仍会周期性重绘（光标 / 状态行），静默永远达不到
-//! [`IDLE_AFTER`]，于是「任务已结束」一直显示绿色运行中（2026-11-02 真机反馈）。用
+//! [`RUNNING_WINDOW`]，于是「任务已结束」一直显示绿色运行中（2026-11-02 真机反馈）。用
 //! 更弱的事实覆盖更强的事实，正是这条 bug 的形态。
 //!
 //! **第二级（退路）—— 字节静默推断**：没有自报通道的 CLI 只有一种可观测事实
 //! （**有没有字节出来**）。进程存活不区分「在算」与「在等你」，spinner 帧只改标题：
 //!
 //! - 有输出 ⇒ `TurnStarted`（`Running`）；
-//! - 静默超过 [`IDLE_AFTER`] ⇒ `TurnFinished`（`Ready`）。
+//! - 静默超过 [`RUNNING_WINDOW`] ⇒ `TurnFinished`（`Ready`）。
 //!
 //! 自报通道是**机会性升级**：CLI 版本不再发那个 OSC 时不会锁死状态（推断仍在跑）。
 //!
@@ -67,8 +67,15 @@ use crate::live_sessions::registry::Registry;
 use crate::live_sessions::state::Signal;
 use crate::live_sessions::wiring::status_mailbox::StatusMailbox;
 
-/// 输出静默多久算「这一轮结束」。见模块注释的取舍说明。
-pub(crate) const IDLE_AFTER: Duration = Duration::from_millis(1_500);
+/// 输出停了多久就不再算「还在动」。
+///
+/// **它不判完成**。这是本模块最容易读错的一行：旧值 `RUNNING_WINDOW = 1500ms` 的语义是
+/// "安静这么久 ⇒ 这一轮结束了"，于是 agent 想两秒就被判完成，随后再输出又变回运行中。
+///
+/// 现在的语义反过来：输出只敢证明"刚刚在动"；超过这个窗口，**输出推断自己撤诉**，
+/// 状态交还给仲裁（没有别的证据 ⇒ `Unverified`）。10s 是保守的初值 —— 它只控制
+/// "什么时候承认自己不知道"，调大只会让未知来得更晚，不会把谁的活判成做完。
+pub(crate) const RUNNING_WINDOW: Duration = Duration::from_secs(10);
 
 /// 注册 PTY 会话所需的**原生事实**（地址 + 运行根 + agent）。
 ///
@@ -163,8 +170,9 @@ fn register_terminal(registry: &Registry, session_id: &str, input: &TerminalRegi
             input.workspace.clone(),
             input.cwd.as_str(),
         )
-        // 进程已存活 ⇒ Running；静默 1.5s 后由 `OutputActivity` 落到 Ready。
-        .with_state(SessionState::Running)
+        // **不预设状态**：进程活着不等于在干活（旧注释"进程已存活 ⇒ Running"正是
+        // 静默推断的另一半）。第一条输出由 `OutputActivity` 认领成 Running，
+        // 一直没输出就诚实停在 Unknown。
         .with_attribution(input.attribution.clone()),
     )
 }
@@ -234,12 +242,12 @@ impl OutputActivity {
             let quiet = self
                 .elapsed_ms()
                 .saturating_sub(self.last_ms.load(Ordering::Relaxed));
-            let signal = if quiet >= u64::try_from(IDLE_AFTER.as_millis()).unwrap_or(u64::MAX) {
-                Signal::TurnFinished
+            if quiet >= u64::try_from(RUNNING_WINDOW.as_millis()).unwrap_or(u64::MAX) {
+                // 撤诉，而不是宣告完成。安静不能证明任何事，只能证明"我们没有证据了"。
+                changed |= registry.revoke_activity(session_id);
             } else {
-                Signal::TurnStarted
-            };
-            changed |= registry.apply_activity(session_id, signal);
+                changed |= registry.apply_activity(session_id);
+            }
         }
         crate::live_sessions::notify_if_changed(app, registry.version(), changed)
     }
@@ -340,7 +348,11 @@ mod tests {
         assert_eq!(entry.agent_id.as_deref(), Some("claude-code"));
         assert_eq!(entry.workspace, registration(None).workspace);
         assert_eq!(entry.cwd, "/proj-wt/src");
-        assert_eq!(entry.state, SessionState::Running, "活着的进程就是 Running");
+        assert_eq!(
+            entry.state,
+            SessionState::Unverified,
+            "登记不预设状态：进程活着不等于在干活"
+        );
     }
 
     /// 占位标题是**空串**：终端在 CLI 自报 OSC 标题前没有名字。
@@ -502,22 +514,19 @@ mod tests {
         assert_eq!(live.shared_registry().version(), registry.version());
     }
 
-    /// 活动判据：刚有输出 ⇒ Running；静默超过阈值 ⇒ Ready（状态机本身不变）。
+    /// 输出推断**只**声称一件事：在动。它永远说不出"结束了"。
     ///
-    /// 直接驱动 `Signal`（不 sleep）：`poll` 的时间来源是单调时钟，测试里用
-    /// `evidence::state_of` 验证两端的声称，避免 1.5s 的墙钟等待。
+    /// 这条不是靠自觉：`Registry::apply_activity` 没有 `Signal` 参数，`TurnFinished`
+    /// 根本上不了这条路。改回去（加参数 + 静默判完成）之前先想想 2026-11 的三条真机反馈。
     #[test]
-    fn activity_maps_output_to_running_and_quiet_to_ready() {
+    fn output_activity_only_ever_claims_running() {
         assert_eq!(
             evidence::state_of(Signal::TurnStarted),
             Some(SessionState::Running)
         );
-        assert_eq!(
-            evidence::state_of(Signal::TurnFinished),
-            Some(SessionState::Ready)
-        );
-        // 阈值是「人愿意等的反馈延迟」量级，不是 0 —— 否则每个字节块都会翻一次状态。
-        assert!(IDLE_AFTER >= Duration::from_millis(1_000));
+        // 窗口只决定"多久之后承认不知道"，不决定任何完成判定 —— 它比一个人愿意等的
+        // 反馈延迟长一个量级是对的：晚一点承认不知道，比早一点谎报完成好。
+        assert!(RUNNING_WINDOW >= Duration::from_secs(5));
     }
 
     /// 探针幂等：同一活动状态反复 `poll` 只有第一次 bump（100ms tick 不得变成 IPC 风暴）。
@@ -526,29 +535,36 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
         let activity = OutputActivity::new(None);
-        // 刚注册 = Running；静默未达阈值 ⇒ TurnStarted ⇒ 状态未变。
+        // 刚注册 = 未知；第一次 poll 说明"刚有输出" ⇒ Running（一次真实变化）。
+        assert!(activity.poll(&registry, None, "t1"));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
         let before = registry.version();
-        assert!(!activity.poll(&registry, None, "t1"));
+        assert!(!activity.poll(&registry, None, "t1"), "状态稳定 ⇒ 不 bump");
         assert_eq!(registry.version(), before);
     }
 
-    /// 静默 → Ready → 新输出 → Running 的完整往返（一个探针、一个时间原点）。
+    /// 未知 → 有输出 → Running（一个探针、一个时间原点）。
+    ///
+    /// 反向那条（安静下来）**不再回到 `Ready`**：它撤诉，然后因为没有证据而停在未知。
     #[test]
-    fn activity_flows_between_running_and_ready() {
+    fn activity_flows_from_unverified_to_running() {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
-        // 原点前移 2×阈值 = 「从没出过字节」的等价形态（不 sleep 墙钟）。
-        let activity = OutputActivity::started_at(Instant::now() - IDLE_AFTER * 2);
+        // 原点前移 2×窗口 = 「从没出过字节」的等价形态（不 sleep 墙钟）。
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
 
-        assert!(activity.poll(&registry, None, "t1"), "静默 ⇒ 落到 Ready");
-        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
-        assert!(!activity.poll(&registry, None, "t1"), "重复 poll 不 bump");
+        assert!(
+            !activity.poll(&registry, None, "t1"),
+            "没有证据 ⇒ 什么都不改"
+        );
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Unverified,
+            "安静不是就绪：没人告诉过我们它空闲"
+        );
 
         activity.observe(b"x");
-        assert!(
-            activity.poll(&registry, None, "t1"),
-            "有新输出 ⇒ 回到 Running"
-        );
+        assert!(activity.poll(&registry, None, "t1"), "有新输出 ⇒ 在动");
         assert_eq!(registry.snapshot()[0].state, SessionState::Running);
     }
 
@@ -583,9 +599,9 @@ mod tests {
     fn repaint_without_a_status_channel_reads_as_running() {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(Some("codex")));
-        let activity = OutputActivity::started_at(Instant::now() - IDLE_AFTER * 2);
-        assert!(activity.poll(&registry, None, "t1"), "先静默落到 Ready");
-        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
+        assert!(!activity.poll(&registry, None, "t1"), "没有证据 ⇒ 未知");
+        assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
 
         // 无自报通道 ⇒ 重绘（有新字节）把状态推回 Running。
         activity.observe(b"\x1b[?25l");
@@ -599,9 +615,10 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(Some("codex")));
         let channel = crate::agent::cli_status::channel_for(Some("codex"));
-        let activity = OutputActivity::started_at_with(Instant::now() - IDLE_AFTER * 2, channel); // 先靠静默推断落到 Ready（还没出现自报之前的默认行为）。
-        assert!(activity.poll(&registry, None, "t1"));
-        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+        let activity =
+            OutputActivity::started_at_with(Instant::now() - RUNNING_WINDOW * 2, channel); // 还没出现自报之前：未知。
+        assert!(!activity.poll(&registry, None, "t1"));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
 
         // 一轮开始 → working。
         activity.observe(b"\x1b]7501;state=working:app=codex\x1b\\");
@@ -637,7 +654,7 @@ mod tests {
         assert!(!activity.poll(&registry, None, "t1"));
     }
 
-    /// 数据表之外的 agent 拿不到通道：旧行为原样保留（字节 = 活动，静默 = 就绪）。
+    /// 数据表之外的 agent 拿不到通道：字节 = 活动，安静 = 未知（不是就绪）。
     ///
     /// 这条用例同时钉住「机会性升级」的边界：解析器只认声明过的 agent，不会把别的
     /// CLI 输出里偶然出现的同样字节当成状态。
@@ -646,9 +663,9 @@ mod tests {
         assert!(crate::agent::cli_status::channel_for(Some("claude-code")).is_none());
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(Some("claude-code")));
-        let activity = OutputActivity::started_at(Instant::now() - IDLE_AFTER * 2);
-        assert!(activity.poll(&registry, None, "t1"));
-        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
+        assert!(!activity.poll(&registry, None, "t1"));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
 
         // 同样的字节，在没有通道的会话里只是一次「有输出」。
         activity.observe(b"\x1b]7501;state=idle:app=codex\x1b\\");
@@ -656,7 +673,7 @@ mod tests {
         assert_eq!(
             registry.snapshot()[0].state,
             SessionState::Running,
-            "没有通道 ⇒ 走静默推断（有字节 = 在跑），不解析状态"
+            "没有通道 ⇒ 有字节 = 在跑，不解析状态"
         );
     }
 }

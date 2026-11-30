@@ -27,7 +27,17 @@ export type SessionAttribution =
  * 注意它**不是**持久化词表 `SessionStatus`：后者只有 `Closed`，没有被 Failed / Stopped
  * 区分的必要（见 design §6「不复用 SessionStatus」）。
  */
-export type SessionState = 'ready' | 'running' | 'awaitingApproval' | 'failed' | 'stopped';
+export type SessionState =
+  | 'ready'
+  | 'running'
+  | 'awaitingApproval'
+  | 'failed'
+  | 'stopped'
+  /** **我们不知道** —— 这一轮没有（或已没有）新鲜证据。
+   *
+   * 它不是错误态，是诚实态：没装 hook 的会话在安静之后就该显示它，而不是猜「就绪」。
+   * 后端把它落库时投影成 `running`（保守方向），所以它不跨重启存活。 */
+  | 'unverified';
 
 /**
  * 标题来源（Rust `TitleSource`），质量顺序 `placeholder < prompt < native < user`。

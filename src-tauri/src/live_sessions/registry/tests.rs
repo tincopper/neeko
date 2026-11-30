@@ -125,7 +125,7 @@ fn the_turn_advances_only_on_a_strong_turn_started() {
     registry.register(entry("s1", "/proj"));
 
     // 纯 shell（无 agent）→ `apply_activity` 是 Activity 来源：不翻轮。
-    registry.apply_activity("s1", Signal::TurnStarted);
+    registry.apply_activity("s1");
     assert_eq!(registry.entry("s1").unwrap().turn, 0, "输出推断不翻轮");
 
     // chat / hook 入口的 `TurnStarted`（声明 Cli）→ 翻轮。
@@ -268,17 +268,21 @@ fn apply_on_unknown_session_is_dropped_and_creates_nothing() {
 fn apply_without_state_change_does_not_bump() {
     let (registry, _store) = registry();
     registry.register(entry("s1", "/proj"));
-    let before = registry.version();
-    // Ready + Created ⇒ Ready（幂等注册信号），状态没变。
+    // `Created` 不声称任何状态（注册态由构造决定），所以它永远不改变什么。
     assert!(!registry.apply("s1", Signal::Created));
-    // Ready + TurnFinished ⇒ Ready，同样没变。
-    assert!(!registry.apply("s1", Signal::TurnFinished));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
+
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    let after_start = registry.version();
+    // 同一轮的第二个 `TurnStarted`：结论相同 ⇒ 不 bump。
+    assert!(!registry.apply("s1", Signal::TurnStarted));
+    // 没有待审批时的「已解决」回执是噪声 ⇒ 不 bump。
     assert!(
         !registry.apply("s1", Signal::ApprovalResolved),
-        "Ready 下的审批回执是噪声"
+        "Running 下的审批回执是噪声"
     );
-    assert_eq!(registry.version(), before, "状态未变不得 bump");
-    assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+    assert_eq!(registry.version(), after_start, "状态未变不得 bump");
+    assert_eq!(registry.snapshot()[0].state, SessionState::Running);
 }
 
 #[test]
@@ -821,8 +825,8 @@ fn authoritative_completion_ignores_output_until_user_input() {
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
     // 进入 CLI / TUI 重绘 / 光标刷新都只是输出，不得复活为活跃态。
-    assert!(!registry.apply_activity("t1", Signal::TurnStarted));
-    assert!(!registry.apply_activity("t1", Signal::TurnFinished));
+    assert!(!registry.apply_activity("t1"));
+    assert!(!registry.apply_activity("t1"));
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
     // 用户真正提交输入：开启新一轮，上一轮的 hook 结论随之作废（不需要"清门"）。
@@ -834,11 +838,11 @@ fn authoritative_completion_ignores_output_until_user_input() {
     // 用户输入本身不宣称"正在运行"——那是旧实现唯一能做的，也是纯 PTY 会永久卡住的成因。
     assert_eq!(entry.state, SessionState::Ready);
 
-    // 新一轮的输出推断重新获得发言权。
-    assert!(registry.apply_activity("t1", Signal::TurnStarted));
+    // 新一轮的输出推断重新获得发言权 —— 而它只会说"在动"，说不出"结束了"。
+    assert!(registry.apply_activity("t1"));
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
-    assert!(registry.apply_activity("t1", Signal::TurnFinished));
-    assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+    assert!(!registry.apply_activity("t1"), "重复的活动推断不改变状态");
+    assert_eq!(registry.snapshot()[0].state, SessionState::Running);
 }
 
 /// 没有待审批时的「已解决」回执是噪声：不得把空闲会话推进到 Running。
@@ -849,12 +853,16 @@ fn authoritative_completion_ignores_output_until_user_input() {
 fn a_stray_approval_receipt_does_not_wake_an_idle_session() {
     let (registry, _store) = registry();
     registry.register(entry("s1", "/proj"));
+    // 先让一个来源宣告"空闲"，这才是 `Ready` 的合法来源。
+    assert!(registry.report_authoritative("s1", None, Signal::TurnFinished));
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
+    let before = registry.snapshot()[0].observations.len();
     assert!(!registry.apply("s1", Signal::ApprovalResolved));
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
-    assert!(
-        registry.snapshot()[0].observations.is_empty(),
+    assert_eq!(
+        registry.snapshot()[0].observations.len(),
+        before,
         "噪声连观察都不该留"
     );
 }
@@ -895,7 +903,7 @@ fn the_one_way_gate_is_replaced_by_rank_not_by_a_boolean() {
     assert_eq!(entry.observations[0].source, Source::Hook);
 
     // ② 输出推断照样记账，只是 rank 更低 —— 于是它赢不了，也不需要被"挡住"。
-    registry.apply_activity("t1", Signal::TurnStarted);
+    registry.apply_activity("t1");
     let entry = registry.snapshot()[0].clone();
     assert_eq!(entry.state, SessionState::Ready);
     assert_eq!(entry.observations.len(), 2, "推断也要留痕，只是赢不了");
@@ -910,7 +918,7 @@ fn the_one_way_gate_is_replaced_by_rank_not_by_a_boolean() {
     // ③ 终止态在记观察之前短路：此后一条观察都不再增加。
     assert!(registry.apply("t1", Signal::Failed));
     let before = registry.snapshot()[0].observations.len();
-    registry.apply_activity("t1", Signal::TurnStarted);
+    registry.apply_activity("t1");
     registry.apply("t1", Signal::TurnStarted);
     assert_eq!(registry.snapshot()[0].observations.len(), before);
     assert_eq!(registry.snapshot()[0].state, SessionState::Failed);
@@ -924,12 +932,12 @@ fn authoritative_approval_waits_for_user_activity() {
 
     assert!(registry.report_authoritative("t1", None, Signal::ApprovalRequested));
     assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
-    assert!(!registry.apply_activity("t1", Signal::TurnStarted));
+    assert!(!registry.apply_activity("t1"));
     assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
 
     // 用户输入开新一轮：审批那条观察随旧轮次作废，状态由新证据回答。
     assert!(!registry.report_terminal_input("t1", ""));
-    assert!(registry.apply_activity("t1", Signal::TurnStarted));
+    assert!(registry.apply_activity("t1"));
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
 }
 

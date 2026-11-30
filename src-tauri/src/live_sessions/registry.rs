@@ -140,10 +140,65 @@ impl Registry {
         self.apply_signal(session_id, signal, false)
     }
 
-    /// 应用一条**输出推断**信号（PTY 字节活动）。它带的是 `Source::Activity`（rank 最低），
-    /// 所以同一轮里 hook / CLI 的结论会自动胜过它 —— 不需要另设一道门。
-    pub fn apply_activity(&self, session_id: &str, signal: Signal) -> bool {
-        self.apply_signal(session_id, signal, true)
+    /// 输出推断唯一能说的一句话：**刚刚有输出**。
+    ///
+    /// 没有 `signal` 参数是刻意的。旧签名接 `Signal`，于是 `TurnFinished` 也能从这条
+    /// 路进来 —— 那正是"安静 1.5 秒 ⇒ 这一轮结束了"的实现形状。删掉参数之后，
+    /// 「输出推断不判完成」不再是文档里的约定，而是**调不出来**。
+    ///
+    /// 它带 `Source::Activity`（rank 最低），所以同一轮里 hook / CLI 的结论自动胜过它 ——
+    /// 不需要另设一道门。
+    pub fn apply_activity(&self, session_id: &str) -> bool {
+        self.apply_signal(session_id, Signal::TurnStarted, true)
+    }
+
+    /// 输出推断**撤诉**：这一轮不再有"刚刚在动"的证据。
+    ///
+    /// 与 `apply_activity` 是一对：那条说"我在动"，这条说"我不知道了"。生产者
+    /// （`wiring::pty` 的静默窗口）负责判断什么时候撤，仲裁里**没有时间判定**。
+    ///
+    /// 撤诉后如果本轮再无别的观察，仲裁给 `Unverified` —— 纯 shell 在空闲时应当显示
+    /// 「未知」而不是「就绪」：没人告诉过我们它空闲，我们只知道它没在输出。
+    pub fn revoke_activity(&self, session_id: &str) -> bool {
+        let outcome = self.mutate(session_id, |entry| {
+            if entry.state.is_terminal() {
+                return (false, false);
+            }
+            let turn = entry.turn;
+            let before = entry.observations.len();
+            entry.observations.retain(|o| {
+                !(o.source == crate::live_sessions::evidence::Source::Activity && o.turn == turn)
+            });
+            if entry.observations.len() == before {
+                return (false, false);
+            }
+            let next = crate::live_sessions::evidence::arbitrate(&entry.observations, turn)
+                .unwrap_or(SessionState::Unverified);
+            if next == entry.state {
+                return (false, false);
+            }
+            entry.state = next;
+            entry.updated_at = Utc::now();
+            (true, true)
+        });
+        // 与 `apply_signal` 同一条收尾：变了才 bump + 写穿（撤诉是一次真实的状态变化）。
+        match outcome {
+            None => {
+                log::debug!(
+                    "[live_sessions] dropped activity revoke for unknown session: {session_id}"
+                );
+                false
+            }
+            Some((changed, persist)) => {
+                if changed {
+                    self.bump();
+                    if persist {
+                        self.persist_entry(session_id);
+                    }
+                }
+                changed
+            }
+        }
     }
 
     fn apply_signal(&self, session_id: &str, signal: Signal, from_activity: bool) -> bool {
@@ -815,7 +870,9 @@ fn apply_transition(
         },
     );
 
-    let next = arbitrate(&entry.observations, entry.turn).unwrap_or(entry.state);
+    // 没有观察 ⇒ **不知道**。`entry.state` 不能当兜底：它是"上一次的结论"，
+    // 而轮次已经翻过 —— 拿旧结论充数正是这个任务要消灭的推断。
+    let next = arbitrate(&entry.observations, entry.turn).unwrap_or(SessionState::Unverified);
     if next != entry.state {
         entry.state = next;
         entry.updated_at = Utc::now();

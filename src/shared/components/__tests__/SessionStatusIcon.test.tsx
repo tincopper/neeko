@@ -5,12 +5,19 @@ import SessionStatusIcon from '@/shared/components/SessionStatusIcon';
 import type { SessionState } from '@/shared/types/liveSessions';
 
 /**
- * 状态 → 视觉的**唯一表**：每个状态都有确定输出（穷举 5 态）。
+ * 状态 → 视觉的**唯一表**：每个状态都有确定输出（穷举 6 态）。
  *
  * 断言的是「表格的行存在且可区分」而不是某个类名好看 —— 颜色 / 形状是实现的表达，
- * 但**五个状态必须各不相同**才是契约（否则侧栏与 tab 会读到不同的第二个真相）。
+ * 但**每个状态必须各不相同**才是契约（否则侧栏与 tab 会读到不同的第二个真相）。
  */
-const ALL_STATES: SessionState[] = ['running', 'awaitingApproval', 'failed', 'ready', 'stopped'];
+const ALL_STATES: SessionState[] = [
+  'running',
+  'awaitingApproval',
+  'failed',
+  'ready',
+  'stopped',
+  'unverified',
+];
 
 describe('SessionStatusIcon', () => {
   it.each(ALL_STATES)('%s 有确定视觉（含 aria-label 与 data 标记）', (state) => {
@@ -20,7 +27,7 @@ describe('SessionStatusIcon', () => {
     expect(dot.getAttribute('aria-label')).not.toBe('');
   });
 
-  it('五个状态的视觉两两不同（颜色 + 形状共同构成判据）', () => {
+  it('每个状态的视觉两两不同（颜色 + 形状共同构成判据）', () => {
     const signatures = ALL_STATES.map((state) => {
       const { unmount } = render(<SessionStatusIcon status={state} />);
       const dot = screen.getByRole('img');
@@ -43,6 +50,22 @@ describe('SessionStatusIcon', () => {
       expect(screen.getByRole('img')).not.toHaveClass('live-dot-running');
       done();
     }
+  });
+
+  it('unverified 与 stopped 形状不同，且只有它带「出路」提示', () => {
+    const { unmount } = render(<SessionStatusIcon status="unverified" />);
+    const unknown = screen.getByRole('img');
+    expect(unknown).toHaveAttribute('aria-label', '未知');
+    // 提示是给用户的**出路**（装 hooks），不是一句描述 —— 所以只有这一档有 title。
+    expect(unknown).toHaveAttribute('title', expect.stringContaining('hooks'));
+    expect(unknown).toHaveClass('border-dashed');
+    unmount();
+
+    const { unmount: done } = render(<SessionStatusIcon status="stopped" />);
+    const stopped = screen.getByRole('img');
+    expect(stopped).not.toHaveAttribute('title');
+    expect(stopped).not.toHaveClass('border-dashed');
+    done();
   });
 
   it('无状态（null / undefined）渲染 null —— 不是灰点', () => {

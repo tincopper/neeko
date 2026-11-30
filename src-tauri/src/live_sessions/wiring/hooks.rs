@@ -431,7 +431,7 @@ mod tests {
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.state, SessionState::Ready);
 
-        assert!(!registry.apply_activity("pty-1", crate::live_sessions::state::Signal::TurnStarted));
+        assert!(!registry.apply_activity("pty-1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
     }
 
@@ -485,7 +485,7 @@ mod tests {
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.state, SessionState::Ready);
         assert_eq!(entry.title, "richer title");
-        assert!(!registry.apply_activity("pty-1", Signal::TurnStarted));
+        assert!(!registry.apply_activity("pty-1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
     }
 
@@ -498,7 +498,7 @@ mod tests {
             &event("approval_requested", Some("pty-1"), None)
         ));
         assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
-        assert!(!registry.apply_activity("pty-1", crate::live_sessions::state::Signal::TurnStarted));
+        assert!(!registry.apply_activity("pty-1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
     }
 
@@ -516,7 +516,7 @@ mod tests {
             1,
             "终止态由仲裁跨轮次吸收，之后不再记任何观察"
         );
-        assert!(!registry.apply_activity("pty-1", crate::live_sessions::state::Signal::TurnStarted));
+        assert!(!registry.apply_activity("pty-1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Failed);
     }
 

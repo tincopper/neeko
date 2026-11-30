@@ -18,6 +18,10 @@ import type { SessionState } from '@/shared/types/liveSessions';
  * | failed | 方 | `--status-failed` | — |
  * | ready | 空心圆 | `--text-muted` | — |
  * | stopped | 空心方 | `--text-muted`（降透明） | — |
+ * | unverified | 问号形（缺口圆 + 中点） | `--text-muted`（更淡） | — |
+ *
+ * `unverified` 与 `stopped` 必须**形状不同**：前者是"我们还不知道"，后者是"结束了"。
+ * 用同一个空心图形会让"没装 hook"看起来像"已经停了"——那是最坏的一种误读。
  *
  * 形状是**第二个通道**：色觉障碍下五个状态仍然可区分（只靠颜色就等于只做了一个）。
  */
@@ -29,6 +33,11 @@ interface StatusVisual {
   inset: number;
   /** 无障碍标签（`role="img"` 的 `aria-label`）。 */
   label: string;
+  /**
+   * 悬停提示。**只为"用户能做点什么"的状态准备** —— 目前只有 `unverified`：
+   * 它是一个需要出路的提示（"装 hooks 可改善"），而不是一句描述。
+   */
+  title?: string;
 }
 
 const STATUS_VISUAL: Record<SessionState, StatusVisual> = {
@@ -49,6 +58,14 @@ const STATUS_VISUAL: Record<SessionState, StatusVisual> = {
     inset: 0,
     label: '已停止',
   },
+  // 「未知」不是错误：它是一个需要用户知道出路的提示（`title` 由消费方补），
+  // 所以视觉上保持中性（不红不黄），但**必须与 stopped 的形状区分开**。
+  unverified: {
+    className: 'rounded-full border-[1.5px] border-dashed border-text-muted opacity-60',
+    inset: 0,
+    label: '未知',
+    title: '没有收到 CLI 的状态上报 —— 装 hooks 后可改善',
+  },
 };
 
 export interface SessionStatusIconProps {
@@ -68,6 +85,7 @@ const SessionStatusIcon: React.FC<SessionStatusIconProps> = ({ status, size = 8,
     <span
       role="img"
       aria-label={visual.label}
+      title={visual.title}
       data-session-state={status}
       className={cn('inline-block shrink-0', visual.className, className)}
       style={{ width: box, height: box }}

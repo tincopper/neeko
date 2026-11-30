@@ -182,8 +182,8 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
 | S1 `evidence.rs`（`Source` / `Observation` / `arbitrate` + 9 条用例） | ✅ 已落地，未接线 |
 | S2 `turn` 进 `SessionEntry` + `evidence::source_of` / `turn_after` 唯一映射 + 接线（仍以 `reduce` 为准） | ✅ 2026-11-30 |
 | S3 删除 `awaiting_user_activity` / `apply_activity` 特例 / **`state::reduce`**，仲裁成为唯一判定 | ✅ 2026-11-30 |
-| S4 删除静默推断（`IDLE_AFTER` 降为纯 PTY 的 `RUNNING_WINDOW`） | ⬜ |
-| S5 `SessionState::Unverified` + 前端两处 `Record` + 持久化投影 | ⬜ |
+| S4 删除静默推断（`RUNNING_WINDOW` 只决定何时**撤诉**，`apply_activity` 收成无参） | ✅ 2026-11-30 |
+| S5 `SessionState::Unverified` + 前端两处 `Record` + 持久化投影 | ✅ 2026-11-30 |
 
 ### 11.1 S2 实施记录（2026-11-30）
 
@@ -246,3 +246,47 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
 | 终止态吸收迟到信号 | 同上第一条的后半 + `failure_event_settles_status_against_output_activity` |
 
 全量 Rust **3533 通过 / 0 失败**；`live_sessions` 166 条；`clippy -D warnings` 干净。
+
+### 11.3 S4 + S5 实施记录（2026-11-30，同批交付）
+
+**为什么必须同批**：S4 删掉静默推断后，纯 PTY 的会话不再有任何来源能说"空闲"。
+如果此时还没有 `Unverified`，仲裁只能拿"上一次的结论"兜底 —— 状态会永久冻结在
+`Running`（正是本任务要消灭的症状）。所以「撤诉」与「未知」是同一个改动的两半。
+
+| 改动 | 落点 |
+| --- | --- |
+| `RUNNING_WINDOW = 10s` 取代 `IDLE_AFTER = 1500ms`；到期**撤诉**（`revoke_activity`）而非宣告完成 | `wiring/pty.rs` |
+| `apply_activity` 收成**无参**：输出推断在类型上就说不出"完成" | `registry.rs` |
+| `Registry::revoke_activity` —— 撤掉本轮 Activity 观察后重新仲裁 | `registry.rs` |
+| `SessionState::Unverified`；`SessionEntry::new` / `register_terminal` 不再预设状态 | `entry.rs` / `wiring/pty.rs` |
+| `arbitrate(..).unwrap_or(Unverified)`（不再拿 `entry.state` 兜底） | `registry.rs` |
+| 前端：`SessionState` 联合 + `STATUS_VISUAL`（虚线圆 + `title` 出路提示）+ `RUN_STATE_CLASS/LABEL/TITLE` | `shared/types/liveSessions.ts`、`SessionStatusIcon.tsx`、`WorkItemRunRow.tsx` |
+| 持久化投影：`Unverified → Running`（反向固定 `Stopped`，schema 不动） | `cursor.rs` |
+
+#### 三处「旧语义藏在注释里」的地方（都改掉了）
+
+1. `register_terminal` 写着「进程已存活 ⇒ Running；静默 1.5s 后落到 Ready」—— 静默推断的
+   另一半。进程活着不等于在干活，现在登记不预设状态。
+2. `apply_activity(session, signal)` 的签名允许 `TurnFinished` 进来 —— 那就是"安静 ⇒ 完成"
+   的实现形状。删掉参数之后，那句话**调不出来**（不是靠注释约束）。
+3. `arbitrate(..).unwrap_or(entry.state)` 把"上一次的结论"当兜底 —— 轮次已经翻过，
+   拿旧结论充数就是推断。改成 `unwrap_or(Unverified)`。
+
+#### 用户可见的行为变化（有意，逐条登记）
+
+| 场景 | 之前 | 现在 |
+| --- | --- | --- |
+| 纯 shell 空闲 | 1.5s 后显示「就绪」 | 10s 后显示「未知」 |
+| 纯 shell 刚打开 | 立刻「运行中」 | 「未知」直到第一块输出 |
+| 按 Enter 后 | 立刻「运行中」 | 等到第一块输出（毫秒级）才「运行中」 |
+| 有 hook 的 agent | hook 说了算 | 不变（hook 是 rank 5，推断是 rank 1） |
+| 思考 3 秒 | 被判「完成」再跳回「运行中」 | 一直「运行中」（输出还在） |
+| 进程退出 | 「已停止」 | 不变 |
+
+侧栏仍只省略 `ready` / `stopped` 的状态点：`unverified` **可见**（它是"不知道"，不是"不用关注"）。
+
+#### 验证
+
+- Rust 全量 **3534 通过 / 0 失败**（`live_sessions` 166 条）
+- `clippy --all-targets -D warnings` 干净；`pnpm check:quick` 26 条护栏全通过
+- 前端定向：`SessionStatusIcon` 11 条、`runStatus` 25 条、`SessionList` 38 条
