@@ -487,3 +487,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 523: fix(live-sessions): 真机回归 —— 清空观察后必须重新仲裁
+<!-- trellis-session: v=2 fp=d30f47763825a0e8 -->
+
+**Date**: 2026-11-30
+**Task**: fix(live-sessions): 真机回归 —— 清空观察后必须重新仲裁
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ea13562f` | fix(live-sessions): re-arbitrate whenever the observations change |
+
+### Status
+
+[OK] **Completed**
