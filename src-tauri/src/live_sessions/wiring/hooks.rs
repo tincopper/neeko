@@ -69,7 +69,7 @@ fn authoritative_signal(event_key: &str) -> Option<Signal> {
     match event_key {
         event_keys::TURN_COMPLETED => Some(Signal::TurnFinished),
         // 「有活在飞」（后台子 agent 在会话已判完成后才起来，如定时任务 / ctrl+b 转后台）。
-        // 没有这条腿时该会话会**永久**停在 Ready：上一次的 `turn_completed` 已置位权威门，
+        // 没有这条腿时该会话会**永久**停在 Ready：上一次的 `turn_completed` 已写下结论，
         // 字节推断（含子 agent 的 spinner 帧）再也推不动它，直到用户下一次提交输入。
         // 本键把「还在干活」定成权威事实；门保持置位是有意的 —— 收尾由模板补发的那条
         // `turn_completed` 负责（模板的花名册保证两边成对）。
@@ -103,7 +103,7 @@ fn attributed_session(event: &HookEvent) -> Option<&str> {
 /// - `Prompt` 只给**还没有真标题**的会话命名：它是逐轮事件，否则标题会随每条消息跳一次；
 /// - **只有** `topic` 缺失且 registry 尚无真标题时才回落 `cached_title_for`
 ///   （registry 条目的 `agent_id` + `event.agent_session_id`）查 conversation 缓存；
-/// - 权威事件 ⇒ 置位 `has_user_input`、应用状态并开启输出推断门；
+/// - 权威事件 ⇒ 置位 `has_user_input`、记一条 rank 最高的观察；
 /// - 纯信息事件 ⇒ 只更新标题。
 ///
 /// 回落标题是 `Native`（缓存里的就是 CLI 自述或转录里的 AI 标题）：`should_upgrade`
@@ -457,9 +457,10 @@ mod tests {
         ));
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.state, SessionState::Running);
-        // 收尾由模板在孩子清空后补发的 turn_completed 负责（成对），门保持置位是有意的：
-        // 这期间的 spinner 字节不该把状态推回 Ready。
-        assert!(entry.awaiting_user_activity);
+        // 收尾由模板在孩子清空后补发的 turn_completed 负责（成对）。这期间的 spinner
+        // 字节不该把状态推回 Ready —— 靠的是 hook 的 `Running` 观察 rank 更高，
+        // 而不是某个需要记得复位的布尔。
+        assert_eq!(entry.turn, 1, "hook 的 turn_started 开启了新一轮");
 
         assert!(project(
             &registry,
@@ -468,9 +469,9 @@ mod tests {
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
     }
 
-    /// 迟到的纯信息事件只允许补标题，不得关闭权威门或改写完成态。
+    /// 迟到的纯信息事件只允许补标题，不得改写完成态。
     #[test]
-    fn informational_event_after_completion_keeps_the_authority_gate() {
+    fn informational_event_after_completion_keeps_the_hook_verdict() {
         let registry = registry_with_terminal("pty-1");
         assert!(project(
             &registry,
@@ -484,7 +485,6 @@ mod tests {
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.state, SessionState::Ready);
         assert_eq!(entry.title, "richer title");
-        assert!(entry.awaiting_user_activity);
         assert!(!registry.apply_activity("pty-1", Signal::TurnStarted));
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
     }
@@ -511,9 +511,10 @@ mod tests {
             &event("session_failed", Some("pty-1"), None)
         ));
         assert_eq!(registry.snapshot()[0].state, SessionState::Failed);
-        assert!(
-            !registry.snapshot()[0].awaiting_user_activity,
-            "终止态由状态机永久吸收，不需要额外的输出门"
+        assert_eq!(
+            registry.snapshot()[0].observations.len(),
+            1,
+            "终止态由仲裁跨轮次吸收，之后不再记任何观察"
         );
         assert!(!registry.apply_activity("pty-1", crate::live_sessions::state::Signal::TurnStarted));
         assert_eq!(registry.snapshot()[0].state, SessionState::Failed);

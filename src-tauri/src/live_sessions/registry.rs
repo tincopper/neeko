@@ -22,7 +22,7 @@ use crate::agent::chat::session_store::{ResumeCursor, SessionStore};
 use crate::common::git::WorkspaceSession;
 use crate::live_sessions::cursor::dedupe_restorable;
 use crate::live_sessions::entry::{SessionEntry, SessionState, TitleSource};
-use crate::live_sessions::state::{reduce, Signal};
+use crate::live_sessions::state::Signal;
 use crate::live_sessions::title;
 
 /// 会话注册表。
@@ -140,8 +140,8 @@ impl Registry {
         self.apply_signal(session_id, signal, false)
     }
 
-    /// 应用一条**输出推断**信号（PTY 字节活动）。权威状态门关闭期间，`TurnStarted` /
-    /// `TurnFinished` 都不得改写 hook 给出的完成 / 审批态。
+    /// 应用一条**输出推断**信号（PTY 字节活动）。它带的是 `Source::Activity`（rank 最低），
+    /// 所以同一轮里 hook / CLI 的结论会自动胜过它 —— 不需要另设一道门。
     pub fn apply_activity(&self, session_id: &str, signal: Signal) -> bool {
         self.apply_signal(session_id, signal, true)
     }
@@ -149,14 +149,8 @@ impl Registry {
     fn apply_signal(&self, session_id: &str, signal: Signal, from_activity: bool) -> bool {
         // 外层 `None` = 会话未知；内层 `(changed, persist)` = 状态是否变、是否该写穿。
         let outcome = self.mutate(session_id, |entry| {
-            if from_activity
-                && entry.awaiting_user_activity
-                && matches!(signal, Signal::TurnStarted | Signal::TurnFinished)
-            {
-                return (false, false);
-            }
-            // 推断入口：`apply` 与 `apply_activity` 的差别就是"谁说的"，
-            // 而 `evidence::source_of` 会把硬事实（退出 / 失败）从这条声明里拿回来。
+            // `apply` 与 `apply_activity` 的差别只剩"谁说的"：前者是 CLI 的结构化上报，
+            // 后者是输出推断。**没有门** —— 门要回答的"那条真事实还作数吗"由轮次坐标回答。
             let declared = if from_activity {
                 crate::live_sessions::evidence::Source::Activity
             } else {
@@ -215,7 +209,7 @@ impl Registry {
         self.finish(session_id, applied, "report")
     }
 
-    /// 用户提交输入的**唯一合并写**：置位已使用 + 清除权威状态门 + 进入 Running，
+    /// 用户提交输入的**唯一合并写**：置位已使用 + 开启新一轮（上一轮的结论随之作废），
     /// 并在**尚无真标题**时用 `Prompt` 命名。
     ///
     /// 首次输入既要成为标题素材，也要让会话立刻可见；后续输入只需要把已完成的会话
@@ -270,7 +264,7 @@ impl Registry {
         self.report_user_input(session_id, title)
     }
 
-    /// 权威 hook 事件：一次加锁内升级标题 / 置位 / 状态转移，并关闭 PTY 输出推断。
+    /// 权威 hook 事件：一次加锁内升级标题 / 置位 / 记一条 `Source::Hook` 观察并仲裁。
     ///
     /// 只有 `turn_completed` / 审批请求 / 失败会走这里；纯信息事件仍走 [`Registry::report`]，
     /// 不得影响状态。权威事件本身就是「用户相关的会话事实」，因此同时置位
@@ -294,13 +288,6 @@ impl Registry {
             let (state_changed, _) =
                 apply_transition(entry, signal, crate::live_sessions::evidence::Source::Hook);
             changed |= state_changed;
-            // 只有非终止的「等待用户」态需要门。终止态已被状态机永久吸收，
-            // 再置门只会让字段语义失真。
-            if !entry.state.is_terminal()
-                && matches!(signal, Signal::TurnFinished | Signal::ApprovalRequested)
-            {
-                entry.awaiting_user_activity = true;
-            }
             if changed {
                 entry.updated_at = Utc::now();
             }
@@ -766,48 +753,73 @@ fn upgrade_title(entry: &mut SessionEntry, source: TitleSource, text: &str) -> b
     true
 }
 
-/// 用户活动解除权威状态门，并把非终止会话推回 Running。
+/// 用户提交了输入：置可见性，并**开启新一轮但不产生观察**。
+///
+/// # 为什么不是"记一条 Running"
+///
+/// 那是旧实现的形状（`state = Running` + 清权威门），而它在新模型里有结构性后果：
+/// 一条 rank 高于 `Activity` 的 `Running` 观察**没有任何东西能推翻它**（纯 PTY 没有
+/// hook，输出推断 rank 更低）。于是没装 hook 的会话会永久显示"运行中" —— 正是本任务
+/// 要消灭的那类谎言。
+///
+/// 正确语义：用户按了 Enter，**这一轮刚开始，我们还什么都不知道**。所以只翻轮、清掉
+/// 上一轮的事实，状态交给随后到达的证据（PTY 的回显 / hook 的 `turn_started`）。
 fn mark_entry_user_activity(entry: &mut SessionEntry) -> bool {
     let mut changed = false;
     if !entry.has_user_input {
         entry.has_user_input = true;
         changed = true;
     }
-    if entry.awaiting_user_activity {
-        entry.awaiting_user_activity = false;
-        changed = true;
-    }
-    if entry.state != SessionState::Running {
-        entry.state = SessionState::Running;
-        changed = true;
-    }
+    // 只翻轮：上一轮的 hook / CLI 结论立即失效，而**不**替用户宣称"正在运行"。
+    //
+    // 翻轮**不算** `changed`：轮次坐标既不持久化也不上 wire（它只影响后续仲裁），
+    // 算进去会让每条输入都触发一次写穿 —— 而这条通道的调用频率是"每次提交"。
+    entry.turn = entry.turn.saturating_add(1);
+    entry.observations.clear();
     changed
 }
 
 /// 应用一条状态信号并返回 `(是否变化, 是否写穿)`。
 ///
-/// # 轮次与观察（S2 接线，仍以旧转移表为准）
+/// # 唯一判定点
 ///
-/// 每次进入本函数先推进 `entry.turn`（只有 `TurnStarted` 且来源够强才 +1，见
-/// `evidence::turn_after`），再记一条观察。**观察目前不参与判定** —— 状态仍由 `reduce`
-/// 决定，观察只作为对照数据存在，这样 S2 落地时生产行为零变化（design §8 的 S2 约定）。
+/// 一条信号进来，只做两步：**记一条观察**，然后**问仲裁**。状态不再有第二条写入路径。
 ///
-/// S3 会把 `reduce(...)` 换成 `arbitrate(...)`，届时这两行就是唯一的判定入口。
+/// 顺序不可交换：`turn_after` 必须在 `record` 之前，否则 `TurnStarted` 会把观察记在
+/// 上一轮、然后立刻被自己的翻轮裁掉。
 fn apply_transition(
     entry: &mut SessionEntry,
     signal: Signal,
     declared: crate::live_sessions::evidence::Source,
 ) -> (bool, bool) {
-    let source = crate::live_sessions::evidence::source_of(signal, declared);
-    entry.turn = crate::live_sessions::evidence::turn_after(
-        entry.turn,
-        source,
-        crate::live_sessions::evidence::starts_turn(signal),
+    use crate::live_sessions::evidence::{arbitrate, record, source_of, starts_turn, turn_after};
+
+    // 终态吸收（跨轮次）：进程已经不在了，再多的迟到信号都不能复活它。
+    // 它必须在记观察之前 —— 否则一条 `Stopped` 观察会被后来的输出翻供。
+    if entry.state.is_terminal() {
+        return (false, false);
+    }
+
+    let source = source_of(signal, declared);
+    let Some(claimed) = evidence_state_of(entry, signal) else {
+        return (false, false);
+    };
+    entry.turn = turn_after(entry.turn, source, starts_turn(signal));
+    record(
+        &mut entry.observations,
+        crate::live_sessions::evidence::Observation {
+            state: claimed,
+            source,
+            turn: entry.turn,
+            at: Utc::now().timestamp_millis(),
+        },
     );
-    match reduce(entry.state, signal) {
-        Some(next) if next != entry.state => {
-            entry.state = next;
-            entry.updated_at = Utc::now();
+
+    let next = arbitrate(&entry.observations, entry.turn).unwrap_or(entry.state);
+    if next != entry.state {
+        entry.state = next;
+        entry.updated_at = Utc::now();
+        {
             let turn_finished = matches!(signal, Signal::TurnFinished);
             if turn_finished {
                 entry.turn_count = entry.turn_count.saturating_add(1);
@@ -823,8 +835,20 @@ fn apply_transition(
             // 原生 id 的落盘不在这里，走 report 家族（那边一次变化的收益是永久的）。
             (true, turn_finished || next.is_terminal())
         }
-        _ => (false, false),
+    } else {
+        (false, false)
     }
+}
+
+/// 这条信号在当前状态下**声称**什么（`None` = 不产生观察）。
+///
+/// 唯一看当前状态的规则：`ApprovalResolved` 在没有待审批时是噪声（用户误点 / 迟到回执），
+/// 不得把空闲会话推进到 `Running`。其余全部是 `evidence::state_of` 的纯映射。
+fn evidence_state_of(entry: &SessionEntry, signal: Signal) -> Option<SessionState> {
+    if matches!(signal, Signal::ApprovalResolved) && entry.state != SessionState::AwaitingApproval {
+        return None;
+    }
+    crate::live_sessions::evidence::state_of(signal)
 }
 
 #[cfg(test)]

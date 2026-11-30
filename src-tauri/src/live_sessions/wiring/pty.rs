@@ -4,7 +4,7 @@
 //!
 //! 1. **登记**（[`LiveTerminal::register`]）：进程创建后立即登记，早于退出信号生产者；
 //! 2. **活动**（[`OutputActivity`]）：输出流动 = 在跑，静默 = 回到就绪（唯一的「推断」，见下）；
-//!    该推断经 [`Registry::apply_activity`]，不得越过 CLI hook 的权威状态门；
+//!    该推断经 [`Registry::apply_activity`]，rank 最低，同一轮里自动输给 CLI 的自报；
 //! 3. **退出 / 关闭**（[`exit_and_notify`]；关闭与注销的唯一入口在
 //!    [`crate::live_sessions::lifecycle`]）。
 //!
@@ -308,8 +308,8 @@ pub(crate) fn exit_and_notify(
 mod tests {
     use super::*;
     use crate::agent::chat::session_store::{SessionStore, SqliteSessionStore};
+    use crate::live_sessions::evidence;
     use crate::live_sessions::lifecycle::close_and_notify;
-    use crate::live_sessions::state::reduce;
 
     fn fresh_registry() -> Registry {
         Registry::new(Arc::new(
@@ -389,17 +389,17 @@ mod tests {
         assert_eq!(exit_signal(Some(1)), Signal::Failed);
         assert_eq!(exit_signal(Some(127)), Signal::Failed);
 
-        // 与 `reduce` 组合即得最终状态（无需起进程）。
+        // 信号到最终状态的映射（无需起进程）。
         assert_eq!(
-            reduce(SessionState::Running, exit_signal(Some(0))),
+            evidence::state_of(exit_signal(Some(0))),
             Some(SessionState::Stopped)
         );
         assert_eq!(
-            reduce(SessionState::Running, exit_signal(None)),
+            evidence::state_of(exit_signal(None)),
             Some(SessionState::Stopped)
         );
         assert_eq!(
-            reduce(SessionState::Running, exit_signal(Some(1))),
+            evidence::state_of(exit_signal(Some(1))),
             Some(SessionState::Failed)
         );
     }
@@ -505,15 +505,15 @@ mod tests {
     /// 活动判据：刚有输出 ⇒ Running；静默超过阈值 ⇒ Ready（状态机本身不变）。
     ///
     /// 直接驱动 `Signal`（不 sleep）：`poll` 的时间来源是单调时钟，测试里用
-    /// `reduce` 验证两端的转移，避免 1.5s 的墙钟等待。
+    /// `evidence::state_of` 验证两端的声称，避免 1.5s 的墙钟等待。
     #[test]
     fn activity_maps_output_to_running_and_quiet_to_ready() {
         assert_eq!(
-            reduce(SessionState::Ready, Signal::TurnStarted),
+            evidence::state_of(Signal::TurnStarted),
             Some(SessionState::Running)
         );
         assert_eq!(
-            reduce(SessionState::Running, Signal::TurnFinished),
+            evidence::state_of(Signal::TurnFinished),
             Some(SessionState::Ready)
         );
         // 阈值是「人愿意等的反馈延迟」量级，不是 0 —— 否则每个字节块都会翻一次状态。
@@ -552,7 +552,7 @@ mod tests {
         assert_eq!(registry.snapshot()[0].state, SessionState::Running);
     }
 
-    /// 生产探针不得越过 hook 的权威门：完成后重新进入 CLI 产生的输出只更新
+    /// 生产探针不得越过 hook 的结论（rank 差）：完成后重新进入 CLI 产生的输出只更新
     /// `last_ms`，`poll` 仍应保持 Ready；用户提交后同一探针才恢复 Running。
     #[test]
     fn output_poll_respects_authoritative_completion_until_user_input() {
@@ -569,7 +569,10 @@ mod tests {
         );
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
-        assert!(registry.report_terminal_input("t1", ""));
+        // 用户输入开新一轮，上一轮的 hook 结论作废；**新的输出**重新算数。
+        assert!(!registry.report_terminal_input("t1", ""));
+        activity.observe(b"y");
+        assert!(activity.poll(&registry, None, "t1"), "用户输入后推断恢复");
         assert_eq!(registry.snapshot()[0].state, SessionState::Running);
         assert!(!activity.poll(&registry, None, "t1"), "Running 已稳定");
     }

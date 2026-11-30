@@ -143,6 +143,55 @@ pub const fn observation_of(
     }
 }
 
+/// 一条信号**声称**的状态（`None` = 这条信号不产生声称）。
+///
+/// # 为什么不是 `reduce(state, signal)`
+///
+/// `reduce` 把两件事混在一起：这条信号说了什么（声称），以及"信不信它"（优先级）。
+/// 仲裁模型接管后者之后，前者就该是一个不依赖当前状态的纯映射 —— 否则"谁说得对"
+/// 会被"当时我们以为是什么"污染。
+///
+/// 只有两处需要看当前状态，它们是**规则**而不是巧合，各自写明：
+///
+/// 1. 终态吸收由 [`arbitrate`] 承担（跨轮次），不在这里；
+/// 2. `ApprovalResolved` 在**没有待审批**时是噪声（用户误点 / 迟到回执）——
+///    那条规则留在 [`state_of`] 的调用点（`registry::apply_transition`），
+///    因为它判据是"当前是否真的在等审批"。
+#[must_use]
+pub const fn state_of(signal: Signal) -> Option<SessionState> {
+    match signal {
+        // 注册不产生观察：`SessionEntry::new` 直接把状态定为 `Ready`。
+        // 把 `Created` 记成一条 `Ready` 观察会让"刚注册"看起来像"有人宣告了空闲"。
+        Signal::Created => None,
+        Signal::TurnStarted => Some(SessionState::Running),
+        Signal::TurnFinished => Some(SessionState::Ready),
+        Signal::ApprovalRequested => Some(SessionState::AwaitingApproval),
+        Signal::ApprovalResolved => Some(SessionState::Running),
+        Signal::Failed => Some(SessionState::Failed),
+        Signal::Stopped | Signal::Exited | Signal::Closed => Some(SessionState::Stopped),
+    }
+}
+
+/// 把一条观察记进列表：**同一轮同一来源只留最新一条**，并丢掉过期轮次。
+///
+/// 这两件事都必须在这里做，因为列表是"当前还作数的事实"而不是日志：
+///
+/// - 同一来源对同一轮只会有一个结论（它改主意了，就以最后一条为准）；
+/// - 旧轮次的观察**立即失效**（design §3.3）—— 这正是单向门不再需要的原因。
+///
+/// 上限因此是 `Source` 的变体数，不需要额外的容量保护。
+pub fn record(observations: &mut Vec<Observation>, observation: Observation) {
+    observations.retain(|o| o.turn >= observation.turn);
+    if let Some(existing) = observations
+        .iter_mut()
+        .find(|o| o.turn == observation.turn && o.source == observation.source)
+    {
+        *existing = observation;
+        return;
+    }
+    observations.push(observation);
+}
+
 /// 这条观察是否**开启新一轮**。
 ///
 /// 只有 rank ≥ [`Source::Screen`] 的来源能翻轮（design §10 决定 3）：输出活动持续不断，
@@ -194,6 +243,7 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> Option<SessionState
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use SessionState::{AwaitingApproval, Failed, Ready, Running, Stopped};
 
@@ -301,6 +351,56 @@ mod tests {
         assert_eq!(arbitrate(&observations, 2), Some(AwaitingApproval));
         // 下一轮开始时它退休（审批已被解决，否则也不会开始新一轮）。
         assert_eq!(arbitrate(&observations, 3), None);
+    }
+
+    /// 同一轮同一来源只留最新一条 —— 它改主意了，以最后一条为准。
+    #[test]
+    fn record_replaces_the_same_source_in_the_same_turn() {
+        let mut all = Vec::new();
+        record(&mut all, observation(Running, Source::Cli, 2, 100));
+        record(&mut all, observation(Ready, Source::Cli, 2, 200));
+        assert_eq!(all.len(), 1);
+        assert_eq!(arbitrate(&all, 2), Some(Ready));
+    }
+
+    /// 旧轮次的观察**立即**失效（这是单向门可以删掉的全部理由）。
+    #[test]
+    fn record_drops_observations_from_older_turns() {
+        let mut all = Vec::new();
+        record(&mut all, observation(Ready, Source::Hook, 2, 100));
+        record(&mut all, observation(Running, Source::Cli, 3, 200));
+        assert_eq!(all.len(), 1, "上一轮的 hook 结论必须随轮次一起作废");
+        assert_eq!(arbitrate(&all, 3), Some(Running));
+        assert_eq!(arbitrate(&all, 2), None, "旧轮次已经没有观察了");
+    }
+
+    /// 列表有界：上限是来源数，不需要额外的容量保护。
+    #[test]
+    fn the_observation_list_is_bounded_by_the_source_count() {
+        let mut all = Vec::new();
+        for turn in 0..50 {
+            for source in [Source::Activity, Source::Cli, Source::Hook] {
+                record(
+                    &mut all,
+                    observation(Running, source, turn, i64::from(turn)),
+                );
+            }
+        }
+        assert_eq!(all.len(), 3);
+    }
+
+    /// 信号声称的状态（`reduce` 的"这条信号说了什么"那一半，与"信不信"分开）。
+    #[test]
+    fn every_signal_claims_the_documented_state() {
+        assert_eq!(state_of(Signal::Created), None, "注册不是一条观察");
+        assert_eq!(state_of(Signal::TurnStarted), Some(Running));
+        assert_eq!(state_of(Signal::TurnFinished), Some(Ready));
+        assert_eq!(state_of(Signal::ApprovalRequested), Some(AwaitingApproval));
+        assert_eq!(state_of(Signal::ApprovalResolved), Some(Running));
+        assert_eq!(state_of(Signal::Failed), Some(Failed));
+        for signal in [Signal::Stopped, Signal::Exited, Signal::Closed] {
+            assert_eq!(state_of(signal), Some(Stopped), "{signal:?}");
+        }
     }
 
     /// 只有 rank ≥ Screen 的来源能翻轮（决定 3）。

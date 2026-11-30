@@ -825,14 +825,95 @@ fn authoritative_completion_ignores_output_until_user_input() {
     assert!(!registry.apply_activity("t1", Signal::TurnFinished));
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
-    // 用户真正提交输入：清除权威完成门，进入 Running。
-    assert!(registry.report_terminal_input("t1", ""));
+    // 用户真正提交输入：开启新一轮，上一轮的 hook 结论随之作废（不需要"清门"）。
+    // 返回值是 `false` —— 状态没变、可见性早就置过，没什么可持久化/可 emit 的。
+    assert!(!registry.report_terminal_input("t1", ""));
+    let entry = &registry.snapshot()[0];
+    assert_eq!(entry.turn, 1, "用户输入 = 轮次边界（完成事件不开轮）");
+    assert!(entry.observations.is_empty(), "旧轮次的事实立即失效");
+    // 用户输入本身不宣称"正在运行"——那是旧实现唯一能做的，也是纯 PTY 会永久卡住的成因。
+    assert_eq!(entry.state, SessionState::Ready);
+
+    // 新一轮的输出推断重新获得发言权。
+    assert!(registry.apply_activity("t1", Signal::TurnStarted));
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
-    assert!(
-        registry.apply_activity("t1", Signal::TurnFinished),
-        "用户输入后恢复 PTY 活动推断"
-    );
+    assert!(registry.apply_activity("t1", Signal::TurnFinished));
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+}
+
+/// 没有待审批时的「已解决」回执是噪声：不得把空闲会话推进到 Running。
+///
+/// 这条规则原先写在 `reduce` 的转移表里（`(Ready, ApprovalResolved) => None`）；
+/// 表删掉之后它落在 `evidence_state_of`，用例跟着搬过来 —— 不搬就等于悄悄丢掉了它。
+#[test]
+fn a_stray_approval_receipt_does_not_wake_an_idle_session() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+
+    assert!(!registry.apply("s1", Signal::ApprovalResolved));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+    assert!(
+        registry.snapshot()[0].observations.is_empty(),
+        "噪声连观察都不该留"
+    );
+}
+
+/// 审批往返：请求进入等待，解决后本轮回 Running（回合还没结束）。
+#[test]
+fn an_approval_round_trip_returns_to_running() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.apply("s1", Signal::TurnStarted);
+
+    assert!(registry.apply("s1", Signal::ApprovalRequested));
+    assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
+
+    assert!(registry.apply("s1", Signal::ApprovalResolved));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+}
+
+/// design §6 的等价性证明：**门没了，结论不变**。
+///
+/// | 旧行为 | 新机制 |
+/// | --- | --- |
+/// | 权威 `turn_completed` 之后 `TurnStarted` 推断不改状态 | hook 观察 rank 4 > 推断 rank 1 |
+/// | 下一轮 `turn_started` 后推断恢复 | 翻轮 ⇒ 旧观察被裁掉 |
+/// | 终止态吸收迟到信号 | 终态在记观察之前短路 |
+#[test]
+fn the_one_way_gate_is_replaced_by_rank_not_by_a_boolean() {
+    use crate::live_sessions::evidence::Source;
+
+    let (registry, _store) = registry();
+    registry.register(terminal_entry("t1", "/proj-wt"));
+
+    // ① hook 说完成：一条 rank 4 的观察落在第 0 轮。
+    assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+    let entry = registry.snapshot()[0].clone();
+    assert_eq!(entry.state, SessionState::Ready);
+    assert_eq!(entry.observations.len(), 1);
+    assert_eq!(entry.observations[0].source, Source::Hook);
+
+    // ② 输出推断照样记账，只是 rank 更低 —— 于是它赢不了，也不需要被"挡住"。
+    registry.apply_activity("t1", Signal::TurnStarted);
+    let entry = registry.snapshot()[0].clone();
+    assert_eq!(entry.state, SessionState::Ready);
+    assert_eq!(entry.observations.len(), 2, "推断也要留痕，只是赢不了");
+    assert!(
+        entry
+            .observations
+            .iter()
+            .any(|o| o.source == Source::Activity),
+        "旧实现里这条会被门直接扔掉；新实现里它存在但输掉"
+    );
+
+    // ③ 终止态在记观察之前短路：此后一条观察都不再增加。
+    assert!(registry.apply("t1", Signal::Failed));
+    let before = registry.snapshot()[0].observations.len();
+    registry.apply_activity("t1", Signal::TurnStarted);
+    registry.apply("t1", Signal::TurnStarted);
+    assert_eq!(registry.snapshot()[0].observations.len(), before);
+    assert_eq!(registry.snapshot()[0].state, SessionState::Failed);
 }
 
 /// 审批等待同样是权威状态；PTY 的普通输出不得把它改回 Running。
@@ -846,7 +927,9 @@ fn authoritative_approval_waits_for_user_activity() {
     assert!(!registry.apply_activity("t1", Signal::TurnStarted));
     assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
 
-    assert!(registry.report_terminal_input("t1", ""));
+    // 用户输入开新一轮：审批那条观察随旧轮次作废，状态由新证据回答。
+    assert!(!registry.report_terminal_input("t1", ""));
+    assert!(registry.apply_activity("t1", Signal::TurnStarted));
     assert_eq!(registry.snapshot()[0].state, SessionState::Running);
 }
 
@@ -917,7 +1000,7 @@ fn restore_from_store_rebuilds_stopped_rows_in_one_bump() {
 
     let restored = registry.entry("s1").expect("侧栏行必须回来");
     assert_eq!(restored.state, SessionState::Stopped, "没有进程在跑");
-    assert!(!restored.awaiting_user_activity);
+    assert!(restored.observations.is_empty());
     assert_eq!(restored.title, "修复登录竞态");
     assert_eq!(restored.title_source, TitleSource::Prompt);
     assert_eq!(restored.native_session_id.as_deref(), Some("native-42"));
@@ -1103,7 +1186,7 @@ async fn wait_wakes_up_on_state_change() {
 mod terminal_input {
     use super::*;
 
-    /// agent 终端：只置位 / 清权威门，**不写标题** —— 名字要等 hook / conversation / 改名。
+    /// agent 终端：只置可见性 / 开新一轮，**不写标题** —— 名字要等 hook / conversation / 改名。
     #[test]
     fn agent_terminal_engages_without_naming() {
         let (registry, _store) = registry();

@@ -171,7 +171,8 @@ impl ResumeCursor {
             // `0` 表示"还没有任何一轮开始" —— 与刚注册的会话同档。
             turn: 0,
             has_user_input: self.has_user_input,
-            awaiting_user_activity: false,
+            // 没有进程 ⇒ 没有观察。`state` 已固定 `Stopped`（终态吸收之后不会再被改写）。
+            observations: Vec::new(),
         })
     }
 }
@@ -381,7 +382,7 @@ mod tests {
         assert_eq!(restored.updated_at, original.updated_at, "最后活动可往返");
         // 恢复出来的一定是「没有进程在跑」的那一档。
         assert_eq!(restored.state, SessionState::Stopped);
-        assert!(!restored.awaiting_user_activity);
+        assert!(restored.observations.is_empty());
     }
 
     /// 纯 shell 终端（`agent_id = None`）往返后仍是 `None`（不是空串 agent）。

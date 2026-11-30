@@ -181,7 +181,7 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
 | --- | --- |
 | S1 `evidence.rs`（`Source` / `Observation` / `arbitrate` + 9 条用例） | ✅ 已落地，未接线 |
 | S2 `turn` 进 `SessionEntry` + `evidence::source_of` / `turn_after` 唯一映射 + 接线（仍以 `reduce` 为准） | ✅ 2026-11-30 |
-| S3 删除 `awaiting_user_activity` 与 `apply_activity` 特例 | ⬜ |
+| S3 删除 `awaiting_user_activity` / `apply_activity` 特例 / **`state::reduce`**，仲裁成为唯一判定 | ✅ 2026-11-30 |
 | S4 删除静默推断（`IDLE_AFTER` 降为纯 PTY 的 `RUNNING_WINDOW`） | ⬜ |
 | S5 `SessionState::Unverified` + 前端两处 `Record` + 持久化投影 | ⬜ |
 
@@ -203,3 +203,46 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
    两者可信度相同（都是 CLI 按协议说的），故合并为 `Cli`，避免"同一种事实两个名字"。
 2. **必须有 `Process`**：`Exited` / `Closed` 与 `Failed` 若都落 `Hook`，就无法表达
    "进程退出比 hook 更硬"。`source_of` 按信号定来源，使调用点**不可能**把失败说成推断。
+
+### 11.2 S3 实施记录（2026-11-30）
+
+**判定换手**：`apply_transition` 从「`reduce(state, signal)`」改成「记一条观察 → `arbitrate`」，
+状态不再有第二条写入路径。`SessionEntry` 新增 `observations`（每来源每轮至多一条，
+翻轮即裁掉旧轮），`awaiting_user_activity` 整个字段删除。
+
+| 改动 | 落点 |
+| --- | --- |
+| `Observation` 列表进条目；`evidence::record` 负责"同来源同轮只留最新 + 旧轮作废" | `entry.rs` / `evidence.rs` |
+| `evidence::state_of(signal)` —— 信号**声称**什么（与"信不信"分开） | `evidence.rs` |
+| `evidence_state_of` —— 唯一看当前状态的规则（无待审批时的 `ApprovalResolved` 是噪声） | `registry.rs` |
+| **删除 `state::reduce` 与它的 45 行转移表** | `state.rs` 只剩 `Signal` |
+
+#### 两处与 design 原文的偏差（都是写代码时才暴露的）
+
+**① 用户输入 = 轮次边界，不是一条 `Running` 观察。**
+
+先按"给用户输入一个 `Source::User`（rank 4）"实现，结果发现结构性后果：一条 rank 高于
+`Activity` 的 `Running` 观察**没有任何东西能推翻它**（纯 PTY 没有 hook，输出推断 rank 更低）。
+没装 hook 的会话会永久显示"运行中" —— 正是本任务要消灭的那类谎言。
+
+改成：`report_user_input` / `report_terminal_input` 只做 `turn += 1` + 清空观察，
+**不替用户宣称"正在运行"**。状态交给随后到达的证据（PTY 回显 / hook `turn_started`）。
+可见行为：按下 Enter 后状态不再立刻跳 `运行中`，而是等第一块输出到达（毫秒级）。
+这是**有意的**：模型不能一边说"没有证据就不许猜"，一边在用户输入时猜。
+
+**② `state::reduce` 必须删，不能留作"参考实现"。**
+
+它删掉之后只剩测试在用。留着就是**第二套状态模型**（一套按"当前是什么"推下一步，
+一套按"谁说得对"仲裁），而 prd 的「词表与文档已经互相矛盾」正是这种并存造成的。
+两条旧不变量已按位置迁移：终态吸收 → `apply_transition` 短路 + `arbitrate` 跨轮吸收；
+`Ready + ApprovalResolved` 噪声 → `evidence_state_of`（用例跟着搬到 `registry::tests`）。
+
+#### 等价性证据（design §6 三行，各有具名用例）
+
+| §6 行 | 用例 |
+| --- | --- |
+| 权威完成后推断不改状态 | `the_one_way_gate_is_replaced_by_rank_not_by_a_boolean`（并断言推断**照样留痕**，只是输掉） |
+| 下一轮后推断恢复 | `authoritative_completion_ignores_output_until_user_input` + `turn_started_reopens_a_settled_session_against_output_activity` |
+| 终止态吸收迟到信号 | 同上第一条的后半 + `failure_event_settles_status_against_output_activity` |
+
+全量 Rust **3533 通过 / 0 失败**；`live_sessions` 166 条；`clippy -D warnings` 干净。

@@ -43,5 +43,5 @@ pub use entry::{SessionAttribution, SessionEntry, SessionKind, SessionState};
 pub use env::SESSION_ID_ENV;
 pub use events::{emit_changed, notify_if_changed, SESSIONS_EVENT};
 pub use registry::Registry;
-pub use state::{reduce, Signal};
+pub use state::Signal;
 pub use view::{LiveSessionsSnapshot, LiveSessionsWait, SessionView};
