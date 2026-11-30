@@ -155,9 +155,32 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> SessionState {
 
 三处都是**我们要的红**：它们正是「这个状态要画成什么」的唯一定义点。
 
-## 10. 未决问题（设计评审要拍板）
+## 10. 已定稿的决定（2026-11-30）
 
-1. **`unverified` 的中文/英文标签**：`Unknown`？`Unverified`？现有 UI 全是英文，但侧栏是中文标签（"运行中"）。词要一致。
-2. **纯 PTY 的 `running` 阈值**：现在 `IDLE_AFTER=1500ms` 同时决定 Running 与 Ready。新模型里它只决定「还算不算在动」（例如 10s 内无输出 ⇒ 退回 `unverified`）。**这个值是多少**，需要真机数据。
-3. **`turn` 的来源**：`TurnStarted` 从 rank 1（Activity）也开新一轮吗？若开，纯 PTY 会频繁翻轮。倾向：**只有 rank ≥ 2 的来源才能开新轮**，Activity 只能更新当前轮的 `running`/`unverified`。需要确认。
-4. **团队花名册**：`MemberSessionLookup` 只读状态，加一格会不会影响成员六态映射？需要在实施前跑一遍 `agent::team` 的用例清单确认。
+| # | 问题 | 决定 | 依据 |
+| --- | --- | --- | --- |
+| 1 | `unverified` 的标签用词 | 内部 `Unverified`；侧栏 `aria-label` **「未知」**；执行记录英文表 `Unverified`；只为这一档加 `title`「没有收到 CLI 的状态上报 —— 装 hooks 后可改善」 | 与既有五档中文标签（运行中 / 等待审批 / 失败 / 就绪 / 已停止）同层；「未验证」是实现术语，「无法确认」是句子，都不成词 |
+| 2 | 纯 PTY「还算在动」阈值 | `RUNNING_WINDOW = 10s`（**只**决定「要不要退回未知」，不再决定任何「完成」） | 现有 1500ms 是"判完成"的阈值，语义不同；10s 先落一个保守值，真机再调 |
+| 3 | `Activity` 能否开新一轮 | **不能**。只有 rank ≥ 2（`Screen` / `Osc` / `Hook`）能开新轮 | 纯 PTY 输出持续不断，若 Activity 能翻轮，每翻一次就把 hook/OSC 的真事实冲掉 |
+| 4 | 团队花名册是否受影响 | **不受影响**（已验证） | `MemberSessionLookup::live_terminal_of` 返回的是会话 id（`Option<String>`）而不是 `SessionState`；`agent/team` 里零 `SessionState` 引用 |
+
+### 10.1 与 §3.2 的一处偏差（S1 实施时定）
+
+`arbitrate` 在 S1 阶段返回 **`Option<SessionState>`**（`None` = 没有证据），而不是直接返回
+`Unverified`：
+
+- 这样 S1 可以**完全不接线**、不新增 variant，生产行为零变化；
+- S5 加 `SessionState::Unverified` 时，接线处只需 `arbitrate(..).unwrap_or(Unverified)` 一行。
+
+`arbitrate` 的规则顺序据此固定为：**终态吸收（跨轮）→ 当前轮过滤 → rank/at**。
+规则 1 在规则 2 之前是承重的：反序会让上一轮的 `Stopped` 被本轮的任意输出翻供。
+
+## 11. 实施进度
+
+| 步 | 状态 |
+| --- | --- |
+| S1 `evidence.rs`（`Source` / `Observation` / `arbitrate` + 9 条用例） | ✅ 已落地，未接线 |
+| S2 轮次计数进 `SessionEntry`，两条写路径开始写观察 | ⬜ |
+| S3 删除 `awaiting_user_activity` 与 `apply_activity` 特例 | ⬜ |
+| S4 删除静默推断（`IDLE_AFTER` 降为纯 PTY 的 `RUNNING_WINDOW`） | ⬜ |
+| S5 `SessionState::Unverified` + 前端两处 `Record` + 持久化投影 | ⬜ |

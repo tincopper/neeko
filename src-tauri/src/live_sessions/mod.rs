@@ -28,6 +28,7 @@ mod cursor;
 mod entry;
 mod env;
 mod events;
+pub mod evidence;
 pub mod lifecycle;
 mod registry;
 mod state;
