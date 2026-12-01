@@ -531,3 +531,23 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 525: 纯 shell 状态改为前台进程组判据；两个任务归档
+<!-- trellis-session: v=2 fp=605d0ce5fa049326 -->
+
+**Date**: 2026-12-01
+**Task**: 纯 shell 状态改为前台进程组判据；两个任务归档
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
