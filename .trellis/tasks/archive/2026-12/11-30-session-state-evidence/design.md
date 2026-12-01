@@ -360,3 +360,20 @@ shell 立刻落到「未知」。它是**体感参数**而非安全阈值：调�
 用例：`withdrawing_activity_never_writes_through`（用 `RecordingStore` 的 `saves` 计数判）。
 
 **验证**：Rust 全量 **3539 通过 / 0 失败**（`live_sessions` 172 条）；`clippy` 干净。
+
+### 11.6 后续：纯 shell 的来源（另起任务，已完成并归档）
+
+本任务结束时纯 shell 仍只有「2s 静默窗口 ⇒ 撤诉 ⇒ `Unverified`」一条路，
+所以 `ready` 对它不可达。后续任务 `11-30-shell-status-foreground` 用
+**OS 前台进程组**（`tcgetpgrp`）补上了这条来源，纯 shell 由此能到 `Ready` / `Running`。
+
+关键点（细节见该任务 `design.md` 与 `spec/backend/live-sessions-state.md` §10）：
+
+- 来源是 `Source::Cli`（rank 3）—— 高于窗口（rank 1），所以「前台判据可用时窗口永远输，
+  不可用时窗口是唯一来源」，**靠 rank 分流，不需要开关**；
+- 不注入 shell shim，因此原方案的 P0 风险（改坏用户终端）不存在；
+- OSC 133 降为可选增量（只服务 exit code 排障，不参与 `SessionState`）。
+
+**收尾（2026-12-01）**：该后续任务已归档到 `.trellis/tasks/archive/2026-12/11-30-shell-status-foreground`。
+真机实录：纯 shell 打开即 `ready`（此前只能 `unverified`）；连续 17.5 秒的长命令全程 `running`
+不掉到未知（旧实现在 2 秒后必然掉）；命令结束与状态翻转同一拍，无窗口延迟。

@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "证据/仲裁模型：前台判据必须映射到已有 Signal，来源用 Cli(rank 3)，靠 rank 与窗口自然分流"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "watcher tick 热路径：tcgetpgrp 每次 100ms 一次系统调用，不得新开线程、不得进读泵"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "落点：platform/foreground/ 与 terminal/services.rs 的接线位置"}

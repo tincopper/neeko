@@ -110,6 +110,9 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
   `activity_flows_from_unverified_to_running`、`cli_reported_state_wins_over_byte_silence_inference`、
   `repaint_without_a_status_channel_reads_as_running`。
 - `cursor::tests::unverified_never_survives_a_restart`（投影有损但有界）。
+- `platform::foreground::unix::tests`（真实 fork 会话首领三档）+ `foreground_probe_maps_to_signals_without_inventing_an_answer`
+  + `a_foreground_idle_verdict_beats_the_silence_window` + `an_unavailable_probe_leaves_the_silence_window_in_charge`
+  （纯 shell 的前台进程组来源，见 §10）。
 - 前端：`SessionStatusIcon.test`（6 态两两可区分 + `unverified` 带出路 `title`）、
   `runStatus.test`（`unverified` 与 `unknown` 不混用）、`SessionList.test`（`unverified` **可见**）。
 
@@ -192,3 +195,76 @@ S4+S5 交付后**全量 3533 条测试全绿**，真机上手第一件事就是�
 
 **教训（写进本文件而不是只写在任务里）**：当一个域只有一个"派生状态"时，
 要钉的是「派生值 ≡ 源的函数」这条不变量，而不是每个入口各自的行为。
+
+### 10. 纯 shell 的来源：前台进程组（2026-11-30，任务 `11-30-shell-status-foreground`）
+
+纯 shell 没有 hook、没有 OSC 7501，也读不出 prompt（要 VT 屏幕模型，明确不做）。
+改造前它只剩一条路：2s 静默窗口 ⇒ 撤诉 ⇒ `Unverified`。三个后果都是结构性的：
+
+| 后果 | 说明 |
+| --- | --- |
+| 命令结束后最多 2 秒仍「运行中」 | 窗口是"证据能有多旧"，不是"完成了没有" |
+| 长静默命令（`sleep 30`）显示「未知」 | 我们真的不知道 |
+| **`ready` 对纯 shell 不可达** | 只有来源能宣告空闲 |
+
+**解法：问 OS，而不是猜。** 我们是 PTY master，`tcgetpgrp(master_fd)` 返回前台进程组：
+
+```
+fg_pgrp == shell_pid  ⇒ 前台是 shell 自己 ⇒ 没有命令在跑 ⇒ Ready   (Source::Cli, rank 3)
+fg_pgrp != shell_pid  ⇒ 前台是别的进程组 ⇒ 命令在跑     ⇒ Running (Source::Cli, rank 3)
+问不到（None）        ⇒ 不发信号，退回静默窗口
+```
+
+实测（真实 pty，连续采样）：空闲 `=child`；`sleep` 开始 **70ms 内** 变为 `≠child`；
+`sleep` 结束**那一刻**变回 `=child`。
+
+#### 为什么它优于 OSC 133 注入
+
+| | 前台进程组 | OSC 133 注入 |
+| --- | --- | --- |
+| 覆盖 shell | **全部**（含 bash 3.2 / nushell） | zsh / bash 4.4+ / fish |
+| 改用户环境 | **否** | 是（`ZDOTDIR` / `--rcfile` shim） |
+| P0 风险（终端搞坏） | **无** | 有 |
+| exit code | 不行 | 能 |
+
+exit code **不是状态**（`false` / `grep` 无匹配返回非零是命令结果），所以 133 降为
+后续可选增量，且即使做也不参与 `SessionState`。
+
+#### 与静默窗口的关系：靠 rank 分流，不需要开关
+
+| 判据 | 说什么 | 来源 | 何时可用 |
+| --- | --- | --- | --- |
+| 前台进程组 | 命令在跑 / 不在跑 | `Cli`(3) | Unix 且查询成功 |
+| 静默窗口 | 刚刚有输出 / 证据过期 | `Activity`(1) | 所有 PTY |
+
+前台判据给 `Ready`(rank 3) 时窗口的 `Running`(rank 1) 赢不了；前台不可用时窗口是唯一来源 ——
+**行为逐字等于接入之前**。这就是"不可用即退回"的机制形式，`foreground_signal(None) => None`
+是它的承重一行（把"问不到"折叠成"空闲/在跑"就是本域两个历史 bug 的同一形状）。
+
+#### 落点与边界
+
+| 项 | 位置 / 结论 |
+| --- | --- |
+| 平台实现 | `platform/foreground/{unix,default}.rs`（红线 10）：Unix `tcgetpgrp`，其余恒 `None` |
+| 采样 | 复用 watcher 的 100ms tick，**不新开线程**；一次系统调用、无分配 |
+| 信号映射 | `wiring::pty::foreground_signal(Option<bool>) -> Option<Signal>` |
+| 作用范围 | 只 Local、只纯 shell（`agent_id = None`）；WSL/SSH 明确不接 |
+| `cmd &` 后台 | 前台仍是 shell ⇒ `Ready`。**正确**语义 |
+| 管道 / 子 shell | 前台是别的进程组 ⇒ `Running`。正确 |
+| 短命令漏判 | 100ms tick 之间的 `ls` 可能整段跳过 ⇒ 停在 `Ready`，**不比今天差** |
+
+#### 与 herdr 的对照
+
+`herdr` 的主判据正是前台进程组（`foreground_process_group_id` / `tcgetpgrp`），
+屏幕 TOML manifest 是次判据；它的 OSC 133 只喂 `ghostty-vt` 做**单元格语义标记**，
+不参与状态判定。它对纯 shell 返回 `Unknown`（不假装知道）；我们把纯 shell 推到
+`Ready` / `Running` —— Neeko 的纯 shell 会话是用户在用的东西，不是"未知程序"。
+
+#### 用例
+
+- `platform::foreground::unix::tests`：真实 fork 会话首领（`setsid` + `TIOCSCTTY`）三档
+  （shell 在前台 / 别的进程组在前台 / 无效 fd ⇒ `None`）。用 fork 而非直接 `tcsetpgrp`：
+  后者在测试进程里被 EPERM 拒绝，只会测出 `None`，测不到语义。
+- `wiring::pty::tests`：`foreground_probe_maps_to_signals_without_inventing_an_answer`（三档）、
+  `a_foreground_idle_verdict_beats_the_silence_window`（rank 分流）、
+  `an_unavailable_probe_leaves_the_silence_window_in_charge`（退回）。
