@@ -593,3 +593,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 528: 会话状态四条缺陷收尾：边沿 vs 电平、来源发言范围、pi/OMP 开工腿
+<!-- trellis-session: v=2 fp=3cd74d29d3699db6 -->
+
+**Date**: 2026-12-01
+**Task**: 会话状态四条缺陷收尾：边沿 vs 电平、来源发言范围、pi/OMP 开工腿
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cf336ab7` | docs(spec): record the two source rules this area keeps relearning |
+
+### Status
+
+[OK] **Completed**

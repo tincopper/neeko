@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 527
+- **Total Sessions**: 528
 - **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~595 | Active |
+| `journal-10.md` | ~617 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 528 | 2026-12-01 | 会话状态四条缺陷收尾：边沿 vs 电平、来源发言范围、pi/OMP 开工腿 | `cf336ab7` | `main` |
 | 527 | 2026-12-01 | 会话状态：边沿 vs 电平 + 来源发言范围（四条缺陷，真机通过） | - | `main` |
 | 526 | 2026-12-01 | 提交纯 shell 前台进程组判据 + 归档两个任务 | `bc675e2b` | `main` |
 | 525 | 2026-12-01 | 纯 shell 状态改为前台进程组判据；两个任务归档 | - | `main` |
