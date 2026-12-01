@@ -246,6 +246,15 @@ export default function (pi) {
     lastSessionId = sessionIdOf(ctx) || lastSessionId;
   });
 
+  // 开工腿：一个回合进行中必须有「在跑」的权威事实。
+  //
+  // 没有它时，字节活动一旦按「只对纯 shell 生效」关掉（见 pi 模板同名注释），
+  // OMP 整轮都会显示「未知」—— 它只在结束时发 `turn_completed`，中间零上报。
+  onStatus("agent_start", (_event, ctx) => {
+    lastSessionId = sessionIdOf(ctx) || lastSessionId;
+    void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, null);
+  });
+
   // 稳定终点（OMP 18.x 不发；旧版 / 未来版兼容腿）。
   onStatus("agent_settled", (_event, ctx) => {
     settledSupported = true;

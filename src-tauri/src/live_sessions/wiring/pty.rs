@@ -34,17 +34,30 @@
 //! [`RUNNING_WINDOW`]，于是「任务已结束」一直显示绿色运行中（2026-11-02 真机反馈）。用
 //! 更弱的事实覆盖更强的事实，正是这条 bug 的形态。
 //!
-//! **第二级（退路）—— 字节静默推断**：没有自报通道的 CLI 只有一种可观测事实
-//! （**有没有字节出来**）。进程存活不区分「在算」与「在等你」，spinner 帧只改标题：
+//! **第二级（退路）—— 字节静默推断**（**只对纯 shell 生效**）：没有自报通道的 shell
+//! 只有一种可观测事实（**有没有字节出来**）。进程存活不区分「在算」与「在等你」：
 //!
 //! - 有输出 ⇒ `TurnStarted`（`Running`）；
-//! - 静默超过 [`RUNNING_WINDOW`] ⇒ `TurnFinished`（`Ready`）。
+//! - 静默超过 [`RUNNING_WINDOW`] ⇒ 撤诉（没有别的证据 ⇒ `Unverified`，不是「就绪」）。
 //!
 //! 自报通道是**机会性升级**：CLI 版本不再发那个 OSC 时不会锁死状态（推断仍在跑）。
 //!
-//! **代价（必须诚实标注）**：模型长时间无输出的思考会被读成「就绪」，`sleep 30` 这类
-//! 无输出命令同理。阈值取得比「命令之间的间隔」大、比「人愿意等的反馈延迟」小（1.5s），
-//! 这是本仓在「完全没有信号」与「宁可粗略也要有反馈」之间的取舍，不是精确状态机。
+//! # 字节活动不是 agent TUI 的证据
+//!
+//! agent TUI 空闲时照样有字节：光标闪烁（`ESC[1G ESC[?25l`，实测约 900ms 一次、约 10B）
+//! ⇒ 2s 的静默窗口**永远攒不满** ⇒ `Activity`(rank 1) 永久声称 `Running`，而没有更高 rank
+//! 的来源时无人能推翻它（2026-12 真机：agent 答完一轮仍显示运行中）。
+//!
+//! **任何窗口值都治不了「闪烁 ≠ 工作」**：调大 ⇒ 每 3 秒掉一次未知再被闪回来；调小 ⇒
+//! 真在跑的长静默命令掉未知。所以判据不是窗口而是**会话形态** ——
+//! [`OutputActivity::new`] 的 `bytes_carry_evidence` 来自 `LiveTerminal::is_plain_shell()`，
+//! `false` 时整段字节推断**不执行**。这与「前台探测只对纯 shell」是同一条原则：
+//! **一个来源只允许在它真的携带信息的地方发言。**
+//!
+//! **代价（必须诚实标注）**：纯 shell 里 `sleep 30` 这类无输出命令在窗口到期后会被撤回成
+//! 「未知」（不是「就绪」）—— 我们确实不知道它还在不在跑。这是本仓在「完全没有信号」与
+//! 「宁可粗略也要有反馈」之间的取舍，不是精确状态机。agent 会话不吃这条代价：它们有
+//! hook / CLI 自报，两者都没有就诚实显示未知，而不是拿闪烁光标编一个运行中。
 //!
 //! # 通知只此一份
 //!
@@ -197,26 +210,39 @@ fn register_terminal(registry: &Registry, session_id: &str, input: &TerminalRegi
 pub(crate) struct OutputActivity {
     start: Instant,
     last_ms: Arc<AtomicU64>,
-    /// 该 agent 的自报通道；`None` = 没有自报，只有字节静默推断。
+    /// 该 agent 的自报通道；`None` = 没有自报（是否还有字节推断由
+    /// `bytes_carry_evidence` 决定）。
     cli: Option<Arc<StatusMailbox>>,
+    /// 字节活动是否构成「在动」的证据（`false` = 这条会话的字节不携带状态信息）。
+    ///
+    /// 构造期定死，与登记事实同源（`LiveTerminal::is_plain_shell()`）：纯 shell 的输出停了
+    /// 就是空闲；agent TUI 的光标闪烁会让静默窗口永远攒不满 —— 见模块文档。
+    bytes_carry_evidence: bool,
 }
 
 impl OutputActivity {
     /// 新建探针（时间原点 = 现在）。
     ///
-    /// `channel = None`（该 agent 没有状态播报通道）⇒ 行为与旧版完全一致：只有静默推断。
-    pub(crate) fn new(channel: Option<&'static StatusChannel>) -> Self {
+    /// 两个参数互相独立：
+    ///
+    /// - `channel = None`（该 agent 没有状态播报通道）⇒ 没有自报腿，只剩字节推断；
+    /// - `bytes_carry_evidence = false`（agent 终端）⇒ 字节推断整段停用，状态只由结构化
+    ///   通道（hook / CLI 自报）决定；两者都没有就诚实停在 `Unverified`。
+    ///
+    /// codex 即使关掉字节推断，OSC 7501 那条腿照样工作 —— 它是事件，不是采样。
+    pub(crate) fn new(channel: Option<&'static StatusChannel>, bytes_carry_evidence: bool) -> Self {
         Self {
             start: Instant::now(),
             last_ms: Arc::new(AtomicU64::new(0)),
             cli: channel.map(|channel| Arc::new(StatusMailbox::new(channel))),
+            bytes_carry_evidence,
         }
     }
 
     /// 时间原点在过去的探针（仅测试：等价于「已经静默很久」，不 sleep 墙钟）。
     #[cfg(test)]
-    fn started_at(start: Instant) -> Self {
-        Self::started_at_with(start, None)
+    fn started_at(start: Instant, bytes_carry_evidence: bool) -> Self {
+        Self::started_at_with(start, None, bytes_carry_evidence)
     }
 
     /// 忘掉"最后一次输出"的时间戳（仅测试：等价于「输出已经停了很久」，不 sleep 墙钟）。
@@ -230,8 +256,12 @@ impl OutputActivity {
 
     /// 同上，但带一个自报通道（测试用）。
     #[cfg(test)]
-    fn started_at_with(start: Instant, channel: Option<&'static StatusChannel>) -> Self {
-        let mut activity = Self::new(channel);
+    fn started_at_with(
+        start: Instant,
+        channel: Option<&'static StatusChannel>,
+        bytes_carry_evidence: bool,
+    ) -> Self {
+        let mut activity = Self::new(channel, bytes_carry_evidence);
         activity.start = start;
         activity
     }
@@ -255,9 +285,11 @@ impl OutputActivity {
         session_id: &str,
     ) -> bool {
         let mut changed = self.apply_cli_status(registry, session_id);
-        // CLI 已经在自报 ⇒ 不再用字节静默猜。否则 Codex 完成后的周期性重绘会把
-        // `Ready` 一直推回 `Running`（绿点不灭）。
-        let infer_from_bytes = self.cli.as_ref().is_none_or(|cli| !cli.has_reported());
+        // 两道独立判据，缺一条都会造出「永久运行中」：
+        // ① 字节真的携带信息（纯 shell）—— agent TUI 空闲时的光标闪烁会让窗口永远攒不满；
+        // ② CLI 还没在自报 —— 否则 Codex 完成后的周期性重绘会把 `Ready` 推回 `Running`。
+        let infer_from_bytes =
+            self.bytes_carry_evidence && self.cli.as_ref().is_none_or(|cli| !cli.has_reported());
         if infer_from_bytes {
             let quiet = self
                 .elapsed_ms()
@@ -314,6 +346,66 @@ pub(crate) const fn foreground_signal(probe: Option<bool>) -> Option<Signal> {
         Some(false) => Some(Signal::TurnStarted),
         // 问不到 ⇒ 不发信号（退回静默窗口，行为等于接入本判据之前）。
         None => None,
+    }
+}
+
+/// 一拍前台探测的结论：**电平 → 边沿**。
+///
+/// `Unchanged` 是绝大多数拍的答案（100ms tick 里答案几乎总是不变），它意味着「什么都不写」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForegroundReading {
+    /// 这一拍没有新事实（不参与探测，或答案与上一拍相同）。
+    Unchanged,
+    /// 答案变了 —— 这是电平的上升 / 下降沿，等价于一条边沿事件。
+    Changed(Option<bool>),
+}
+
+/// 前台进程组探测的**边沿检测器**（电平 → 边沿）。
+///
+/// # 为什么必须有它
+///
+/// `shell_is_in_foreground` 回答的是**电平**（「现在前台是谁」），而
+/// [`crate::live_sessions::Registry::apply`] 接的是**边沿**（「刚刚发生了一次转变」）。
+/// 把电平每 100ms 喂进边沿接口，`turn_after` 就每 100ms 翻一轮，`record` 的
+/// `retain(turn >= new)` 随之把 hook 刚写下的高 rank 结论每 100ms 抹掉一次 ——
+/// 那正是「agent 答完一轮仍显示运行中」的成因（见 `.trellis/spec/backend/live-sessions-state.md`）。
+///
+/// 答案相同（含连续 `None`）时返回 [`ForegroundReading::Unchanged`]：**零注册表写入**，
+/// 也不打日志（日志只记答案变化，不刷屏）。
+///
+/// # 为什么 `enabled` 在这里而不只在调用点
+///
+/// 作用域（只纯 shell）与边沿检测是同一件事的两半：不参与的会话不该被探测，也不该产生边沿。
+/// `false` ⇒ [`Self::tick`] **不调用**探测函数 —— 判据是「不调用」，不是「调用了但忽略」。
+pub(crate) struct ForegroundEdge {
+    /// 是否参与探测（纯 shell 且判据可用）。
+    enabled: bool,
+    /// 上一拍的答案（外层 `None` = 还没探测过）。
+    ///
+    /// 首次探测一定算边沿：会话刚建，没有任何既有结论可冲掉。
+    last: Option<Option<bool>>,
+}
+
+impl ForegroundEdge {
+    /// `enabled = false` 时整条链路静默（agent 终端 / 判据不可用）。
+    pub(crate) const fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            last: None,
+        }
+    }
+
+    /// 跑一拍：`probe` 只在启用时被调用，且只在答案变化时产出一条 `Changed`。
+    pub(crate) fn tick(&mut self, probe: impl FnOnce() -> Option<bool>) -> ForegroundReading {
+        if !self.enabled {
+            return ForegroundReading::Unchanged;
+        }
+        let answer = probe();
+        if self.last == Some(answer) {
+            return ForegroundReading::Unchanged;
+        }
+        self.last = Some(answer);
+        ForegroundReading::Changed(answer)
     }
 }
 
@@ -506,6 +598,113 @@ mod tests {
         );
     }
 
+    /// **电平只在变化时产出一条边沿**（R1）。
+    ///
+    /// `version()` 是现成的可观测面（长轮询的比较基准）：拿它断言「零写入」比数日志可靠。
+    /// 但光看 `version()` 不够 —— R2 的幂等不变量会掩掉「每拍都发信号」的差异（重复的
+    /// 相同结论本来就不写版本）。所以这里同时钉**机制**：重复采样的返回值必须是
+    /// `Unchanged`，而不是「发了但被吞掉」。
+    #[test]
+    fn a_level_answer_is_applied_only_when_it_changes() {
+        let registry = fresh_registry();
+        register_terminal(&registry, "t1", &registration(None));
+        let before = registry.version();
+        let mut edge = ForegroundEdge::new(true);
+
+        // 5 拍同一个答案 —— 这就是电平的形态（每 100ms 一次采样）。
+        for _ in 0..5 {
+            if let ForegroundReading::Changed(probe) = edge.tick(|| Some(false)) {
+                if let Some(signal) = foreground_signal(probe) {
+                    registry.apply("t1", signal);
+                }
+            }
+        }
+
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+        assert_eq!(
+            registry.version(),
+            before + 1,
+            "答案不变 ⇒ 零注册表写入（只有第一拍的边沿写了一次）"
+        );
+        // 机制断言（变异验证：去掉 `last` 判定后这条变红）。
+        assert_eq!(
+            edge.tick(|| Some(false)),
+            ForegroundReading::Unchanged,
+            "电平的重复采样不是边沿 —— 信号根本不该发出去"
+        );
+    }
+
+    /// **agent 终端不探测**（R3）：判据是「不调用」，不是「调用了但忽略」。
+    ///
+    /// `enabled` 来自 `is_plain_shell()` —— 这条用例把「登记事实 → 不付系统调用」
+    /// 整条链钉在一起：agent 终端不得为一个不参与判定的判据每 100ms 付一次 syscall。
+    #[test]
+    fn an_agent_terminal_never_probes_the_foreground() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let registry = Arc::new(fresh_registry());
+        let agent = registration(Some("claude-code"));
+        let live = LiveTerminal::new(Some(&registry), Some(&agent)).expect("wired");
+        assert!(!live.is_plain_shell(), "夹具：agent 终端");
+
+        let mut edge = ForegroundEdge::new(live.is_plain_shell());
+        let calls = AtomicUsize::new(0);
+        for _ in 0..5 {
+            let reading = edge.tick(|| {
+                calls.fetch_add(1, Ordering::Relaxed);
+                Some(true)
+            });
+            assert_eq!(reading, ForegroundReading::Unchanged);
+        }
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            0,
+            "agent 终端的终端形态零参与：探测函数一次都不该被调用"
+        );
+    }
+
+    /// 纯 shell 里手动起的 agent CLI（R4 第四条）：**hook 的结论赢过探测**，
+    /// 而探测的下一个边沿把旧 hook 结论作废。
+    ///
+    /// 这条把三件事钉在一起：rank 分流（4 > 3）、电平重发零写入、边沿翻轮。
+    #[test]
+    fn a_plain_shell_hosting_an_agent_cli_lets_the_hook_win() {
+        fn tick(registry: &Registry, edge: &mut ForegroundEdge, answer: Option<bool>) -> bool {
+            let ForegroundReading::Changed(probe) = edge.tick(|| answer) else {
+                return false;
+            };
+            foreground_signal(probe).is_some_and(|signal| registry.apply("t1", signal))
+        }
+
+        let registry = fresh_registry();
+        register_terminal(&registry, "t1", &registration(None));
+        let mut edge = ForegroundEdge::new(true);
+
+        // ① 手动起的 agent CLI 占着前台 ⇒ 探测说「命令在跑」。
+        assert!(tick(&registry, &mut edge, Some(false)));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+
+        // ② 它答完一轮：hook 的 `TurnFinished`（rank 4）压过探测的 `Running`（rank 3）。
+        assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+
+        // ③ 电平重发同一答案 ⇒ 零写入（否则 `Ready` 会被每 100ms 抹一次）。
+        assert!(!tick(&registry, &mut edge, Some(false)));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+
+        // ④ CLI 退出、前台回到 shell：那是空闲，不是新的命令。
+        tick(&registry, &mut edge, Some(true));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+
+        // ⑤ 再跑一条命令：边沿翻轮，上一轮的 hook 结论随轮次作废。
+        assert!(tick(&registry, &mut edge, Some(false)));
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Running,
+            "新命令 = 新一轮，旧 hook 结论作废"
+        );
+    }
+
     /// 退出码两态：0 / 无 → `Stopped`，非 0 → `Failed`。
     #[test]
     fn exit_code_maps_to_the_terminal_state() {
@@ -653,7 +852,7 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
         // 时间原点前移 2×窗口：`forget_last_output()` 之后 `quiet` 立刻超过窗口。
-        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2, true);
 
         activity.observe(b"$ ls\n");
         assert!(activity.poll(&registry, None, "t1"), "有输出 ⇒ 运行中");
@@ -673,7 +872,7 @@ mod tests {
     fn polling_a_stable_state_bumps_once() {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
-        let activity = OutputActivity::new(None);
+        let activity = OutputActivity::new(None, true);
         // 刚注册 = 未知；第一次 poll 说明"刚有输出" ⇒ Running（一次真实变化）。
         assert!(activity.poll(&registry, None, "t1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Running);
@@ -690,7 +889,7 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
         // 原点前移 2×窗口 = 「从没出过字节」的等价形态（不 sleep 墙钟）。
-        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2, true);
 
         assert!(
             !activity.poll(&registry, None, "t1"),
@@ -716,7 +915,7 @@ mod tests {
         assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
 
-        let activity = OutputActivity::new(None);
+        let activity = OutputActivity::new(None, true);
         activity.observe(b"x");
         assert!(
             !activity.poll(&registry, None, "t1"),
@@ -733,20 +932,99 @@ mod tests {
         assert!(!activity.poll(&registry, None, "t1"), "Running 已稳定");
     }
 
-    /// Codex 之所以要自报通道：**任务完成后它仍会周期性重绘**，静默永远攒不到阈值。
-    /// 这里用「有输出」模拟重绘：没有自报通道时这确实会被读成 Running（旧 bug 的形态）。
+    /// **字节活动不是 agent TUI 的证据**（D3）：重绘 / 光标闪烁**零注册表写入**。
+    ///
+    /// 实测（2026-12，真实 pi TUI 空闲 25s）：250 字节 / 27 次读取 / 最大间隔 1003ms /
+    /// 超过 2s 的静默间隔 0 次 —— 那 250 字节是光标闪烁（`ESC[1G ESC[?25l`）。窗口永远
+    /// 攒不满 ⇒ `Activity`(rank 1) 永久声称 `Running`，没有更高 rank 的来源时无人能推翻。
+    ///
+    /// 判据不是窗口而是会话形态：agent 终端的字节不参与推断（`bytes_carry_evidence = false`，
+    /// 来自 `is_plain_shell()`）。状态只由 hook / CLI 自报决定，两者都没有就是诚实的未知。
+    ///
+    /// 反证（变异验证）：把 `poll` 的 `bytes_carry_evidence` 判据拆掉，本用例第一条与
+    /// `version()` 断言同时变红。
     #[test]
-    fn repaint_without_a_status_channel_reads_as_running() {
+    fn an_agent_terminal_ignores_byte_activity() {
         let registry = fresh_registry();
-        register_terminal(&registry, "t1", &registration(Some("codex")));
-        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
-        assert!(!activity.poll(&registry, None, "t1"), "没有证据 ⇒ 未知");
-        assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
+        register_terminal(&registry, "t1", &registration(Some("claude-code")));
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2, false);
+        let before = registry.version();
 
-        // 无自报通道 ⇒ 重绘（有新字节）把状态推回 Running。
-        activity.observe(b"\x1b[?25l");
-        assert!(activity.poll(&registry, None, "t1"));
-        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+        // 光标闪烁：每拍都有字节，间隔远小于窗口 ⇒ 旧的字节推断会永久声称 Running。
+        for _ in 0..5 {
+            activity.observe(b"\x1b[1G\x1b[?25l");
+            assert!(
+                !activity.poll(&registry, None, "t1"),
+                "agent 终端的字节不得写注册表"
+            );
+        }
+        assert_eq!(registry.version(), before, "版本不因 TUI 重绘增长");
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Unverified,
+            "没有结构化证据 ⇒ 诚实未知，不是拿闪烁光标编出来的运行中"
+        );
+
+        // 一轮跑完：hook 说了算；之后的每一次重绘都不得把它推回去。
+        assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+        let completed = registry.version();
+        for _ in 0..5 {
+            activity.observe(b"\x1b[1G\x1b[?25l");
+            assert!(!activity.poll(&registry, None, "t1"));
+        }
+        assert_eq!(registry.version(), completed, "完成后的重绘零写入");
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Ready,
+            "闪烁不得推翻 hook 的完成"
+        );
+    }
+
+    /// **纯 shell 的字节推断逐字不变**（S5 的反向判据）。
+    ///
+    /// 差分夹具：两个会话唯一的区别是 `bytes_carry_evidence` —— 同样的字节，纯 shell
+    /// ⇒ `Running`，agent 终端 ⇒ 什么也不写。安静下来时纯 shell 撤诉，agent 依旧不动。
+    #[test]
+    fn a_plain_shell_still_infers_from_bytes() {
+        let registry = fresh_registry();
+        register_terminal(&registry, "shell", &registration(None));
+        register_terminal(&registry, "agent", &registration(Some("claude-code")));
+        let origin = Instant::now() - RUNNING_WINDOW * 2;
+        let shell = OutputActivity::started_at(origin, true);
+        let agent = OutputActivity::started_at(origin, false);
+
+        let before = registry.version();
+        shell.observe(b"$ ls\n");
+        assert!(
+            shell.poll(&registry, None, "shell"),
+            "纯 shell 有输出 ⇒ 在动"
+        );
+        agent.observe(b"\x1b[1G\x1b[?25l");
+        assert!(!agent.poll(&registry, None, "agent"));
+        assert_eq!(
+            registry.entry("shell").expect("shell").state,
+            SessionState::Running
+        );
+        assert_eq!(
+            registry.entry("agent").expect("agent").state,
+            SessionState::Unverified
+        );
+        assert_eq!(
+            registry.version(),
+            before + 1,
+            "两拍同样的字节，只有纯 shell 那一拍写了注册表"
+        );
+
+        // 安静下来：纯 shell 撤诉（回未知），agent 本来就什么都不做。
+        shell.forget_last_output();
+        assert!(shell.poll(&registry, None, "shell"), "安静 ⇒ 撤诉");
+        assert!(!agent.poll(&registry, None, "agent"));
+        assert_eq!(
+            registry.entry("shell").expect("shell").state,
+            SessionState::Unverified,
+            "安静不能证明完成，只能撤回「在动」"
+        );
     }
 
     /// 有自报通道时：CLI 说 idle ⇒ Ready，且之后的字节重绘**不再**改动状态。
@@ -756,7 +1034,7 @@ mod tests {
         register_terminal(&registry, "t1", &registration(Some("codex")));
         let channel = crate::agent::cli_status::channel_for(Some("codex"));
         let activity =
-            OutputActivity::started_at_with(Instant::now() - RUNNING_WINDOW * 2, channel); // 还没出现自报之前：未知。
+            OutputActivity::started_at_with(Instant::now() - RUNNING_WINDOW * 2, channel, false); // 还没出现自报之前：未知。
         assert!(!activity.poll(&registry, None, "t1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
 
@@ -785,7 +1063,7 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(Some("codex")));
         let channel = crate::agent::cli_status::channel_for(Some("codex"));
-        let activity = OutputActivity::new(channel);
+        let activity = OutputActivity::new(channel, false);
 
         activity.observe(b"\x1b]7501;state=idle:app=codex\x1b\\");
         assert!(activity.poll(&registry, None, "t1"));
@@ -794,26 +1072,27 @@ mod tests {
         assert!(!activity.poll(&registry, None, "t1"));
     }
 
-    /// 数据表之外的 agent 拿不到通道：字节 = 活动，安静 = 未知（不是就绪）。
+    /// 数据表之外的 agent 拿不到通道：既不解析、也不推断（字节不携带证据）。
     ///
     /// 这条用例同时钉住「机会性升级」的边界：解析器只认声明过的 agent，不会把别的
-    /// CLI 输出里偶然出现的同样字节当成状态。
+    /// CLI 输出里偶然出现的同样字节当成状态。而 agent 终端没有字节推断这条退路，
+    /// 所以结果是**诚实的未知**，不是拿字节编出来的运行中（S5 之前这里会变成 Running）。
     #[test]
-    fn agents_without_a_channel_keep_pure_byte_inference() {
+    fn an_agent_without_a_channel_stays_unverified() {
         assert!(crate::agent::cli_status::channel_for(Some("claude-code")).is_none());
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(Some("claude-code")));
-        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2);
+        let activity = OutputActivity::started_at(Instant::now() - RUNNING_WINDOW * 2, false);
         assert!(!activity.poll(&registry, None, "t1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
 
-        // 同样的字节，在没有通道的会话里只是一次「有输出」。
+        // 同样的字节，在没有通道的会话里连「有输出」都算不上（没有推断腿）。
         activity.observe(b"\x1b]7501;state=idle:app=codex\x1b\\");
-        assert!(activity.poll(&registry, None, "t1"));
+        assert!(!activity.poll(&registry, None, "t1"));
         assert_eq!(
             registry.snapshot()[0].state,
-            SessionState::Running,
-            "没有通道 ⇒ 有字节 = 在跑，不解析状态"
+            SessionState::Unverified,
+            "没有通道 + 字节不携带证据 ⇒ 什么也不声称"
         );
     }
 }

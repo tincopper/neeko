@@ -213,7 +213,7 @@ impl Registry {
             } else {
                 crate::live_sessions::evidence::Source::Cli
             };
-            apply_transition(entry, signal, declared)
+            apply_transition(entry, session_id, signal, declared)
         });
         match outcome {
             None => {
@@ -342,8 +342,12 @@ impl Registry {
                 changed = true;
             }
             // hook 是权威上报入口：声明的来源就是 `Hook`。
-            let (state_changed, _) =
-                apply_transition(entry, signal, crate::live_sessions::evidence::Source::Hook);
+            let (state_changed, _) = apply_transition(
+                entry,
+                session_id,
+                signal,
+                crate::live_sessions::evidence::Source::Hook,
+            );
             changed |= state_changed;
             if changed {
                 entry.updated_at = Utc::now();
@@ -850,10 +854,23 @@ fn mark_entry_user_activity(entry: &mut SessionEntry) -> bool {
 ///
 /// 一条信号进来，只做两步：**记一条观察**，然后**问仲裁**。状态不再有第二条写入路径。
 ///
-/// 顺序不可交换：`turn_after` 必须在 `record` 之前，否则 `TurnStarted` 会把观察记在
-/// 上一轮、然后立刻被自己的翻轮裁掉。
+/// # 幂等不变量：重复的相同结论不得推进轮次
+///
+/// 生产者契约是「只有发生了一次转变才配翻轮」（`live-sessions-state.md`「边沿 vs 电平」）。
+/// 这条契约不能只靠调用方自觉：采样型来源（前台进程组探测、将来的屏幕推断）天然是**电平**，
+/// 它每 100ms 重发同一个答案。若重发能翻轮，`record` 的 `retain(turn >= new)` 会把 hook
+/// 刚写下的 `{Ready, Hook, turn=N}` 每 100ms 抹掉一次 —— rank 4 > 3 只在**同一轮**内成立，
+/// 跨轮比较根本不发生。所以「同来源 + 同轮 + 同结论」必须折叠成一次刷新。
+///
+/// 顺序不可交换：
+///
+/// 1. `evidence_state_of` 的噪声判据（无待审批时的 `ApprovalResolved`）必须在幂等判定**之前** ——
+///    否则一条噪声会被当成「同结论」而刷新 `at`；
+/// 2. `turn_after` 必须在 `record` 之前，否则 `TurnStarted` 会把观察记在上一轮、
+///    然后立刻被自己的翻轮裁掉。
 fn apply_transition(
     entry: &mut SessionEntry,
+    session_id: &str,
     signal: Signal,
     declared: crate::live_sessions::evidence::Source,
 ) -> (bool, bool) {
@@ -869,7 +886,13 @@ fn apply_transition(
     let Some(claimed) = evidence_state_of(entry, signal) else {
         return (false, false);
     };
-    entry.turn = turn_after(entry.turn, source, starts_turn(signal));
+    // 同一来源在本轮已经持有相同结论 ⇒ 这条信号不携带新信息（电平的重复采样）。
+    let repeated = entry.observations.iter().any(|observation| {
+        observation.turn == entry.turn
+            && observation.source == source
+            && observation.state == claimed
+    });
+    entry.turn = turn_after(entry.turn, source, starts_turn(signal) && !repeated);
     record(
         &mut entry.observations,
         crate::live_sessions::evidence::Observation {
@@ -884,6 +907,16 @@ fn apply_transition(
     // 而轮次已经翻过 —— 拿旧结论充数正是这个任务要消灭的推断。
     let next = arbitrate(&entry.observations, entry.turn).unwrap_or(SessionState::Unverified);
     if next != entry.state {
+        // 「这条会话为什么是这个状态」必须能直接从日志回答：说的人是谁（`source`）、
+        // 说了什么（`signal`）、在第几轮、从什么变成什么。没有这一行时，真机排查只能
+        // 靠猜 —— 而本域的历史缺陷恰恰都是「状态停在旧结论上」，猜不出成因。
+        log::info!(
+            "[live_sessions] {} {:?} → {:?} ({source:?} {signal:?}, turn {})",
+            &session_id[..session_id.len().min(8)],
+            entry.state,
+            next,
+            entry.turn
+        );
         entry.state = next;
         entry.updated_at = Utc::now();
         {

@@ -124,7 +124,16 @@ pub(crate) fn project(
         .as_ref()
         .map(|(source, text)| (*source, text.as_str()));
     match authoritative_signal(event.event.as_str()) {
-        Some(signal) => registry.report_authoritative(session_id, title, signal),
+        Some(signal) => {
+            // 排查面：**哪个事件真的到了**。hook 链路失效时症状与「来源不存在」完全一样
+            // （会话停在输出推断上），而事件名是唯一能区分二者的证据。
+            log::debug!(
+                "[live_sessions] hook {} → {signal:?} for {}",
+                event.event,
+                &session_id[..session_id.len().min(8)]
+            );
+            registry.report_authoritative(session_id, title, signal)
+        }
         None => registry.report(session_id, title, false),
     }
 }

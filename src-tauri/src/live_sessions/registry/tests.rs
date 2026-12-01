@@ -141,6 +141,111 @@ fn the_turn_advances_only_on_a_strong_turn_started() {
     assert_eq!(registry.entry("s1").unwrap().turn, 2);
 }
 
+/// 幂等不变量（R2）：**重复的相同结论不是转变**，不得推进轮次。
+///
+/// 这是「电平来源不得翻轮」的结构性防御：采样型来源（前台进程组探测）每 100ms
+/// 重发同一个答案，若它能翻轮，`record` 的 `retain` 就会把 hook 刚写下的高 rank
+/// 结论每 100ms 抹掉一次 —— 生产上表现为「答完一轮仍显示运行中」。
+#[test]
+fn a_repeated_identical_claim_does_not_advance_the_turn() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    let first = registry.entry("s1").unwrap();
+    assert_eq!(first.turn, 1, "第一次是真实转变");
+    assert_eq!(first.observations.len(), 1);
+
+    // 4 次重发 = 同一个结论又来了 4 遍（电平的形态）。
+    for _ in 0..4 {
+        assert!(
+            !registry.apply("s1", Signal::TurnStarted),
+            "重复的相同结论不得改变状态"
+        );
+    }
+    let after = registry.entry("s1").unwrap();
+    assert_eq!(after.turn, 1, "5 次相同结论只推进一轮");
+    assert_eq!(
+        after.observations.len(),
+        1,
+        "不新增观察（同一轮同一来源只留一条）"
+    );
+}
+
+/// D1 的最小复现：hook 宣告完成后，**电平来源**每拍重发同一个 `TurnStarted`。
+///
+/// 修复前：每次重发都翻轮 ⇒ `record` 的 `retain(turn >= new)` 把 hook 的 `Ready`
+/// 观察裁掉 ⇒ 状态永久停在 `Running`（rank 4 > 3 只在同一轮内成立）。
+#[test]
+fn a_finished_claim_survives_a_repeated_started_claim() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+
+    // 前台探测第一次说「命令在跑」—— 它确实开了一轮，这是对的。
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    // hook 说这一轮结束了（rank 4 > Cli 3）。
+    assert!(registry.report_authoritative("s1", None, Signal::TurnFinished));
+    assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+
+    // 此后探测每 100ms 重发同一个结论。
+    for _ in 0..5 {
+        assert!(
+            !registry.apply("s1", Signal::TurnStarted),
+            "重复的相同结论不得把 Ready 冲回 Running"
+        );
+    }
+    assert_eq!(
+        registry.snapshot()[0].state,
+        SessionState::Ready,
+        "hook 的结论必须活过电平的重发"
+    );
+    assert_eq!(registry.entry("s1").unwrap().turn, 1, "重复结论不推进轮次");
+}
+
+/// 幂等只吞掉「相同结论」，仍要刷新时间戳：同 rank 内「谁更新」继续可用。
+#[test]
+fn a_repeated_claim_still_refreshes_the_timestamp() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    let first_at = registry.entry("s1").unwrap().observations[0].at;
+
+    // 毫秒级时间戳：同毫秒内的两次调用无法区分先后。
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(!registry.apply("s1", Signal::TurnStarted));
+
+    let observations = registry.entry("s1").unwrap().observations;
+    assert_eq!(observations.len(), 1, "刷新而不是新增");
+    assert!(
+        observations[0].at > first_at,
+        "重复的相同结论仍要刷新 at（{} 未更新）",
+        observations[0].at
+    );
+}
+
+/// 幂等**不得**吞掉真实转变：同一来源改主意仍要开新一轮。
+#[test]
+fn a_changed_claim_does_advance_the_turn() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    assert_eq!(registry.entry("s1").unwrap().turn, 1);
+    assert!(registry.apply("s1", Signal::TurnFinished));
+    assert_eq!(
+        registry.entry("s1").unwrap().turn,
+        1,
+        "TurnFinished 属于当前轮"
+    );
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    assert_eq!(
+        registry.entry("s1").unwrap().turn,
+        2,
+        "结论变了 ⇒ 真实转变 ⇒ 开新一轮"
+    );
+}
+
 /// 硬事实按信号定来源：进程退出与失败不受调用点声明影响。
 #[test]
 fn hard_facts_keep_their_source_regardless_of_the_entry_point() {

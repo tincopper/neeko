@@ -194,8 +194,11 @@ impl RemoteTerminalManager {
         let io_handle = app_handle.clone();
         let io_exit_id = io_id.clone();
         // 活动探针：io 线程 stamp 输出、tick 分支 poll（与本地 PTY 同一条判据）。
+        // 字节推断只对纯 shell 生效：agent TUI 空闲时的光标闪烁会让静默窗口永远攒不满。
+        let plain_shell = live.is_some_and(|l| l.is_plain_shell());
         let io_activity = crate::live_sessions::wiring::pty::OutputActivity::new(
             live.as_ref().and_then(|l| l.status_channel()),
+            plain_shell,
         );
         let tick_live = io_live.clone();
         let tick_handle = io_handle.clone();

@@ -57,6 +57,7 @@ pub async fn resolve_terminal_cwd(
 
 use crate::common::terminal::drain::SessionDrainMap;
 use crate::common::terminal::events::{terminal_closed_event, terminal_input_event};
+use crate::live_sessions::wiring::pty::ForegroundReading;
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, PtyPair, PtySize};
 use std::collections::HashMap;
@@ -197,9 +198,15 @@ pub(super) fn spawn_pty_pipeline(
         live.register(app_handle, id);
     }
 
-    // 活动探针：reader 线程 stamp，watcher 线程 poll（输出流动 = 在跑 / 静默 = 就绪）。
+    // 纯 shell 判据（PRD R3）：agent 终端有 hook / CLI 自报，**终端形态不参与判定**。
+    // 判据来自登记事实（`agent_id`），不另造一份副本。两个消费者共用这一个值 ——
+    // 前台探测（watcher）与字节推断（探针）：它们都只在纯 shell 上携带信息。
+    let plain_shell = live.is_some_and(|live| live.is_plain_shell());
+
+    // 活动探针：reader 线程 stamp，watcher 线程 poll（输出流动 = 在跑 / 静默 = 撤诉）。
     let activity = crate::live_sessions::wiring::pty::OutputActivity::new(
         live.and_then(|l| l.status_channel()),
+        plain_shell,
     );
 
     spawn_watcher_thread(
@@ -212,6 +219,7 @@ pub(super) fn spawn_pty_pipeline(
         live.map(|live| live.shared_registry()),
         activity.clone(),
         app_handle,
+        plain_shell,
         #[cfg(unix)]
         master_fd,
         #[cfg(not(unix))]
@@ -314,19 +322,28 @@ fn spawn_watcher_thread(
     live_sessions: Option<Arc<crate::live_sessions::Registry>>,
     activity: crate::live_sessions::wiring::pty::OutputActivity,
     app_handle: &tauri::AppHandle,
+    // 只纯 shell 才探测前台进程组（PRD R3）；agent 终端的终端形态零参与。
+    #[cfg_attr(not(unix), allow(unused_variables))] plain_shell: bool,
     // 纯 shell 状态的判据来源（Unix 前台进程组；其余平台 `None`）。
     // 两者都是「问 OS」的输入，收进结构体只会多一层壳。
     #[cfg_attr(not(unix), allow(unused_variables))] master_fd: Option<std::os::fd::RawFd>,
     #[cfg_attr(not(unix), allow(unused_variables))] shell_pid: Option<u32>,
 ) -> Result<()> {
     let watch_id = id.to_string();
-    // 前台进程组探测的输入（`None` = 本平台/本会话问不到）。
+    // 前台探测的**目标**：`None` = 不参与探测（不是纯 shell / 非 Unix / 拿不到 fd 或 pid）。
+    //
+    // 把它做成「有没有目标」而不是 tick 内的 if：agent 终端连**调用**都不会发生 ——
+    // 判据是「不调用」，不是「调用了但忽略」（否则它仍要付 10 次/秒的系统调用）。
     #[cfg(unix)]
-    let (foreground_fd, foreground_shell_pid) = (master_fd, shell_pid);
+    let foreground_target = if plain_shell {
+        master_fd.zip(shell_pid)
+    } else {
+        None
+    };
     #[cfg(not(unix))]
-    let (foreground_fd, foreground_shell_pid): (Option<std::os::fd::RawFd>, Option<u32>) = {
-        let _ = (master_fd, shell_pid);
-        (None, None)
+    let foreground_target: Option<(std::os::fd::RawFd, u32)> = {
+        let _ = (plain_shell, master_fd, shell_pid);
+        None
     };
     let watch_pty_handles = pty_handles.clone();
     let watch_sessions = sessions.clone();
@@ -343,8 +360,10 @@ fn spawn_watcher_thread(
                 prefix_w,
                 &watch_id[..8]
             ));
-            // 上一帧的前台探测答案：只在变化时记日志（见 tick 内的说明）。
-            let mut last_foreground: Option<bool> = None;
+            // 上一帧的前台探测答案 —— 它同时承担「去重」与「日志」两个职责：
+            // 电平只在答案变化时写注册表，也只在答案变化时打一行。
+            let mut foreground =
+                crate::live_sessions::wiring::pty::ForegroundEdge::new(foreground_target.is_some());
 
             loop {
                 // Returns Some(exit_code) when the child has exited, None when still running.
@@ -439,18 +458,22 @@ fn spawn_watcher_thread(
                 // （前台 = `Cli`(3)，窗口 = `Activity`(1)），所以顺序不影响仲裁结果；
                 // 但让事实后写，日志里"最终结论"紧跟其成因。
                 //
+                // 它是**电平**（「现在前台是谁」），而 `apply` 接的是**边沿** ——
+                // 所以必须经 `ForegroundEdge`：只在答案变化时发信号。每拍重发会让
+                // `turn_after` 每 100ms 翻一轮，把 hook 的 `Ready` 每 100ms 抹掉一次。
+                //
                 // 问不到（`None`，含非 Unix 平台）⇒ `foreground_signal` 返回 `None`
                 // ⇒ 什么都不做，退回静默窗口 —— 行为等于接入本判据之前。
-                if let Some((registry, fd, pid)) = live_sessions
-                    .as_deref()
-                    .zip(foreground_fd)
-                    .zip(foreground_shell_pid)
-                    .map(|((r, fd), pid)| (r, fd, pid))
-                {
-                    let probe = crate::platform::foreground::shell_is_in_foreground(fd, pid);
+                if let Some(registry) = live_sessions.as_deref() {
+                    let reading = foreground.tick(|| {
+                        let (fd, pid) = foreground_target?;
+                        crate::platform::foreground::shell_is_in_foreground(fd, pid)
+                    });
                     // 只在**答案变化**时记一行（100ms tick 逐帧打会刷屏），
-                    // 满足 PRD R5：用户报告"状态不对"时能立刻看出判据有没有生效。
-                    if probe != last_foreground {
+                    // 满足 PRD R6：用户报告"状态不对"时能立刻看出判据有没有生效。
+                    if let (ForegroundReading::Changed(probe), Some((_, pid))) =
+                        (reading, foreground_target)
+                    {
                         match probe {
                             Some(true) => log_info(&format!(
                                 "{}-WATCHER foreground=shell (pid {pid}) for {} ⇒ idle",
@@ -468,12 +491,11 @@ fn spawn_watcher_thread(
                                 &watch_id[..8]
                             )),
                         }
-                        last_foreground = probe;
-                    }
-                    if let Some(signal) =
-                        crate::live_sessions::wiring::pty::foreground_signal(probe)
-                    {
-                        registry.apply(&watch_id, signal);
+                        if let Some(signal) =
+                            crate::live_sessions::wiring::pty::foreground_signal(probe)
+                        {
+                            registry.apply(&watch_id, signal);
+                        }
                     }
                 }
 

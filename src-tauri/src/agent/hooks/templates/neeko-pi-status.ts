@@ -348,6 +348,12 @@ export default function (pi) {
     // 把一个**正在跑**的回合判成完成 —— 症状与本次 bug 完全同形。新回合自己会产出完成。
     heldCompletion = null;
     reopenedByChild = false;
+    // 开工腿（2026-12，与后端「字节活动不再是 agent TUI 的证据」同批）：pi 在**整个回合
+    // 进行中零上报**（`agent_settled` 是唯一的完成腿），而后端不再拿字节推断 agent 会话的
+    // 状态（空闲期的光标闪烁会让 2s 静默窗口永远攒不满）。缺这一行，每个回合从头到尾都显示
+    // 「未知」。子会话已由 onStatus 挡掉；重复上报是幂等的（后端按「同来源 + 同轮 + 同结论」
+    // 折叠成一次时间戳刷新）。
+    void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, null);
   });
 
   onStatus("session_start", (_event, ctx) => {

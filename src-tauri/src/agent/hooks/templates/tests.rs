@@ -30,6 +30,28 @@ fn template_text(template: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// 取某个 `onStatus("<event>", …)` handler 的**函数体**（到第一个两空格缩进的 `});` 为止）。
+///
+/// # 为什么要切范围
+///
+/// 同一个上报可能出现在多个 handler 里（`turn_started` 有两条路径：空闲期孩子起来的
+/// 花名册腿、以及本轮开工腿）。整份模板的 `contains` 数不清「哪一条被删了」——
+/// 「开工腿被删、花名册那条还在」正是它看不见的形态。
+///
+/// 调用方传**行尾归一化后**的正文（[`template_text`]）：锚点里的 `\n` 不得赌 checkout
+/// 的换行状态（红线 11）。
+fn handler_body(template: &str, event: &str) -> String {
+    let registration = format!("onStatus(\"{event}\"");
+    let start = template
+        .find(&registration)
+        .unwrap_or_else(|| panic!("模板缺 {registration} 注册"));
+    let rest = &template[start..];
+    let end = rest
+        .find("\n  });\n")
+        .unwrap_or_else(|| panic!("{registration} 的 handler 未以 `  }});` 收尾"));
+    rest[..end].to_string()
+}
+
 /// 会话身份的 env 键是**双端契约**：PTY 侧注入（`live_sessions::SESSION_ID_ENV`）、
 /// 模板侧读取。任一侧改名都会让 hook 归因静默失效（表现是「侧栏标题不再跟随 CLI」），
 /// 故断言模板正文含**常量本身**而不是复写字面量。
@@ -608,9 +630,78 @@ fn templates_hold_completion_while_background_children_run() {
 
     // ③ 「空闲期孩子起来」必须补一条开工信号，否则后端权威门让会话永久停在 Ready。
     //    锚点引用 Rust 侧常量本身：任一端改名都会静默失效，故双端必须同一份字面量。
-    let reopen = format!("post(\"{EVENT_TURN_STARTED}\"");
+    //    必须带上 `lastSessionId,` 这个实参：`agent_start` 的开工腿也发同一条事件
+    //    （见下一个用例），裸事件名的 `contains` 会在「花名册腿被删」时被后者替身通过。
+    let reopen = format!("post(\"{EVENT_TURN_STARTED}\", lastSessionId,");
     assert!(
         template.contains(&reopen),
         "pi 模板缺 {reopen:?}（空闲期冒出的子 agent 永远推不动会话状态）"
+    );
+}
+
+/// **开工腿**：`agent_start` 必须上报 `turn_started`。
+///
+/// # 为什么是承重腿
+///
+/// 后端不再拿字节活动推断 agent TUI 的状态（空闲期的光标闪烁让 2s 静默窗口永远攒不满，
+/// 见 `live_sessions/wiring/pty.rs` 模块文档），而 pi 在**整个回合进行中零上报**
+/// （`agent_settled` 是唯一的完成腿）。缺这一行，每个回合从头到尾都显示「未知」。
+///
+/// # 判据为什么落在 handler 体内
+///
+/// `post("turn_started"` 在花名册那条路径（空闲期孩子起来）也出现一次。整份模板的
+/// `contains` 会在「开工腿被删、花名册那条还在」时变绿 —— 而那正是本用例要拦的形态。
+/// 故先切出 `agent_start` 的 handler 体（[`handler_body`]），并在**剔掉行注释**的视图上断言
+/// （「写了又注释掉」是同一个缺口的第二种到达方式）。
+///
+/// 反证：删掉 `agent_start` 里的那一行、或把它改成 `// void post(...)`，本用例必红。
+/// OMP 变体同一条腿（2026-12-01 补）。
+///
+/// OMP 模板是从 pi 模板派生出来的，但它的 `agent_start` 段从未存在（OMP 没有花名册）。
+/// 字节活动按「只对纯 shell 生效」关掉之后，缺这一腿 ⇒ **整轮显示「未知」**。
+/// 它与 pi 那条是两件事：两个模板各自被 `include_str!` 内嵌、各自安装，
+/// 一个补了一个没补是本缺口最容易发生的形态。
+#[test]
+fn omp_template_reports_the_turn_start_leg() {
+    use crate::common::testing::strip_line_comments;
+    use crate::live_sessions::wiring::hooks::EVENT_TURN_STARTED;
+
+    let template = HOOK_TARGETS
+        .iter()
+        .find(|t| t.source == "omp")
+        .expect("omp target")
+        .template;
+    let body = handler_body(&template_text(template), "agent_start");
+    let post = format!("post(\"{EVENT_TURN_STARTED}\"");
+    assert!(
+        strip_line_comments(&body).contains(&post),
+        "omp 模板没有 agent_start 或它未上报 {post:?}：整个回合会显示「未知」\
+         （字节活动已不再作为 agent TUI 的证据，hook 是唯一的结构化通道）"
+    );
+}
+
+#[test]
+fn pi_template_reports_the_turn_start_leg() {
+    use crate::common::testing::strip_line_comments;
+    use crate::live_sessions::wiring::hooks::EVENT_TURN_STARTED;
+
+    let template = HOOK_TARGETS
+        .iter()
+        .find(|t| t.source == "pi")
+        .expect("pi target")
+        .template;
+    // 行尾归一化：handler 体的提取与跨行锚点都不得赌 checkout 的换行状态（红线 11）。
+    let body = handler_body(&template_text(template), "agent_start");
+    let post = format!("post(\"{EVENT_TURN_STARTED}\"");
+    assert!(
+        strip_line_comments(&body).contains(&post),
+        "pi 模板的 agent_start 未上报 {post:?}：整个回合会显示「未知」\
+         （字节活动已不再作为 agent TUI 的证据，hook 是唯一的结构化通道）"
+    );
+    // 本地记账不得被这次改动弄丢：`turnOpen = true` 决定花名册腿走「拖住完成」还是
+    // 「重新开工」，缺了它，孩子清空时会把一个正在跑的回合判成完成。
+    assert!(
+        strip_line_comments(&body).contains("turnOpen = true;"),
+        "pi 模板的 agent_start 丢了 turnOpen 记账（花名册腿会把正在跑的回合判成完成）"
     );
 }
