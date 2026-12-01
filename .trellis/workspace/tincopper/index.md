@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 528
+- **Total Sessions**: 529
 - **Last Active**: 2026-12-01
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~617 | Active |
+| `journal-10.md` | ~649 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 529 | 2026-12-01 | LSP 事件名常量 + 载荷身份：消灭路径派生事件名 | - | `main` |
 | 528 | 2026-12-01 | 会话状态四条缺陷收尾：边沿 vs 电平、来源发言范围、pi/OMP 开工腿 | `cf336ab7` | `main` |
 | 527 | 2026-12-01 | 会话状态：边沿 vs 电平 + 来源发言范围（四条缺陷，真机通过） | - | `main` |
 | 526 | 2026-12-01 | 提交纯 shell 前台进程组判据 + 归档两个任务 | `bc675e2b` | `main` |

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "LSP 事件名/载荷契约的唯一落点。文件较大（注入会截断）——直接打开读 §3「Contracts」第 1/5 条与 §6「Tests Required」，本任务改的就是这两处"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "事件监听约定（事件名常量单一源、禁止裸写）与「项目中使用的事件」表。文件较大（注入会截断）——直接打开读「事件监听」小节与事件表，本任务把 4 条 LSP 通道对齐该形态"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "订阅生命周期与 listen/unlisten 竞态安全约定（本任务把 per-project 订阅收敛为应用级单监听，需守住代际守卫与卸载对称）"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 纯函数载荷用例的夹具与断言约定"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "vitest 用例形态：模块级状态重置、mock 生命周期（hub 的 __reset 与 listen mock 必须如实）"}

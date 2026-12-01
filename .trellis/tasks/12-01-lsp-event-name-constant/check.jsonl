@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "校验事件名常量 + projectPath 载荷契约与跨栈互锁用例（§3 Contracts、§6 Tests Required）"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "校验单一 hub 过滤、无裸 listen、无派生事件名（事件监听小节 + 事件表）"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "校验 listen mock 与模块级状态重置是否如实（防「mock 掉了被测语义」的假绿）"}
+{"file": ".trellis/spec/unit-test/real-source-determinism.md", "reason": "校验跨栈护栏用例读真实源码而非快照替身（lspEventConstant 的既有形态）"}

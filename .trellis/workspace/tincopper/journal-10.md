@@ -615,3 +615,35 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 529: LSP 事件名常量 + 载荷身份：消灭路径派生事件名
+<!-- trellis-session: v=2 fp=2e73507bd98f4a7e -->
+
+**Date**: 2026-12-01
+**Task**: LSP 事件名常量 + 载荷身份：消灭路径派生事件名
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- 4 个 LSP 事件名去路径化（lsp-diagnostics/progress/session/apply-edit），载荷新增 projectPath；前端新增 lspEventStream hub（每事件一次 listen + 单点过滤），subscribeToProject 同步化；护栏 check_event_constants 新增 A4（禁止 *_EVENT_PREFIX 派生形态）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 43/43；cargo test --lib lsp 324 passed；pnpm lint:fe 0 error
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验证：含空格/点的项目下 LSP chip/波浪线/自动导包；建议另立任务把 lint_fe 冷缓存预算从 300s 调到 600s
