@@ -551,3 +551,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 526: 提交纯 shell 前台进程组判据 + 归档两个任务
+<!-- trellis-session: v=2 fp=76eb69cb4c9d295b -->
+
+**Date**: 2026-12-01
+**Task**: 提交纯 shell 前台进程组判据 + 归档两个任务
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bc675e2b` | docs(spec): record the foreground-process-group source and archive both tasks |
+
+### Status
+
+[OK] **Completed**
