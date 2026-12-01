@@ -292,6 +292,31 @@ impl OutputActivity {
     }
 }
 
+/// 前台进程组探测 → 状态信号（纯函数，`None` = 问不到 ⇒ **不发信号**）。
+///
+/// # 为什么这不是"又一个推断"
+///
+/// `shell_is_in_foreground` 读的是终端驱动里的前台进程组字段 —— OS 的进程表就是事实。
+/// 它不依赖 shell 配合、不依赖版本、不依赖有没有输出，因此纯 shell 第一次有了
+/// **能宣告"没有命令在跑"** 的来源（此前只能靠 2s 静默窗口猜）。
+///
+/// # `None` 必须映射成 `None`
+///
+/// 把"问不到"折叠成 [`Signal::TurnFinished`]（空闲）或 [`Signal::TurnStarted`]（在跑）
+/// 都会造出一条没有证据的结论 —— 那正是本域历史上两个 bug 的同一形状：
+/// 「静默 ⇒ 完成」与「进程活着 ⇒ 在干活」。问不到就闭嘴，让静默窗口兜底。
+#[must_use]
+pub(crate) const fn foreground_signal(probe: Option<bool>) -> Option<Signal> {
+    match probe {
+        // 前台是 shell 自己 ⇒ prompt 在等输入，没有命令在跑。
+        Some(true) => Some(Signal::TurnFinished),
+        // 前台是别的进程组 ⇒ 有命令在跑。
+        Some(false) => Some(Signal::TurnStarted),
+        // 问不到 ⇒ 不发信号（退回静默窗口，行为等于接入本判据之前）。
+        None => None,
+    }
+}
+
 /// 退出码 → 终止信号（`None` = 拿不到退出码，按正常结束处理）。
 #[must_use]
 pub(crate) const fn exit_signal(exit_code: Option<i32>) -> Signal {
@@ -411,6 +436,74 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(Some("   ")));
         assert_eq!(registry.snapshot()[0].agent_id, None);
+    }
+
+    /// **不可用即退回**：探测问不到时，状态完全由静默窗口决定（行为等于接入之前）。
+    ///
+    /// 这条钉的是 PRD R3 —— 平台不支持 / 查询失败时不得出现任何新行为，
+    /// 尤其不能因为"没有前台答案"就冻结或清空状态。
+    #[test]
+    fn an_unavailable_probe_leaves_the_silence_window_in_charge() {
+        let registry = fresh_registry();
+        register_terminal(&registry, "t1", &registration(None));
+
+        // 探测问不到 ⇒ 没有信号可发（连调用都不该发生，这里直接验语义）。
+        assert_eq!(foreground_signal(None), None);
+
+        // 于是窗口是唯一来源：有输出 ⇒ Running，安静 ⇒ 撤诉回 Unverified。
+        assert!(registry.apply_activity("t1"));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+        assert!(registry.revoke_activity("t1"));
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Unverified,
+            "没有前台判据时，安静只能得出「不知道」"
+        );
+    }
+
+    /// 前台探测 → 信号的**三档**映射，`None` 一档是承重的。
+    ///
+    /// 把"问不到"映射成"空闲"或"在跑"就是本域两个历史 bug 的同一形状
+    /// （静默 ⇒ 完成 / 进程活着 ⇒ 在干活）。这条用例守的是"不知道就说不知道"。
+    #[test]
+    fn foreground_probe_maps_to_signals_without_inventing_an_answer() {
+        assert_eq!(
+            foreground_signal(Some(true)),
+            Some(Signal::TurnFinished),
+            "前台是 shell ⇒ 空闲"
+        );
+        assert_eq!(
+            foreground_signal(Some(false)),
+            Some(Signal::TurnStarted),
+            "前台是别的进程组 ⇒ 在跑"
+        );
+        assert_eq!(
+            foreground_signal(None),
+            None,
+            "问不到 ⇒ 不发信号（退回静默窗口）"
+        );
+    }
+
+    /// 探测到的 `Ready` 会**压过**静默窗口的 `Running`：这是"纯 shell 不再靠猜"的机器形式。
+    ///
+    /// 两条判据并存时靠 rank 分流（`Cli` 3 > `Activity` 1），不需要任何开关判断。
+    #[test]
+    fn a_foreground_idle_verdict_beats_the_silence_window() {
+        let registry = fresh_registry();
+        register_terminal(&registry, "t1", &registration(None));
+
+        // 窗口先说"在动"（有输出）。
+        assert!(registry.apply_activity("t1"));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+
+        // 前台探测说"没有命令在跑" —— rank 更高，应当立刻生效。
+        let signal = foreground_signal(Some(true)).expect("Some(true) 一定给信号");
+        assert!(registry.apply("t1", signal));
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Ready,
+            "OS 说前台是 shell ⇒ 就是空闲，窗口的 Running 赢不了"
+        );
     }
 
     /// 退出码两态：0 / 无 → `Stopped`，非 0 → `Failed`。

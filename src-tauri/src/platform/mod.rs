@@ -27,6 +27,7 @@
 //! | `path_identity` | `portable_render` / `posix_render` | `common/git/checkout_path.rs` |
 //! | `watch_backend` | `watch_backend` / `create_file_watcher` / `PlatformWatcher` | `common/file/watcher/registration/strategy.rs` + `manager/core.rs` |
 //! | `fonts` | `get_system_fonts` | `common/utils/fonts.rs` |
+//! | `foreground` | `shell_is_in_foreground` | `terminal/services.rs`（纯 shell 状态判据，Unix=`tcgetpgrp`，其余 `None`） |
 //! | `close_tab` | `CloseTabFlag`（`mark` / `take`） | `app/close.rs` |
 //! | `system_notify` | `try_deliver` / `set_click_handler` | `notification/dispatch.rs`（macOS=UNUserNotificationCenter，含 `didReceive` 点击回流；其余同签名 stub 回退官方插件） |
 //! | `hook_command` | `render_report_command` / `resolve_node` | `agent/hooks/install/shape/*`（写进 CLI 配置的 shim 启动命令） |
@@ -35,6 +36,7 @@ pub mod close_tab;
 pub mod devtools;
 pub mod file_url;
 pub mod fonts;
+pub mod foreground;
 pub mod git_credential;
 /// hook shim 启动命令的平台渲染（CLI 配置里的 `command` 字段）。
 pub mod hook_command;

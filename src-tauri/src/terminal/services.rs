@@ -172,6 +172,10 @@ pub(super) fn spawn_pty_pipeline(
     #[cfg(unix)]
     let master_fd = pair.master.as_raw_fd();
 
+    // 前台进程组探测需要 shell 自己的 pid（`child` 即将 move 进 `PtyHandle`）。
+    // 拿不到 ⇒ `None` ⇒ 该会话退回静默窗口（PRD R3）。
+    let shell_pid = child.process_id();
+
     pty_handles
         .lock()
         .map_err(|e| anyhow::anyhow!("Lock poisoned: {}", e))?
@@ -208,6 +212,11 @@ pub(super) fn spawn_pty_pipeline(
         live.map(|live| live.shared_registry()),
         activity.clone(),
         app_handle,
+        #[cfg(unix)]
+        master_fd,
+        #[cfg(not(unix))]
+        None,
+        shell_pid,
     )?;
     #[cfg(unix)]
     spawn_reader_thread(id, reader, config, drains, activity, recorder, master_fd)?;
@@ -305,8 +314,20 @@ fn spawn_watcher_thread(
     live_sessions: Option<Arc<crate::live_sessions::Registry>>,
     activity: crate::live_sessions::wiring::pty::OutputActivity,
     app_handle: &tauri::AppHandle,
+    // 纯 shell 状态的判据来源（Unix 前台进程组；其余平台 `None`）。
+    // 两者都是「问 OS」的输入，收进结构体只会多一层壳。
+    #[cfg_attr(not(unix), allow(unused_variables))] master_fd: Option<std::os::fd::RawFd>,
+    #[cfg_attr(not(unix), allow(unused_variables))] shell_pid: Option<u32>,
 ) -> Result<()> {
     let watch_id = id.to_string();
+    // 前台进程组探测的输入（`None` = 本平台/本会话问不到）。
+    #[cfg(unix)]
+    let (foreground_fd, foreground_shell_pid) = (master_fd, shell_pid);
+    #[cfg(not(unix))]
+    let (foreground_fd, foreground_shell_pid): (Option<std::os::fd::RawFd>, Option<u32>) = {
+        let _ = (master_fd, shell_pid);
+        (None, None)
+    };
     let watch_pty_handles = pty_handles.clone();
     let watch_sessions = sessions.clone();
     let watch_drains = drains.clone();
@@ -322,6 +343,8 @@ fn spawn_watcher_thread(
                 prefix_w,
                 &watch_id[..8]
             ));
+            // 上一帧的前台探测答案：只在变化时记日志（见 tick 内的说明）。
+            let mut last_foreground: Option<bool> = None;
 
             loop {
                 // Returns Some(exit_code) when the child has exited, None when still running.
@@ -408,6 +431,50 @@ fn spawn_watcher_thread(
                 // 状态没变时 `poll` 不 bump（100ms tick 不会变成 IPC 风暴）。
                 if let Some(registry) = live_sessions.as_deref() {
                     activity.poll(registry, Some(&watch_handle), &watch_id);
+                }
+
+                // 纯 shell 的**事实来源**：问 OS「前台进程组是 shell 自己吗」。
+                //
+                // 排在 `activity.poll` 之后是有意的：两者写的是不同 rank 的观察
+                // （前台 = `Cli`(3)，窗口 = `Activity`(1)），所以顺序不影响仲裁结果；
+                // 但让事实后写，日志里"最终结论"紧跟其成因。
+                //
+                // 问不到（`None`，含非 Unix 平台）⇒ `foreground_signal` 返回 `None`
+                // ⇒ 什么都不做，退回静默窗口 —— 行为等于接入本判据之前。
+                if let Some((registry, fd, pid)) = live_sessions
+                    .as_deref()
+                    .zip(foreground_fd)
+                    .zip(foreground_shell_pid)
+                    .map(|((r, fd), pid)| (r, fd, pid))
+                {
+                    let probe = crate::platform::foreground::shell_is_in_foreground(fd, pid);
+                    // 只在**答案变化**时记一行（100ms tick 逐帧打会刷屏），
+                    // 满足 PRD R5：用户报告"状态不对"时能立刻看出判据有没有生效。
+                    if probe != last_foreground {
+                        match probe {
+                            Some(true) => log_info(&format!(
+                                "{}-WATCHER foreground=shell (pid {pid}) for {} ⇒ idle",
+                                prefix_w,
+                                &watch_id[..8]
+                            )),
+                            Some(false) => log_info(&format!(
+                                "{}-WATCHER foreground=other (shell pid {pid}) for {} ⇒ running",
+                                prefix_w,
+                                &watch_id[..8]
+                            )),
+                            None => log_info(&format!(
+                                "{}-WATCHER foreground probe unavailable for {} ⇒ silence window",
+                                prefix_w,
+                                &watch_id[..8]
+                            )),
+                        }
+                        last_foreground = probe;
+                    }
+                    if let Some(signal) =
+                        crate::live_sessions::wiring::pty::foreground_signal(probe)
+                    {
+                        registry.apply(&watch_id, signal);
+                    }
                 }
 
                 thread::sleep(Duration::from_millis(100));
