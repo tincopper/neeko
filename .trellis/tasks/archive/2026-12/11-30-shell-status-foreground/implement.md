@@ -1,6 +1,13 @@
 # 实施计划：纯 shell 状态 · 前台进程组判据
 
 > 依赖 `design.md`。每步可独立验证；S3 之后任何问题都能靠"退回窗口"止血（不新增开关）。
+>
+> **事后标注（2026-12，任务 `12-01-session-state-level-vs-edge`）**：本计划**漏了 PRD R4 的
+> 「只对纯 shell 生效」门控** —— 全篇没有一步提到 `is_plain_shell()`，S3 的 tick 接线因此
+> 对 agent 终端也生效。agent 终端里 CLI 永远占着前台 ⇒ 探测恒 `TurnStarted` ⇒ 会话被钉在
+> `Running`，且每 100ms 翻一轮把 hook 的 `Ready` 抹掉（两个缺陷叠加，真机表现为「agent
+> 答完一轮仍显示运行中」）。修法与契约见 `.trellis/spec/backend/live-sessions-state.md` §11
+> 「生产者契约：边沿 vs 电平」。本文件是记录不是代码，步骤按原样保留。
 
 ## 前置检查
 

@@ -74,6 +74,9 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
    `report_terminal_input` 只做 `turn += 1` + 清空观察。理由见 §4 的反例。
 10. **注册不预设状态**。`SessionEntry::new` / `wiring::pty::register_terminal` 都从
    `Unverified` 开始 —— "进程活着"不等于"在干活"。
+11. **生产者契约：只有边沿能推进轮次**。电平（「现在是什么」）必须先做边沿检测才能喂
+    `apply`；`apply_transition` 另有一层幂等兜底（同来源 + 同轮 + 同结论 ⇒ 只刷新 `at`）。
+    作用域判据（如「只纯 shell」）必须是**不调用**，不能是「调用了但忽略」。详见 §11。
 
 ### 4. Validation & Error Matrix
 
@@ -104,15 +107,27 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
 - `registry::tests`：`the_one_way_gate_is_replaced_by_rank_not_by_a_boolean`（并断言推断
   **照样留痕**，只是输掉）、`authoritative_completion_ignores_output_until_user_input`、
   `the_turn_advances_only_on_a_strong_turn_started`、
-  `a_stray_approval_receipt_does_not_wake_an_idle_session`。
+  `a_stray_approval_receipt_does_not_wake_an_idle_session`；以及边沿 vs 电平的四条
+  （§11）：`a_repeated_identical_claim_does_not_advance_the_turn`、
+  `a_finished_claim_survives_a_repeated_started_claim`（D1 的最小复现）、
+  `a_repeated_claim_still_refreshes_the_timestamp`、`a_changed_claim_does_advance_the_turn`。
 - `wiring::pty::tests`：`output_activity_only_ever_claims_running`（含窗口量级断言：秒级而非十秒级）、
   `activity_withdraws_to_unverified_when_the_output_stops`（有输出 → 安静 ⇒ 未知）、
-  `activity_flows_from_unverified_to_running`、`cli_reported_state_wins_over_byte_silence_inference`、
-  `repaint_without_a_status_channel_reads_as_running`。
+  `activity_flows_from_unverified_to_running`、`cli_reported_state_wins_over_byte_silence_inference`；
+  以及边沿 vs 电平的三条（§11）：
+  `a_level_answer_is_applied_only_when_it_changes`（同答案 5 拍 ⇒ `version()` 只 +1，
+  且重复拍返回 `Unchanged`）、`an_agent_terminal_never_probes_the_foreground`（探测零调用）、
+  `a_plain_shell_hosting_an_agent_cli_lets_the_hook_win`；
+  以及字节活动的发言范围三条（§12）：`an_agent_terminal_ignores_byte_activity`
+  （agent 登记 + 连续闪烁 ⇒ `version()` 不增长、状态仍 `Unverified`，且 hook 的 `Ready`
+  不被后续重绘推翻）、`a_plain_shell_still_infers_from_bytes`（差分夹具：同样字节，
+  纯 shell ⇒ `Running`、agent ⇒ 零写入）、`an_agent_without_a_channel_stays_unverified`。
 - `cursor::tests::unverified_never_survives_a_restart`（投影有损但有界）。
 - `platform::foreground::unix::tests`（真实 fork 会话首领三档）+ `foreground_probe_maps_to_signals_without_inventing_an_answer`
   + `a_foreground_idle_verdict_beats_the_silence_window` + `an_unavailable_probe_leaves_the_silence_window_in_charge`
   （纯 shell 的前台进程组来源，见 §10）。
+- `agent::hooks::templates::tests::pi_template_reports_the_turn_start_leg`（`agent_start`
+  必须上报 `turn_started`，判据落在 handler 体内 —— 见 §12）。
 - 前端：`SessionStatusIcon.test`（6 态两两可区分 + `unverified` 带出路 `title`）、
   `runStatus.test`（`unverified` 与 `unknown` 不混用）、`SessionList.test`（`unverified` **可见**）。
 
@@ -268,3 +283,181 @@ exit code **不是状态**（`false` / `grep` 无匹配返回非零是命令结�
 - `wiring::pty::tests`：`foreground_probe_maps_to_signals_without_inventing_an_answer`（三档）、
   `a_foreground_idle_verdict_beats_the_silence_window`（rank 分流）、
   `an_unavailable_probe_leaves_the_silence_window_in_charge`（退回）。
+
+### 11. 生产者契约：边沿 vs 电平（2026-12，任务 `12-01-session-state-level-vs-edge`）
+
+#### 模型里一条没写下来的契约
+
+`arbitrate` 与轮次机制假设**所有来源发的是边沿事件**（「刚刚开始了」「刚刚结束了」）。
+前台进程组探测发的是**电平**（「现在前台是谁」）。把电平喂进边沿接口，它就成了轮次的
+唯一驱动者 —— 这是 2026-11-30 真机反馈「agent 答完一轮仍显示运行中」的根因。
+
+| 来源类型 | 语义 | 能否推进轮次 | 例子 |
+| --- | --- | --- | --- |
+| 边沿 | 发生了一次转变 | **能**（rank ≥ `Screen` 时） | hook `turn_started` / `turn_completed`、OSC 7501、用户提交输入 |
+| 电平 | 某一时刻的持续状态 | **不能**（只在答案变化的那一拍等价于边沿） | 前台进程组、屏幕推断（未实现）、静默窗口 |
+
+#### D1 的机制（为什么「补一个 if」不够）
+
+```
+tick(100ms) → probe 电平 → registry.apply(TurnStarted)
+            → turn_after(turn, Cli, true)   // Cli.rank()=3 ≥ Screen.rank()=2 ⇒ turn += 1
+            → record: observations.retain(|o| o.turn >= new)   // 上一轮的观察全丢
+```
+
+于是 hook 刚写下的 `{Ready, Hook, turn=N}` 在 ≤100ms 后被 `{Running, Cli, turn=N+1}` 冲掉。
+**rank 4 > 3 只在同一轮内成立** —— 跨轮比较根本不发生。`turn_after` 的注释早就点明了
+这个失效模式（当时针对的是 `Activity`），同一个形状换了个来源重新引入了一遍。
+
+#### 两层防线（都要，缺一不可）
+
+| 层 | 位置 | 负责什么 |
+| --- | --- | --- |
+| 语义：边沿检测 | `wiring::pty::ForegroundEdge`（watcher 每拍调用一次 `tick`） | 答案相同（含连续 `None`）⇒ `ForegroundReading::Unchanged` ⇒ **零注册表写入、零日志** |
+| 防御：幂等不变量 | `registry::apply_transition` 的 `repeated` 判定 | 同一来源在本轮已持有**相同结论** ⇒ 只刷新 `at`，不 `turn += 1`、不新增观察 |
+
+**为什么幂等是承重的**：只做边沿检测是调用方纪律，下一个采样型来源（屏幕推断、将来的
+OSC 探针）会再犯一次，而且这次连日志都看不出来（`turn` 不上 wire、不落库）。
+`repeated` 把「不要重复发信号」从纪律升级成模型不变量。
+
+**为什么只做幂等不够**：它拦不住 agent 终端被探测（见「作用域」），也拦不住 10 次/秒的
+锁 + `bump` + emit（虽然不再翻轮）。
+
+**顺序约束**：`evidence_state_of` 的噪声判据（无待审批时的 `ApprovalResolved` 返回 `None`）
+必须在 `repeated` 判定**之前** —— 否则一条噪声会被当成「同结论」而刷新 `at`。
+
+#### 作用域：判据是「不调用」
+
+前台探测只对 `agent_id = None` 的终端生效（`LiveTerminal::is_plain_shell()` 经
+`spawn_watcher_thread` 的 `plain_shell` 参数进入）。agent 终端有 hook / CLI 自报，
+**终端形态完全不参与判定**。
+
+判据是**不调用**而不是「调用了但忽略」：后者会让 agent 终端继续付 10 次/秒的系统调用。
+实现形式是 `foreground_target: Option<(fd, pid)>`（非纯 shell ⇒ `None`）+
+`ForegroundEdge::enabled`（`false` ⇒ `tick` 直接返回 `Unchanged`，探测函数一次都不执行）。
+
+上一版（`11-30-shell-status-foreground`）PRD 写了「只对纯 shell 生效」，实现里
+`is_plain_shell` 一次都没出现 —— 于是 agent 终端（CLI 永远占着前台）被钉在 `Running`。
+**PRD 里的作用域句子必须在实现里有一条对应的门，否则它不存在。**
+
+#### 权威如何失效：翻轮，不是时间窗口
+
+| 维度 | Neeko | herdr |
+| --- | --- | --- |
+| 权威表示 | rank 列表，每来源每轮一条 `Observation` | **单一槽** `hook_authority: Option<HookAuthority>` |
+| 旧结论如何失效 | **翻轮**（用户输入 / 强来源 `TurnStarted`） | `reported_at` 新鲜度 + 会话身份 + **进程退出清槽** |
+| 前台进程组 | 一个来源（`Cli`, rank 3） | 只用来识别前台是哪个 agent，状态仍交给该 agent 的 hook |
+| 纯 shell | 推到 `Ready` / `Running` | `Unknown` |
+
+herdr **没有采样型来源**（屏幕规则是「一次检测一次结论」，不参与轮次），所以它的模型
+天然不暴露 D1。我们加了采样型来源，就必须把生产者契约补上。
+
+**纯 shell 里手动起 agent CLI 的权威失效**：依赖「探测的边沿翻轮」—— `pi` 退出后跑
+`sleep` ⇒ 前台从 shell 变成别的进程组 ⇒ `TurnStarted`（`Cli`, rank 3）⇒ 翻轮 ⇒
+上一轮 hook 的 `Ready` 随旧轮次作废 ⇒ `Running`。若将来发现它不够，正确方向是
+**进程退出清权威**（herdr 的做法），**不是**加时间窗口 —— 时间窗口是这套模型建立时
+要消灭的那条错路。
+
+#### 已知的语义漂移（记录在案，不修）
+
+纯 shell 里手动起的 agent CLI，其 `turn` 会按**命令边界**增长而不是「用户输入边界」：
+每条命令的起止都翻轮。`turn` 只用于比较（不落库、不上 wire），所以可接受；但**不要**
+据此推断「用户提交了几轮」—— 那个数字只有 `turn_count`（`TurnFinished` 累计）能给，
+且同样只对 agent 会话有意义。
+
+#### 用例与变异验证
+
+- `registry::tests`：`a_repeated_identical_claim_does_not_advance_the_turn`、
+  `a_finished_claim_survives_a_repeated_started_claim`（D1 的最小复现）、
+  `a_repeated_claim_still_refreshes_the_timestamp`、`a_changed_claim_does_advance_the_turn`
+  （幂等不得吞掉真实转变）。
+- `wiring::pty::tests`：`a_level_answer_is_applied_only_when_it_changes`、
+  `an_agent_terminal_never_probes_the_foreground`（agent 登记 ⇒ 探测零调用）、
+  `a_plain_shell_hosting_an_agent_cli_lets_the_hook_win`（rank 分流 + 电平重发零写入 + 边沿翻轮）。
+
+**变异验证**（协议见 `unit-test/backend-testing.md`）：摘掉 `repeated` 判定 ⇒ 两条 D1 用例变红；
+让 `tick` 忽略 `last` ⇒ `a_level_answer_is_applied_only_when_it_changes` 变红；
+让 `tick` 忽略 `enabled` ⇒ `an_agent_terminal_never_probes_the_foreground` 变红。
+
+**注意（实测）**：只摘 `last` 判定时 `version()` 断言**不会**红 —— R2 幂等把它兜住了。
+这正是必须同时断言「重复拍的返回是 `Unchanged`」的原因：**R2 会掩盖 R1 的缺失**，
+而 R1 的缺失会让 agent 终端继续付 10 次/秒的系统调用。
+
+### 12. 来源的发言范围：字节活动只对纯 shell（2026-12，同任务）
+
+> §11 讲「谁能推进轮次」，本节讲**同一个原则的另一面**：一个来源只允许在它真的携带
+> 信息的地方发言。§11 用它处理了前台探测（agent 终端不探测），本节用它处理字节活动。
+
+#### 实测（2026-12 真机，真实 pi TUI 完全空闲 25 秒、零输入）
+
+```
+总字节 = 250   读取次数 = 27   最大间隔 = 1003ms   超过 2000ms 的静默间隔 = 0
+```
+
+那 250 字节是**光标闪烁**（`ESC[1G ESC[?25l`，约 900ms 一次、约 10B）。
+`RUNNING_WINDOW = 2s` 的判据是「2 秒没输出 ⇒ 撤诉」—— 闪烁每 900ms 敲一次门，窗口
+**永远攒不满** ⇒ `Activity`(rank 1) 永久声称 `Running`，而它是 rank 1，没有更高来源时
+无人能推翻它。任何窗口值都治不了：
+
+| 调整 | 后果 |
+| --- | --- |
+| 调大 | 每 3 秒掉一次未知再被闪回来（更差的抖动） |
+| 调小 | 真在跑的长静默命令掉未知 |
+
+**「闪烁 ≠ 工作」在窗口的语义之外**，所以判据不是窗口而是**会话形态**：
+
+| 来源 | 纯 shell | agent TUI |
+| --- | --- | --- |
+| 前台进程组 | 有信息（命令在跑 / 不在跑） | 无信息（CLI 永远占着前台） |
+| 字节活动 | 有信息（真输出停了 = 空闲） | **无信息**（光标闪烁持续输出） |
+
+#### 落点
+
+`OutputActivity::new(channel, bytes_carry_evidence)`；`poll` 的**整段**字节推断
+（`apply_activity` 与 `revoke_activity` 两条臂）受它控制。两个构造点都传
+`LiveTerminal::is_plain_shell()`：`terminal/services.rs`（Local/WSL）与
+`terminal/remote.rs`（SSH）。`observe()` **不变** —— 它还要喂 CLI 状态扫描器
+（codex 的 OSC 7501），那条腿是**事件**不是采样，关掉字节推断照样工作。
+
+#### D4：pi 的开工腿（必须与上面的门控同批）
+
+`neeko-pi-status.ts` 的 `agent_start` 原先只做本地记账（`turnOpen = true`），**不发网络**；
+pi 一个回合进行中**零上报**（`agent_settled` 是唯一完成腿）。所以关掉字节推断后，
+整个回合会显示未知。修法是 `agent_start` 补发 `turn_started`：
+
+| 时刻 | 来源 | 状态 |
+| --- | --- | --- |
+| 用户提交 → agent 开工 | Hook `turn_started`(4) | `running` |
+| 回合结束 | Hook `turn_completed`(4) | `ready`（rank 1 的活动推不动它） |
+| 恢复后停在提示符、本会话从未开工 | 无来源 | `unverified`（诚实，不是假的 running） |
+
+**OMP 变体同一条腿（实施时补）**：`neeko-omp-status.ts` 是从 pi 模板派生的，但它的
+`agent_start` 段**从未存在**（OMP 没有花名册）。关掉字节推断后它会整轮显示「未知」。
+两个模板各自被 `include_str!` 内嵌、各自安装 —— **一个补了一个没补是本缺口最容易发生的形态**，
+所以有两条独立用例（`pi_template_reports_the_turn_start_leg` /
+`omp_template_reports_the_turn_start_leg`）。新增 CLI 模板时，先问「它的开工腿在哪」。
+
+模板由 `include_str!` 内嵌、install 写入用户目录，**归属标记是内容寻址的**
+（`shim/ownership.rs` 的 `content_token(template)` + `write_shim_if_stale` 的全文比较）——
+改模板即触发重装，不需要手改版本号。
+
+#### 代价（要说清楚）
+
+没装 hooks 的 agent 会话会显示「未知」而不是「运行中」。这是诚实的方向：此前的「运行中」
+是拿一个闪烁光标编出来的，而本域整个任务序列就是为了消灭这类编造。`unverified` 的
+tooltip 已经给出路（装 hooks 后可改善）。
+
+#### 用例与变异验证
+
+- `wiring::pty::tests`：`an_agent_terminal_ignores_byte_activity`、
+  `a_plain_shell_still_infers_from_bytes`（差分夹具）、
+  `an_agent_without_a_channel_stays_unverified`。
+- `agent::hooks::templates::tests::pi_template_reports_the_turn_start_leg` /
+  `omp_template_reports_the_turn_start_leg`（每个变体一条，互不代偿）：判据落在
+  `agent_start` 的 **handler 体内**（`handler_body` 辅助函数）且**剔掉行注释** ——
+  `post("turn_started"` 在花名册那条路径也出现一次，整份 `contains` 会在「开工腿被删、
+  花名册那条还在」时变绿。连带把花名册的锚点收紧成 `post("turn_started", lastSessionId,`。
+- 变异验证（实测）：拆掉 `poll` 里的 `bytes_carry_evidence` 判据 ⇒ 前两条同时变红
+  （`agent 终端的字节不得写注册表` / `assertion failed: !agent.poll(..)`）；
+  把 `agent_start` 的那行 `void post(...)` 改成注释 ⇒ 模板用例变红（说明 `strip_line_comments`
+  与 handler 范围两者都真的在起作用）。
