@@ -31,23 +31,34 @@ export const APP_CLOSE_REQUESTED_EVENT = 'app-close-requested';
 export const NOTIFICATION_REFOCUS_EVENT = 'notification-refocus';
 
 // ── LSP 事件（与 src-tauri/src/lsp/types.rs 常量保持同步）──
+//
+// **事件名是协议常量，身份随载荷走**（红线 5）：项目路径的字母表由用户/操作系统决定
+// （空格、`.`、`\`、`$` …），而 Tauri 2 只接受 `[alnum - / : _]` —— 把路径拼进名字会
+// 让 `listen` 直接 reject（真机：`Event name must include only alphanumeric
+// characters, -, /, : and _`），订阅整体失效且无重试。跨项目路由统一由
+// `features/lsp/lspEventStream.ts` 按 `payload.projectPath` 过滤。
 
 /** LSP 自动安装进度事件：`lsp-install-progress` */
 export const LSP_INSTALL_PROGRESS_EVENT = 'lsp-install-progress';
 
-/** LSP 诊断推送事件前缀（拼接 projectPath）：`lsp-diagnostics-{projectPath}` */
-export const LSP_DIAG_EVENT_PREFIX = 'lsp-diagnostics-';
-/** LSP work-done 进度事件前缀（拼接 projectPath）：`lsp-progress-{projectPath}` */
-export const LSP_PROGRESS_EVENT_PREFIX = 'lsp-progress-';
-/** LSP 会话生命周期事件前缀（拼接 projectPath）：`lsp-session-{projectPath}` */
-export const LSP_SESSION_EVENT_PREFIX = 'lsp-session-';
 /**
- * 服务端 `workspace/applyEdit` 请示的转发事件前缀（拼接 projectPath）：
- * `lsp-apply-edit-{projectPath}`。
- * 载荷 `{ languageId, edit }`，`edit` 为原始 LSP WorkspaceEdit。
+ * LSP 诊断推送事件：`lsp-diagnostics`
+ * 载荷 `{ projectPath, uri, diagnostics, version }` —— 身份在载荷里，不在事件名里
+ * （项目路径可含空格 / 点 / `\`，而 Tauri 事件名只接受 `[alnum - / : _]`）。
  */
-export const LSP_APPLY_EDIT_EVENT_PREFIX = 'lsp-apply-edit-';
-/** LSP 项目语言 profile 广播事件：`lsp-project-profile` */
+export const LSP_DIAG_EVENT = 'lsp-diagnostics';
+/** LSP work-done 进度事件：`lsp-progress`
+ * 载荷 `{ projectPath, languageId, token, kind, message, percentage }` */
+export const LSP_PROGRESS_EVENT = 'lsp-progress';
+/** LSP 会话生命周期事件：`lsp-session`
+ * 载荷 `{ projectPath, languageId, status, message, progressPct }` */
+export const LSP_SESSION_EVENT = 'lsp-session';
+/**
+ * 服务端 `workspace/applyEdit` 请示的转发事件：`lsp-apply-edit`。
+ * 载荷 `{ projectPath, languageId, edit }`，`edit` 为原始 LSP WorkspaceEdit。
+ */
+export const LSP_APPLY_EDIT_EVENT = 'lsp-apply-edit';
+/** LSP 项目语言 profile 广播事件：`lsp-project-profile`（载荷自带 `projectPath`） */
 export const LSP_PROFILE_EVENT = 'lsp-project-profile';
 
 // ── DAP 事件（与 src-tauri/src/dap/events.rs 常量保持同步）──

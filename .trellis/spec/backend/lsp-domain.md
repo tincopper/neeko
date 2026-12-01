@@ -16,7 +16,7 @@
 | 通道 | 方向 | 载荷 | 时机 |
 |---|---|---|---|
 | A 补全接受 | 客户端拉 | `CompletionItem.additionalTextEdits`（含 snippet 合并单事务） | 输入中接受补全时 |
-| B 诊断推送 | 服务器推 | `publishDiagnostics` → `lsp-diagnostics-{projectPath}` | 编辑中异步 |
+| B 诊断推送 | 服务器推 | `publishDiagnostics` → `lsp-diagnostics`（载荷含 `projectPath`） | 编辑中异步 |
 | C 修正回路 | 客户端拉 + 服务器推 | `textDocument/codeAction` → `workspace/applyEdit` | 诊断出现后 |
 
 **铁律**：禁止包名表、正则匹配、按语言分支 UI；禁止在客户端二次计算 import 位置
@@ -58,8 +58,8 @@ applyWorkspaceEdit(edit: LspWorkspaceEdit, uri: string, resolveView: EditorViewR
 
 ### 3. Contracts
 
-1. 白名单契约：`workspace/applyEdit` 转发 Tauri 事件 `lsp-apply-edit-{projectPath}`，
-   载荷 `{ languageId, edit }`（`edit` 为原始 `WorkspaceEdit`，后端不解析）；未知方法
+1. 白名单契约：`workspace/applyEdit` 转发 Tauri 事件 `lsp-apply-edit`，
+   载荷 `{ projectPath, languageId, edit }`（`edit` 为原始 `WorkspaceEdit`，后端不解析）；未知方法
    仍 `MethodNotFound`，禁止无差别透传。
 2. 乐观应答契约：后端回 `{ applied: true }` 即返，不等前端 ack（等 ack 需新命令 + 关联
    id + 超时，前端不应答即重演"服务端卡住"——本模块存在的理由）。代价是极端情况下
@@ -67,8 +67,15 @@ applyWorkspaceEdit(edit: LspWorkspaceEdit, uri: string, resolveView: EditorViewR
 3. 分流契约：前端按 `languageId` 分流（同 project 多 transport 各收各的），逐目标 uri
    一次 `dispatch`（单事务、单步撤销、同一份起始文档解析坐标）。
 4. 范围契约：只作用已打开的编辑器页；未打开 → `warn + false`，不引入写盘路径。
-5. 事件名契约：`LSP_APPLY_EDIT_EVENT_PREFIX` 两端常量化（`lsp/types.rs` ↔
-   `shared/events.ts`），字面量互锁测试。
+5. 事件名契约：**事件名是协议常量，身份随载荷走**。四个名字
+   `lsp-diagnostics` / `lsp-progress` / `lsp-session` / `lsp-apply-edit` 两端常量化
+   （`lsp/types.rs` ↔ `shared/events.ts`），**名字里不含任何插值**，载荷必带 `projectPath`。
+   禁止恢复 `{prefix}{project_path}` 形态：项目路径的字母表由用户/操作系统决定
+   （空格 / `.` / `\` / `$` …），而 Tauri 2 只接受 `[alnum - / : _]` ⇒ `listen` / `emit`
+   在「项目名含特殊符号」时直接失败，且**四条通道一起静默失效**（2026-12-01 真机事故）。
+   前端路由的唯一收口是 `features/lsp/lspEventStream.ts`（每事件一次 `listen` + 按
+   `payload.projectPath` 扇出）；消费侧不得各自再比较一份。
+   护栏：`check_event_constants` A4（派生形态即红）+ `lspEventConstant.test.ts`（双端逐字互锁）。
 
 ### 4. Validation & Error Matrix
 
@@ -93,6 +100,11 @@ applyWorkspaceEdit(edit: LspWorkspaceEdit, uri: string, resolveView: EditorViewR
 - `lspWorkspaceEdit.test.ts`：多 edit 单事务、越界夹紧、未打开 `false`。
 - `codeAction.test.ts`：失败降级 `[]`、分组过滤、桩 resolver 转发。
 - `lspCompletionProbe` / transport：订阅分流、注销对称（`safeUnlisten`）。
+- `lsp/transport.rs`：4 个载荷纯函数必带 `projectPath`（且既有字段不丢）—— `IpcTransport`
+  需要 `AppHandle` 不可单测，契约只能钉在纯函数上。
+- `lspEventStream.test.ts`：每事件仅一次 IPC `listen` / 畸形路径不进事件名 / 跨项目丢弃 /
+  引用计数归零注销 / `listen` 失败可重试且无未处理 rejection。
+- `lspEventConstant.test.ts`：双端名字逐字互锁 + 覆盖集完整性 + 无派生形态。
 
 ### 7. Wrong vs Correct
 

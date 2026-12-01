@@ -1,12 +1,16 @@
 // @vitest-environment node
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LSP_APPLY_EDIT_EVENT, LSP_DIAG_EVENT, LSP_PROGRESS_EVENT } from '@/shared/events';
+
+import { __resetLspEventStreamForTests } from '../../lspEventStream';
 import { TauriLspTransport } from '../tauriLspTransport';
 
 // 该模块被 vi.mock 替换；这里取回 mock 实例，供探针用例注入 completion 响应。
 
 // 捕获 Tauri listen 注册的 (eventName, handler)，供测试触发服务端推送。
+// 事件名现在是**常量**：同一项目下所有 transport 共享一次 listen，由载荷的
+// `projectPath` 分流（见 `lspEventStream.test.ts`）。
 const listenHandlers: Record<string, (event: { payload: unknown }) => void> = {};
 
 vi.mock('@tauri-apps/api/event', () => ({
@@ -39,8 +43,9 @@ vi.mock('@/shared/store/notificationStore', () => ({
 
 describe('TauriLspTransport — 服务端推送必须补全 JSON-RPC 信封', () => {
   beforeEach(() => {
-    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
+    __resetLspEventStreamForTests();
     vi.clearAllMocks();
+    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
   });
 
   it('diagnostics 推送被包装为 textDocument/publishDiagnostics 通知', async () => {
@@ -49,8 +54,9 @@ describe('TauriLspTransport — 服务端推送必须补全 JSON-RPC 信封', ()
     transport.subscribe((message) => received.push(message));
     await Promise.resolve(); // listen 注册是异步的
 
-    listenHandlers['lsp-diagnostics-/proj']?.({
+    listenHandlers[LSP_DIAG_EVENT]?.({
       payload: {
+        projectPath: '/proj',
         uri: 'file:///proj/cmd/agent/main_test.go',
         diagnostics: [
           {
@@ -70,29 +76,45 @@ describe('TauriLspTransport — 服务端推送必须补全 JSON-RPC 信封', ()
     expect(message.method).toBe('textDocument/publishDiagnostics');
     expect(message.params.uri).toBe('file:///proj/cmd/agent/main_test.go');
     expect(message.params.diagnostics[0].code).toBe('UndeclaredName');
+    // 身份字段只用于路由，不进 JSON-RPC 载荷（lsp-client 不认识它）。
+    expect(message.params.projectPath).toBeUndefined();
   });
 
   it('不再把 lsp-progress 事件转发成 JSON-RPC 进度通知', async () => {
     // `@codemirror/lsp-client` 的 dist 内没有任何进度通知消费点（实测零命中）：这个转发
     // 只是每个 transport 多订阅一次事件。本断言防止它无声回来 —— 真要恢复，必须先有
-    // 消费实现并同步改本用例。Rust 侧的 `LSP_PROGRESS_EVENT_PREFIX` 事件**保留**：
+    // 消费实现并同步改本用例。Rust 侧的 `LSP_PROGRESS_EVENT` 事件**保留**：
     // `lspStore` 的 busy 投影订阅的正是它（另一条监听）。
     const transport = new TauriLspTransport('/proj', 'go');
     transport.subscribe(() => {});
     await Promise.resolve();
 
-    expect(listenHandlers['lsp-progress-/proj']).toBeUndefined();
-    expect(listenHandlers['lsp-diagnostics-/proj']).toBeDefined();
-    expect(listenHandlers['lsp-apply-edit-/proj']).toBeDefined();
+    expect(listenHandlers[LSP_PROGRESS_EVENT]).toBeUndefined();
+    expect(listenHandlers[LSP_DIAG_EVENT]).toBeDefined();
+    expect(listenHandlers[LSP_APPLY_EDIT_EVENT]).toBeDefined();
   });
 
-  it('推送事件名与 projectPath 精确拼接（跨项目不串）', async () => {
-    const transport = new TauriLspTransport('/other', 'go');
-    transport.subscribe(() => {});
+  it('a_foreign_projects_diagnostics_are_ignored', async () => {
+    // 同一事件名（常量）上并存两个项目：各自只收到 `payload.projectPath` 命中的诊断。
+    const mine = new TauriLspTransport('/proj', 'go');
+    const other = new TauriLspTransport('/other', 'go');
+    const mineMessages: string[] = [];
+    const otherMessages: string[] = [];
+    mine.subscribe((m) => mineMessages.push(m));
+    other.subscribe((m) => otherMessages.push(m));
     await Promise.resolve();
 
-    expect(listenHandlers['lsp-diagnostics-/other']).toBeDefined();
-    expect(listenHandlers['lsp-diagnostics-/proj']).toBeUndefined();
+    listenHandlers[LSP_DIAG_EVENT]?.({
+      payload: { projectPath: '/other', uri: 'file:///other/a.go', diagnostics: [] },
+    });
+    expect(otherMessages).toHaveLength(1);
+    expect(mineMessages).toHaveLength(0);
+
+    listenHandlers[LSP_DIAG_EVENT]?.({
+      payload: { projectPath: '/proj', uri: 'file:///proj/a.go', diagnostics: [] },
+    });
+    expect(otherMessages).toHaveLength(1);
+    expect(mineMessages).toHaveLength(1);
   });
 });
 
@@ -102,6 +124,12 @@ describe('TauriLspTransport — 服务端推送必须补全 JSON-RPC 信封', ()
  * 纯函数摘要的用例住 `lspCompletionProbe.test.ts`（随 `lspCompletionProbe.ts` 搬移）。
  */
 describe('completion 探针（DEV）', () => {
+  beforeEach(() => {
+    __resetLspEventStreamForTests();
+    vi.clearAllMocks();
+    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
+  });
+
   it('匹配到 completion 响应时打印 additionalTextEdits 摘要', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     invokeMock.mockResolvedValueOnce(
@@ -156,8 +184,9 @@ describe('completion 探针（DEV）', () => {
 
 describe('TauriLspTransport — 诊断推送必须带 version', () => {
   beforeEach(() => {
-    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
+    __resetLspEventStreamForTests();
     vi.clearAllMocks();
+    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
   });
 
   /// lsp-client 的版本门是 `params.version != file.version 即丢弃`：诊断坐标属于哪一版
@@ -169,8 +198,13 @@ describe('TauriLspTransport — 诊断推送必须带 version', () => {
     transport.subscribe((message) => received.push(message));
     await Promise.resolve();
 
-    listenHandlers['lsp-diagnostics-/proj']?.({
-      payload: { uri: 'file:///proj/src/main.rs', diagnostics: [], version: 14 },
+    listenHandlers[LSP_DIAG_EVENT]?.({
+      payload: {
+        projectPath: '/proj',
+        uri: 'file:///proj/src/main.rs',
+        diagnostics: [],
+        version: 14,
+      },
     });
 
     const params = (JSON.parse(received[0]) as { params: { version?: number } }).params;
@@ -185,8 +219,13 @@ describe('TauriLspTransport — 诊断推送必须带 version', () => {
     transport.subscribe((message) => received.push(message));
     await Promise.resolve();
 
-    listenHandlers['lsp-diagnostics-/proj']?.({
-      payload: { uri: 'file:///proj/src/main.rs', diagnostics: [], version: null },
+    listenHandlers[LSP_DIAG_EVENT]?.({
+      payload: {
+        projectPath: '/proj',
+        uri: 'file:///proj/src/main.rs',
+        diagnostics: [],
+        version: null,
+      },
     });
 
     const params = JSON.parse(received[0]).params as Record<string, unknown>;
@@ -195,63 +234,56 @@ describe('TauriLspTransport — 诊断推送必须带 version', () => {
   });
 });
 
-describe('TauriLspTransport — destroy 早于 listen resolve 时监听器不得泄漏', () => {
+describe('TauriLspTransport — 销毁后停止投递', () => {
   beforeEach(() => {
-    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
+    __resetLspEventStreamForTests();
     vi.clearAllMocks();
+    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
   });
 
   /**
-   * 事故形态：`listen(...).then(u => this.unlistenX = u)` 只在 `.then` 里赋值，而
-   * `destroy()` 只注销「已赋值」的句柄。HMR dispose / 测试 reset / 将来调小 idle
-   * 阈值都会让 `destroy()` 先于 `listen()` resolve ⇒ 句柄被默默丢弃、监听器永久泄漏
-   * （没有任何代码再持有它们，连手动注销都不可能）。
+   * 订阅现在是**同步**的（hub 已持有应用级监听），所以「destroy 早于 listen resolve」
+   * 这个竞态不再存在 —— 该用例随 in-flight 注销分支一起删除。留下的契约是：
+   * `destroy()` 之后本 transport 的回调**零调用**。
    */
-  it('resolve 后立即注销，且不持有句柄', async () => {
-    const unlisteners: Array<ReturnType<typeof vi.fn>> = [];
-    const resolveAll: Array<() => void> = [];
+  it('destroy_stops_delivery', async () => {
+    const transport = new TauriLspTransport('/proj', 'rust');
+    const received: string[] = [];
+    transport.subscribe((message) => received.push(message));
+    await Promise.resolve();
 
-    // 模拟「listen 返回一个尚未 resolve 的 promise」（Tauri 注册是异步 IPC）。
-    const pendingListen = () =>
-      new Promise<UnlistenFn>((resolve) => {
-        resolveAll.push(() => {
-          const un = vi.fn();
-          unlisteners.push(un);
-          resolve(un);
-        });
-      });
-    // 覆盖**全部** listen 调用（不写死监听器个数：新增订阅时本用例自动跟着覆盖）。
-    const baseImplementation = vi.mocked(listen).getMockImplementation();
-    vi.mocked(listen).mockImplementation(pendingListen);
+    listenHandlers[LSP_DIAG_EVENT]?.({
+      payload: { projectPath: '/proj', uri: 'file:///proj/a.rs', diagnostics: [] },
+    });
+    expect(received).toHaveLength(1);
 
-    try {
-      const transport = new TauriLspTransport('/proj', 'rust');
-      transport.subscribe(() => {});
-      expect(resolveAll.length).toBeGreaterThan(0);
+    transport.destroy();
+    listenHandlers[LSP_DIAG_EVENT]?.({
+      payload: { projectPath: '/proj', uri: 'file:///proj/a.rs', diagnostics: [] },
+    });
+    expect(received).toHaveLength(1);
+  });
 
-      // destroy() 时没有任何句柄被赋值 —— 正是泄漏窗口。
-      transport.destroy();
+  /**
+   * 反方向也要挡住：`destroy()` 之后再 `subscribe()` 不得注册任何监听。
+   * 旧实现靠 `.then` 里的 `destroyed` 判断兜住这个顺序（当时订阅是异步的）；
+   * 订阅同步化后那个分支消失了，闸必须留在入口 —— 否则句柄无人持有、监听器永久泄漏。
+   */
+  it('subscribing_after_destroy_registers_nothing', () => {
+    const transport = new TauriLspTransport('/proj', 'rust');
+    transport.destroy();
+    transport.subscribe(() => {});
 
-      // 之后 listen 才 resolve：每个句柄必须被立即注销恰好一次。
-      for (const resolveOne of resolveAll) resolveOne();
-      await vi.waitFor(() => {
-        expect(unlisteners).toHaveLength(resolveAll.length);
-        for (const un of unlisteners) expect(un).toHaveBeenCalledTimes(1);
-      });
-
-      // 迟到的 resolve 不得回填句柄（否则后续 destroy 会二次调用）。
-      transport.destroy();
-      for (const un of unlisteners) expect(un).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.mocked(listen).mockImplementation(baseImplementation!);
-    }
+    expect(listenHandlers[LSP_DIAG_EVENT]).toBeUndefined();
+    expect(listenHandlers[LSP_APPLY_EDIT_EVENT]).toBeUndefined();
   });
 });
 
 describe('TauriLspTransport — 销毁后不得再写服务器', () => {
   beforeEach(() => {
-    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
+    __resetLspEventStreamForTests();
     vi.clearAllMocks();
+    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
   });
 
   /// destroy() 只清订阅；若不设闸，被插件僵尸 client 仍可把 didOpen/didChange

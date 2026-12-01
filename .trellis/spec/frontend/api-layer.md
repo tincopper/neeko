@@ -308,6 +308,13 @@ useTauriEvent<GitChangedEvent>(GIT_CHANGED_EVENT, (payload) => {
 > `GitChangedEvent{workspace_key, project_id}`，仍按 `payload !== projectId` 比较的消费点「对象 ≠ 字符串」
 > 恒早返回，通道不再触发且不报错。推荐经 `shared/hooks/useTauriEvent` 统一挂载/卸载。
 
+> **多路复用通道**（一条事件承载多个项目 / 会话）：事件名保持**常量**，身份进**载荷**，用
+> **单一 hub** 做「每事件一次 `listen` + 按身份过滤」，不要按项目名 / 路径拼事件名。
+> 现有实现：`features/lsp/lspEventStream.ts`（LSP：`projectPath`）、
+> `shared/hooks/useFileChangedEvent.ts`（文件变更：`workspace_key`）、
+> `runner/store/debug/eventsSlice.ts`（DAP：`sessionId`）。
+> 判据：全仓 `EVENT_PREFIX` 应为 0（护栏 `check_event_constants` A4）。
+
 ### 项目中使用的事件
 
 | 事件名 | 用途 | 负载类型 |
@@ -319,7 +326,17 @@ useTauriEvent<GitChangedEvent>(GIT_CHANGED_EVENT, (payload) => {
 | `git-status-snapshot` | 单元 status 权威全量快照（按 `workspace_key` 覆盖对应槽） | `GitStatusSnapshot` |
 | `file-changed` | 文件内容变更批次（已去抖） | `FileChangedEvent`（`workspace_key` + `project_id` + `paths`） |
 | `file-tree-changed` | 文件树结构变更（Create/Remove/Rename） | `FileTreeChangedEvent`（`workspace_key` + `project_id` + `dirs?`） |
-| `lsp-diagnostics-{project_path}` | LSP 诊断推送 | `LspDiagnosticsEvent` (uri + diagnostics[]) |
+| `lsp-diagnostics` | LSP 诊断推送（**载荷** `projectPath` 路由） | `LspDiagnosticsEvent`（`projectPath` + `uri` + `diagnostics` + `version`） |
+| `lsp-progress` | LSP work-done 进度 | `{ projectPath, languageId, token, kind, message, percentage }` |
+| `lsp-session` | LSP 会话生命周期（starting/ready/error…） | `{ projectPath, languageId, status, message, progressPct }` |
+| `lsp-apply-edit` | 服务端 `workspace/applyEdit` 转发 | `{ projectPath, languageId, edit }` |
+
+**事件名是地址，身份是数据（红线 5）**：上表带 `{id}` 的只有终端（opaque UUID，高频流需要
+per-session 频道）。**项目路径、用户名、任何用户可控文本一律不得拼进事件名** —— Tauri 2 只接受
+`[alnum - / : _]`，而路径字母表无界（空格 / `.` / `\` / `$` …），拼进去会让 `listen` / `emit`
+直接失败且**静默**（2026-12-01 真机：`My Project` / `neeko.v2` 下 LSP 四条通道整体失效）。
+LSP 的形态是参照：**事件名常量 + 载荷 `projectPath` + 单一 hub 过滤**（`features/lsp/lspEventStream.ts`，
+每事件全应用只 `listen` 一次），与 `dap-event`（`sessionId`）、`file-changed`（`project_id`）同构。
 
 **带 `workspace_key` 的事件，路径基准是「该单元的工作树根」，不是 project 根**：`file-changed` 的
 `paths` 与 `file-tree-changed` 的 `dirs` 都由后端 `strip_prefix(repo.work_dir_pathbuf())` 得到
@@ -432,7 +449,7 @@ export function setupTerminalInput({ term, sendInput }: {
 | 项目 | 约定 | 示例 |
 |------|------|------|
 | 命令名 | snake_case | `list_projects`, `add_project` |
-| 事件名 | kebab-case 带 ID 后缀 | `terminal-output-{id}` |
+| 事件名 | kebab-case；**只能插值 opaque id**（UUID / `SessionId`） | `terminal-output-{id}`、`lsp-diagnostics` |
 | API 函数名 | camelCase | `addProject`、`listProjects` |
 | API 文件名 | `<domain>Api.ts` | `projectApi.ts`、`gitApi.ts` |
 | 前端参数 | camelCase | `{ agentId, projectPath }` |

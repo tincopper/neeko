@@ -1,15 +1,16 @@
 import type { Transport } from '@codemirror/lsp-client';
 // eslint-disable-next-line no-restricted-imports -- invoke is needed for Tauri IPC calls to LSP backend
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { UnlistenFn } from '@tauri-apps/api/event';
 
 import { resolveEditorViewFromUri } from '@/features/editor/api/editorViews';
-import { LSP_APPLY_EDIT_EVENT_PREFIX, LSP_DIAG_EVENT_PREFIX } from '@/shared/events';
+import { LSP_APPLY_EDIT_EVENT, LSP_DIAG_EVENT } from '@/shared/events';
 import { useNotificationStore } from '@/shared/store/notificationStore';
-import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 
 import { applyWorkspaceEdit, targetUrisOf, type LspWorkspaceEdit } from '../hooks/lspWorkspaceEdit';
 import { isVirtualDocLifecycleMessage } from '../jdt/jdtUtils';
+import { subscribeLspProjectEvent } from '../lspEventStream';
+import type { LspDiagnosticsEvent } from '../types';
 
 import {
   rememberPendingCompletionId,
@@ -17,6 +18,13 @@ import {
   summarizeCompletionRequest,
   summarizeLifecycleMessage,
 } from './lspCompletionProbe';
+
+/** 服务端 `workspace/applyEdit` 的转发载荷（身份在载荷里，事件名是常量）。 */
+interface LspApplyEditEvent {
+  projectPath: string;
+  languageId: string;
+  edit: LspWorkspaceEdit;
+}
 
 /**
  * Bridges @codemirror/lsp-client to Neeko's Rust LSP backend via Tauri IPC.
@@ -138,20 +146,22 @@ export class TauriLspTransport implements Transport {
   }
 
   subscribe(handler: (value: string) => void): void {
+    // `destroy()` 之后再订阅不得注册监听（同步订阅后没有 `.then` 里的判活分支兜住）：
+    // 否则句柄无人持有 ⇒ hub 引用计数永不归零 ⇒ 监听器永久泄漏。
+    if (this.destroyed) return;
     this.handlers.add(handler);
     // Guard against double-call: only register Tauri listeners once
     if (this.subscribed) return;
     this.subscribed = true;
 
-    // Listen for server-pushed diagnostics via Tauri events,
-    // and convert them to LSP JSON-RPC notifications for the client.
-    // Rust 侧只发 {uri, diagnostics} 裸载荷；lsp-client 按 JSON-RPC method 路由
+    // 事件名是**常量**（`LSP_DIAG_EVENT`），跨项目路由由 hub 按 `payload.projectPath`
+    // 完成；订阅同步返回，不存在 in-flight 注销竞态。
+    // Rust 侧只发 {uri, diagnostics, version} 裸载荷；lsp-client 按 JSON-RPC method 路由
     // 消息——必须补全信封，否则通知被静默丢弃（「有诊断、无波浪线」的根因）。
-    const diagEventName = `${LSP_DIAG_EVENT_PREFIX}${this.projectPath}`;
-    listen<{ uri: string; diagnostics: unknown[]; version?: number | null }>(
-      diagEventName,
-      (event) => {
-        const { uri, diagnostics, version } = event.payload;
+    this.unlistenDiag = subscribeLspProjectEvent<LspDiagnosticsEvent>(
+      LSP_DIAG_EVENT,
+      this.projectPath,
+      ({ uri, diagnostics, version }) => {
         this.handlers.forEach((h) =>
           h(
             JSON.stringify({
@@ -170,38 +180,26 @@ export class TauriLspTransport implements Transport {
           ),
         );
       },
-    ).then((unlisten) => {
-      // `destroy()` 早于 `listen()` resolve（HMR dispose / 测试 reset / idle 调小）时
-      // 没人再持有这个句柄 —— 必须就地注销，否则监听器永久泄漏。
-      if (this.destroyed) {
-        safeUnlisten(unlisten)();
-        return;
-      }
-      this.unlistenDiag = unlisten;
-    });
+    );
 
     // 不订阅服务端 work-done 进度通道：`@codemirror/lsp-client` 的 dist 内没有任何
     // 消费点（实测零命中），那个转发只是每个 transport 多订阅一次事件。Rust 侧的
-    // `lsp-progress-{projectPath}` 事件**保留**，由 `lspStore` 的 busy 投影消费。
+    // `LSP_PROGRESS_EVENT` 事件**保留**，由 `lspStore` 的 busy 投影消费。
 
     // 服务端请示的 `workspace/applyEdit`（Rust 侧已回 `{applied:true}`）：这里真正落
     // 编辑。按 languageId 分流 —— 同一 project 下每种语言各有一个 transport，
-    // 不分流会把 Go 的编辑当成 Rust 的重复应用。
-    const applyEditEventName = `${LSP_APPLY_EDIT_EVENT_PREFIX}${this.projectPath}`;
-    listen<{ languageId: string; edit: LspWorkspaceEdit }>(applyEditEventName, (event) => {
-      const payload = event.payload;
-      if (!payload || payload.languageId !== this.languageId) return;
-      // 每个目标文件一次 dispatch：文件内多 edit 仍是单事务（单步撤销）
-      for (const uri of targetUrisOf(payload.edit)) {
-        applyWorkspaceEdit(payload.edit, uri, resolveEditorViewFromUri);
-      }
-    }).then((unlisten) => {
-      if (this.destroyed) {
-        safeUnlisten(unlisten)();
-        return;
-      }
-      this.unlistenApplyEdit = unlisten;
-    });
+    // 不分流会把 Go 的编辑当成 Rust 的重复应用（`projectPath` 已由 hub 过滤）。
+    this.unlistenApplyEdit = subscribeLspProjectEvent<LspApplyEditEvent>(
+      LSP_APPLY_EDIT_EVENT,
+      this.projectPath,
+      (payload) => {
+        if (!payload || payload.languageId !== this.languageId) return;
+        // 每个目标文件一次 dispatch：文件内多 edit 仍是单事务（单步撤销）
+        for (const uri of targetUrisOf(payload.edit)) {
+          applyWorkspaceEdit(payload.edit, uri, resolveEditorViewFromUri);
+        }
+      },
+    );
   }
 
   unsubscribe(handler: (value: string) => void): void {
@@ -212,12 +210,13 @@ export class TauriLspTransport implements Transport {
   destroy(): void {
     this.destroyed = true;
     this.handlers.clear();
+    // 订阅是同步的：句柄立刻可用，直接注销（hub 内部已包 `safeUnlisten`）。
     if (this.unlistenDiag) {
-      safeUnlisten(this.unlistenDiag)();
+      this.unlistenDiag();
       this.unlistenDiag = null;
     }
     if (this.unlistenApplyEdit) {
-      safeUnlisten(this.unlistenApplyEdit)();
+      this.unlistenApplyEdit();
       this.unlistenApplyEdit = null;
     }
   }

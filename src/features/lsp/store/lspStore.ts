@@ -1,15 +1,13 @@
-import { listen } from '@tauri-apps/api/event';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { create } from 'zustand';
 
 import {
-  LSP_DIAG_EVENT_PREFIX,
+  LSP_DIAG_EVENT,
   LSP_PROFILE_EVENT,
-  LSP_PROGRESS_EVENT_PREFIX,
-  LSP_SESSION_EVENT_PREFIX,
+  LSP_PROGRESS_EVENT,
+  LSP_SESSION_EVENT,
 } from '@/shared/events';
 import { preloadLanguageExtension } from '@/shared/utils/codemirror';
-import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 
 import { applyBackendExtensionMap, toExtensionMapEntry } from '../api/languageMap';
 import {
@@ -19,6 +17,7 @@ import {
   lspGetExtensionMap,
   type LspExtensionConflictDto,
 } from '../api/lspApi';
+import { subscribeLspProjectEvent } from '../lspEventStream';
 import type { LspDiagnosticsEvent, LspDiagnostic, ProjectLanguageProfile } from '../types';
 
 export interface LspInstallProgress {
@@ -38,6 +37,8 @@ export interface LspSessionState {
 }
 
 interface LspSessionStatusEventPayload {
+  /** 身份字段：事件名是常量，跨项目路由由 hub 按它过滤。 */
+  projectPath: string;
   languageId: string;
   status: string;
   message?: string;
@@ -45,6 +46,8 @@ interface LspSessionStatusEventPayload {
 }
 
 interface LspProgressEventPayload {
+  /** 身份字段：事件名是常量，跨项目路由由 hub 按它过滤。 */
+  projectPath: string;
   languageId: string;
   token: string;
   kind: string;
@@ -91,7 +94,8 @@ interface LspStoreState {
   installProgress: LspInstallProgress | null;
   /**
    * 诊断事实的**权威副本**（不变量 I1）：projectPath → uri → 诊断数组。
-   * 由 subscribeToProject 直采 `lsp-diagnostics-{projectPath}` 事件写入。
+   * 由 subscribeToProject 直采 `lsp-diagnostics` 事件写入（事件名是常量，
+   * 载荷的 `projectPath` 经 hub 过滤后到达本切片）。
    *
    * 消费面有两个，都是它的**投影**：
    * - Problems 面板：直接派生（本 store 切片）；
@@ -138,7 +142,7 @@ interface LspStoreState {
   setProfile: (profile: ProjectLanguageProfile) => void;
   setExtensionConflicts: (conflicts: LspExtensionConflictDto[]) => void;
   refreshExtensionConflicts: () => Promise<void>;
-  subscribeToProject: (projectPath: string) => Promise<UnlistenFn>;
+  subscribeToProject: (projectPath: string) => UnlistenFn;
   getProjectSessions: (projectPath: string | null) => Record<string, LspSessionState>;
   /**
    * On project activation: detect profile, soft-warm primary language
@@ -315,7 +319,7 @@ export const useLspStore = create<LspStoreState>((set, get) => ({
     }
   },
 
-  subscribeToProject: async (projectPath) => {
+  subscribeToProject: (projectPath) => {
     // P1 突发收敛：jdtls 初次构建短时对数百文件逐个 publish，N 次直写会触发
     // N 次订阅通知 → 面板 N 次全量重建。待处理表 + microtask 单次 flush，
     // 把同 tick 突发压成 1 次 set（AC1 ≤ 3）。flush 仍经单写点语义：
@@ -341,44 +345,49 @@ export const useLspStore = create<LspStoreState>((set, get) => ({
       queueMicrotask(flushPendingDiag);
     };
 
-    const eventName = `${LSP_SESSION_EVENT_PREFIX}${projectPath}`;
-    const unlistenSession = await listen<LspSessionStatusEventPayload>(eventName, (event) => {
-      const { languageId, status, message, progressPct } = event.payload;
-      const store = get();
-      if (NEW_SESSION_STATUS[status]) {
-        // 新会话 token 空间 fresh：清掉上个会话残留 token，防 busy 残留 wedge。
-        store.clearProgressTokens(projectPath, languageId);
-      }
-      if (NEW_SESSION_STATUS[status] || TERMINAL_STATUS[status]) {
-        // 会话边界（新会话起点 / 终态）→ 上一会话的诊断整体失效，清该 projectPath 键
-        // （design.md M1 错误矩阵；诊断事件无 languageId，按项目粒度清除）。
-        // 同步丢弃待 flush 的旧会话缓冲，否则 microtask 会把陈旧诊断写回来。
-        pendingDiag.clear();
-        store.clearProjectDiagnostics(projectPath);
-      }
-      if (
-        status === 'ready' &&
-        (store.progressTokens[projectPath]?.[languageId] ?? []).length > 0
-      ) {
-        // 长导入进行中：短任务 end 触发的 ready 不得覆盖 busy，视为 indexing。
+    // 事件名是**常量**，跨项目隔离完全由 hub 按 `payload.projectPath` 完成
+    // （G3 单一收口：本 store 不再自己比较 projectPath）。订阅是同步的 ——
+    // 返回的 unlisten 立即可用，不存在「先订阅后拉取」的往返窗口。
+    const unlistenSession = subscribeLspProjectEvent<LspSessionStatusEventPayload>(
+      LSP_SESSION_EVENT,
+      projectPath,
+      ({ languageId, status, message, progressPct }) => {
+        const store = get();
+        if (NEW_SESSION_STATUS[status]) {
+          // 新会话 token 空间 fresh：清掉上个会话残留 token，防 busy 残留 wedge。
+          store.clearProgressTokens(projectPath, languageId);
+        }
+        if (NEW_SESSION_STATUS[status] || TERMINAL_STATUS[status]) {
+          // 会话边界（新会话起点 / 终态）→ 上一会话的诊断整体失效，清该 projectPath 键
+          // （design.md M1 错误矩阵；诊断事件无 languageId，按项目粒度清除）。
+          // 同步丢弃待 flush 的旧会话缓冲，否则 microtask 会把陈旧诊断写回来。
+          pendingDiag.clear();
+          store.clearProjectDiagnostics(projectPath);
+        }
+        if (
+          status === 'ready' &&
+          (store.progressTokens[projectPath]?.[languageId] ?? []).length > 0
+        ) {
+          // 长导入进行中：短任务 end 触发的 ready 不得覆盖 busy，视为 indexing。
+          store.setSessionState(projectPath, languageId, {
+            status: 'indexing',
+            statusMessage: message,
+            progressPct,
+          });
+          return;
+        }
         store.setSessionState(projectPath, languageId, {
-          status: 'indexing',
+          status: status as LspSessionState['status'],
           statusMessage: message,
           progressPct,
         });
-        return;
-      }
-      store.setSessionState(projectPath, languageId, {
-        status: status as LspSessionState['status'],
-        statusMessage: message,
-        progressPct,
-      });
-    });
+      },
+    );
 
-    const unlistenProgress = await listen<LspProgressEventPayload>(
-      `${LSP_PROGRESS_EVENT_PREFIX}${projectPath}`,
-      (event) => {
-        const { languageId, token, kind, message, percentage } = event.payload;
+    const unlistenProgress = subscribeLspProjectEvent<LspProgressEventPayload>(
+      LSP_PROGRESS_EVENT,
+      projectPath,
+      ({ languageId, token, kind, message, percentage }) => {
         const store = get();
         if (kind === 'begin') {
           store.addProgressToken(projectPath, languageId, token);
@@ -404,27 +413,30 @@ export const useLspStore = create<LspStoreState>((set, get) => ({
       },
     );
 
-    const unlistenProfile = await listen<ProjectLanguageProfile>(LSP_PROFILE_EVENT, (event) => {
-      if (event.payload.projectPath === projectPath) {
-        get().setProfile(event.payload);
-      }
-    });
+    // profile 的 `payload.projectPath === projectPath` 比较已删除：过滤是 hub 的
+    // 单一收口（G3），消费侧不得各自再比较一份。
+    const unlistenProfile = subscribeLspProjectEvent<ProjectLanguageProfile>(
+      LSP_PROFILE_EVENT,
+      projectPath,
+      (payload) => get().setProfile(payload),
+    );
 
     // 诊断直采（D3 单写点）：publishDiagnostics 语义 = 整体替换该 uri。
     // 注册/释放随 subscribeToProject 生命周期（bridge 对 active project 对称调用）。
     // 突发收敛：先入待处理表，microtask 批量单次 set（R1）。
-    const unlistenDiag = await listen<LspDiagnosticsEvent>(
-      `${LSP_DIAG_EVENT_PREFIX}${projectPath}`,
-      (event) => {
-        const payload = event.payload as LspDiagnosticsEvent | null | undefined;
+    const unlistenDiag = subscribeLspProjectEvent<LspDiagnosticsEvent>(
+      LSP_DIAG_EVENT,
+      projectPath,
+      (payload) => {
         // 解析容错（错误矩阵）：单事件损坏整体丢弃 + warn，不污染状态。
+        // （`projectPath` 缺失的载荷已由 hub 丢弃，这里只管 store 自己的形状。）
         if (
           !payload ||
           typeof payload.uri !== 'string' ||
           payload.uri === '' ||
           !Array.isArray(payload.diagnostics)
         ) {
-          console.warn('[LSP] malformed diagnostics event discarded:', event.payload);
+          console.warn('[LSP] malformed diagnostics event discarded:', payload);
           return;
         }
         pendingDiag.set(payload.uri, payload.diagnostics);
@@ -434,11 +446,12 @@ export const useLspStore = create<LspStoreState>((set, get) => ({
 
     return () => {
       // 卸载兜底：同步 flush 残留突发（防丢尾），再对称释放监听。
+      // hub 的 unlisten 已内置 safeUnlisten（竞态重试只在那一个地方）。
       flushPendingDiag();
-      safeUnlisten(unlistenSession)();
-      safeUnlisten(unlistenProgress)();
-      safeUnlisten(unlistenProfile)();
-      safeUnlisten(unlistenDiag)();
+      unlistenSession();
+      unlistenProgress();
+      unlistenProfile();
+      unlistenDiag();
     };
   },
 

@@ -3,12 +3,13 @@ import { listen } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import {
-  LSP_DIAG_EVENT_PREFIX,
-  LSP_PROGRESS_EVENT_PREFIX,
+  LSP_DIAG_EVENT,
   LSP_PROFILE_EVENT,
-  LSP_SESSION_EVENT_PREFIX,
+  LSP_PROGRESS_EVENT,
+  LSP_SESSION_EVENT,
 } from '@/shared/events';
 
+import { __resetLspEventStreamForTests } from '../../lspEventStream';
 import { useLspStore } from '../lspStore';
 import type { LspDiagnostic } from '../types';
 
@@ -16,6 +17,11 @@ type Handler = (event: { payload: Record<string, unknown> }) => void;
 
 const PROJECT = '/tmp/neeko';
 const LANG = 'java';
+
+/**
+ * 事件名是常量，身份在载荷 `projectPath`（红线 5）—— 所以每条投递都必须带上它，
+ * 否则 hub 会当作畸形载荷丢弃（见 `lspEventStream.test.ts`）。
+ */
 function emit(
   captured: Map<string, Handler>,
   eventName: string,
@@ -29,6 +35,8 @@ describe('lspStore progress tokens', () => {
   let unlistens: Mock[];
 
   beforeEach(() => {
+    __resetLspEventStreamForTests();
+    vi.clearAllMocks();
     captured = new Map();
     unlistens = [];
     vi.mocked(listen).mockImplementation(((eventName: string, handler: Handler) => {
@@ -40,11 +48,16 @@ describe('lspStore progress tokens', () => {
     useLspStore.setState({ sessions: {}, progressTokens: {} });
   });
 
-  it('begin 推 token 并把 ready 会话置 indexing（busy）', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  afterEach(() => {
+    __resetLspEventStreamForTests();
+  });
+
+  it('begin 推 token 并把 ready 会话置 indexing（busy）', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setSessionState(PROJECT, LANG, { status: 'ready' });
 
-    emit(captured, `${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_PROGRESS_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       token: 'import-1',
       kind: 'begin',
@@ -55,26 +68,33 @@ describe('lspStore progress tokens', () => {
     unlisten();
   });
 
-  it('多 token 先后 end：非末仍 busy，末 token 才 ready', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('多 token 先后 end：非末仍 busy，末 token 才 ready', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setSessionState(PROJECT, LANG, { status: 'ready' });
 
-    emit(captured, `${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_PROGRESS_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       token: 'import-long',
       kind: 'begin',
     });
-    emit(captured, `${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_PROGRESS_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       token: 'validate-short',
       kind: 'begin',
     });
 
     // 后端短任务 end 先推 session ready：open token 非空时不得覆盖 busy。
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, { languageId: LANG, status: 'ready' });
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
+      languageId: LANG,
+      status: 'ready',
+    });
     expect(useLspStore.getState().sessions[PROJECT]?.[LANG]?.status).toBe('indexing');
 
-    emit(captured, `${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_PROGRESS_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       token: 'validate-short',
       kind: 'end',
@@ -82,7 +102,8 @@ describe('lspStore progress tokens', () => {
     expect(useLspStore.getState().progressTokens[PROJECT]?.[LANG]).toEqual(['import-long']);
     expect(useLspStore.getState().sessions[PROJECT]?.[LANG]?.status).toBe('indexing');
 
-    emit(captured, `${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_PROGRESS_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       token: 'import-long',
       kind: 'end',
@@ -92,11 +113,12 @@ describe('lspStore progress tokens', () => {
     unlisten();
   });
 
-  it('starting 到达即清空该语言残留 token', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('starting 到达即清空该语言残留 token', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().addProgressToken(PROJECT, LANG, 'stale-token');
 
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       status: 'starting',
     });
@@ -106,11 +128,12 @@ describe('lspStore progress tokens', () => {
     unlisten();
   });
 
-  it('report 更新 progressPct', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('report 更新 progressPct', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setSessionState(PROJECT, LANG, { status: 'indexing' });
 
-    emit(captured, `${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_PROGRESS_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       token: 'import-1',
       kind: 'report',
@@ -121,25 +144,39 @@ describe('lspStore progress tokens', () => {
     unlisten();
   });
 
-  it('unsubscribe 一并注销 progress 监听', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
-    // session + progress + profile + diagnostics 四路订阅
-    expect(captured.has(`${LSP_SESSION_EVENT_PREFIX}${PROJECT}`)).toBe(true);
-    expect(captured.has(`${LSP_PROGRESS_EVENT_PREFIX}${PROJECT}`)).toBe(true);
-    expect(captured.has(LSP_PROFILE_EVENT)).toBe(true);
-    expect(captured.has(`${LSP_DIAG_EVENT_PREFIX}${PROJECT}`)).toBe(true);
+  it('同一项目重复订阅不新增 IPC 监听（每事件一次，AC5）', () => {
+    const first = useLspStore.getState().subscribeToProject(PROJECT);
+    const second = useLspStore.getState().subscribeToProject(PROJECT);
 
-    unlisten();
-    // safeUnlisten 同步调用 unlisten（promise 化重试在后台）
+    // 同步返回 unlisten（不是 Promise）：订阅不依赖 IPC 往返。
+    expect(typeof first).toBe('function');
+    expect(typeof second).toBe('function');
+    // session / progress / profile / diagnostics —— 两轮订阅仍是 4 次 listen。
+    expect(listen).toHaveBeenCalledTimes(4);
+
+    first();
+    second();
+  });
+
+  it('unsubscribe 一并注销 progress 监听', async () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+    // session + progress + profile + diagnostics 四路订阅（事件名都是常量）
+    expect(captured.has(LSP_SESSION_EVENT)).toBe(true);
+    expect(captured.has(LSP_PROGRESS_EVENT)).toBe(true);
+    expect(captured.has(LSP_PROFILE_EVENT)).toBe(true);
+    expect(captured.has(LSP_DIAG_EVENT)).toBe(true);
+
+    // 真实 Tauri 的注册是异步 IPC：等句柄落地后再断言注销对称性。
     await Promise.resolve();
+    unlisten();
     expect(unlistens).toHaveLength(4);
     for (const fn of unlistens) expect(fn).toHaveBeenCalledTimes(1);
   });
 });
 
 /**
- * 诊断切片（design.md D3 单写点）：lspStore 直采 `lsp-diagnostics-{projectPath}`
- * 事件建立 uri 键控状态；CM squiggle 走 lsp-client 独立消费同一事件流，互不转发。
+ * 诊断切片（design.md D3 单写点）：lspStore 直采 `lsp-diagnostics` 事件建立 uri 键控
+ * 状态；CM squiggle 走 lsp-client 独立消费同一事件流，互不转发。
  * publishDiagnostics 语义 = 整体替换该 uri 的诊断（非合并）。
  */
 describe('lspStore diagnostics slice (D3 single write point)', () => {
@@ -157,6 +194,8 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
   }
 
   beforeEach(() => {
+    __resetLspEventStreamForTests();
+    vi.clearAllMocks();
     captured = new Map();
     unlistens = [];
     vi.mocked(listen).mockImplementation(((eventName: string, handler: Handler) => {
@@ -178,6 +217,7 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
 
   afterEach(() => {
     vi.mocked(console.warn).mockRestore();
+    __resetLspEventStreamForTests();
   });
 
   it('setProjectDiagnostics replaces the uri slice wholesale (publishDiagnostics semantics)', () => {
@@ -212,13 +252,15 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
   });
 
   it('subscribeToProject feeds diagnostics events into the slice (whole replacement)', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///a.go',
       diagnostics: [diag(0)],
     });
     // 同 uri 第二次推送 → 替换为最新（两条），证明订阅链路直写切片
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///a.go',
       diagnostics: [diag(1), diag(2)],
     });
@@ -228,38 +270,73 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
     unlisten();
   });
 
-  it('malformed diagnostics payloads are discarded with a warning (parse tolerance)', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
-    // 先落一条合法事件作为基线
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
-      uri: 'file:///ok.go',
+  it('events_for_a_foreign_project_do_not_touch_this_projects_slice', async () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+
+    // 同一事件名（常量）上，别的项目的载荷必须被 hub 过滤掉 —— 这是「路径不再进
+    // 事件名」后跨项目隔离的唯一保证（G3/AC4）。
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: '/somewhere/else',
+      uri: 'file:///a.go',
       diagnostics: [diag(0)],
     });
-    const before = useLspStore.getState().diagnosticsByProject[PROJECT];
-
-    // 三种损坏形态：payload 非 null 缺 uri / diagnostics 非数组 / payload 为 null
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, { diagnostics: [diag(1)] });
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
-      uri: 'file:///x.go',
-      diagnostics: 'nope',
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: '/somewhere/else',
+      languageId: LANG,
+      status: 'stopped',
     });
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    // 单事件损坏不污染状态：基线原样
-    expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBe(before);
-    expect(console.warn).toHaveBeenCalledTimes(3);
+    expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBeUndefined();
+    expect(useLspStore.getState().sessions[PROJECT]).toBeUndefined();
     unlisten();
   });
 
-  it('session stopped clears the project diagnostics; other statuses do not', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('malformed diagnostics payloads are discarded with a warning (parse tolerance)', async () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+    // 先落一条合法事件作为基线
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
+      uri: 'file:///ok.go',
+      diagnostics: [diag(0)],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const before = useLspStore.getState().diagnosticsByProject[PROJECT];
+
+    // 过了 hub 过滤（带 projectPath）但形状损坏：缺 uri / diagnostics 非数组
+    emit(captured, LSP_DIAG_EVENT, { projectPath: PROJECT, diagnostics: [diag(1)] });
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
+      uri: 'file:///x.go',
+      diagnostics: 'nope',
+    });
+
+    // 单事件损坏不污染状态：基线原样
+    expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBe(before);
+    expect(console.warn).toHaveBeenCalledTimes(2);
+    unlisten();
+  });
+
+  it('payloads without projectPath never reach the slice (hub drops them)', async () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+    emit(captured, LSP_DIAG_EVENT, null);
+    emit(captured, LSP_DIAG_EVENT, { uri: 'file:///x.go', diagnostics: [diag(0)] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBeUndefined();
+    unlisten();
+  });
+
+  it('session stopped clears the project diagnostics; other statuses do not', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setProjectDiagnostics(PROJECT, 'file:///a.go', [diag(0)]);
 
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, { languageId: 'go', status: 'ready' });
+    emit(captured, LSP_SESSION_EVENT, { projectPath: PROJECT, languageId: 'go', status: 'ready' });
     expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBeDefined();
 
     // 会话结束（stopped = 后端进程退出/关闭的终态）→ projectPath 键整体清除
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: 'go',
       status: 'stopped',
     });
@@ -267,13 +344,14 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
     unlisten();
   });
 
-  it('崩溃（error）是终态：诊断副本必须整体失效', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('崩溃（error）是终态：诊断副本必须整体失效', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setProjectDiagnostics(PROJECT, 'file:///a.go', [diag(0)]);
 
     // 进程崩溃 = 会话终态（design.md M1 矩阵「会话结束 → 整体清除」）：
     // 死掉的服务器不会再推送，留着就是永久陈旧波浪线。
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: 'go',
       status: 'error',
       message: 'gopls exited unexpectedly',
@@ -282,13 +360,14 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
     unlisten();
   });
 
-  it('新会话 starting 清空上一会话诊断（重启不残留陈旧事实）', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('新会话 starting 清空上一会话诊断（重启不残留陈旧事实）', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setProjectDiagnostics(PROJECT, 'file:///stale.go', [diag(0)]);
 
     // 重启 = 替换而非结束：后端不推 stopped（避免 chip 闪断），诊断失效
     // 必须挂在「新会话起点」上，否则旧会话的事实会一直留着。
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: 'go',
       status: 'starting',
     });
@@ -297,11 +376,12 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
   });
 
   it('diagnostics stop flowing after unsubscribe (register/release symmetric)', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     unlisten();
     await Promise.resolve();
 
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///a.go',
       diagnostics: [diag(0)],
     });
@@ -311,7 +391,7 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
 
 /**
  * M2 会话健康度（design.md §M2）：
- * 生命周期事件 `lsp-session-{projectPath}` → sessions 切片。
+ * 生命周期事件 `lsp-session` → sessions 切片。
  * 错误矩阵要求「重复事件幂等（同 phase 重放不闪烁）」。
  */
 describe('lspStore session health (M2)', () => {
@@ -319,6 +399,8 @@ describe('lspStore session health (M2)', () => {
   let unlistens: Mock[];
 
   beforeEach(() => {
+    __resetLspEventStreamForTests();
+    vi.clearAllMocks();
     captured = new Map();
     unlistens = [];
     vi.mocked(listen).mockImplementation(((eventName: string, handler: Handler) => {
@@ -332,9 +414,14 @@ describe('lspStore session health (M2)', () => {
     useLspStore.setState({ sessions: {}, progressTokens: {}, diagnosticsByProject: {} });
   });
 
-  it('error 事件写入 error 状态并携带 message（崩溃重试入口的数据源）', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+  afterEach(() => {
+    __resetLspEventStreamForTests();
+  });
+
+  it('error 事件写入 error 状态并携带 message（崩溃重试入口的数据源）', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       status: 'error',
       message: 'gopls exited unexpectedly',
@@ -346,17 +433,19 @@ describe('lspStore session health (M2)', () => {
     unlisten();
   });
 
-  it('同 phase 重复事件幂等：ready 重放不抖动状态', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('同 phase 重复事件幂等：ready 重放不抖动状态', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().setSessionState(PROJECT, LANG, { status: 'ready' });
 
     // 同 phase 重复推送（后端并发路径可能重放）→ 状态不变，不产生中间态
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       status: 'ready',
       message: 'running',
     });
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       status: 'ready',
       message: 'running',
@@ -369,10 +458,11 @@ describe('lspStore session health (M2)', () => {
     unlisten();
   });
 
-  it('error 后收到 starting（重试）→ 会话回到 starting 并清空残留 token', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('error 后收到 starting（重试）→ 会话回到 starting 并清空残留 token', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     useLspStore.getState().addProgressToken(PROJECT, LANG, 'stale');
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       status: 'error',
       message: 'spawn failed',
@@ -380,7 +470,8 @@ describe('lspStore session health (M2)', () => {
     expect(useLspStore.getState().sessions[PROJECT]?.[LANG]?.status).toBe('error');
 
     // 重试入口触发 restart → 新会话 starting 事件
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: LANG,
       status: 'starting',
     });
@@ -389,9 +480,9 @@ describe('lspStore session health (M2)', () => {
     unlisten();
   });
 
-  it('会话事件名前缀与 Rust 端常量镜像一致（红线 5：单侧改名即红）', () => {
-    // Rust 端 `LSP_SESSION_EVENT_PREFIX` 由 types.rs 单测钉死字面量
-    // `lsp-session-`；本测试钉死前端镜像，两端任何一侧漂移都会红。
-    expect(LSP_SESSION_EVENT_PREFIX).toBe('lsp-session-');
+  it('会话事件名是常量，与 Rust 端镜像一致（红线 5：单侧改名即红）', () => {
+    // Rust 端 `LSP_SESSION_EVENT` 由 types.rs 单测钉死字面量 `lsp-session`；
+    // 本测试钉死前端镜像，两端任何一侧漂移都会红。
+    expect(LSP_SESSION_EVENT).toBe('lsp-session');
   });
 });

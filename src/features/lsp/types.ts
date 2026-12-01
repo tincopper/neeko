@@ -95,6 +95,13 @@ export interface LspCompletionItem {
 }
 
 export interface LspDiagnosticsEvent {
+  /**
+   * 身份字段（camelCase，与同一载荷里的 `languageId` 一致）：事件名是协议常量，
+   * 跨项目路由由 `lspEventStream` 按它过滤 —— 路径不进事件名（红线 5）。
+   */
+  projectPath: string;
   uri: string;
   diagnostics: LspDiagnostic[];
+  /** 后端序列化的文档版本（lsp-client 版本门用；可缺失 / 显式 null）。 */
+  version?: number | null;
 }

@@ -1,9 +1,10 @@
 // @vitest-environment node
 import { listen } from '@tauri-apps/api/event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LSP_DIAG_EVENT_PREFIX, LSP_SESSION_EVENT_PREFIX } from '@/shared/events';
+import { LSP_DIAG_EVENT, LSP_SESSION_EVENT } from '@/shared/events';
 
+import { __resetLspEventStreamForTests } from '../../lspEventStream';
 import type { LspDiagnostic } from '../../types';
 import { useLspStore } from '../lspStore';
 
@@ -38,6 +39,8 @@ describe('lspStore diagnostics burst coalescing (P1)', () => {
   let captured: Map<string, Handler>;
 
   beforeEach(() => {
+    __resetLspEventStreamForTests();
+    vi.clearAllMocks();
     captured = new Map();
     vi.mocked(listen).mockImplementation(((eventName: string, handler: Handler) => {
       captured.set(eventName, handler);
@@ -50,8 +53,13 @@ describe('lspStore diagnostics burst coalescing (P1)', () => {
     useLspStore.setState({ sessions: {}, progressTokens: {}, diagnosticsByProject: {} });
   });
 
+  afterEach(() => {
+    vi.mocked(console.warn).mockRestore();
+    __resetLspEventStreamForTests();
+  });
+
   it('200 个 uri 突发 publish → 订阅通知 ≤ 3 且数据完整', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     let notifications = 0;
     const unsubCount = useLspStore.subscribe(() => {
       notifications += 1;
@@ -59,7 +67,8 @@ describe('lspStore diagnostics burst coalescing (P1)', () => {
 
     const N = 200;
     for (let i = 0; i < N; i += 1) {
-      emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+      emit(captured, LSP_DIAG_EVENT, {
+        projectPath: PROJECT,
         uri: `file:///burst/file${i}.java`,
         diagnostics: [diag(i, `diag-${i}`)],
       });
@@ -76,12 +85,14 @@ describe('lspStore diagnostics burst coalescing (P1)', () => {
   });
 
   it('同 uri 在突发内多次推送 → flush 后整体替换为最后一次', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///burst/dup.java',
       diagnostics: [diag(0, 'first')],
     });
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///burst/dup.java',
       diagnostics: [diag(1, 'second'), diag(2, 'third')],
     });
@@ -94,10 +105,11 @@ describe('lspStore diagnostics burst coalescing (P1)', () => {
     unlisten();
   });
 
-  it('卸载时同步 flush 残留突发（防丢尾）', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+  it('卸载时同步 flush 残留突发（防丢尾）', () => {
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     // 发射后不等待 microtask，立即卸载 → 卸载兜底必须同步落库，否则尾部诊断丢失
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///burst/tail.java',
       diagnostics: [diag(7, 'tail diag')],
     });
@@ -109,14 +121,16 @@ describe('lspStore diagnostics burst coalescing (P1)', () => {
   });
 
   it('会话边界清缓冲：旧会话待 flush 诊断不写回', async () => {
-    const unlisten = await useLspStore.getState().subscribeToProject(PROJECT);
+    const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     // 旧会话诊断进入待 flush 缓冲（未到 microtask）
-    emit(captured, `${LSP_DIAG_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_DIAG_EVENT, {
+      projectPath: PROJECT,
       uri: 'file:///burst/stale.java',
       diagnostics: [diag(0, 'stale')],
     });
     // 新会话起点（starting）→ 缓冲丢弃 + projectPath 键清除
-    emit(captured, `${LSP_SESSION_EVENT_PREFIX}${PROJECT}`, {
+    emit(captured, LSP_SESSION_EVENT, {
+      projectPath: PROJECT,
       languageId: 'java',
       status: 'starting',
     });

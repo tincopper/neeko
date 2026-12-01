@@ -123,6 +123,10 @@ Red（先写失败测试）→ Green（最少代码让测试通过）→ Refacto
 Tauri Event 字符串（如 `terminal-output-{id}`、`git-status-diff`）禁止双端各自硬编码。Rust 端定义为
 常量，前端通过统一模块引用。改一端必须同步另一端；新增事件名只允许来自单一常量源。
 
+**事件名是地址，身份是数据**：禁止把项目路径 / 用户文本派生进事件名 —— Tauri 只接受
+`[alnum - / : _]`，路径字母表无界 ⇒ `listen` 静默失败。身份走载荷；只许插值 opaque id。
+判据：`check_event_constants` A4。
+
 ### 14. LSP 能力声明必须与实现一致（跨栈：Rust 声明 ↔ TS 消费）
 
 向语言服务器声明的每一项客户端能力都是**行为契约** —— 服务器据此切换通道，声明了却没人实现 =
@@ -140,7 +144,7 @@ Tauri Event 字符串（如 `terminal-output-{id}`、`git-status-diff`）禁止�
 
 > 供 `neeko-check` 对齐。索引：[`docs/best-practices/index.md`](docs/best-practices/index.md)。
 > **全仓搜索必须排除构建产物**（`rg` 默认尊重 `.gitignore`；`grep -r` 必须 `--include` + 限界源码子树）
-> 全文在 [`general.md`](docs/best-practices/general.md) §6 —— 本仓 `src-tauri/target/` 有 32.8 万文件。
+> 全文在 [`general.md`](docs/best-practices/general.md) §6。
 
 ## Important Files
 
@@ -160,9 +164,7 @@ Tauri Event 字符串（如 `terminal-output-{id}`、`git-status-diff`）禁止�
 
 - SSH 凭据重连自动填充可能有边界情况；SSH 路径自动补全下拉可能有 z-index 问题
 - 自定义 IDE 的 icon 解析不支持
-- **改了 `node_modules` / `patches/*.patch` 后 Vite 预打包不失效会继续跑旧代码**：
-  必须先 `rm -rf node_modules/.vite`，流程见
-  `.trellis/spec/frontend/quality-guidelines.md`「依赖补丁与 Vite 预打包缓存」
+- 改 `node_modules` / `patches/*.patch` 后须 `rm -rf node_modules/.vite`（Vite 预打包缓存不失效会跑旧代码），流程见 `quality-guidelines.md`
 
 ## AI Assistant Workflow Notes
 
@@ -198,8 +200,7 @@ Tauri Event 字符串（如 `terminal-output-{id}`、`git-status-diff`）禁止�
 - `docs/ARCHITECTURE.md` 架构总览 · `docs/neeko-development-spec.md` 全栈架构规范
 - `docs/project-backend-struct-spec.md` / `docs/project-frontend-struct-spec.md` 前后端结构规范
 - `docs/skill-management-design.md` Skill 系统
-- `docs/keyboard-shortcuts.md` 快捷键表（面向用户，非 Agent 指令）
-- `docs/best-practices/index.md` 业界通用底线（React / Rust / 通用工程），供 `neeko-check` 对齐
+- `docs/keyboard-shortcuts.md` 快捷键表（面向用户）
 - `docs/agents/issue-tracker.md` Issue 跟踪 · `docs/agents/triage-labels.md` Triage 标签 · `docs/agents/domain.md` 单语境上下文
 - `.trellis/spec/` 分层编码规范（backend / frontend / unit-test / security / guides）
 

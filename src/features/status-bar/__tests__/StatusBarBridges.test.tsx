@@ -23,7 +23,8 @@ const lspListSessionsMock = vi.fn(() =>
 const storeMock = vi.hoisted(() => ({
   setInstallProgress: vi.fn(),
   setSessionState: vi.fn(),
-  subscribeToProject: vi.fn(() => Promise.resolve(listenCapture.unlisten)),
+  // 订阅已同步（hub 持有应用级监听）：返回 unlisten 本身，不再是 Promise。
+  subscribeToProject: vi.fn(() => listenCapture.unlisten),
   onProjectActivated: vi.fn(() => Promise.resolve()),
 }));
 
@@ -113,11 +114,13 @@ describe('statusBarBridges', () => {
     expect(storeMock.setInstallProgress).toHaveBeenLastCalledWith(null);
   });
 
-  it('LspSubscriptionBridge：挂载订阅 + 拉取会话 + warm，卸载取消订阅', async () => {
+  it('LspSubscriptionBridge：挂载同步订阅 + 拉取会话 + warm，卸载同步释放', async () => {
     const { unmount } = render(<LspSubscriptionBridge />);
-    await flushBridgeSetup();
+    // 订阅在 effect 内同步完成（无 IPC 往返，不需要 flush 微任务）。
     expect(storeMock.subscribeToProject).toHaveBeenCalledWith('/proj');
     expect(storeMock.onProjectActivated).toHaveBeenCalledWith('/proj');
+
+    await flushBridgeSetup();
     expect(storeMock.setSessionState).toHaveBeenCalledWith('/proj', 'rust', {
       serverName: 'rust-analyzer',
       status: 'ready',
@@ -126,6 +129,16 @@ describe('statusBarBridges', () => {
     });
 
     unmount();
-    expect(listenCapture.unlisten).toHaveBeenCalled();
+    // 同步释放：不靠任何异步回调（旧实现需等 subscribe 的 promise resolve）。
+    expect(listenCapture.unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it('LspSubscriptionBridge：卸载后迟到的初始态拉取不得写入', async () => {
+    const { unmount } = render(<LspSubscriptionBridge />);
+    unmount();
+    expect(listenCapture.unlisten).toHaveBeenCalledTimes(1);
+
+    await flushBridgeSetup();
+    expect(storeMock.setSessionState).not.toHaveBeenCalled();
   });
 });

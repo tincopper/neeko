@@ -120,5 +120,75 @@ class EventConstantsTest(unittest.TestCase):
         self.assertEqual(result.verdict, ERROR)
 
 
+class DerivedEventNameTest(unittest.TestCase):
+    """A4：事件名不得由路径 / 用户文本派生（2026-12-01 LSP 静默失联事故的回归闸）。
+
+    形态：`<事件名>_PREFIX` 常量 + 调用点插值。删掉前缀常量后该形态在命名层不可达，
+    A4 拦的是「有人又把它加回来」。
+    """
+
+    TS_DERIVED = (
+        "export const LSP_DIAG_EVENT_PREFIX = 'lsp-diagnostics-';\n"
+        "export const LSP_DIAG_EVENT = 'lsp-diagnostics';\n"
+    )
+
+    def setUp(self):
+        self.root = temp_repo(self)
+
+    def run_guard(self, files: dict):
+        make_repo(
+            self.root,
+            {
+                RUST_EVENTS: rust_const("TEAM_EVENT", "agent-team://event"),
+                TS_EVENTS: ts_const("AGENT_TEAM_EVENT", "agent-team://event"),
+                **files,
+            },
+        )
+        return subject.check(context(self.root))
+
+    def test_a_derived_prefix_constant_in_ts_is_a_violation(self):
+        result = self.run_guard({"src/shared/lspEvents.ts": self.TS_DERIVED})
+        self.assertEqual(result.verdict, VIOLATION)
+        message = " ".join(f.message for f in result.findings)
+        self.assertIn("A4", message)
+        # 文案必须指向具体文件，否则修的人要自己全仓搜。
+        self.assertIn("src/shared/lspEvents.ts", message)
+
+    def test_a_derived_prefix_constant_in_rust_is_a_violation(self):
+        result = self.run_guard(
+            {
+                "src-tauri/src/lsp/types.rs": (
+                    'pub const LSP_DIAG_EVENT_PREFIX: &str = "lsp-diagnostics-";\n'
+                )
+            }
+        )
+        self.assertEqual(result.verdict, VIOLATION)
+        self.assertTrue(
+            any("A4" in f.message and "types.rs" in f.message for f in result.findings),
+            result.findings,
+        )
+
+    def test_the_marker_in_a_comment_is_also_a_violation(self):
+        """注释也算：该标识符本身就是回归入口（「留着备用」的下一条提交就复活它）。"""
+        result = self.run_guard(
+            {"src/shared/utils/x.ts": "// 历史上的 LSP_DIAG_EVENT_PREFIX 已删除\n"}
+        )
+        self.assertEqual(result.verdict, VIOLATION)
+
+    def test_a_literal_event_name_passes(self):
+        """正例：名字是字面量常量、身份在载荷里 —— 全仓当前形态。"""
+        result = self.run_guard(
+            {
+                "src/shared/lspEvents.ts": (
+                    "export const LSP_DIAG_EVENT = 'lsp-diagnostics';\n"
+                    "export function sub(path: string) {\n"
+                    "  return listen(LSP_DIAG_EVENT, (e) => e.payload.projectPath === path);\n"
+                    "}\n"
+                )
+            }
+        )
+        self.assertEqual(result.verdict, PASS, result.findings)
+
+
 if __name__ == "__main__":
     unittest.main()

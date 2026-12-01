@@ -4,23 +4,29 @@ use crate::AppError;
 
 // ── LSP Event Constants ─────────────────────────────────────────────────
 // Single source of truth for all LSP-related event names emitted to the frontend.
+//
+// **事件名是协议常量，身份随载荷走**（红线 5）：项目路径由用户/操作系统决定，字母表
+// 无界（空格 / `.` / `\` / `$` …），而 Tauri 2 只接受 `[alnum - / : _]`。把路径拼进
+// 名字会让订阅在「项目名含特殊符号」时**整体失效**（`Event name must include only
+// alphanumeric characters, -, /, : and _`）。因此这四个名字里不含任何插值，
+// 跨项目路由由载荷的 `projectPath` 字段承担（前端唯一收口：`lspEventStream.ts`）。
 
-/// Prefix for LSP diagnostic events: `lsp-diagnostics-{project_path}`.
-pub const LSP_DIAG_EVENT_PREFIX: &str = "lsp-diagnostics-";
+/// LSP 诊断推送事件：`lsp-diagnostics`（载荷 `{ projectPath, uri, diagnostics, version }`）。
+pub const LSP_DIAG_EVENT: &str = "lsp-diagnostics";
 
-/// Prefix for LSP progress events: `lsp-progress-{project_path}`.
-pub const LSP_PROGRESS_EVENT_PREFIX: &str = "lsp-progress-";
+/// LSP work-done 进度事件：`lsp-progress`
+/// （载荷 `{ projectPath, languageId, token, kind, message, percentage }`）。
+pub const LSP_PROGRESS_EVENT: &str = "lsp-progress";
 
-/// Prefix for `workspace/applyEdit` requests forwarded to the frontend:
-/// `lsp-apply-edit-{project_path}`.
+/// 服务端 `workspace/applyEdit` 请示的转发事件：`lsp-apply-edit`。
 /// The server asks the client to apply a WorkspaceEdit; we hand it to the
-/// editor instead of answering MethodNotFound (frontend mirror:
-/// `src/shared/events.ts` `LSP_APPLY_EDIT_EVENT_PREFIX`).
-pub const LSP_APPLY_EDIT_EVENT_PREFIX: &str = "lsp-apply-edit-";
+/// editor instead of answering MethodNotFound（载荷 `{ projectPath, languageId, edit }`，
+/// `edit` 为原始 `WorkspaceEdit`，后端不解析）。
+pub const LSP_APPLY_EDIT_EVENT: &str = "lsp-apply-edit";
 
-/// Prefix for LSP session lifecycle events: `lsp-session-{project_path}`.
-/// (frontend mirror: `src/shared/events.ts` `LSP_SESSION_EVENT_PREFIX`).
-pub const LSP_SESSION_EVENT_PREFIX: &str = "lsp-session-";
+/// LSP 会话生命周期事件：`lsp-session`
+/// （载荷 `{ projectPath, languageId, status, message, progressPct }`）。
+pub const LSP_SESSION_EVENT: &str = "lsp-session";
 
 /// Auto-install progress event: `lsp-install-progress`
 /// (frontend mirror: `src/shared/events.ts` `LSP_INSTALL_PROGRESS_EVENT`).
@@ -255,27 +261,17 @@ fn extract_version_token(s: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// 事件名 / 前缀是对外协议（前端 `src/shared/events.ts` 镜像）。
-    /// 值一旦漂移，前端 `listen` 会**静默失联** —— 历史上 `LSP_PROGRESS_EVENT_PREFIX`
-    /// 就曾写成 `lsp-project-`（与实际 emit 的 `lsp-progress-` 不符）。这里钉死线上格式。
+    /// 事件名是对外协议（前端 `src/shared/events.ts` 镜像）。
+    /// 值一旦漂移，前端 `listen` 会**静默失联** —— 历史上 `LSP_PROGRESS_EVENT`
+    /// 就曾写成 `lsp-project-`（与实际 emit 的 `lsp-progress` 不符）。这里钉死线上格式。
+    /// 四个名字都**不含插值**：身份走载荷 `projectPath`（路径字母表无界，Tauri 事件名
+    /// 只接受 `[alnum - / : _]`）。
     #[test]
     fn event_names_match_frontend_mirror() {
-        assert_eq!(
-            format!("{}{}", LSP_DIAG_EVENT_PREFIX, "/p"),
-            "lsp-diagnostics-/p"
-        );
-        assert_eq!(
-            format!("{}{}", LSP_PROGRESS_EVENT_PREFIX, "/p"),
-            "lsp-progress-/p"
-        );
-        assert_eq!(
-            format!("{}{}", LSP_SESSION_EVENT_PREFIX, "/p"),
-            "lsp-session-/p"
-        );
-        assert_eq!(
-            format!("{}{}", LSP_APPLY_EDIT_EVENT_PREFIX, "/p"),
-            "lsp-apply-edit-/p"
-        );
+        assert_eq!(LSP_DIAG_EVENT, "lsp-diagnostics");
+        assert_eq!(LSP_PROGRESS_EVENT, "lsp-progress");
+        assert_eq!(LSP_SESSION_EVENT, "lsp-session");
+        assert_eq!(LSP_APPLY_EDIT_EVENT, "lsp-apply-edit");
         assert_eq!(LSP_INSTALL_PROGRESS_EVENT, "lsp-install-progress");
         assert_eq!(LSP_PROFILE_EVENT, "lsp-project-profile");
     }
