@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "状态来源与仲裁的唯一契约（rank / 轮次 / 不变量），本任务改的就是它的生产者契约"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "watcher 线程与 tick 的既有语义（100ms 轮询、不新开线程）"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "platform/ 与 terminal/services.rs 的落点规则（红线 10）"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 用例的夹具与断言约定"}
