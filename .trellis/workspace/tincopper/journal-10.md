@@ -647,3 +647,38 @@ Session summary was not supplied.
 ### Next Steps
 
 - 真机验证：含空格/点的项目下 LSP chip/波浪线/自动导包；建议另立任务把 lint_fe 冷缓存预算从 300s 调到 600s
+
+
+## Session 530: LSP 失败即时可归属：拒绝超时化、绑定身份、记住失败、只报一次
+<!-- trellis-session: v=2 fp=802b5d9466241807 -->
+
+**Date**: 2026-12-02
+**Task**: LSP 失败即时可归属：拒绝超时化、绑定身份、记住失败、只报一次
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- 前端：错误响应按原请求 id 归属；initializing 每 client 观察一次并以句柄失效；池生命周期（release/invalidate）绑定 acquire 身份；事件名常量 + 单 hub 过滤；LSP IPC 错误带 [lsp-ipc] 命令名并只落日志。后端：新增 creation_failure 冷却（30s，单写点），重启/停止/停用清缓存。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1979eaff` | fix(lsp): fail fast, attribute errors, and stop retrying spawns |
+| `07199835` | chore(guards): raise the frontend lint budget to cover cold caches |
+
+### Testing
+
+- [OK] pnpm check:quick 43/43；cargo test --lib lsp 330；vitest lsp+shared 1319；clippy/tsc/eslint clean
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机：Lua 项目开文件应零 toast（chip 显示原因）；确认无重复通知；确认 Retry 能重新尝试
