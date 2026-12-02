@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 530
+- **Total Sessions**: 531
 - **Last Active**: 2026-12-02
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~684 | Active |
+| `journal-10.md` | ~722 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 531 | 2026-12-02 | live-sessions: /new 后会话行改绑（现象 A/B） | - | `main` |
 | 530 | 2026-12-02 | LSP 失败即时可归属：拒绝超时化、绑定身份、记住失败、只报一次 | `1979eaff`, `07199835` | `main` |
 | 529 | 2026-12-01 | LSP 事件名常量 + 载荷身份：消灭路径派生事件名 | - | `main` |
 | 528 | 2026-12-01 | 会话状态四条缺陷收尾：边沿 vs 电平、来源发言范围、pi/OMP 开工腿 | `cf336ab7` | `main` |

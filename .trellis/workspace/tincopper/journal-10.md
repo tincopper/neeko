@@ -682,3 +682,41 @@ Session summary was not supplied.
 ### Next Steps
 
 - 真机：Lua 项目开文件应零 toast（chip 显示原因）；确认无重复通知；确认 Retry 能重新尝试
+
+
+## Session 531: live-sessions: /new 后会话行改绑（现象 A/B）
+<!-- trellis-session: v=2 fp=ae4ac193a23b9530 -->
+
+**Date**: 2026-12-02
+**Task**: live-sessions: /new 后会话行改绑（现象 A/B）
+**Branch**: `main`
+
+### Summary
+
+把「行」与「会话」拆成两层身份：CLI 在同一 PTY 内 new 换会话时，原子改绑 native id、标题回落与轮次坐标，恢复目标与侧栏标题同时跟上。
+
+### Main Changes
+
+- Registry::record_native_session_id 改为真值表 + ReportAuthority 门槛（只认权威事件改绑），新增 rebind_conversation 原子转移
+- wiring::hooks::project 把 authoritative_signal 算一次、用两次；身份写入必须排在 resolve_title 之前
+- 新增 title::survives_conversation_switch：User 标题跨换会话存活，其余来源回落占位
+- 改绑 bump 版本（native_session_id 在 wire 上，任务面板用它铸 conversation 定位键）；首次记录仍不 bump
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test：3574 lib + 120 集成全绿（新增 8 条 live_sessions/title 用例）
+- [OK] 变异验证三条全红：allows_rebind 恒 true / 恒 false / 身份写入挪到标题解析之后
+- [OK] pnpm check:quick 绿（15 条护栏；改动只含 .rs，前端无改动）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收：/new → 关 tab → 点行恢复应打开新会话；/new → 新一轮标题应更新；先改名再 /new 手动名保留
+- 第二个 CLI 形态（claude 兼容面 UserPromptSubmit 与 pi turn_started/agent_settled）各验一遍

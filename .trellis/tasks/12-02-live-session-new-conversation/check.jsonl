@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "被改写的旧判据「原生 id 不进 wire / 不 bump」的落点"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "质量门禁与 check:quick 的覆盖边界（Rust 单测不在 quick 内）"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "会话行恢复/重建的三级降级（现象 A 的消费侧）"}

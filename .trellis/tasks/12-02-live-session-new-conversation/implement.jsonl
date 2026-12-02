@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "注册表不变量与状态仲裁（本任务在此加「身份可改绑」一条）"}
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "hook 上报契约、来源门与子会话门（权威位判据的前置条件）"}
+{"file": ".trellis/spec/backend/session-title-domain.md", "reason": "标题阶梯与准入/覆盖序（新增 User 跨会话存活判据）"}
+{"file": ".trellis/spec/backend/persistence-and-cache.md", "reason": "写穿投影与 persist_gate 的顺序约束（rebind 落盘）"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "红线 3：锁内只做 map 操作，阻塞 IO 在锁外"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 夹具与变异验证约定"}
