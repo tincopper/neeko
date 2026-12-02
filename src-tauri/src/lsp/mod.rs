@@ -6,6 +6,8 @@ pub(crate) mod attempt_diagnostics;
 pub mod boot;
 /// Tauri command handlers for LSP operations.
 pub mod commands;
+/// 创建失败的负缓存（I4：冷却窗口内不重复探测 / spawn）。
+pub(crate) mod creation_failure;
 /// Diagnostic pub/sub event bus.
 pub mod diag_bus;
 /// didOpen 唯一入口（见模块头注释）。

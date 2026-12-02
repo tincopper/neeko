@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import type { FileContent } from '@/shared/types';
+import { LSP_IPC_ERROR_PREFIX } from '@/shared/utils/errorReporting';
+import { tagIpcError } from '@/shared/utils/ipcError';
 
 import type {
   LspAttemptOutcome,
@@ -14,6 +16,25 @@ import type { LspExtensionMapEntryDto } from './lspApiTypes';
 
 export type { LspAttemptOutcome, LspServerInfo, LspServerLogEntry };
 
+/**
+ * LSP IPC 失败的统一包装：错误带 `[lsp-ipc] <command>` 前缀。
+ *
+ * 两个目的：
+ * - **归属**：未处理 rejection 的日志能看出是哪个命令失败（裸字符串无法归因）；
+ * - **不重复提示**：该域的用户可见面是状态栏 chip + View Logs（后端 `lsp-session`
+ *   error 事件驱动）；全局 toast 再报一次就是同一条失败的两个提示
+ *   （2026-12-02 真机：`Frontend Error` 与 `LSP Connection Error` 内容逐字相同）。
+ *   前缀由 `errorReporting.isLogOnlyError` 消费（日志保留，不弹 toast）。
+ *
+ * 本函数**不含逻辑**：拼装与归一化在 `shared/utils/ipcError.tagIpcError`（可复用），
+ * 前缀是 `errorReporting` 的具名策略常量（单一源）。
+ */
+function lspInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return invoke<T>(command, args).catch((err: unknown) => {
+    throw tagIpcError(LSP_IPC_ERROR_PREFIX, command, err);
+  });
+}
+
 export function lspRequest(
   projectPath: string,
   languageId: string,
@@ -21,7 +42,7 @@ export function lspRequest(
   // biome-ignore lint/suspicious/noExplicitAny: LSP params are dynamic
   params: any,
 ): Promise<any> {
-  return invoke('lsp_request', {
+  return lspInvoke('lsp_request', {
     projectPath,
     languageId,
     method,
@@ -36,7 +57,7 @@ export function lspNotification(
   // biome-ignore lint/suspicious/noExplicitAny: LSP params are dynamic
   params: any,
 ): Promise<void> {
-  return invoke('lsp_notification', {
+  return lspInvoke('lsp_notification', {
     projectPath,
     languageId,
     method,
@@ -45,28 +66,28 @@ export function lspNotification(
 }
 
 export function lspCloseSession(projectPath: string, languageId: string): Promise<void> {
-  return invoke('lsp_close_session', {
+  return lspInvoke('lsp_close_session', {
     projectPath,
     languageId,
   });
 }
 
 export function lspListSessions(): Promise<LspSessionInfo[]> {
-  return invoke<LspSessionInfo[]>('lsp_list_sessions');
+  return lspInvoke('lsp_list_sessions');
 }
 
 export function lspRestartSession(
   projectPath: string,
   languageId: string,
 ): Promise<LspSessionInfo> {
-  return invoke<LspSessionInfo>('lsp_restart_session', {
+  return lspInvoke('lsp_restart_session', {
     projectPath,
     languageId,
   });
 }
 
 export function lspStopSession(projectPath: string, languageId: string): Promise<void> {
-  return invoke('lsp_stop_session', {
+  return lspInvoke('lsp_stop_session', {
     projectPath,
     languageId,
   });
@@ -74,7 +95,7 @@ export function lspStopSession(projectPath: string, languageId: string): Promise
 
 /** Version / commit / date + memory snapshot for the per-server submenu footer. */
 export function lspGetServerInfo(projectPath: string, languageId: string): Promise<LspServerInfo> {
-  return invoke<LspServerInfo>('lsp_get_server_info', {
+  return lspInvoke('lsp_get_server_info', {
     projectPath,
     languageId,
   });
@@ -86,7 +107,7 @@ export function lspGetServerLogs(
   languageId: string,
   limit?: number,
 ): Promise<LspServerLogEntry[]> {
-  return invoke<LspServerLogEntry[]>('lsp_get_server_logs', {
+  return lspInvoke('lsp_get_server_logs', {
     projectPath,
     languageId,
     limit: limit ?? null,
@@ -95,12 +116,12 @@ export function lspGetServerLogs(
 
 /** Restart every active LSP session for a project. */
 export function lspRestartAllSessions(projectPath: string): Promise<void> {
-  return invoke('lsp_restart_all_sessions', { projectPath });
+  return lspInvoke('lsp_restart_all_sessions', { projectPath });
 }
 
 /** Stop every active LSP session for a project. */
 export function lspStopAllSessions(projectPath: string): Promise<void> {
-  return invoke('lsp_stop_all_sessions', { projectPath });
+  return lspInvoke('lsp_stop_all_sessions', { projectPath });
 }
 
 export interface LspGoToDefinitionResult {
@@ -123,7 +144,7 @@ export function lspGoToDefinition(
   character: number,
   probe = false,
 ): Promise<LspGoToDefinitionResult | null> {
-  return invoke<LspGoToDefinitionResult | null>('lsp_go_to_definition', {
+  return lspInvoke<LspGoToDefinitionResult | null>('lsp_go_to_definition', {
     projectPath,
     languageId,
     uri,
@@ -135,7 +156,7 @@ export function lspGoToDefinition(
 
 /** Detect languages from root markers; also activates project profile on the backend. */
 export function lspDetectProjectProfile(projectPath: string): Promise<ProjectLanguageProfile> {
-  return invoke<ProjectLanguageProfile>('lsp_detect_project_profile', { projectPath });
+  return lspInvoke<ProjectLanguageProfile>('lsp_detect_project_profile', { projectPath });
 }
 
 /**
@@ -146,7 +167,7 @@ export function lspCheckServerInstalled(
   languageId: string,
   projectPath?: string | null,
 ): Promise<boolean> {
-  return invoke<boolean>('lsp_check_server_installed', {
+  return lspInvoke<boolean>('lsp_check_server_installed', {
     languageId,
     projectPath: projectPath ?? null,
   });
@@ -157,12 +178,12 @@ export function lspCheckServerInstalled(
  * (custom servers override built-ins by extension).
  */
 export function lspResolveLanguage(filePath: string): Promise<string | null> {
-  return invoke<string | null>('lsp_resolve_language', { filePath });
+  return lspInvoke<string | null>('lsp_resolve_language', { filePath });
 }
 
 /** Built-in + custom extension map from the live backend registry. */
 export function lspGetExtensionMap(): Promise<LspExtensionMapEntryDto[]> {
-  return invoke<LspExtensionMapEntryDto[]>('lsp_get_extension_map');
+  return lspInvoke<LspExtensionMapEntryDto[]>('lsp_get_extension_map');
 }
 
 export interface LspExtensionConflictDto {
@@ -173,12 +194,12 @@ export interface LspExtensionConflictDto {
 
 /** Extensions claimed by more than one server (winner = last registration). */
 export function lspGetExtensionConflicts(): Promise<LspExtensionConflictDto[]> {
-  return invoke<LspExtensionConflictDto[]>('lsp_get_extension_conflicts');
+  return lspInvoke<LspExtensionConflictDto[]>('lsp_get_extension_conflicts');
 }
 
 /** Reload LSP settings from config.json into the backend registry. */
 export function lspApplySettings(): Promise<LspExtensionMapEntryDto[]> {
-  return invoke<LspExtensionMapEntryDto[]>('lsp_apply_settings');
+  return lspInvoke<LspExtensionMapEntryDto[]>('lsp_apply_settings');
 }
 
 /**
@@ -191,7 +212,7 @@ export function lspReadPreauthorizedFile(
   languageId: string,
   uri: string,
 ): Promise<FileContent> {
-  return invoke<FileContent>('lsp_read_preauthorized_file', {
+  return lspInvoke<FileContent>('lsp_read_preauthorized_file', {
     projectPath,
     languageId,
     uri,
@@ -209,7 +230,7 @@ export function lspReadClassFileContents(
   languageId: string,
   uri: string,
 ): Promise<{ content: string }> {
-  return invoke<{ content: string }>('lsp_read_class_file_contents', {
+  return lspInvoke<{ content: string }>('lsp_read_class_file_contents', {
     projectPath,
     languageId,
     uri,
@@ -223,5 +244,5 @@ export function lspReadClassFileContents(
  * 生效（`bundles` 在会话创建时求值）。
  */
 export function ensureJavaDebugBundle(): Promise<string> {
-  return invoke<string>('java_debug_ensure_bundle');
+  return lspInvoke<string>('java_debug_ensure_bundle');
 }

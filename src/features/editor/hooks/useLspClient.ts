@@ -1,11 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  acquireLspPlugin,
-  releaseLspClient,
-  useLspLinkHighlightExtension,
-  withJdtLinkHandler,
-} from '@/features/lsp';
+import { acquireLspPlugin, useLspLinkHighlightExtension, withJdtLinkHandler } from '@/features/lsp';
 import {
   claimDocumentOwnership,
   releaseDocumentOwnership,
@@ -75,19 +70,21 @@ export function useLspClient({
   useEffect(() => {
     if (!projectPath || !lspLanguageId || !fileUri) return;
 
-    const plugin = acquireLspPlugin(projectPath, lspLanguageId, fileUri);
+    // 句柄的 `release` 绑定到**本次**取到的 client：失效（initialize 失败）后它是
+    // no-op，不会把同 (project, language) 的新 client 减掉（见 CacheHandle）。
+    const handle = acquireLspPlugin(projectPath, lspLanguageId, fileUri);
     // 视图持有声明：必须在 CM 插件挂载（didOpen）**之前**发出 —— 否则请求可能先到，
     // 后端会用磁盘文本代开，服务器按旧文本报出错位诊断（谁编辑谁负责打开）。
     claimDocumentOwnership(projectPath, lspLanguageId, fileUri);
     // 按本视图注入 jdt 链接回调（共享 client 不持有宿主闭包）
-    const perFile = withJdtLinkHandler(plugin, onOpenJdtLink);
+    const perFile = withJdtLinkHandler(handle.extension, onOpenJdtLink);
     // Defer to avoid sync setState in effect
     Promise.resolve().then(() => setLspClientExt([perFile]));
 
     return () => {
       setLspClientExt([]);
       releaseDocumentOwnership(projectPath, lspLanguageId, fileUri);
-      releaseLspClient(projectPath, lspLanguageId);
+      handle.release();
     };
   }, [projectPath, lspLanguageId, fileUri, onOpenJdtLink]);
 

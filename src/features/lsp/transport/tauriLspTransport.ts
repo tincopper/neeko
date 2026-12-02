@@ -5,7 +5,6 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 
 import { resolveEditorViewFromUri } from '@/features/editor/api/editorViews';
 import { LSP_APPLY_EDIT_EVENT, LSP_DIAG_EVENT } from '@/shared/events';
-import { useNotificationStore } from '@/shared/store/notificationStore';
 
 import { applyWorkspaceEdit, targetUrisOf, type LspWorkspaceEdit } from '../hooks/lspWorkspaceEdit';
 import { isVirtualDocLifecycleMessage } from '../jdt/jdtUtils';
@@ -27,6 +26,21 @@ interface LspApplyEditEvent {
 }
 
 /**
+ * JSON-RPC 消息的请求 id（`number | string`）；通知 / 畸形载荷 → `null`。
+ *
+ * **禁止用 falsy 判断**：`id: 0` 是合法请求 id（客户端从 0 开始发号），
+ * `if (!id)` 会把它当成「无 id」而静默丢掉归属 —— 该请求只能挂到 15s 超时。
+ */
+function messageIdOf(message: string): string | number | null {
+  try {
+    const id = (JSON.parse(message) as { id?: unknown }).id;
+    return typeof id === 'number' || typeof id === 'string' ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Bridges @codemirror/lsp-client to Neeko's Rust LSP backend via Tauri IPC.
  *
  * - `send()` fires an async Tauri invoke; responses are delivered
@@ -43,7 +57,6 @@ export class TauriLspTransport implements Transport {
   private destroyed = false;
   /** DEV 探针：在途 completion 请求 id（响应回来时据此识别并摘要）。 */
   private pendingCompletionIds = new Set<string | number>();
-
   constructor(
     private projectPath: string,
     private languageId: string,
@@ -86,6 +99,9 @@ export class TauriLspTransport implements Transport {
         // 非 JSON 载荷：忽略探针，不影响调用。
       }
     }
+    // 归属知识在这里：请求 id 只有本层看得到（invoke 的返回值 / 异常不带它）。
+    // 只在**失败路径**解析：didChange 全量同步可达数 MB，逐条 `JSON.parse` 是白付的
+    // 主线程成本。
     invoke<string>('lsp_transport', {
       projectPath: this.projectPath,
       languageId: this.languageId,
@@ -103,16 +119,20 @@ export class TauriLspTransport implements Transport {
       .catch((err) => {
         // DEV 探针：失败的请求不会回包，其 id 再也匹配不上 —— 清掉避免集合无界增长。
         this.pendingCompletionIds.clear();
+        // 只落日志：用户可见面是状态栏 chip + View Logs（后端 `lsp-session` error
+        // 事件驱动）。这里再发一条通知 = 同一次失败的两个提示（2026-12-02 真机：
+        // `LSP Connection Error` 与全局 `Frontend Error` 内容逐字相同）。
         console.error('[TauriLspTransport] send error:', err);
-        useNotificationStore.getState().addNotification({
-          type: 'error',
-          title: 'LSP Connection Error',
-          message: String(err),
-        });
-        // Synthesize a JSON-RPC error response so the client can handle it
+        const requestId = messageIdOf(message);
+        // 通知没有响应通道：合成 `id: null` 的 error 响应只会让客户端
+        // warn「response for non-existent request null」。
+        if (requestId == null) return;
+        // I1 + I2：失败必须**按原 id** 归属。`id: null` 对请求非法 ——
+        // lsp-client 按 `r.id == value.id` 匹配，匹配不到就把该请求挂到自己的
+        // 15s 超时才抛出裸 `Request timed out`（真实原因丢失）。
         const errorResponse = JSON.stringify({
           jsonrpc: '2.0',
-          id: null,
+          id: requestId,
           error: { code: -32603, message: String(err) },
         });
         for (const h of this.handlers) {

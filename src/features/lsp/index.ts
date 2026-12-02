@@ -7,7 +7,7 @@
  * - 纯协议工具（LSP position 换算等）在 `@/shared/utils/lspPosition`。
  */
 
-export { acquireLspPlugin, releaseLspClient } from './hooks/lspClientManager';
+export { acquireLspPlugin, type LspPluginHandle } from './hooks/lspClientManager';
 export { lspDiagnosticsProjection } from './hooks/lspDiagnosticsProjection';
 export { withJdtLinkHandler } from './hooks/lspHoverExtension';
 // 编辑器内 quickfix（hover 提示 / 键位 / gutter 灯泡）：由 editor 域的装配处调用

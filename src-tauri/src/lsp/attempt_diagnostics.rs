@@ -144,6 +144,12 @@ impl AttemptDiagnosticsStore {
     pub(crate) fn len(&self) -> usize {
         self.entries.lock().map(|m| m.len()).unwrap_or(0)
     }
+
+    /// 测试夹具：当前代的句柄（用例据此用 `Arc::ptr_eq` 断言「没有换代」）。
+    #[cfg(test)]
+    pub(crate) fn handle_for_test(&self, key: &str) -> Option<Arc<AttemptDiagnostics>> {
+        self.entries.lock().ok()?.get(key).cloned()
+    }
 }
 
 #[cfg(test)]

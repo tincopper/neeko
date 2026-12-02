@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "LSP 会话创建/关闭语义 + 「失败诊断归属」整节（证据锚定身份键、终态单写者）。本任务给 get_or_create_session 加负缓存、给 close_session_for_restart 加清除点，必须守住该节的不变量。文件大（注入会截断）——直接打开读「失败诊断归属」与 §7 常见坑"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "IPC 封装与事件契约（事件名常量 / 身份进载荷）。本任务改 TauriLspTransport 的错误响应归属与通知去重，属于同一层的协议契约"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 用例约定：纯函数优先、不依赖真实时钟/进程。冷却判据必须抽成可注入 now 的纯逻辑，并在 manager 层用 Arc 身份断言「未重新 begin」"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "vitest 用例形态：mock 生命周期、模块级状态重置（pool / hub）与异步句柄落地时机"}

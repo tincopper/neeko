@@ -13,6 +13,8 @@ vi.mock('@codemirror/lsp-client', () => {
       closeFile: () => {},
       openFile: () => {},
     };
+    // 真实 `LSPClient` 的公开字段（index.d.ts）：acquireLspPlugin 必须能挂 handler。
+    initializing: Promise<null> = Promise.resolve(null);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     constructor(cfg: any) {
       this.lastExtensions = cfg.extensions ?? [];
@@ -58,11 +60,7 @@ vi.mock('../lspHoverExtension', () => ({
 
 import { signatureHelp } from '@codemirror/lsp-client';
 
-import {
-  acquireLspPlugin,
-  releaseLspClient,
-  __resetLspClientPoolForTests,
-} from '../lspClientManager';
+import { acquireLspPlugin, __resetLspClientPoolForTests } from '../lspClientManager';
 
 describe('lspClientManager.signatureHelp wiring', () => {
   beforeEach(() => {
@@ -84,24 +82,24 @@ describe('lspClientManager.signatureHelp wiring', () => {
   });
 
   it('should_return_a_callable_plugin_after_acquire', () => {
-    // The public contract: acquireLspPlugin returns a CM6 plugin extension.
-    // We assert the returned value is the one our MockLSPClient.plugin()
-    // produces, and that it is stable across calls for the same key.
+    // The public contract: acquireLspPlugin returns a handle whose `extension`
+    // is the CM6 plugin produced by MockLSPClient.plugin().
     const first = acquireLspPlugin('/proj2', 'typescript', 'file:///proj2/app.tsx');
-    expect(first).toBeTruthy();
-    expect((first as any).mocked).toBe('pluginExtension');
+    expect(first.extension).toBeTruthy();
+    expect((first.extension as any).mocked).toBe('pluginExtension');
 
     // Re-acquire the same key — should return a plugin extension of the
     // same shape (cache hit on the bundle, so MockLSPClient is not
     // re-instantiated).
     const second = acquireLspPlugin('/proj2', 'typescript', 'file:///proj2/app.tsx');
-    expect(second).toStrictEqual(first);
+    expect(second.extension).toStrictEqual(first.extension);
   });
 
   it('should_release_without_throwing', () => {
-    // Release path must not throw even when called after acquire.
-    acquireLspPlugin('/proj3', 'python', 'file:///proj3/main.py');
-    expect(() => releaseLspClient('/proj3', 'python')).not.toThrow();
+    // 句柄的 `release` 必须可重复调用且不抛（幂等由池保证）。
+    const handle = acquireLspPlugin('/proj3', 'python', 'file:///proj3/main.py');
+    expect(() => handle.release()).not.toThrow();
+    expect(() => handle.release()).not.toThrow();
   });
 
   it('should_reset_pool_cleanly', () => {

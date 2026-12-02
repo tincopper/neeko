@@ -347,6 +347,44 @@ worktree 视图下把单元相对路径拼到主仓根，同文件判定恒不�
 
 ---
 
+## LSP 请求失败：响应必须可归属（2026-12-01）
+
+LSP 客户端（`@codemirror/lsp-client`）对每个请求起超时计时器，`receiveMessage` 按 `r.id == value.id`
+匹配 pending request。因此**任何「失败但不带原 id 的响应」都退化成 15s 超时**，而真实原因
+（服务器未装 / spawn 失败 / 插件缺失）全部丢失 —— 2026-12-01 真机：Lua 项目每开一个文件
+弹一条 `[Frontend Error] LSP request timed out`。
+
+契约（`transport/tauriLspTransport.ts`）：
+
+1. `invoke('lsp_transport')` 失败时，从 message 取 `id`（`typeof id === 'number' | 'string'`，
+   **`id: 0` 合法**）→ 合成**同 id** 的 JSON-RPC error 响应；
+2. **通知（无 id）不得合成响应** —— 通知本无响应通道，合成只会让客户端
+   `warn response for non-existent request null`；
+3. 失败上报按 `(projectPath, languageId)` 的 **episode** 去重（成功响应即复位），
+   粒度不能用 transport 实例（失败的 client 会被池失效替换成新实例）；
+4. `client.initializing`（`index.d.ts:299`）**必须**有 catch —— 否则 initialize 失败就是
+   unhandled rejection → 全局 toast。失败只落日志，用户可见面是状态栏 chip；
+5. 池的**两条**生命周期操作都绑定到本次 acquire（`CacheHandle.release` / `.invalidate`），
+   不得按 key：条目失效删除后同 key 会建新条目，旧句柄按 key 归还/失效会把**新**条目
+   减掉或删掉 → 正在用的 client 被提前销毁，或刚建好的 client 当场被判死。
+
+### 与「api 层只做 invoke 封装」的关系（显式例外）
+
+`lspApi` 的每个函数都经 `lspInvoke`，而后者 `.catch` 一次。按本文件「API 函数设计原则 4」
+（函数仅做 invoke 封装、不含错误处理），这需要显式说明：
+
+- **机制**住 `shared/utils/ipcError.tagIpcError`（域无关、可复用：拼「域前缀 + 命令名」，
+  原因归一化复用 `errorMessageOf`，绝不产出 `[object Object]`）；
+- **策略**住 `shared/utils/errorReporting`（哪些前缀只落日志不弹 toast，单一源）；
+- `lspApi` 只做**组合**（三行），不持有判定逻辑。
+
+归属信息（命令名）只有 IPC 边界知道，所以这一跳只能在这一层；把它抽成可复用机制 + 具名策略
+常量后，api 层既没有"重新长出业务逻辑"，下一个域也能直接复用。
+
+详见 `backend/lsp-domain.md`「失败路径必须响应 / 归属 / 记忆」。
+
+---
+
 ## 场景：终端 IME 输入单一状态机契约（xterm.js owning composition）
 
 ### 1. Scope / Trigger

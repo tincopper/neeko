@@ -59,6 +59,61 @@ describe('reportFrontendError', () => {
     );
   });
 
+  /// 2026-12-02 真机：JSON-RPC 错误（普通对象）经 `String()` 变成 `[object Object]`，
+  /// 用户完全看不到原因。对象带 `message` 时必须取它（那是真实原因）。
+  it('对象 reject 取 message（JSON-RPC 错误不再 [object Object]）', () => {
+    reportFrontendError('test.source', {
+      code: -32603,
+      message: 'LSP error: lua-language-server not found',
+    });
+
+    expect(mockedInvoke).toHaveBeenCalledWith(
+      'log_frontend_error',
+      expect.objectContaining({ message: 'LSP error: lua-language-server not found' }),
+    );
+    expect(mockNotify).toHaveBeenCalledWith('LSP error: lua-language-server not found');
+  });
+
+  it('无 message 的对象退化为有界 JSON（至少能看到形状）', () => {
+    reportFrontendError('test.source', { code: -32603 });
+
+    expect(mockedInvoke).toHaveBeenCalledWith(
+      'log_frontend_error',
+      expect.objectContaining({ message: '{"code":-32603}' }),
+    );
+  });
+
+  /// 用户直接诉求（2026-12-02）：「这种错误就不要报了，都看不到是什么内容」。
+  /// 归一化后仍无内容的（`[object Object]` / `{}`）**只落日志**——提示本身不能带行动信息时，
+  /// 弹出来只会训练用户忽略所有提示。
+  it('无内容的错误只落日志、不弹 toast', () => {
+    reportFrontendError('test.source', {});
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    expect(mockNotify).not.toHaveBeenCalled();
+
+    resetFrontendErrorThrottle();
+    reportFrontendError('test.source', '[object Object]');
+    expect(mockedInvoke).toHaveBeenCalledTimes(2);
+    expect(mockNotify).not.toHaveBeenCalled();
+  });
+
+  /// 域级豁免（I3）：LSP 失败的用户可见面是状态栏 chip + View Logs；全局 toast 再报一次
+  /// 就是同一条失败的两个提示（2026-12-02 真机：两条通知内容逐字相同）。
+  it('LSP IPC 失败只落日志（该域有 chip 作为用户面）', () => {
+    reportFrontendError(
+      'unhandledrejection',
+      new Error('[lsp-ipc] lsp_request: LSP error: Failed to run lua-language-server'),
+    );
+
+    expect(mockedInvoke).toHaveBeenCalledWith(
+      'log_frontend_error',
+      expect.objectContaining({
+        message: '[lsp-ipc] lsp_request: LSP error: Failed to run lua-language-server',
+      }),
+    );
+    expect(mockNotify).not.toHaveBeenCalled();
+  });
+
   it('同 source 5s 内节流只上报一次', () => {
     reportFrontendError('test.source', 'a');
     reportFrontendError('test.source', 'b');

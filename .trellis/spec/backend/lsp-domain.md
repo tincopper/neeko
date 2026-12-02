@@ -330,6 +330,12 @@ syntax-error（缺分号必须显示），也不让陈旧 E0425 覆盖跟随正�
    （多一次序列化是有意的 —— 不知道长度就无法判定）。**超限直接失败、不截断**：截断的 JSON
    会让前端解析出半个结果，比明确报错更难诊断。新增「原样转发服务器响应」的命令时必须过这个口。
 
+10. **`id: null` 的 error 响应等于没响应**（12-01-lsp-failure-attribution）：
+    `@codemirror/lsp-client` 的 `receiveMessage` 按 `r.id == value.id` 匹配 pending request，
+    `null` 匹配不到 → 该请求挂到自身 `timeout`（默认 15s）才抛裸 `Request timed out`，
+    而真实原因（spawn 失败 / 插件缺失）全部丢失。合成错误响应必须带**原请求 id**，
+    通知（无 id）则不得合成 —— 详见「失败路径必须响应 / 归属 / 记忆」。
+
 ## 失败诊断归属：证据锚定身份键（10-10-lsp-failure-diagnostics-ownership，勿回退）
 
 > 事故：项目用 `rust-toolchain.toml` 钉的 toolchain 未装 rust-analyzer 组件，rustup 代理
@@ -408,6 +414,55 @@ syntax-error（缺分号必须显示），也不让陈旧 E0425 覆盖跟随正�
 ① DAP `stderr_buf` 的无界 `String`（`dap/transport.rs`）；② 终端任务域（任务进程失败后的
 日志可达性）；③ 会话列表 / chip 需要失败尝试（把 `session_store` 与诊断合并为 per-key cell）。
 未命中前不动（YAGNI）。
+
+## 失败路径必须响应 / 归属 / 记忆（12-01-lsp-failure-attribution）
+
+> 事故：Lua 项目没装 `lua-language-server`（且无自动安装方式）。每开一个文件弹
+> `[Frontend Error] LSP request timed out`，恰好 15s。后端早已 `emit_session_error`（chip 正确），
+> 但前端在三处把失败丢了，且后端每条消息都重试一次 probe+spawn。
+
+LSP 是请求-响应协议：客户端对每个请求起计时器，**服务器侧任何「失败但不响应」的路径在客户端
+都等价于「服务器挂死」**。因此失败处理的正确性判据是四条不变量，不是「有没有记日志」：
+
+| # | 不变量 | 违反后果 |
+| --- | --- | --- |
+| I1 完备性 | 每个请求必须得到恰好一个响应（result 或 error），或被显式取消 | 退化为超时；原因丢失 |
+| I2 归属 | error 响应必须携带**原请求 id**（`id: null` 只对通知 / 解析错误合法） | 客户端匹配不到 → 等同 I1 违反 |
+| I3 一次可见 | 一次失败场景一条用户可见信号，落在 chip + View Logs | 每文件一条 toast → 用户开始忽略所有 toast |
+| I4 记忆 | 同 (project, language) 的创建失败在显式重试前不重复探测 / spawn | 每次 hover / didOpen 都起一次真实进程 |
+
+**前端（`transport/tauriLspTransport.ts` + `hooks/lspClientManager.ts`）**
+
+> 后端如何分类「请求级 vs 会话级」失败、何时重启，见下文
+> 「请求级失败 vs 会话级失败」——本节只管**失败到达前端后**不得退化成超时。
+
+- `send()` 的 invoke 失败必须按 message 的 `id` 合成 error 响应（`typeof` 判据，**`id: 0` 合法**）；
+  无 id（通知）**不合成任何响应** —— 否则客户端会 warn `response for non-existent request null`。
+- 失败上报按 (projectPath, languageId) 的 **episode** 去重（成功即复位）。**不能用 transport
+  实例字段**：池失效让失败的 transport 变成一次性对象，实例级去重会退化成「每文件一条」。
+- `client.initializing` **必须有 catch**（`index.d.ts:299` 的公开字段，`connect()` 把 initialize
+  的 rejection 接到它）—— 无人接就是 unhandled rejection ⇒ 全局 toast。失败只落日志（chip 是
+  用户可见面），并 `handle.invalidate()`（**句柄绑定**，见下条）。
+- 池的**两条**生命周期操作都必须**绑定到本次 acquire**（`CacheHandle.release` /
+  `.invalidate`），不能按 key：失效删条目后同 key 会建新条目，旧持有者按 key 归还会把新条目
+  减到 0（正在用的 client 15s 后被销毁），按 key 失效则会把刚建好的新条目当场删掉
+  （该 key 永远起不来）。回归钉：`stale_release_does_not_release_a_new_entry_for_the_same_key`、
+  `stale_invalidate_does_not_destroy_a_new_entry_for_the_same_key`。
+  `release` 与 `invalidate` **不互斥**：文件可能在 initialize 还在飞时就关闭（已排 idle 销毁），
+  失败随后才到 —— 仍必须能吊销。
+
+**后端（`lsp/creation_failure.rs` + `manager.rs`）**
+
+- `CreationFailureCache`（`lookup(key, now)` 纯判据 + `record` + `clear` + `evict_project`），
+  `CREATION_FAILURE_COOLDOWN = 30s`。冷却命中在 `attempt_diag.begin` **之前**返回缓存错误 ——
+  零探测 / 零 spawn，且**不重置证据**（View Logs 仍看得到第一次失败）。
+- 清除点必须是**显式动作**且**在早退之前**：`close_session_impl`、`close_session_for_restart`
+  （失败时根本没有 session，现有 `let Some(session) = ... else { return }` 会直接返回）、
+  `close_sessions_for_project`、`stop_all_sessions_for_project`。
+- 失败文案用 `creation_failure_message()` 取 `AppError::Lsp` 的内层文案，否则会出现
+  `LSP error: LSP error: …` 双前缀（「第二次错误逐字相同」用例第一次运行就抓到了它）。
+
+**为什么不用「全局过滤 unhandledrejection」**：兜底必须保持兜底；修源头，不修告警器。
 
 ## 语言差异必须落在插件数据（新增 LS 零逻辑改动）
 

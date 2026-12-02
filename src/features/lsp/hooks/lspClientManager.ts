@@ -12,6 +12,11 @@ import { lspServerDiagnostics } from './lspServerDiagnostics';
 interface LspClientBundle {
   client: LSPClient;
   transport: TauriLspTransport;
+  /**
+   * `initializing` 失败处理器是否已挂。**每个 bundle 只挂一次**（首次 acquire 时），
+   * 不随文件数增长重复挂（否则同一失败会打 N 条日志）。
+   */
+  initFailureWatched?: boolean;
 }
 
 /** 重挂容忍补丁所需的 workspace 最小结构面（Workspace 基类的相关方法子集）。 */
@@ -103,13 +108,26 @@ export function lspRequestTimeoutMessage(method: string, err: unknown): string |
   return null;
 }
 
+/** JSON-RPC error 对象 → 可读原因（非对象 / 无 message 回退 `String(err)`）。 */
+function lspErrorMessageOf(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const message = (err as { message?: unknown }).message;
+    if (typeof message === 'string' && message.length > 0) return message;
+  }
+  return String(err);
+}
+
 /**
  * 标注 LSP 请求错误来源：`@codemirror/lsp-client` 的 `timeoutRequest` 只抛裸
  * `"Request timed out"`，方法名/功能上下文全部丢失 —— 全局错误提示只剩一句
  * 超时，用户无法定位是哪个功能。包装 `request`：超时时把 LSP 方法名（映射为
  * 友好功能名）附进错误信息。
+ *
+ * 同时统一错误形态：真实服务器的 JSON-RPC error 是**普通对象**（`{code, message}`），
+ * lsp-client 直接 reject 它 ⇒ 消费侧 `err instanceof Error` 恒 false、`String(err)`
+ * 得到 `[object Object]`（真实原因丢失）。非 Error 一律转成带方法与原因的 `Error`。
  */
-function annotateLspRequestErrors(client: LSPClient): void {
+export function annotateLspRequestErrors(client: LSPClient): void {
   if (typeof client.request !== 'function') {
     return;
   }
@@ -120,7 +138,10 @@ function annotateLspRequestErrors(client: LSPClient): void {
       if (timeoutMsg) {
         throw new Error(timeoutMsg);
       }
-      throw err;
+      if (err instanceof Error) {
+        throw err;
+      }
+      throw new Error(`LSP ${method} failed: ${lspErrorMessageOf(err)}`);
     });
 }
 
@@ -137,13 +158,24 @@ function annotateLspRequestErrors(client: LSPClient): void {
  * 差异，实际回调闭包持有 per-tab 的 projectId/filePath）。需要按视图注入的扩展由
  * 视图侧组装（见 `withJdtLinkHandler`）。
  */
+/**
+ * 一个文件视图拿到的 LSP 插件句柄。
+ *
+ * `extension` 注入 CodeMirror；`release` **只释放本次 acquire 的那一份** —— 失效
+ * （initialize 失败）后它是 no-op，不会把同 key 的新 client 减掉（见 `CacheHandle`）。
+ */
+export interface LspPluginHandle {
+  readonly extension: Extension;
+  release(): void;
+}
+
 export function acquireLspPlugin(
   projectPath: string,
   languageId: string,
   fileUri: string,
-): Extension {
+): LspPluginHandle {
   const key = clientKey(projectPath, languageId);
-  const bundle = pool.acquire(key, () => {
+  const handle = pool.acquire(key, () => {
     // timeout：插件声明优先（重冷启动服务器经 extension map 下发），否则通用 15s。
     const client = new LSPClient({
       // 注意：波浪线渲染**无需**在此挂 @codemirror/lint 的 linter()——首次
@@ -167,17 +199,27 @@ export function acquireLspPlugin(
     return { client, transport };
   });
 
-  return bundle.client.plugin(fileUri, languageId);
-}
+  const bundle = handle.value;
+  // I3/I5：initialize 的失败必须被**观察**（否则就是 unhandled rejection ⇒ 全局
+  // handler 弹 `[Frontend Error]` toast），且死 client 不得留在池里被复用。
+  //
+  // - 只在**首次** acquire 挂一次（bundle 自持标志）：多开文件不该重复挂/重复打日志；
+  // - 失效走**本次句柄**（`handle.invalidate`）而非 `invalidate(key)`：慢 initialize 的
+  //   迟到失败绝不能删掉同 key 的新条目（见 `CacheHandle` 的身份契约）；
+  // - 失败的用户可见面是状态栏 chip（后端 `lsp-session` error 事件驱动）—— 这里只
+  //   落日志，不弹通知/toast；失效而非立即重建（服务器仍不可用，重建只会变成重试风暴）。
+  if (!bundle.initFailureWatched) {
+    bundle.initFailureWatched = true;
+    void bundle.client.initializing.catch((err: unknown) => {
+      console.error(`[LSP] initialize failed (${languageId}):`, err);
+      handle.invalidate();
+    });
+  }
 
-/**
- * Release a reference to a shared LSP client.
- *
- * When the last file using this client is closed, destruction is delayed
- * so a quick re-acquire (tab switch / go-to-definition) reuses the client.
- */
-export function releaseLspClient(projectPath: string, languageId: string): void {
-  pool.release(clientKey(projectPath, languageId));
+  return {
+    extension: bundle.client.plugin(fileUri, languageId),
+    release: handle.release,
+  };
 }
 
 /** @internal test helper */

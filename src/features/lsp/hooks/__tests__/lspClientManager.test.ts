@@ -1,13 +1,25 @@
 import { setDiagnostics } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // 共享 client / transport 需要活体运行时：mock 掉，只验证"回调按视图注入"这一契约。
-const { MockLSPClient } = vi.hoisted(() => {
+const { MockLSPClient, MockTransport } = vi.hoisted(() => {
+  class MockTransport {
+    static instances: MockTransport[] = [];
+    destroy = vi.fn();
+    constructor() {
+      MockTransport.instances.push(this);
+    }
+  }
+
   class MockLSPClient {
     /** 捕获装配传入的扩展（供「linter 波浪线渲染器在位」行为测试使用）。 */
     static lastExtensions: unknown[] = [];
+    /** 新建过的 client（用例据此断言「失败后不复用」）。 */
+    static instances: MockLSPClient[] = [];
+    /** `connect` 行为：`fail` = initialize 立即 reject（服务器不可用现场）。 */
+    static connectBehavior: 'ok' | 'fail' = 'ok';
     /** workspace 存根：重挂容忍补丁会包装其 openFile。 */
     workspace = {
       getFile: () => null,
@@ -15,10 +27,18 @@ const { MockLSPClient } = vi.hoisted(() => {
       openFile: () => {},
     };
     serverCapabilities = {};
+    initializing: Promise<null> = Promise.resolve(null);
     constructor(options: { extensions?: unknown[] } = {}) {
       MockLSPClient.lastExtensions = options.extensions ?? [];
+      MockLSPClient.instances.push(this);
     }
-    connect(): void {}
+    connect(): void {
+      if (MockLSPClient.connectBehavior === 'fail') {
+        this.initializing = Promise.reject(
+          new Error('initialize failed: lua-language-server not found'),
+        );
+      }
+    }
     request(): Promise<null> {
       return Promise.resolve(null);
     }
@@ -26,7 +46,7 @@ const { MockLSPClient } = vi.hoisted(() => {
       return [];
     }
   }
-  return { MockLSPClient };
+  return { MockLSPClient, MockTransport };
 });
 vi.mock('@codemirror/lsp-client', () => ({
   LSPClient: MockLSPClient,
@@ -37,10 +57,10 @@ vi.mock('@codemirror/lsp-client', () => ({
   }),
   signatureHelp: () => [],
 }));
-vi.mock('../transport/tauriLspTransport', () => ({
-  TauriLspTransport: class {
-    destroy(): void {}
-  },
+// 路径相对**本测试文件**解析（vitest 语义）：从 `hooks/__tests__/` 上两级才到 `lsp/`。
+// 写成 `../transport/...` 会指到一个不存在的路径 —— mock 静默失效，池销毁打到真实 transport。
+vi.mock('../../transport/tauriLspTransport', () => ({
+  TauriLspTransport: MockTransport,
 }));
 
 import { applyBackendExtensionMap, getLspLanguageId } from '@/features/lsp/api/languageMap';
@@ -48,13 +68,30 @@ import { applyBackendExtensionMap, getLspLanguageId } from '@/features/lsp/api/l
 import {
   DEFAULT_LSP_REQUEST_TIMEOUT_MS,
   acquireLspPlugin,
+  annotateLspRequestErrors,
   lspClientTimeout,
   lspMethodLabel,
   lspRequestTimeoutMessage,
   makeWorkspaceTolerantToRemount,
-  releaseLspClient,
+  type LspPluginHandle,
 } from '../lspClientManager';
 import { jdtLinkHandlerFacet, withJdtLinkHandler } from '../lspHoverExtension';
+
+/**
+ * 句柄回收：`release` 绑定到**本次 acquire**（失效后是 no-op）。用例结束统一归还，
+ * 避免池里留下引用导致 idle 销毁定时器跨用例残留。
+ */
+const openHandles: LspPluginHandle[] = [];
+
+function acquire(projectPath: string, languageId: string, fileUri: string): LspPluginHandle {
+  const handle = acquireLspPlugin(projectPath, languageId, fileUri);
+  openHandles.push(handle);
+  return handle;
+}
+
+afterEach(() => {
+  for (const handle of openHandles.splice(0)) handle.release();
+});
 
 describe('lspClientTimeout', () => {
   afterEach(() => {
@@ -144,19 +181,11 @@ describe('withJdtLinkHandler — jdt 链接回调按视图注入（共享 client
   const HANDLER_A = (): void => {};
   const HANDLER_B = (): void => {};
 
-  afterEach(() => {
-    // 归还全部引用（'/p' 在两个用例里各 acquire 过一次），避免 idle 销毁定时器挂住测试进程。
-    releaseLspClient('/p', 'java');
-    releaseLspClient('/p', 'java');
-    releaseLspClient('/p2', 'java');
-    releaseLspClient('/p2', 'java');
-  });
-
   it('同一 project+language 的两个文件各拿到自己的回调（不再"首建捕获"）', () => {
     // 回归：曾把回调挂在共享 client 上（pool 工厂只跑一次）→ 只有首个 tab 的回调
     // 生效，其余 tab 的 hover 会带着首个 tab 的 projectId/filePath 跳转。
-    const pluginA = acquireLspPlugin('/p', 'java', 'file:///p/A.java');
-    const pluginB = acquireLspPlugin('/p', 'java', 'file:///p/B.java');
+    const pluginA = acquire('/p', 'java', 'file:///p/A.java').extension;
+    const pluginB = acquire('/p', 'java', 'file:///p/B.java').extension;
     const stateA = EditorState.create({ extensions: withJdtLinkHandler(pluginA, HANDLER_A) });
     const stateB = EditorState.create({ extensions: withJdtLinkHandler(pluginB, HANDLER_B) });
 
@@ -165,16 +194,141 @@ describe('withJdtLinkHandler — jdt 链接回调按视图注入（共享 client
   });
 
   it('未传回调 → facet 为空（调用方按缺失处理，不误跳）', () => {
-    const plugin = acquireLspPlugin('/p2', 'java', 'file:///p2/C.java');
+    const plugin = acquire('/p2', 'java', 'file:///p2/C.java').extension;
     const state = EditorState.create({ extensions: withJdtLinkHandler(plugin) });
 
     expect(state.facet(jdtLinkHandlerFacet)).toBeUndefined();
   });
 
   it('client 池不接受宿主回调（编译期无入口 → 不存在"首个 tab 独占"通道）', () => {
-    // 契约锚点：acquireLspPlugin 签名不含任何回调参数；这里断言其返回值就是
-    // client 自身的插件（mock 为 []），宿主扩展一律由视图侧组装。
-    expect(acquireLspPlugin('/p2', 'java', 'file:///p2/C.java')).toEqual([]);
+    // 契约锚点：acquireLspPlugin 签名不含任何回调参数；这里断言其 `extension`
+    // 就是 client 自身的插件（mock 为 []），宿主扩展一律由视图侧组装。
+    expect(acquire('/p2', 'java', 'file:///p2/C.java').extension).toEqual([]);
+  });
+});
+
+describe('annotateLspRequestErrors — JSON-RPC 错误必须变成 Error', () => {
+  /** `request` 只被包装，不需要真实 client：形状契约只有「有 request 方法」。 */
+  type RequestOnlyClient = { request: (method: string, params: unknown) => Promise<unknown> };
+
+  function wrap(request: RequestOnlyClient['request']): RequestOnlyClient {
+    const client: RequestOnlyClient = { request };
+    annotateLspRequestErrors(client as unknown as Parameters<typeof annotateLspRequestErrors>[0]);
+    return client;
+  }
+
+  /// 真实服务器回 error 时 lsp-client 把 `value.error`（**普通对象**）直接 reject：
+  /// 消费侧 `err instanceof Error` 恒 false、`String(err)` 得到 `[object Object]`。
+  /// 全局错误提示就会变成一句无信息的 `[object Object]`。
+  it('json_rpc_errors_surface_as_errors', async () => {
+    const client = wrap(() =>
+      Promise.reject({ code: -32603, message: 'lua-language-server not found' }),
+    );
+
+    const err: unknown = await client.request('textDocument/hover', {}).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('textDocument/hover');
+    expect((err as Error).message).toContain('lua-language-server not found');
+    expect((err as Error).message).not.toContain('[object Object]');
+  });
+
+  /// 超时映射是既有行为，不得被上面的改造覆盖掉。
+  it('timeout_mapping_is_preserved', async () => {
+    const client = wrap(() => Promise.reject(new Error('Request timed out')));
+
+    const err: unknown = await client
+      .request('textDocument/definition', {})
+      .catch((e: unknown) => e);
+
+    expect((err as Error).message).toBe('LSP request timed out (Go to Definition)');
+  });
+
+  /// 已经是 Error 的错误原样放行（不叠第二层文案）。
+  it('existing_errors_pass_through_unchanged', async () => {
+    const original = new Error('server crashed');
+    const client = wrap(() => Promise.reject(original));
+
+    const err: unknown = await client.request('textDocument/hover', {}).catch((e: unknown) => e);
+
+    expect(err).toBe(original);
+  });
+});
+
+describe('acquireLspPlugin — initialize 失败必须被观察且死 client 不得复用', () => {
+  /** 等宏任务：Node 在微任务队列排空后才派发 `unhandledRejection`。 */
+  const flushMacrotasks = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  beforeEach(() => {
+    MockLSPClient.instances.length = 0;
+    MockLSPClient.connectBehavior = 'ok';
+    MockTransport.instances.length = 0;
+  });
+
+  afterEach(() => {
+    MockLSPClient.connectBehavior = 'ok';
+  });
+
+  /// `client.initializing` 是 connect 的 rejection 接收口（index.d.ts:299）：
+  /// 无人 catch 就是 unhandled rejection ⇒ 全局 handler 弹 `[Frontend Error]` toast。
+  /// 失败只落日志（用户可见面是 chip），不得再产生第二条信号。
+  it('initialize_failure_is_observed', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    MockLSPClient.connectBehavior = 'fail';
+
+    acquire('/init-fail', 'lua', 'file:///init-fail/a.lua');
+    await flushMacrotasks();
+
+    process.off('unhandledRejection', onUnhandled);
+    expect(unhandled).toEqual([]);
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(String(errorSpy.mock.calls[0]?.[0])).toContain('lua');
+
+    errorSpy.mockRestore();
+  });
+
+  /// 死 client 不得留在池里：`initializing` 已 rejected ⇒ 后续 `request()` 恒失败，
+  /// 直到池条目 idle 销毁前该 (project, language) 永远不可用（用户点 Retry 也救不回）。
+  it('initialize_failure_invalidates_the_pool_entry', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    MockLSPClient.connectBehavior = 'fail';
+
+    const stale = acquire('/init-fail-2', 'lua', 'file:///init-fail-2/a.lua');
+    await flushMacrotasks();
+
+    expect(MockLSPClient.instances).toHaveLength(1);
+    // 失效 = 立即销毁（transport.destroy）并删条目，不等 15s 宽限
+    expect(MockTransport.instances[0]?.destroy).toHaveBeenCalledTimes(1);
+
+    // 下一次打开文件 ⇒ 新 client + 新 transport
+    const fresh = acquire('/init-fail-2', 'lua', 'file:///init-fail-2/b.lua');
+    expect(MockLSPClient.instances).toHaveLength(2);
+    expect(MockTransport.instances).toHaveLength(2);
+
+    // 旧句柄的归还不得碰到新条目（身份绑定，不是按 key 归还）
+    stale.release();
+    expect(MockTransport.instances[1]?.destroy).not.toHaveBeenCalled();
+
+    fresh.release();
+    errorSpy.mockRestore();
+  });
+
+  /// 成功路径不得被误失效：`initializing` resolve 后池条目继续复用（不新建 client）。
+  it('successful_initialize_keeps_the_pool_entry', async () => {
+    acquire('/init-ok', 'lua', 'file:///init-ok/a.lua');
+    await flushMacrotasks();
+    acquire('/init-ok', 'lua', 'file:///init-ok/b.lua');
+
+    expect(MockLSPClient.instances).toHaveLength(1);
+    expect(MockTransport.instances).toHaveLength(1);
   });
 });
 
@@ -214,10 +368,6 @@ describe('makeWorkspaceTolerantToRemount — 同 uri 重挂竞态容忍', () => 
 });
 
 describe('诊断渲染链 — 推送诊断在编辑器装配下渲染波浪线', () => {
-  afterEach(() => {
-    releaseLspClient('/pl', 'go');
-  });
-
   it('setDiagnostics 产生 cm-lintRange-error 装饰（自组装：无 linter 挂载亦渲染）', () => {
     // 验证渲染链自组装：编辑器装配（无 linter）下，首次 setDiagnostics 经
     // maybeEnableLint 自动追加 lint 渲染扩展（lintState.provide 提供 wavy
@@ -225,7 +375,7 @@ describe('诊断渲染链 — 推送诊断在编辑器装配下渲染波浪线',
     // （LS 会话未运行 / uri-version 不匹配被 serverDiagnostics 丢弃），
     // 而非渲染器缺失——归因见任务 design.md 勘误。
     // 注意：零长度文档下 0..3 诊断走 widget 路径而非 mark 波浪线，故 doc 必须有内容。
-    acquireLspPlugin('/pl', 'go', 'file:///pl/main.go');
+    acquire('/pl', 'go', 'file:///pl/main.go');
     const parent = document.createElement('div');
     // 装配数组里混有两类东西：CM 扩展 + `LSPClientExtension` 对象（如诊断护栏）。
     // 真实 `LSPClient` 会按 `notificationHandlers`/`clientCapabilities` 拆分，mock 不会

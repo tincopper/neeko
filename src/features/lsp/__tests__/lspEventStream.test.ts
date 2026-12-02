@@ -166,6 +166,18 @@ describe('lspEventStream hub', () => {
     warnSpy.mockRestore();
   });
 
+  /// 告警预算：坏载荷刷屏要压住，但不同批次的坏形态仍要能露面
+  /// （「只 warn 第一次」会把该事件之后的真实新故障永久静音）。
+  it('malformed_warnings_are_bounded_per_event', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    subscribeLspProjectEvent(LSP_DIAG_EVENT, '/p', () => {});
+
+    for (let i = 0; i < 6; i += 1) emit(LSP_DIAG_EVENT, { uri: 'file:///a.go' });
+
+    expect(warnSpy.mock.calls.length).toBe(3);
+    warnSpy.mockRestore();
+  });
+
   it('profile 事件同样按 projectPath 过滤（store 已无自己的比较）', () => {
     const cb = vi.fn();
     subscribeLspProjectEvent(LSP_PROFILE_EVENT, '/p', cb);

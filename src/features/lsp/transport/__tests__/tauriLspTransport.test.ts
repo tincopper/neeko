@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LSP_APPLY_EDIT_EVENT, LSP_DIAG_EVENT, LSP_PROGRESS_EVENT } from '@/shared/events';
 
@@ -24,8 +24,11 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 // 工厂会被提升：mock 实例必须用 `vi.hoisted()` 创建，测试体再注入一次性响应。
 // （不直接 import `@tauri-apps/api/core` —— 仓库 eslint 禁止绕过特性 API 封装。）
-const { invokeMock } = vi.hoisted(() => ({
+const { invokeMock, addNotificationMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(() => Promise.resolve('{}')),
+  // 通知中心是**唯一**用户可见的「失败上报」面（chip 由后端事件驱动）：
+  // 用例必须数它的调用次数，故 mock 实例要稳定（每次 getState 返回同一个 fn）。
+  addNotificationMock: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
@@ -38,7 +41,7 @@ vi.mock('@/shared/utils/safeUnlisten', () => ({
 }));
 
 vi.mock('@/shared/store/notificationStore', () => ({
-  useNotificationStore: { getState: () => ({ addNotification: vi.fn() }) },
+  useNotificationStore: { getState: () => ({ addNotification: addNotificationMock }) },
 }));
 
 describe('TauriLspTransport — 服务端推送必须补全 JSON-RPC 信封', () => {
@@ -276,6 +279,94 @@ describe('TauriLspTransport — 销毁后停止投递', () => {
 
     expect(listenHandlers[LSP_DIAG_EVENT]).toBeUndefined();
     expect(listenHandlers[LSP_APPLY_EDIT_EVENT]).toBeUndefined();
+  });
+});
+
+describe('TauriLspTransport — 失败必须即时 / 可归属 / 只报一次', () => {
+  const request = (id: number | string, method = 'textDocument/hover'): string =>
+    JSON.stringify({ jsonrpc: '2.0', id, method, params: {} });
+
+  beforeEach(() => {
+    __resetLspEventStreamForTests();
+    vi.clearAllMocks();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue('{}');
+    for (const key of Object.keys(listenHandlers)) delete listenHandlers[key];
+  });
+
+  // 本组用例会临时把 invoke 改成 reject：必须还原，避免污染同文件后续用例。
+  afterEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue('{}');
+  });
+
+  /// I2（归属）：`id: null` 对请求非法 —— lsp-client 按 `r.id == value.id` 匹配，
+  /// 匹配不到就把请求挂到自己的 15s 超时（错误原因丢失）。失败必须回**原 id**。
+  it('a_failed_request_rejects_with_its_own_id', async () => {
+    invokeMock.mockRejectedValueOnce(new Error('lua-language-server not found'));
+    const transport = new TauriLspTransport('/proj', 'lua');
+    const received: string[] = [];
+    transport.subscribe((m) => received.push(m));
+
+    transport.send(request(1, 'initialize'));
+
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    const response = JSON.parse(received[0]) as {
+      jsonrpc: string;
+      id: unknown;
+      error: { code: number; message: string };
+    };
+    expect(response.jsonrpc).toBe('2.0');
+    expect(response.id).toBe(1);
+    expect(response.error.code).toBe(-32603);
+    expect(response.error.message).toContain('lua-language-server not found');
+  });
+
+  /// falsy 陷阱：`id: 0` 是合法请求 id（客户端从 0 开始发号）。
+  /// `if (!id) return` 之类的写法会把它当成「无 id」而静默丢掉归属。
+  it('id_zero_is_attributed', async () => {
+    invokeMock.mockRejectedValueOnce(new Error('spawn failed'));
+    const transport = new TauriLspTransport('/proj', 'lua');
+    const received: string[] = [];
+    transport.subscribe((m) => received.push(m));
+
+    transport.send(request(0));
+
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    expect((JSON.parse(received[0]) as { id: unknown }).id).toBe(0);
+  });
+
+  /// 通知没有响应通道：合成 `id: null` 的 error 响应只会让客户端
+  /// warn「response for non-existent request null」——零响应才是正确行为。
+  it('a_failed_notification_synthesizes_nothing', async () => {
+    invokeMock.mockRejectedValueOnce(new Error('spawn failed'));
+    const transport = new TauriLspTransport('/proj', 'lua');
+    const received: string[] = [];
+    transport.subscribe((m) => received.push(m));
+
+    transport.send(JSON.stringify({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: {} }));
+
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(received).toEqual([]);
+  });
+
+  /// I3（一次可见）：失败的用户可见面是**状态栏 chip + View Logs**（后端
+  /// `lsp-session` error 事件驱动）。transport 自己再发一条通知就是同一次失败的两个
+  /// 提示（2026-12-02 真机：`LSP Connection Error` 与全局 `Frontend Error` 内容逐字相同）。
+  it('a_send_failure_adds_no_notification_of_its_own', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    invokeMock.mockRejectedValue(new Error('lua-language-server not found'));
+    const transport = new TauriLspTransport('/proj', 'lua');
+    transport.subscribe(() => {});
+
+    transport.send(request(1));
+    transport.send(request(2));
+    transport.send(request(3));
+
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(3));
+    expect(addNotificationMock).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });
 

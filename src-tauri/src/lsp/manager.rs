@@ -13,6 +13,7 @@ use crate::common::runtime::AppRuntime;
 use crate::AppError;
 
 use super::attempt_diagnostics::AttemptDiagnosticsStore;
+use super::creation_failure::CreationFailureCache;
 use super::diag_bus::{DiagnosticBus, DiagnosticEvent};
 use super::plugin::{LspAutoStart, LspPlugin, LspPluginRegistry, LspSettings};
 use super::plugin_manager::LspPluginManager;
@@ -67,6 +68,18 @@ pub const fn should_restart(current_count: u32, max_count: u32) -> bool {
 
 fn session_key(project_path: &str, language_id: &str) -> String {
     format!("{}:{}", project_path, language_id)
+}
+
+/// 冷却缓存里存什么文案：必须是「能原样重新包回 `AppError::Lsp` 的那段」。
+///
+/// `Lsp` 取内层 —— 存 Display 形式会得到 `LSP error: LSP error: …`（双重前缀），
+/// 用户看到的 chip 文案就与第一次尝试不一致了（R5 要求逐字相同）。其余变体保留
+/// Display：种类前缀（`Not found: …`）是信息，不是噪声。
+fn creation_failure_message(error: &AppError) -> String {
+    match error {
+        AppError::Lsp(message) => message.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// 单次 `lsp_get_server_logs` 的 **JSON 字节预算**（红线 4：序列化结果 ≤ 2MB）。
@@ -144,6 +157,9 @@ pub struct LspManager {
     /// 按身份键承载启动尝试的诊断证据（P1：证据宿主 = 键，不随进程存活与否变化）。
     /// 语义上与 `session_store` 正交：它管「活着的进程」，本 store 管「发生过什么」。
     attempt_diag: AttemptDiagnosticsStore,
+    /// 创建失败的负缓存（I4）：冷却窗口内同 key 直接返回缓存的错误，
+    /// 不做 `check_plugin_installed` / 探测 / spawn。
+    creation_failures: CreationFailureCache,
     /// Generation counter per project path to cancel pending deactivate timers.
     deactivate_gens: Mutex<HashMap<String, u64>>,
     /// Seconds after deactivation before closing sessions (from settings).
@@ -247,6 +263,7 @@ impl LspManager {
             session_factory,
             profiles: Mutex::new(HashMap::new()),
             attempt_diag: AttemptDiagnosticsStore::new(),
+            creation_failures: CreationFailureCache::new(),
             deactivate_gens: Mutex::new(HashMap::new()),
             deactivate_stop_secs: Mutex::new(DEFAULT_DEACTIVATE_STOP_SECS),
             preauth: Mutex::new(super::preauth::PreauthorizedTargets::new()),
@@ -592,6 +609,11 @@ impl LspManager {
         let key = session_key(project_path, language_id);
 
         // Fast path: alive session returns without touching the gate.
+        //
+        // 这里**不需要**清冷却缓存：记录只在「慢路径失败」时写入，而慢路径成功会清
+        // （单写点，见下方 `match &outcome`）；会话活着 ⇒ 上一次尝试成功 ⇒ 记录已被清。
+        // 加一条 clear 等于在最高频路径（每条 didOpen/didChange/hover）上加一次锁，
+        // 且与「成功即清」形成两个写点。
         if self.session_store.is_alive(&key) {
             return Ok(key);
         }
@@ -605,18 +627,54 @@ impl LspManager {
         let _creation_guard = gate.lock();
 
         // Recheck under the gate (double-checked locking): the winner's
-        // session is now visible.
+        // session is now visible（同上：不需要清冷却缓存 —— 赢家成功时已清）。
         if self.session_store.is_alive(&key) {
             return Ok(key);
         }
 
+        // I4（记忆）：冷却窗口内直接返回**同一份**错误文案 —— 零探测 / 零 spawn，
+        // 也**不** `begin`（不重置该键的诊断证据：用户点 View logs 看到的仍是那次
+        // 真实尝试的日志）。必须早于 `attempt_diag.begin`。
+        let now = std::time::Instant::now();
+        if let Some(message) = self.creation_failures.lookup(&key, now) {
+            log::debug!(
+                "[LSP] creation failure for {key} is still cooling down; skipping probe/spawn"
+            );
+            return Err(AppError::Lsp(message));
+        }
+
+        let outcome = self.create_session_slow_path(project_path, language_id, document_uri, &key);
+        // 单写点：失败记冷却、成功清缓存 —— 新增 Err 返回点不必各自记账
+        // （与 `attempt_diag` 的终态单写者同一原则）。
+        // 冷却从**失败时刻**起算：慢路径可能跑了整段 spawn + 握手（秒级），用进入前
+        // 那个 `now` 会让窗口被这次尝试的耗时吃掉。
+        match &outcome {
+            Ok(_) => self.creation_failures.clear(&key),
+            Err(e) => self.creation_failures.record(
+                &key,
+                project_path,
+                &creation_failure_message(e),
+                std::time::Instant::now(),
+            ),
+        }
+        outcome
+    }
+
+    /// `get_or_create_session` 的慢路径本体（已持 per-key 创建门、已过冷却判据）。
+    fn create_session_slow_path(
+        &self,
+        project_path: &str,
+        language_id: &str,
+        document_uri: Option<&str>,
+        key: &str,
+    ) -> Result<String, AppError> {
         // Slow path: create the session holding only the per-key gate (never
         // the sessions lock, which `is_alive`/`insert` take briefly).
         //
         // `begin` 只允许出现在这里（慢路径、二次 recheck 之后、插件解析之前）：
         // fast path / 并发输家重置生代会清空活会话日志（每条 hover / didOpen /
         // didChange 都会先调本函数）。
-        let diag = self.attempt_diag.begin(&key, project_path);
+        let diag = self.attempt_diag.begin(key, project_path);
 
         let plugin = match self.plugin_manager.resolve_by_language(language_id) {
             Some(plugin) => plugin,
@@ -694,12 +752,12 @@ impl LspManager {
         // Defensive: unreachable while the gate is held (no other thread can
         // be creating this key), but if a session appeared anyway, drop the
         // just-built one — its Drop→kill reaps the child — and use the key.
-        if self.session_store.is_alive(&key) {
-            return Ok(key);
+        if self.session_store.is_alive(key) {
+            return Ok(key.to_string());
         }
         let open_count = self
             .session_store
-            .reopen_documents(&key, |uri, lang, ver, text| {
+            .reopen_documents(key, |uri, lang, ver, text| {
                 let params = serde_json::json!({
                     "textDocument": {
                         "uri": uri,
@@ -718,9 +776,9 @@ impl LspManager {
             plugin.server_binary,
             open_count
         );
-        self.session_store.insert(key.clone(), session);
+        self.session_store.insert(key.to_string(), session);
         diag.record_success();
-        Ok(key)
+        Ok(key.to_string())
     }
 
     /// 该项目+语言是否仍有在途 progress（导入 / 索引进行中）。
@@ -1008,6 +1066,11 @@ impl LspManager {
     /// 数据目录（jdtls 的 `-data` 带 workspace 锁）。不等旧进程退出就建新的，等于
     /// 让两个 jdtls 抢同一把锁 —— 新会话必然起不来。序列本身有界，所以等待有界。
     pub async fn close_session_for_restart(&self, project_path: &str, language_id: &str) {
+        // **必须在早退之前清**：创建失败时根本没有 session，下面 `let Some(..) else`
+        // 会直接返回 —— 而显式重启（chip Retry / Restart All）正是用户「再来一次」的
+        // 唯一意图信号，不在此清缓存等于让 Retry 在冷却窗口内变成空操作（I5 可恢复）。
+        self.creation_failures
+            .clear(&session_key(project_path, language_id));
         let Some(session) =
             self.take_for_close(project_path, language_id, SessionCloseNotice::Silent)
         else {
@@ -1059,6 +1122,8 @@ impl LspManager {
         notice: SessionCloseNotice,
     ) {
         let key = session_key(project_path, language_id);
+        // 用户 Stop = 「结束」：下次请求重新尝试（失败记录不得跨显式停止存活）。
+        self.creation_failures.clear(&key);
         let this = Arc::clone(self);
         let project_path = project_path.to_string();
         let language_id = language_id.to_string();
@@ -1117,6 +1182,9 @@ impl LspManager {
         // 确定性驱逐（与 `profiles.remove` 同一调用点，单点清理）：该项目的诊断键
         // 全部摘除；此后旧句柄的迟到写入落进孤儿条目，不会复活键（生代隔离）。
         self.attempt_diag.evict_project(project_path);
+        // 创建失败记录也必须按项目驱逐：失败尝试没有会话对象，上面「逐 key 关闭」
+        // 遍历不到它（那只走**活会话**的语言列表）—— 项目停用即「下次激活重新试」。
+        self.creation_failures.evict_project(project_path);
         log::info!(
             "[LSP] Closed all sessions for deactivated project: {}",
             project_path
@@ -1332,6 +1400,8 @@ impl LspManager {
 
     /// Stop every active session for a project (keeps profile cache).
     pub fn stop_all_sessions_for_project(self: &Arc<Self>, project_path: &str) {
+        // 停止全部 = 「下次重新试」：没有会话对象的失败记录一并清掉。
+        self.creation_failures.evict_project(project_path);
         let languages = self
             .session_store
             .session_language_ids_for_project(project_path);
@@ -2375,6 +2445,80 @@ mod tests {
         }
     }
 
+    /// 装配端口桩：`build` 固定失败，并记录**每次真的尝试装配**（= 探测 / spawn 次数）。
+    /// 「未换代」由 `attempt_diag.handle_for_test` 的 `Arc::ptr_eq` 单独断言。
+    struct CountingFailureFactory {
+        transport: Arc<RecordingTransport>,
+        builds: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CountingFailureFactory {
+        fn new(transport: Arc<RecordingTransport>) -> Self {
+            Self {
+                transport,
+                builds: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        fn builds(&self) -> usize {
+            self.builds.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl SessionFactory for CountingFailureFactory {
+        fn transport(
+            &self,
+            _: Option<&tauri::AppHandle>,
+        ) -> Result<Arc<dyn LspTransport>, AppError> {
+            Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+        }
+
+        fn build(&self, _: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+            self.builds
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(AppError::Lsp(
+                "Failed to spawn lua-language-server".to_string(),
+            ))
+        }
+    }
+
+    /// 装配端口桩：首次 `build` 失败，之后成功（模拟「用户装上服务器后点 Retry」）。
+    struct FlakySessionFactory {
+        transport: Arc<RecordingTransport>,
+        builds: std::sync::atomic::AtomicUsize,
+    }
+
+    impl FlakySessionFactory {
+        fn new(transport: Arc<RecordingTransport>) -> Self {
+            Self {
+                transport,
+                builds: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl SessionFactory for FlakySessionFactory {
+        fn transport(
+            &self,
+            _: Option<&tauri::AppHandle>,
+        ) -> Result<Arc<dyn LspTransport>, AppError> {
+            Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+        }
+
+        fn build(&self, request: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+            let attempt = self
+                .builds
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            if attempt == 1 {
+                return Err(AppError::Lsp(
+                    "Failed to spawn lua-language-server".to_string(),
+                ));
+            }
+            Ok(stub_session(request.transport))
+        }
+    }
+
     /// AC2「启动异常 → failed + 重试」：装配失败必须补发 error 事件并把错误上抛。
     ///
     /// 该路径原先零覆盖 —— `LspSession::new` 需要真实 `tauri::AppHandle`，
@@ -2439,7 +2583,137 @@ mod tests {
         );
     }
 
-    /// AC2：从未尝试过的键是**纯查询** —— 空数组 / unknown，两者都不得返回 `Err`。
+    // ── I4/I5：创建失败的冷却（12-01-lsp-failure-attribution）──────
+
+    /// I4（记忆）：一次失败场景只花一次真实进程成本。
+    ///
+    /// 事故现场：Lua 项目没装 `lua-language-server`，每开一个文件都重新
+    /// 「检查安装 → 探测 → spawn → 失败」一遍（日志里 `Spawning server: language=lua`
+    /// 每请求一条）。冷却窗口内第二次调用必须零探测 / 零 spawn、错误文案**逐字相同**，
+    /// 且**不重置**该键的诊断证据（`begin` 未再次执行 —— View logs 仍是那次真实尝试）。
+    #[test]
+    fn a_failed_creation_is_not_retried_within_the_cooldown() {
+        let transport = Arc::new(RecordingTransport::default());
+        let factory = Arc::new(CountingFailureFactory::new(Arc::clone(&transport)));
+        let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+        let key = session_key(TEST_PROJECT, TEST_LANG);
+
+        let first = manager
+            .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+            .expect_err("首次装配失败必须上抛（不能静默）");
+        let generation = manager
+            .attempt_diag
+            .handle_for_test(&key)
+            .expect("失败尝试必须留下证据（View logs 的数据源）");
+        assert_eq!(factory.builds(), 1, "首次必须真的尝试一次");
+
+        let second = manager
+            .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+            .expect_err("冷却窗口内必须继续报错（不得静默成功）");
+
+        assert_eq!(
+            first.to_string(),
+            second.to_string(),
+            "冷却命中必须返回同一份错误文案（chip 文案不得漂移）"
+        );
+        assert_eq!(factory.builds(), 1, "冷却窗口内不得再次探测 / spawn");
+        let after = manager
+            .attempt_diag
+            .handle_for_test(&key)
+            .expect("证据必须仍可读");
+        assert!(
+            Arc::ptr_eq(&generation, &after),
+            "冷却命中不得切换生代：`begin` 一旦先于 lookup 就会清空活证据"
+        );
+        // View logs 仍能读到那次真实尝试的原因（不是「从未尝试」的空证据）。
+        let logs = manager
+            .get_server_logs(TEST_PROJECT, TEST_LANG, None)
+            .expect("冷却期间读取日志不得报错");
+        assert!(
+            logs.iter().any(|entry| entry
+                .message
+                .contains("Failed to spawn lua-language-server")),
+            "冷却期间证据必须仍是那次真实尝试: {logs:?}"
+        );
+    }
+
+    /// I5（可恢复）：显式重启（chip Retry / Restart All）必须立即清缓存 ——
+    /// **包括「根本没有会话」的情形**：创建失败时 `take_for_close` 返回 `None`，
+    /// 清理必须放在那个早退**之前**，否则 Retry 在冷却窗口内变成空操作。
+    #[tokio::test]
+    async fn an_explicit_restart_clears_the_failure_cache() {
+        let transport = Arc::new(RecordingTransport::default());
+        let factory = Arc::new(CountingFailureFactory::new(Arc::clone(&transport)));
+        let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+        let key = session_key(TEST_PROJECT, TEST_LANG);
+
+        let first = manager
+            .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+            .expect_err("首次装配失败必须上抛");
+        let generation = manager
+            .attempt_diag
+            .handle_for_test(&key)
+            .expect("失败尝试必须留下证据");
+
+        manager
+            .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+            .await;
+
+        let second = manager
+            .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+            .expect_err("服务器仍不可用：重启后必须重新尝试并再次失败");
+
+        assert_eq!(factory.builds(), 2, "重启必须真的重新探测 / spawn");
+        assert_eq!(
+            first.to_string(),
+            second.to_string(),
+            "同一原因下文案不变（只是重新尝试过）"
+        );
+        let after = manager
+            .attempt_diag
+            .handle_for_test(&key)
+            .expect("新一次尝试必须留下证据");
+        assert!(
+            !Arc::ptr_eq(&generation, &after),
+            "重启 = 新一次尝试 ⇒ 必须换代（证据不得混入上一轮）"
+        );
+    }
+
+    /// 成功创建后该键不得残留失败记录（否则下一次真失败会拿到上一轮的陈旧原因）。
+    ///
+    /// 注：冷却命中发生在 `begin` / `build` 之前，所以「缓存有值 + 本次创建成功」在
+    /// 生产路径上不可达 —— 这里的成功 `clear` 是同一单写点契约的防御半边，用例钉住
+    /// 可观察终态（成功之后缓存为空），并连同**重启清缓存**一起钉（去掉任一清点
+    /// 都会让「失败 → Retry → 成功」这条路变成「冷却期内 Retry 无效」）。
+    #[tokio::test]
+    async fn a_successful_creation_clears_the_failure_cache() {
+        let transport = Arc::new(RecordingTransport::default());
+        let factory = Arc::new(FlakySessionFactory::new(Arc::clone(&transport)));
+        let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+        let key = session_key(TEST_PROJECT, TEST_LANG);
+
+        manager
+            .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+            .expect_err("首次必须失败（服务器还没装）");
+
+        manager
+            .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+            .await;
+        let key_after = manager
+            .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+            .expect("装上服务器后重试必须成功（I5 可恢复）");
+
+        assert_eq!(key_after, key);
+        assert!(
+            manager
+                .creation_failures
+                .lookup(&key, std::time::Instant::now())
+                .is_none(),
+            "成功创建后该键不得残留失败记录"
+        );
+    }
+
+    /// 快路径命中活会话 ⇒ 旧失败记录必须被清（它属于上一轮 episode，不得在
     #[test]
     fn never_attempted_key_reads_empty_not_error() {
         let manager = LspManager::new_default();

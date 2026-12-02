@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "校验：失败不得破坏「证据锚定身份键 / 终态单写者」；冷却不得让 View logs 失去原始证据"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "校验：error 响应按 id 归属、通知不合成响应、去重粒度与「单一事实源」一致"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "校验：invoke / lsp-client 的 mock 是否如实（不许 mock 掉被测的归属语义，否则用例是假绿）"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "收尾门禁口径（check:quick 一次；冷缓存超时属护栏自身问题，不得当成通过）"}

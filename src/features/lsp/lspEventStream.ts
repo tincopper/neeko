@@ -60,8 +60,14 @@ interface Channel {
 }
 
 const channels = new Map<LspEventName, Channel>();
-/** 畸形载荷只告警一次（缺 `projectPath` 意味着整条通道坏了，不必逐事件刷屏）。 */
-const malformedWarned = new Set<LspEventName>();
+/**
+ * 畸形载荷告警预算：每个事件前 `MALFORMED_WARN_BUDGET` 条可见，之后静默。
+ *
+ * 为什么不是「只 warn 第一次」：一条坏载荷会把该事件之后的**所有**畸形形态永久静音
+ * （包括真正的新故障）。有界计数既防刷屏，又保证不同批次的坏形态仍有露面机会。
+ */
+const MALFORMED_WARN_BUDGET = 3;
+const malformedWarned = new Map<LspEventName, number>();
 
 function channelOf(event: LspEventName): Channel {
   let channel = channels.get(event);
@@ -74,7 +80,7 @@ function channelOf(event: LspEventName): Channel {
 
 /**
  * 按 `payload.projectPath` 扇出 —— **过滤只在这里发生**。
- * 畸形载荷（`null` / 缺 `projectPath` / 非字符串）丢弃并告警一次，不抛错：
+ * 畸形载荷（`null` / 缺 `projectPath` / 非字符串）丢弃并**有界**告警（见预算常量），不抛错：
  * 单条坏事件不得打断整批投递。
  *
  * 只向**本代** channel 投递（不从 map 重查）：监听器与 channel 是一对一的，
@@ -83,8 +89,9 @@ function channelOf(event: LspEventName): Channel {
 function dispatch(channel: Channel, event: LspEventName, payload: unknown): void {
   const projectPath = (payload as { projectPath?: unknown } | null | undefined)?.projectPath;
   if (typeof projectPath !== 'string' || projectPath === '') {
-    if (!malformedWarned.has(event)) {
-      malformedWarned.add(event);
+    const warned = malformedWarned.get(event) ?? 0;
+    if (warned < MALFORMED_WARN_BUDGET) {
+      malformedWarned.set(event, warned + 1);
       console.warn(`[LSP] ${event} payload without projectPath discarded:`, payload);
     }
     return;
