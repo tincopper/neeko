@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "上报契约（POST 恒 204 / 鉴权门 / 坐标发现）与本任务新增的 GET 端点同域"}
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "TitleSource 阶梯与「User 属于行」的既有裁决（写回判据的语义来源）"}
+{"file": ".trellis/spec/backend/session-title-domain.md", "reason": "标题观测通道表与前端约束（本任务新增反向通道）"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 夹具与变异验证约定"}

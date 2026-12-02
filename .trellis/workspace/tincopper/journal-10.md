@@ -720,3 +720,42 @@ Session summary was not supplied.
 
 - 真机验收：/new → 关 tab → 点行恢复应打开新会话；/new → 新一轮标题应更新；先改名再 /new 手动名保留
 - 第二个 CLI 形态（claude 兼容面 UserPromptSubmit 与 pi turn_started/agent_settled）各验一遍
+
+
+## Session 532: hooks: Neeko 改名写回 pi（NameResolver + 模板写回腿）
+<!-- trellis-session: v=2 fp=466f8cc853f03b98 -->
+
+**Date**: 2026-12-02
+**Task**: hooks: Neeko 改名写回 pi（NameResolver + 模板写回腿）
+**Branch**: `main`
+
+### Summary
+
+名字的反向通道：模板在回合边界 GET /hook/{source}/session-name，服务端只回 User 来源的标题，模板用 pi.setSessionName 落到 CLI 自己的会话名。ingest 仍不认识 live_sessions（组合根注入闭包）。
+
+### Main Changes
+
+- agent/hooks: 新增 GET /hook/{source}/session-name + NameResolver（Deliver 的拉取对偶），route_group/boot 注入槽，组合根装配 live_sessions::wiring::hooks::cli_session_name
+- live_sessions: writable_cli_name 判据（只认 User、非空），与 survives_conversation_switch 同源
+- 模板: pi / omp 各加 syncSessionName（能力检测 + 幂等 + fail-open），调用点 agent_start / 完成腿 / session_start
+- spec: agent-hooks-domain 新增「名字写回」场景 + 能力表；session-title-domain 观测通道表补反向一行
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm test:rust：3578 lib + 123 集成全绿
+- [OK] 变异验证：去掉 title_source == User ⇒ 判据用例红
+- [OK] Node harness 实测：有名字即写、同名幂等、旧版 pi 零请求零异常
+- [OK] pnpm check:quick 绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收：侧栏改名 → 发一条消息 → pi 的 session selector 显示新名字
+- opencode 是否能写回待验证（插件 API 是否有 session.update）

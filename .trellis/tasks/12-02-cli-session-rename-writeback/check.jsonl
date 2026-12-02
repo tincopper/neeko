@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "质量门禁与 check:quick 覆盖边界"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "端点 handler 在阻塞池/异步执行器上的边界（红线 3）"}
