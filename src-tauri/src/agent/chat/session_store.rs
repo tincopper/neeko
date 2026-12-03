@@ -180,6 +180,14 @@ impl ResumeCursor {
     /// SQL 的 upsert 用同一份清单（`model` / `runtime_mode` / `created_at` 不在 UPDATE 列里），
     /// 纯函数与 SQL 两条路径由 `creation_fields_survive_both_write_paths` 钉住，
     /// 注册表侧的合并由 `persist_keeps_fields_the_registry_does_not_know` 钉住。
+    ///
+    /// # `agent_id` / `agent_kind` **不是**创建期字段（不要加进来）
+    ///
+    /// 身份是**行可以学会的事实**：纯 shell 里手敲 `claude` 会让这一行从 `None` 升成
+    /// `Some("claude-code")`（`Registry::promote_agent_identity`），而这次升级必须写穿到
+    /// 已存在的行（R6：重启后仍是 agent 会话）。把它们冻结在这里 = 升级只在内存里成立，
+    /// 下一次任何写穿都会被旧行的空 agent 盖回去。
+    /// 护栏：`the_learned_agent_identity_is_not_a_creation_field`。
     #[must_use]
     pub fn with_creation_fields_of(mut self, existing: &Self) -> Self {
         self.model.clone_from(&existing.model);
@@ -350,6 +358,12 @@ impl SessionStore for SqliteSessionStore {
             // `model` / `runtime_mode` / `created_at` 刻意**不在** UPDATE 列表里：它们由
             // 创建期定格（用户选的 `confirm` 模式不能被一次状态写穿改写回 `auto`，
             // `started_at` 是「开始」时刻，不是「最后写入」时刻）。
+            //
+            // `agent_id` / `agent_kind` **必须**在列表里：它们是**投影列**
+            // （`live_sessions::cursor::from_entry` 给出），而且身份可以在运行期学会 ——
+            // 用户在纯 shell 里手敲 `claude` 之后这一行升级成 agent 会话（`None → Some`）。
+            // 漏掉这两列时，「先敲 `ls` 建行、再敲 `claude` 升级」重启后会静默退回纯 shell。
+            // 护栏：`a_learned_agent_identity_overwrites_the_existing_row`。
             "INSERT INTO session_cursors
                 (session_id, agent_kind, agent_id, cwd, model,
                  runtime_mode, turn_count, status, last_activity,
@@ -357,6 +371,8 @@ impl SessionStore for SqliteSessionStore {
                  has_user_input, native_session_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(session_id) DO UPDATE SET
+                agent_kind = excluded.agent_kind,
+                agent_id = excluded.agent_id,
                 turn_count = excluded.turn_count,
                 status = excluded.status,
                 last_activity = excluded.last_activity,
@@ -726,6 +742,57 @@ mod tests {
         );
         assert_eq!(loaded.started_at, "2024-12-31T23:00:00+00:00");
         assert_eq!(loaded.title, "新标题");
+    }
+
+    /// **身份升级必须能写穿到已经存在的行**（R6：重启后仍是 agent 会话）。
+    ///
+    /// 序列：用户先敲 `ls`（行已建、`agent_id = ""`）→ 再敲 `claude`（注册表把这一行升成
+    /// `claude-code`）→ 同一条 `session_id` 再写一次。若 upsert 的 UPDATE 列表漏掉
+    /// `agent_id` / `agent_kind`，重启后这一行会静默退回纯 shell：图标是终端、点行不走
+    /// `--resume`，而所有「首次落盘即带 agent」的用例仍然全绿。
+    #[test]
+    fn a_learned_agent_identity_overwrites_the_existing_row() {
+        let store = SqliteSessionStore::open_in_memory().unwrap();
+        let mut created = make_cursor("s1");
+        created.agent_id = String::new(); // 纯 shell：身份为空
+        created.agent_kind = AgentKind::Custom;
+        store.save_cursor(&created).unwrap();
+
+        let mut promoted = created.clone();
+        promoted.agent_id = "claude-code".into();
+        promoted.agent_kind = AgentKind::ClaudeCode;
+        store.save_cursor(&promoted).unwrap();
+
+        let loaded = store.load_cursor("s1").unwrap();
+        assert_eq!(
+            loaded.agent_id, "claude-code",
+            "升级后的身份必须写穿已有行（否则重启后退回纯 shell）"
+        );
+        assert_eq!(
+            loaded.agent_kind,
+            AgentKind::ClaudeCode,
+            "品牌图标读的是 agent_kind"
+        );
+    }
+
+    /// `agent_id` / `agent_kind` 是**投影列**，不是创建期定格列。
+    ///
+    /// [`ResumeCursor::with_creation_fields_of`] 只冻结 `model` / `runtime_mode` / `started_at`；
+    /// 把身份加进那份清单会让「手工敲 `claude` 后学到的身份」被旧行的空 agent 盖回纯 shell
+    /// （升级看起来成功了，下一次任何写穿就抹掉它）。
+    #[test]
+    fn the_learned_agent_identity_is_not_a_creation_field() {
+        let mut existing = make_cursor("s1");
+        existing.agent_id = String::new();
+        existing.agent_kind = AgentKind::Custom;
+
+        let mut projected = existing.clone();
+        projected.agent_id = "claude-code".into();
+        projected.agent_kind = AgentKind::ClaudeCode;
+
+        let merged = projected.with_creation_fields_of(&existing);
+        assert_eq!(merged.agent_id, "claude-code", "身份以本次投影为准");
+        assert_eq!(merged.agent_kind, AgentKind::ClaudeCode);
     }
 
     #[test]

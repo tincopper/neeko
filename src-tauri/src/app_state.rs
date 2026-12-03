@@ -28,7 +28,11 @@ pub struct AppStateWrapper {
     /// 需直连某后端的调用方用 [`TerminalRouter::local`] / [`TerminalRouter::remote`]。
     pub terminal_router: TerminalRouter,
     /// AI agent registration and configuration.
-    pub agent_manager: Mutex<AgentManager>,
+    ///
+    /// `Arc<Mutex<..>>` 而不是裸 `Mutex`：live-sessions 的「这一行启动的是哪个 agent」端口
+    /// （[`crate::app::AgentManagerResolver`]，组合根适配）要在运行期读同一份注册表。
+    /// 它是**唯一**共享方式 —— 端口不持第二份 agent 表（红线 17）。
+    pub agent_manager: Arc<Mutex<AgentManager>>,
     /// Agent Chat live session registry (session_id → request channel).
     pub agent_chat_manager: Arc<crate::agent::chat::manager::AgentChatManager>,
     /// Agent Chat session persistence (SQLite-backed cursors + events).
@@ -677,10 +681,20 @@ impl AppStateWrapper {
         // 团队共享区的根也在这里取一次（与成员隔离配置目录同一个来源）：结构体字面量里
         // `storage_manager` 会被 move 进字段，取晚了就是 borrow-after-move。
         let team_share_root = storage_manager.get_config_dir().to_path_buf();
+
+        // agent 注册表必须在 `live_sessions` **之前**装配：注册表要拿它的 `Arc` 做「这一行
+        // 启动的是哪个 agent」的判据端口。字段类型也因此是 `Arc<Mutex<..>>` —— 两个域共享
+        // 同一份表，而不是各持一份副本（红线 17）。
+        let agent_manager = Arc::new(Mutex::new(agent_manager_with_overrides(&storage_manager)));
         let live_sessions = Arc::new(
             crate::live_sessions::Registry::new(session_store.clone())
                 .with_history(Arc::clone(&terminal_history)
-                    as crate::common::terminal::history::SharedHistory),
+                    as crate::common::terminal::history::SharedHistory)
+                // 端口在锁外被调用（`report_terminal_input` 先 resolve 再取注册表锁），
+                // 所以两把锁永不嵌套。
+                .with_agent_commands(Arc::new(crate::app::AgentManagerResolver::new(Arc::clone(
+                    &agent_manager,
+                )))),
         );
 
         // 装配 DAP 语言编排后端：Java 需要 lsp 域的两个端口（能力探测 / 断点源路径翻译）。
@@ -715,7 +729,7 @@ impl AppStateWrapper {
             project_manager: Mutex::new(ProjectManager::new(persist)),
             terminal_router: TerminalRouter::with_live_sessions(Arc::clone(&live_sessions))
                 .with_history(Arc::clone(&terminal_history)),
-            agent_manager: Mutex::new(agent_manager_with_overrides(&storage_manager)),
+            agent_manager,
             agent_chat_manager: Arc::new(
                 crate::agent::chat::manager::AgentChatManager::with_store(session_store.clone()),
             ),
@@ -806,6 +820,63 @@ mod tests {
     use crate::agent::team::fixtures::{fixture_member, fixture_team, TEAM, W1};
     use crate::agent::team::types::{MemberState, TeamState};
     use crate::common::testing::isolated_state;
+
+    /// **接线判据（行为口径）**：装配出来的注册表真的能从一行命令认出内置 agent。
+    ///
+    /// 这条边就是「agent 域的命令表 → live_sessions 的端口」本身，而它是组合根的一行。
+    /// 在本用例之前，去掉 `.with_agent_commands(..)`（或换成默认的 `NoopAgentCommandResolver`）
+    /// 会得到一份**全绿**的套件：`agent::manager::tests` 绿（判据自身在）、
+    /// `registry::tests::agent_identity` 绿（它们注入自己的替身）、`cursor` 绿（身份只是数据）
+    /// —— 而用户手敲 `claude` 之后侧栏永远是终端。所以判据只能落在组合根。
+    ///
+    /// 断言写成**行为**而不是源码字符串：源码口径证不了「接的是个会说话的实现」，
+    /// 也会因为一次无害的重命名（`let resolver = …`）假红。
+    #[test]
+    fn the_assembled_registry_learns_identity_from_the_shared_agent_table() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let state = isolated_state(&tmp);
+        state.live_sessions.register(plain_terminal("t1"));
+
+        // ① 内置命令：`claude` ⇒ `claude-code`，且这行命令**不当标题**（R4）。
+        assert!(state.live_sessions.report_terminal_input("t1", "claude"));
+        let entry = state.live_sessions.entry("t1").expect("row");
+        assert_eq!(
+            entry.agent_id.as_deref(),
+            Some("claude-code"),
+            "装配后的注册表认不出 `claude`：端口没接线或接的是 Noop"
+        );
+        assert_eq!(entry.title, "", "启动命令不是这次会话的主题");
+
+        // ② 同一份表：运行期新增的自定义 agent 立即可识别（不是另建的影子副本）。
+        state.agent_manager.lock().expect("lock").add_agent(
+            crate::common::agent::types::AgentConfig {
+                id: "mine".into(),
+                name: "Mine".into(),
+                command: "my-agent".into(),
+                ..Default::default()
+            },
+        );
+        state.live_sessions.register(plain_terminal("t2"));
+        assert!(state
+            .live_sessions
+            .report_terminal_input("t2", "my-agent --flag"));
+        assert_eq!(
+            state.live_sessions.entry("t2").unwrap().agent_id.as_deref(),
+            Some("mine"),
+            "端口读的不是装配出来的那份 agent 表（用户新增 / 覆盖的 agent 识别不到）"
+        );
+    }
+
+    /// 夹具：刚登记的纯 shell 终端（`agent_id = None`，与 `wiring::pty::register_terminal` 同形）。
+    fn plain_terminal(id: &str) -> crate::live_sessions::SessionEntry {
+        crate::live_sessions::SessionEntry::new(
+            id,
+            crate::live_sessions::SessionKind::Terminal,
+            None,
+            crate::common::git::WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        )
+    }
 
     #[test]
     fn project_context_rejects_nul_in_project_id() {

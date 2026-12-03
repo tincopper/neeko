@@ -40,6 +40,7 @@ mod tests {
     use crate::agent::chat::session_store::{ResumeCursor, SessionStore, SqliteSessionStore};
     use crate::common::git::WorkspaceSession;
     use crate::live_sessions::entry::{SessionEntry, SessionKind, SessionState, TitleSource};
+    use crate::live_sessions::{NativeIdOutcome, ReportAuthority};
 
     fn listed_terminal() -> SessionEntry {
         let mut entry = SessionEntry::new(
@@ -76,6 +77,58 @@ mod tests {
 
         assert_eq!(restore(&registry), 0, "重复恢复不产生重复条目");
         assert_eq!(registry.snapshot().len(), 1);
+    }
+
+    /// **R6 端到端**：纯 shell 里手敲 `claude` 升级出来的身份必须活过重启。
+    ///
+    /// 这条用例走的是真实的写穿路径（`report_terminal_input` → `promote_agent_identity`
+    /// → SQLite upsert），所以它同时钉住两件事：
+    ///
+    /// 1. 身份是**运行期学会**的（不是创建期字段），因此 upsert 的 UPDATE 列表必须包含
+    ///    `agent_id` / `agent_kind` —— 漏了它们，这一行重启后会静默退回纯 shell；
+    /// 2. 恢复出来的是 **agent 行 + 原生会话 id**，而这两个字段正是
+    ///    `live_session_resume_command` 的两个入参（「有 native id ⇒ `--resume`」由
+    ///    `commands::tests::a_promoted_row_resumes_the_agent_conversation` 钉住）。
+    #[test]
+    fn a_promoted_row_comes_back_as_an_agent_after_a_restart() {
+        let store = Arc::new(SqliteSessionStore::open_in_memory().expect("in-memory store"));
+        let registry = Registry::new(store.clone());
+        registry.register(SessionEntry::new(
+            "t1",
+            SessionKind::Terminal,
+            None,
+            WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        ));
+        // 先敲一条普通命令：行已建、身份仍是空（这一帧就落了盘）。
+        assert!(registry.report_terminal_input("t1", "ls"));
+        // 再敲 `claude`：身份在运行期学会，并写穿同一行。
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        assert_eq!(
+            registry.record_native_session_id("t1", "native-42", ReportAuthority::Authoritative),
+            NativeIdOutcome::Recorded
+        );
+        drop(registry);
+
+        // 重启：同一份库、新的注册表。
+        let restarted = Registry::new(store);
+        assert_eq!(restore(&restarted), 1);
+        let row = restarted.entry("t1").expect("侧栏行必须回来");
+        assert_eq!(
+            row.agent_id.as_deref(),
+            Some("claude-code"),
+            "重启后仍是 agent 会话（否则图标退回终端、点行不走 --resume）"
+        );
+        assert_eq!(
+            row.kind,
+            SessionKind::Terminal,
+            "身份升级不改 `SessionKind` 词表"
+        );
+        assert_eq!(
+            row.native_session_id.as_deref(),
+            Some("native-42"),
+            "`--resume` 的另一个入参也必须活过重启"
+        );
     }
 
     #[test]

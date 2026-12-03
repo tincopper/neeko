@@ -15,6 +15,10 @@
 //!    （id + 标题回落 + 轮次坐标，见 `rebind_conversation`），且只接受
 //!    [`ReportAuthority::Authoritative`] 的上报 —— 信息事件携带的 id 可能是子会话的
 //!    （第 39 轮事故），而模板是数据，注册表不能假设数据永远对。
+//! 6. **行的身份（`agent_id`）可以由行自己发现一次**：纯 shell 里手敲 agent CLI 时，
+//!    [`Registry::promote_agent_identity`] 做一次 `None → Some` 的原子转移（单向、粘性）。
+//!    同一条事实也是「哪些来源还能说话」的判据：升级后字节活动与前台探测静默
+//!    （`live-sessions-state.md` §12）。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,8 +29,9 @@ use chrono::Utc;
 
 use crate::agent::chat::session_store::{ResumeCursor, SessionStore};
 use crate::common::git::WorkspaceSession;
+use crate::live_sessions::agent_commands::{AgentCommandResolver, NoopAgentCommandResolver};
 use crate::live_sessions::cursor::dedupe_restorable;
-use crate::live_sessions::entry::{SessionEntry, SessionState, TitleSource};
+use crate::live_sessions::entry::{SessionEntry, SessionKind, SessionState, TitleSource};
 use crate::live_sessions::log_id;
 use crate::live_sessions::state::Signal;
 use crate::live_sessions::title;
@@ -57,6 +62,11 @@ pub struct Registry {
     /// 附属资源（终端历史日志等）的生命周期通知端口。组合根注入；未注入时是空操作，
     /// 让纯注册表单测**零文件系统副作用**（依赖倒置：本域不认识 terminal 域）。
     history: crate::common::terminal::history::SharedHistory,
+    /// 「这一行启动的是哪个 agent」的判据端口（[`AgentCommandResolver`]）。
+    ///
+    /// 默认是恒 `None` 的 [`NoopAgentCommandResolver`] ⇒ 未注入时识别从不发生，既有行为
+    /// 逐字不变（200+ 条注册表单测零改动）。
+    agent_commands: Arc<dyn AgentCommandResolver>,
 }
 
 /// 一条 hook 上报的**权威性**：它能否改写这条会话的身份。
@@ -112,6 +122,7 @@ impl Registry {
             store,
             persist_gate: Mutex::new(()),
             history: std::sync::Arc::new(crate::common::terminal::history::NoopHistory),
+            agent_commands: Arc::new(NoopAgentCommandResolver),
         }
     }
 
@@ -125,6 +136,17 @@ impl Registry {
         history: crate::common::terminal::history::SharedHistory,
     ) -> Self {
         self.history = history;
+        self
+    }
+
+    /// 注入「命令 → agent」的判据端口（组合根专用 builder，与 [`Registry::with_history`] 同形）。
+    ///
+    /// 未注入 ⇒ 恒 `None` ⇒ 身份升级从不发生：纯 shell 里手敲 agent 命令仍按今天的语义
+    /// 处理（这一行就是标题）。生产实现是组合根适配 `app::AgentManagerResolver`
+    /// （判据在 agent 域，接线在组合根 —— 本域不认识 `AgentManager`）。
+    #[must_use]
+    pub fn with_agent_commands(mut self, agent_commands: Arc<dyn AgentCommandResolver>) -> Self {
+        self.agent_commands = agent_commands;
         self
     }
 
@@ -195,6 +217,10 @@ impl Registry {
     ///
     /// 它带 `Source::Activity`（rank 最低），所以同一轮里 hook / CLI 的结论自动胜过它 ——
     /// 不需要另设一道门。
+    ///
+    /// **agent 行的字节活动一律拒收**（`agent_id.is_some()`）：agent TUI 空闲时的光标闪烁
+    /// 会持续输出，而 CLI 永远占着前台 —— 这条腿在那里不携带信息（`live-sessions-state.md`
+    /// §12）。守卫在 [`Registry::apply_signal`] 里，生产者照旧每拍调用。
     pub fn apply_activity(&self, session_id: &str) -> bool {
         self.apply_signal(session_id, Signal::TurnStarted, true)
     }
@@ -209,6 +235,11 @@ impl Registry {
     pub fn revoke_activity(&self, session_id: &str) -> bool {
         let outcome = self.mutate(session_id, |entry| {
             if entry.state.is_terminal() {
+                return (false, false);
+            }
+            // 与 `apply_activity` 同一条守卫：身份升级后字节活动整段静默
+            // （`live-sessions-state.md` §12：一个来源只允许在它真的携带信息的地方发言）。
+            if entry.agent_id.is_some() {
                 return (false, false);
             }
             let turn = entry.turn;
@@ -253,6 +284,13 @@ impl Registry {
     fn apply_signal(&self, session_id: &str, signal: Signal, from_activity: bool) -> bool {
         // 外层 `None` = 会话未知；内层 `(changed, persist)` = 状态是否变、是否该写穿。
         let outcome = self.mutate(session_id, |entry| {
+            // **来源的发言范围**（`live-sessions-state.md` §12）：agent TUI 空闲时光标闪烁
+            // 持续输出 ⇒ 字节活动不携带信息。守卫放注册表而不是生产者：生产者（reader /
+            // io 线程）不知道身份什么时候变，而「一个来源只在它真的携带信息的地方发言」
+            // 本来就是仲裁层的规则。生产者照旧每拍调用，代价只是一次空调用。
+            if from_activity && entry.agent_id.is_some() {
+                return (false, false);
+            }
             // `apply` 与 `apply_activity` 的差别只剩"谁说的"：前者是 CLI 的结构化上报，
             // 后者是输出推断。**没有门** —— 门要回答的"那条真事实还作数吗"由轮次坐标回答。
             let declared = if from_activity {
@@ -356,16 +394,114 @@ impl Registry {
     ///
     /// 放在注册表而不是命令层（红线 6）：判据要读 `agent_id`，而它在条目里；放外面就成了
     /// 「命令层持有一条只有本域才懂规则的副本」，下一个调用方必然会绕过去。
-    /// 先读后写（两次加锁）是安全的：`agent_id` 登记后不变，期间被注销只会让写入变成
-    /// 无操作（`finish` 对未知会话返回 `false`）。
+    ///
+    /// # 顺序契约：先升级身份，再裁决标题
+    ///
+    /// 这一行可能**启动**了一个 agent（用户手敲 `claude`），而升级会改变上表的结论。
+    /// 反过来的话，这一行会先以 `Prompt` 命名成 `claude` —— 那是自动来源里能被同类覆盖的
+    /// 最低真标题档，对没有 hook 的 agent 意味着**永久**叫 `claude`（R4 要消灭的形态）。
+    ///
+    /// `resolve` 必须在**取注册表锁之前**调用：端口内部会锁 `AgentManager`，在 `mutate`
+    /// 闭包里调它就把两把锁嵌套起来（锁序由调用点决定 = 未来死锁的形状）。
+    ///
+    /// # 身份定了就不必再问（热路径）
+    ///
+    /// 这条入口挂在**用户每次提交**上（`createUserActivityReporter`），而 agent TUI 里
+    /// 每发一条消息都走一次。身份是**一次性且单向**的（升级后不会再变），所以先问一句
+    /// 「这一行已经有 agent 了吗」就能省掉一次全局锁 + 一张表的线性扫描。
+    /// 两次锁获取**不嵌套**：先注册表锁、放掉，再端口锁。
     pub fn report_terminal_input(&self, session_id: &str, line: &str) -> bool {
+        // ① 先问身份是否已定（廉价读）—— 定了就不必再解析。
+        // ② 锁外解析：端口只回答「这一行启动的是哪个 agent」，不碰注册表。
+        let promoted = !self.session_has_agent(session_id)
+            && self
+                .agent_commands
+                .resolve(line)
+                .is_some_and(|agent_id| self.promote_agent_identity(session_id, &agent_id));
+        // ③ 身份已定，再按既有规则裁决这一行能不能命名。
         let title = match self.entry(session_id).and_then(|entry| entry.agent_id) {
             // 纯 shell：这一行就是「这条会话在干什么」。`admit` 仍会拒掉斜杠命令 / 纯符号。
             None => line,
             // agent 终端：终端字节不是会话事实（TUI 面板、协议应答、状态栏帧都在里面）。
             Some(_) => "",
         };
-        self.report_user_input(session_id, title)
+        // 升级本身是一次可见变化（图标 / 身份），即使这一次提交没改名也得让调用方发事件。
+        self.report_user_input(session_id, title) || promoted
+    }
+
+    /// 把一条**纯 shell** 终端的身份升级成某个 agent（`None → Some`，一次性）。
+    ///
+    /// # 为什么身份可以升级
+    ///
+    /// `agent_id` 原先只在建 PTY 时被写入一次（前端显式传参）。但用户在纯 shell 里手敲
+    /// `claude` 也是真实用法，而它整条落在判据之外：图标是终端、行文本被当标题、点行不走
+    /// `--resume`、字节与前台推断还在为一个 agent TUI 说话。
+    ///
+    /// # 为什么是粘性的（不回退）
+    ///
+    /// 我们没有可靠的「agent 进程已退出」事实（前台回到 shell ≠ 进程退出；`turn_completed`
+    /// 是回合结束，不是进程退出）。回退会让状态推断在 agent 跑着时复活（光标闪烁 ⇒ 永久
+    /// 运行中）。语义是「这个终端是用来跑 Claude 的」—— 要回到纯 shell 语义就新开终端。
+    ///
+    /// # 一次原子转移
+    ///
+    /// 写 `agent_id` → 丢掉本轮的 `Source::Activity` 观察 → **重新仲裁** `state` → 清掉
+    /// 纯 shell 命令文本冒充的标题 → 更新时间戳。
+    ///
+    /// 第三步是 `state` 不变量的第三个执行点（前两个是 `mark_entry_user_activity` 与
+    /// `revoke_activity`）：升级前纯 shell 的字节推断可能刚写下 `{Running, Activity}`，而升级后
+    /// `revoke_activity` 已被守卫拦住 ⇒ 不在这里删掉，它就是一条**永远没人能推翻的
+    /// Running**（`live-sessions-state.md` §12）。
+    ///
+    /// 只丢 `Activity`：hook / CLI 的结论不依赖会话形态，仍然作数。
+    ///
+    /// # 为什么标题也要回落（`title::survives_agent_promotion`）
+    ///
+    /// 升级前纯 shell 行上的 `Prompt` 标题是**命令文本**（`ls` / `npm test`）。不清掉它，
+    /// 侧栏会得到「Claude 图标 + 标题 `npm test`」—— 上一次 shell 命令冒充 agent 会话。
+    /// `User`（用户亲手写的名字）与 `Native`（CLI 自述）都留：它们与「这一行是什么」无关。
+    /// 代价与 PRD 取舍 1 同向：清掉之后该行要等 agent 自己的标题才会重新进侧栏。
+    ///
+    /// # 拒绝矩阵
+    ///
+    /// 未知会话 / `kind != Terminal` / 已是 agent / `state.is_terminal()` ⇒ `false`，
+    /// **零写入**（不 bump、不落盘）。重复提交同一行命令因此不会让版本号抖动。
+    pub(crate) fn promote_agent_identity(&self, session_id: &str, agent_id: &str) -> bool {
+        let agent_id = agent_id.trim();
+        if agent_id.is_empty() {
+            return false;
+        }
+        let applied = self.mutate(session_id, |entry| {
+            // 一次性 + 单向：已是 agent 的行不改判（团队会话 / agent tab 的身份不得被用户
+            // 输入改写），终止态的行不复活（与 `report_user_input` 同一条短路）。
+            //
+            // `kind` 也是判据（PRD R1：只对**终端**会话生效）：chat 行的身份来自它的
+            // `AgentChat` 启动配置，用户敲字不能把它改写成另一个 CLI。今天 chat 行恒带
+            // `agent_id`（上一行就会拦住），这条是**防御**：让「身份从哪来」的答案是
+            // 类型/形态事实，而不是「恰好没有那条调用路径」。
+            if entry.kind != SessionKind::Terminal
+                || entry.agent_id.is_some()
+                || entry.state.is_terminal()
+            {
+                return false;
+            }
+            entry.agent_id = Some(agent_id.to_string());
+            // 纯 shell 行上的 `Prompt` 是命令文本，不是 agent 会话的主题。
+            if !title::survives_agent_promotion(entry.title_source) {
+                entry.title.clear();
+                entry.title_source = TitleSource::Placeholder;
+            }
+            entry
+                .observations
+                .retain(|o| o.source != crate::live_sessions::evidence::Source::Activity);
+            // `state` 恒等于 `arbitrate(observations, turn)`：改了观察就必须重新仲裁。
+            entry.state =
+                crate::live_sessions::evidence::arbitrate(&entry.observations, entry.turn)
+                    .unwrap_or(SessionState::Unverified);
+            entry.updated_at = Utc::now();
+            true
+        });
+        self.finish(session_id, applied, "promote_agent_identity")
     }
 
     /// 权威 hook 事件：一次加锁内升级标题 / 置位 / 记一条 `Source::Hook` 观察并仲裁。
@@ -662,6 +798,22 @@ impl Registry {
     #[must_use]
     pub fn entry(&self, session_id: &str) -> Option<SessionEntry> {
         self.guard().get(session_id).cloned()
+    }
+
+    /// 这条会话是否已经绑定了 agent（**廉价读**：锁内 `HashMap` 查一次，不 clone 条目）。
+    ///
+    /// 唯一消费者是 watcher 的**每拍**（100ms）前台探测判据。用 [`Registry::entry`] 会
+    /// 每拍克隆一份 `SessionEntry`（含 `observations` 向量），而这里只需要一个 `bool`。
+    ///
+    /// 未知会话答 `false`：没有条目 ⇒ 没有身份（不给幽灵行）。
+    ///
+    /// 两个消费者都是**本 crate 内**的每拍路径（watcher 的前台探测判据、`report_terminal_input`
+    /// 的热路径短路），所以它是 `pub(crate)`：不给 crate 外开一个「身份判据」的第二个入口。
+    #[must_use]
+    pub(crate) fn session_has_agent(&self, session_id: &str) -> bool {
+        self.guard()
+            .get(session_id)
+            .is_some_and(|entry| entry.agent_id.is_some())
     }
 
     /// 上报类写入的收尾（锁外）：未知会话记 debug，真变化才 bump 版本、写穿侧栏行。

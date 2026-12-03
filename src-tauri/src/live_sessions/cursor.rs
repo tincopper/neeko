@@ -388,6 +388,37 @@ mod tests {
         assert!(restored.observations.is_empty());
     }
 
+    /// **手工启动 agent 后被学会身份的行**（`None → Some`）整条落盘成 agent 行。
+    ///
+    /// 这是 R6 的投影半边：身份不是创建期字段（`Registry::promote_agent_identity` 在运行期
+    /// 写入），所以 `from_entry` 必须把它带出去、`into_entry` 必须把它带回来 —— 否则重启后
+    /// 这一行会退回纯 shell：图标是终端、点行不走 `--resume`。
+    ///
+    /// `agent_kind` 是前端品牌图标的数据源，`kind` 仍是 `Terminal`（身份升级不改词表）。
+    #[test]
+    fn a_promoted_row_persists_the_learned_identity() {
+        let mut promoted = entry(
+            SessionKind::Terminal,
+            Some("claude-code"),
+            SessionState::Unverified,
+        );
+        promoted.title = String::new();
+        promoted.title_source = TitleSource::Placeholder;
+
+        let cursor = ResumeCursor::from_entry(&promoted).expect("列出的 terminal 必须落盘");
+        assert_eq!(cursor.agent_id, "claude-code");
+        assert_eq!(cursor.agent_kind, AgentKind::ClaudeCode, "品牌图标读这一列");
+        assert_eq!(
+            cursor.kind,
+            PersistedSessionKind::Terminal,
+            "身份升级不改 `SessionKind` 词表"
+        );
+
+        let restored = cursor.into_entry().expect("restorable cursor");
+        assert_eq!(restored.agent_id.as_deref(), Some("claude-code"));
+        assert_eq!(restored.kind, SessionKind::Terminal);
+    }
+
     /// 纯 shell 终端（`agent_id = None`）往返后仍是 `None`（不是空串 agent）。
     #[test]
     fn shell_terminal_round_trip_keeps_no_agent() {

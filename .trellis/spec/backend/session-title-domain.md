@@ -74,6 +74,13 @@ User（用户改名） > Native（CLI 自述 / conversation provider title）
    两种判决。缺字段（旧 shim 未重装）一律按 `Native` 解释，不丢标题。
    prompt 是**逐轮**事件，所以 `wiring::hooks::project` 只让它给**还没有真标题**的会话命名 ——
    否则侧栏标题会随每条消息跳一次。
+4. **启动 agent 的那一行不命名**：纯 shell 里手敲 `claude` 会让这一行的身份升级成该 agent
+   （`live-sessions-state.md` §14），而升级发生在标题裁决**之前** —— 于是这行命令不是标题素材。
+   它回答的是「启动了谁」，不是「这次会话在聊什么」。行标题只能来自 hook `topic` /
+   conversation 缓存 / 用户改名；否则无 hook 的 agent 会永久叫 `claude`（那是 `Prompt` 档，
+   只能被更强的来源覆盖）。
+
+> 仍然**先有标题再进侧栏**的判据不变（§6）：升级那一刻行不一定出现在侧栏，等 agent 自己的标题。
 
 **已知缺口（登记，不是缺陷）**：`gemini` / `grok` / `reasonix` 没有 hook 上报面
 （`descriptor.hook_source = None`），而缓存回落本身由 hook 事件驱动 ⇒ 它们的实时标题只能来自

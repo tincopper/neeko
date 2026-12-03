@@ -312,6 +312,9 @@ fn new_agent_terminal(id: &str, cwd: &str) -> SessionEntry {
 }
 
 /// 刚登记的**纯 shell**终端：没有 agent，于是也没有 hook / conversation 标题通道。
+///
+/// 状态与生产登记同形（`wiring::pty::register_terminal` **不预设状态**）—— 夹具若预设
+/// `Running`，`apply_activity` 的第一条证据会被当成「状态没变」，用例就测不到边沿。
 fn new_plain_shell_terminal(id: &str, cwd: &str) -> SessionEntry {
     SessionEntry::new(
         id,
@@ -320,7 +323,6 @@ fn new_plain_shell_terminal(id: &str, cwd: &str) -> SessionEntry {
         WorkspaceSession::of("p1", Some(cwd.to_string())),
         cwd,
     )
-    .with_state(SessionState::Running)
 }
 
 fn cursor(runtime_mode: &str) -> ResumeCursor {
@@ -1048,7 +1050,8 @@ fn a_team_members_live_session_is_never_persisted() {
 #[test]
 fn authoritative_completion_ignores_output_until_user_input() {
     let (registry, _store) = registry();
-    registry.register(terminal_entry("t1", "/proj-wt"));
+    // 纯 shell 夹具：字节活动仍然携带证据（agent 终端的这条腿已被注册表拒收）。
+    registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
 
     assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
     assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
@@ -1117,7 +1120,8 @@ fn an_approval_round_trip_returns_to_running() {
 #[test]
 fn withdrawing_activity_never_writes_through() {
     let (registry, store) = registry();
-    registry.register(entry("s1", "/proj"));
+    // 已进侧栏的纯 shell（`has_user_input` 是写门：否则一次落盘都不会发生）。
+    registry.register(new_plain_shell_terminal("s1", "/proj-wt").with_user_input(true));
     let after_register = store.saves.lock().expect("infallible: saves").len();
 
     assert!(registry.apply_activity("s1"));
@@ -1207,6 +1211,10 @@ fn revoke_always_resyncs_even_without_an_activity_observation() {
 /// 这条比单点用例更值钱：它是"状态只有一个判定者"的机器表述。清空观察而不同步状态
 /// 的那次缺陷（纯 shell 打完命令永久显示运行中）正是它被破坏的形态 —— 当时没有这条，
 /// 所以 3533 条测试全绿而真机是坏的。
+///
+/// 三个执行点都在序列里：`mark_entry_user_activity`（用户提交）、`revoke_activity`（撤诉）、
+/// `promote_agent_identity`（身份升级）。缺最后一个时「升级后永远没人能推翻的 Running」
+/// 就没有任何用例能抓到。
 #[test]
 fn state_always_equals_the_arbitrated_result() {
     use crate::live_sessions::evidence::arbitrate;
@@ -1223,7 +1231,7 @@ fn state_always_equals_the_arbitrated_result() {
         .with_user_input(true),
     );
 
-    // 一串能触发全部入口的操作（顺序刻意混合：输出 / 用户提交 / hook / 撤诉）。
+    // 一串能触发全部入口的操作（顺序刻意混合：输出 / 用户提交 / hook / 撤诉 / 身份升级）。
     type Step = Box<dyn Fn(&Registry)>;
     let steps: Vec<Step> = vec![
         Box::new(|r: &Registry| {
@@ -1256,6 +1264,25 @@ fn state_always_equals_the_arbitrated_result() {
         Box::new(|r: &Registry| {
             r.revoke_activity("t1");
         }),
+        // ③ 身份升级是 `state` 不变量的**第三个执行点**（丢掉陈旧 `Activity` 后必须
+        // 重新仲裁）。升级前先造一条 `Running`，否则这一步与「什么都没做」不可区分 ——
+        // 变异验证：摘掉 `promote_agent_identity` 的重新仲裁 ⇒ 升级那一步即红。
+        Box::new(|r: &Registry| {
+            r.apply_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.promote_agent_identity("t1", "claude-code");
+        }),
+        // 升级后两条证据腿必须静默，且不得让 state 与观察分叉（§12）。
+        Box::new(|r: &Registry| {
+            r.apply_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.revoke_activity("t1");
+        }),
+        Box::new(|r: &Registry| {
+            r.report_authoritative("t1", None, Signal::TurnStarted);
+        }),
     ];
 
     for (index, step) in steps.iter().enumerate() {
@@ -1283,7 +1310,9 @@ fn the_one_way_gate_is_replaced_by_rank_not_by_a_boolean() {
     use crate::live_sessions::evidence::Source;
 
     let (registry, _store) = registry();
-    registry.register(terminal_entry("t1", "/proj-wt"));
+    // 纯 shell 夹具：这里验证的是 rank 分流，而 agent 终端的字节活动已被注册表拒收
+    // （`live-sessions-state.md` §12 的注册表守卫）。
+    registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
 
     // ① hook 说完成：一条 rank 4 的观察落在第 0 轮。
     assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
@@ -1318,7 +1347,7 @@ fn the_one_way_gate_is_replaced_by_rank_not_by_a_boolean() {
 #[test]
 fn authoritative_approval_waits_for_user_activity() {
     let (registry, _store) = registry();
-    registry.register(terminal_entry("t1", "/proj-wt"));
+    registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
 
     assert!(registry.report_authoritative("t1", None, Signal::ApprovalRequested));
     assert_eq!(registry.snapshot()[0].state, SessionState::AwaitingApproval);
@@ -1667,6 +1696,351 @@ mod terminal_input {
         assert!(!registry.report_terminal_input("ghost", "ls"));
         assert!(!registry.set_title("ghost", TitleSource::Native, "Parser bug"));
         assert!(registry.snapshot().is_empty());
+    }
+}
+
+/// 手工启动 agent 的身份升级（`agent_id` 是**行**可以学会一次的事实）。
+///
+/// 判据本身在 agent 域（`AgentManager::resolve_command`），注册表只认端口 —— 所以这里的
+/// 替身是一张命令表，与 `AgentManager` 的实现无关（红线 17 的另一面：本域不复制命令表）。
+mod agent_identity {
+    use super::*;
+    use crate::live_sessions::agent_commands::AgentCommandResolver;
+
+    /// 判据替身：`首 token → agent id`。生产实现是 `AgentManager`（组合根注入）。
+    struct ScriptedCommands(&'static [(&'static str, &'static str)]);
+
+    impl AgentCommandResolver for ScriptedCommands {
+        fn resolve(&self, line: &str) -> Option<String> {
+            let first = line.split_whitespace().next()?;
+            self.0
+                .iter()
+                .find(|(command, _)| *command == first)
+                .map(|(_, agent_id)| (*agent_id).to_string())
+        }
+    }
+
+    /// 会计数的判据替身：用来钉「身份已定时不再问端口」（热路径短路）。
+    struct CountingCommands {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl AgentCommandResolver for CountingCommands {
+        fn resolve(&self, _line: &str) -> Option<String> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some("codex".to_string())
+        }
+    }
+
+    fn registry_with_commands() -> (Registry, Arc<RecordingStore>) {
+        let store = Arc::new(RecordingStore::default());
+        let registry =
+            Registry::new(store.clone()).with_agent_commands(Arc::new(ScriptedCommands(&[
+                ("claude", "claude-code"),
+                ("codex", "codex"),
+            ])));
+        (registry, store)
+    }
+
+    /// 未注入端口 ⇒ 识别不发生：纯 shell 的既有行为逐字不变（这一行仍是标题）。
+    ///
+    /// 这条是「纯新增可单独可留」的回滚点：`with_agent_commands` 撤掉就回到今天。
+    #[test]
+    fn a_registry_without_a_resolver_never_promotes_identity() {
+        let (registry, _store) = registry();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+
+        assert!(registry.report_terminal_input("t1", "claude"));
+        let entry = registry.entry("t1").unwrap();
+        assert_eq!(entry.agent_id, None, "未注入判据 ⇒ 身份不升级");
+        assert_eq!(entry.title, "claude", "纯 shell 的首条输入仍命名");
+    }
+
+    /// 启动命令 ⇒ 身份升级；**这行命令不当标题**（R4：只认 agent 自己的标题）。
+    #[test]
+    fn a_launch_command_promotes_the_row_and_does_not_name_it() {
+        let (registry, store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+
+        assert!(registry.report_terminal_input("t1", "claude"));
+        let entry = registry.entry("t1").unwrap();
+        assert_eq!(entry.agent_id.as_deref(), Some("claude-code"));
+        assert_eq!(entry.title, "", "启动命令不是这次会话的主题");
+        assert_eq!(entry.title_source, TitleSource::Placeholder);
+        assert!(entry.has_user_input, "用户确实提交过输入");
+        // 全链路（promote → report_user_input）的终态：用户提交是轮次边界，
+        // 观察被清空 ⇒ 没有证据 ⇒ 不知道。`promotion_*` 的单步用例只覆盖 promote 那半。
+        assert_eq!(
+            entry.state,
+            SessionState::Unverified,
+            "升级 + 翻轮之后不得留下上一轮的结论"
+        );
+        // R6：升级后的身份进持久化行（重启后仍是 agent 会话）。
+        assert_eq!(
+            store.cursor("t1").map(|cursor| cursor.agent_id),
+            Some("claude-code".to_string())
+        );
+    }
+
+    /// **热路径短路**：身份已定的行不再问端口（agent TUI 里每发一条消息都走这条路径）。
+    ///
+    /// 判据是「不调用」，不是「调用了但结果被丢弃」：端口背后是一次全局锁 + 一张命令表，
+    /// 而答案在第一次升级之后就不会再变（一次性 + 单向）。
+    /// 变异验证：把 `report_terminal_input` 的 `!session_has_agent` 短路摘掉 ⇒ 本用例转红。
+    #[test]
+    fn a_settled_row_never_asks_the_resolver_again() {
+        let store = Arc::new(RecordingStore::default());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let registry = Registry::new(store).with_agent_commands(Arc::new(CountingCommands {
+            calls: Arc::clone(&calls),
+        }));
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+
+        // 第一次提交：身份未定 ⇒ 问一次端口（并且真的升了级）。
+        assert!(registry.report_terminal_input("t1", "anything"));
+        assert_eq!(
+            registry.entry("t1").unwrap().agent_id.as_deref(),
+            Some("codex")
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
+
+        // 之后每条消息都不再问（agent TUI 的常态）。返回值只是「有没有变化」，这里不关心。
+        for _ in 0..5 {
+            let _ = registry.report_terminal_input("t1", "anything else");
+        }
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "身份已定 ⇒ 不再为一行文本付一次全局锁 + 表扫描"
+        );
+    }
+
+    /// 一次性 + 单向：第二次提交别的 agent 命令 ⇒ 零写入、版本号不涨。
+    #[test]
+    fn promotion_is_one_way() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(registry.report_terminal_input("t1", "claude"));
+        let version = registry.version();
+
+        assert!(
+            !registry.report_terminal_input("t1", "codex"),
+            "身份已定 ⇒ 不改判、不 bump"
+        );
+        assert_eq!(
+            registry.entry("t1").unwrap().agent_id.as_deref(),
+            Some("claude-code")
+        );
+        assert_eq!(registry.version(), version);
+    }
+
+    /// 升级前的 `Prompt` 标题是**命令文本**，必须回落：否则侧栏出现「Claude 图标 + `npm test`」。
+    ///
+    /// 这条用例是 `title::survives_agent_promotion` 的消费点（纯判据的用例在
+    /// `common::agent::title::tests`）—— 两侧都钉：只测判据会让「判据写了但没人用」也绿。
+    #[test]
+    fn promotion_drops_the_shell_command_title() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(registry.report_terminal_input("t1", "npm test"));
+        assert_eq!(registry.entry("t1").unwrap().title, "npm test");
+
+        assert!(registry.report_terminal_input("t1", "claude"));
+        let entry = registry.entry("t1").unwrap();
+        assert_eq!(entry.title, "", "上一次 shell 命令不得冒充 agent 会话");
+        assert_eq!(entry.title_source, TitleSource::Placeholder);
+    }
+
+    /// 用户亲手写的名字跨身份升级存活（与换会话同一条理由：它属于**这一行**）。
+    #[test]
+    fn promotion_keeps_a_user_title() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(registry.set_title("t1", TitleSource::User, "我的会话"));
+
+        assert!(registry.report_terminal_input("t1", "claude"));
+        let entry = registry.entry("t1").unwrap();
+        assert_eq!(entry.title, "我的会话");
+        assert_eq!(entry.title_source, TitleSource::User);
+    }
+
+    /// 升级瞬间的陈旧 `Activity` 观察必须作废，并**重新仲裁** `state`。
+    ///
+    /// 否则它就是一条永远没人能推翻的 `Running`：升级后 `revoke_activity` 已被守卫拦住
+    /// （`live-sessions-state.md` §12）。
+    #[test]
+    fn promotion_drops_stale_activity_and_re_arbitrates() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(registry.apply_activity("t1"));
+        assert_eq!(registry.entry("t1").unwrap().state, SessionState::Running);
+        let version = registry.version();
+
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        let entry = registry.entry("t1").unwrap();
+        assert_eq!(entry.state, SessionState::Unverified, "没有证据 ⇒ 不知道");
+        assert!(entry.observations.is_empty(), "Activity 观察必须被丢掉");
+        assert_eq!(
+            entry.state,
+            crate::live_sessions::evidence::arbitrate(&entry.observations, entry.turn)
+                .unwrap_or(SessionState::Unverified),
+            "state 恒等于仲裁结果（第三个执行点）"
+        );
+        assert_eq!(registry.version(), version + 1, "升级是一次真实的可见变化");
+    }
+
+    /// 只丢 `Activity`：hook 的结论不依赖会话形态，仍然作数。
+    #[test]
+    fn promotion_keeps_the_hook_conclusion() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+        assert_eq!(registry.entry("t1").unwrap().state, SessionState::Ready);
+
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        assert_eq!(
+            registry.entry("t1").unwrap().state,
+            SessionState::Ready,
+            "hook 说的是会话事实，不随终端形态失效"
+        );
+    }
+
+    /// 已是 agent 的行不改判（agent tab / 团队会话的身份不得被用户输入改写）。
+    ///
+    /// 第三个夹具是 **chat 行且 `agent_id = None`**：今天不可达（chat 登记恒带 agent），
+    /// 所以它钉的是**形态判据**（`kind == Terminal`）而不是「恰好有 agent_id」——
+    /// PRD R1 的「只对终端会话生效」在实现里有一条对应的门。
+    #[test]
+    fn promotion_is_refused_for_agent_and_chat_rows() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(entry("chat", "/proj"));
+        registry.register(new_agent_terminal("t1", "/proj-wt"));
+        registry.register(SessionEntry::new(
+            "chat-without-agent",
+            SessionKind::Chat,
+            None,
+            WorkspaceSession::of("p1", Some("/proj".into())),
+            "/proj",
+        ));
+        let version = registry.version();
+
+        assert!(!registry.promote_agent_identity("chat", "claude-code"));
+        assert!(!registry.promote_agent_identity("t1", "claude-code"));
+        assert!(!registry.promote_agent_identity("chat-without-agent", "claude-code"));
+        assert_eq!(registry.version(), version, "零写入");
+        assert_eq!(
+            registry.entry("chat").unwrap().agent_id.as_deref(),
+            Some("pi")
+        );
+        assert_eq!(
+            registry.entry("t1").unwrap().agent_id.as_deref(),
+            Some("pi")
+        );
+        assert_eq!(
+            registry.entry("chat-without-agent").unwrap().agent_id,
+            None,
+            "chat 行不是终端会话，用户敲的字不能给它认领一个 CLI"
+        );
+    }
+
+    /// 撤诉的守卫是**对称防御**：即使一条 `Activity` 观察以别的方式落在 agent 行上，
+    /// 撤诉也不得改写它的状态（`live-sessions-state.md` §12）。
+    ///
+    /// 生产路径下这个状态不可达（升级会丢掉 `Activity`，`apply_activity` 也被拦），
+    /// 所以这条用例直接种一条观察 —— 否则那条守卫就是一条**变异验证 0 红**的死分支
+    /// （实测：摘掉它，全库 212 条注册表用例无一变红）。
+    #[test]
+    fn revoke_activity_never_touches_a_row_that_has_an_agent() {
+        use crate::live_sessions::evidence::{Observation, Source};
+
+        let (registry, _store) = registry();
+        let mut row = new_agent_terminal("t1", "/proj-wt");
+        row.observations.push(Observation {
+            state: SessionState::Running,
+            source: Source::Activity,
+            turn: row.turn,
+            at: 0,
+        });
+        row.state = SessionState::Running;
+        registry.register(row);
+        let version = registry.version();
+
+        assert!(
+            !registry.revoke_activity("t1"),
+            "agent 行的撤诉零写入（否则它会拿字节推断改写 agent 的状态）"
+        );
+        let entry = registry.entry("t1").unwrap();
+        assert_eq!(entry.state, SessionState::Running, "状态不动");
+        assert_eq!(entry.observations.len(), 1, "观察不动");
+        assert_eq!(registry.version(), version, "版本号不抖");
+    }
+
+    /// 终止态的行不复活（与 `report_user_input` 同一条短路）。
+    #[test]
+    fn promotion_is_refused_for_a_terminal_state_row() {
+        let (registry, _store) = registry_with_commands();
+        let mut stopped = new_plain_shell_terminal("t1", "/proj-wt");
+        stopped.state = SessionState::Stopped;
+        registry.register(stopped);
+        let version = registry.version();
+
+        assert!(!registry.promote_agent_identity("t1", "claude-code"));
+        assert_eq!(registry.entry("t1").unwrap().agent_id, None);
+        assert_eq!(registry.entry("t1").unwrap().state, SessionState::Stopped);
+        assert_eq!(registry.version(), version);
+    }
+
+    /// 未知会话不建条目（不为一条没人创建的会话造幽灵行）。
+    #[test]
+    fn promotion_for_an_unknown_session_does_not_create_a_row() {
+        let (registry, _store) = registry_with_commands();
+        assert!(!registry.promote_agent_identity("ghost", "claude-code"));
+        assert!(registry.snapshot().is_empty());
+        assert!(!registry.session_has_agent("ghost"));
+    }
+
+    /// 差分夹具：**同样一行文本**，身份不同 ⇒ 两种结论。
+    ///
+    /// ① 纯 shell（未注入判据）⇒ 这一行就是标题（既有行为）；
+    /// ② 同一个纯 shell（注入判据）⇒ 身份升级，且这行命令不命名。
+    #[test]
+    fn a_plain_shell_still_names_the_row_from_its_input() {
+        let (plain, _store) = registry();
+        plain.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(plain.report_terminal_input("t1", "claude"));
+        let plain_entry = plain.entry("t1").unwrap();
+        assert_eq!(plain_entry.agent_id, None);
+        assert_eq!(plain_entry.title, "claude");
+
+        let (wired, _store) = registry_with_commands();
+        wired.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(wired.report_terminal_input("t1", "claude"));
+        let wired_entry = wired.entry("t1").unwrap();
+        assert_eq!(wired_entry.agent_id.as_deref(), Some("claude-code"));
+        assert_eq!(wired_entry.title, "", "同一行文本，不同身份 ⇒ 不同结论");
+    }
+
+    /// 廉价读：`session_has_agent` 是 watcher 每拍（100ms）的判据，语义与 `agent_id` 一致。
+    #[test]
+    fn session_has_agent_answers_for_unknown_plain_and_agent_rows() {
+        let (registry, _store) = registry_with_commands();
+        assert!(!registry.session_has_agent("ghost"));
+
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(!registry.session_has_agent("t1"));
+
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        assert!(registry.session_has_agent("t1"));
+    }
+
+    /// 空白 agent id 不是身份（不造一个名叫 "" 的 agent）。
+    #[test]
+    fn promotion_refuses_a_blank_agent_id() {
+        let (registry, _store) = registry_with_commands();
+        registry.register(new_plain_shell_terminal("t1", "/proj-wt"));
+        assert!(!registry.promote_agent_identity("t1", "   "));
+        assert_eq!(registry.entry("t1").unwrap().agent_id, None);
     }
 }
 

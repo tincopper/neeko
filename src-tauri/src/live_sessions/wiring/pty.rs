@@ -373,13 +373,15 @@ pub(crate) enum ForegroundReading {
 /// 答案相同（含连续 `None`）时返回 [`ForegroundReading::Unchanged`]：**零注册表写入**，
 /// 也不打日志（日志只记答案变化，不刷屏）。
 ///
-/// # 为什么 `enabled` 在这里而不只在调用点
+/// # 为什么 `enabled` 是**每拍传入**的入参
 ///
 /// 作用域（只纯 shell）与边沿检测是同一件事的两半：不参与的会话不该被探测，也不该产生边沿。
 /// `false` ⇒ [`Self::tick`] **不调用**探测函数 —— 判据是「不调用」，不是「调用了但忽略」。
+///
+/// 它不能是构造期字段：身份可以在**运行期**变（纯 shell 里手敲 `claude` ⇒ 身份升级），
+/// 而构造那一刻的快照会永远说「这是纯 shell」⇒ 升级后的行每 100ms 继续付一次 syscall，
+/// 并把 agent TUI 的「CLI 永远占着前台」当成 `Running`。
 pub(crate) struct ForegroundEdge {
-    /// 是否参与探测（纯 shell 且判据可用）。
-    enabled: bool,
     /// 上一拍的答案（外层 `None` = 还没探测过）。
     ///
     /// 首次探测一定算边沿：会话刚建，没有任何既有结论可冲掉。
@@ -387,17 +389,18 @@ pub(crate) struct ForegroundEdge {
 }
 
 impl ForegroundEdge {
-    /// `enabled = false` 时整条链路静默（agent 终端 / 判据不可用）。
-    pub(crate) const fn new(enabled: bool) -> Self {
-        Self {
-            enabled,
-            last: None,
-        }
+    /// 还没探测过（首拍一定算边沿）。是否参与探测由 [`Self::tick`] 的 `enabled` 决定。
+    pub(crate) const fn new() -> Self {
+        Self { last: None }
     }
 
-    /// 跑一拍：`probe` 只在启用时被调用，且只在答案变化时产出一条 `Changed`。
-    pub(crate) fn tick(&mut self, probe: impl FnOnce() -> Option<bool>) -> ForegroundReading {
-        if !self.enabled {
+    /// 跑一拍：`probe` 只在 `enabled` 时被调用，且只在答案变化时产出一条 `Changed`。
+    pub(crate) fn tick(
+        &mut self,
+        enabled: bool,
+        probe: impl FnOnce() -> Option<bool>,
+    ) -> ForegroundReading {
+        if !enabled {
             return ForegroundReading::Unchanged;
         }
         let answer = probe();
@@ -609,11 +612,11 @@ mod tests {
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
         let before = registry.version();
-        let mut edge = ForegroundEdge::new(true);
+        let mut edge = ForegroundEdge::new();
 
         // 5 拍同一个答案 —— 这就是电平的形态（每 100ms 一次采样）。
         for _ in 0..5 {
-            if let ForegroundReading::Changed(probe) = edge.tick(|| Some(false)) {
+            if let ForegroundReading::Changed(probe) = edge.tick(true, || Some(false)) {
                 if let Some(signal) = foreground_signal(probe) {
                     registry.apply("t1", signal);
                 }
@@ -628,7 +631,7 @@ mod tests {
         );
         // 机制断言（变异验证：去掉 `last` 判定后这条变红）。
         assert_eq!(
-            edge.tick(|| Some(false)),
+            edge.tick(true, || Some(false)),
             ForegroundReading::Unchanged,
             "电平的重复采样不是边沿 —— 信号根本不该发出去"
         );
@@ -636,7 +639,8 @@ mod tests {
 
     /// **agent 终端不探测**（R3）：判据是「不调用」，不是「调用了但忽略」。
     ///
-    /// `enabled` 来自 `is_plain_shell()` —— 这条用例把「登记事实 → 不付系统调用」
+    /// `enabled` 每拍由 `is_plain_shell() && !session_has_agent()` 算出（与
+    /// `terminal/services.rs` 同一个表达式）—— 这条用例把「登记事实 → 不付系统调用」
     /// 整条链钉在一起：agent 终端不得为一个不参与判定的判据每 100ms 付一次 syscall。
     #[test]
     fn an_agent_terminal_never_probes_the_foreground() {
@@ -647,10 +651,11 @@ mod tests {
         let live = LiveTerminal::new(Some(&registry), Some(&agent)).expect("wired");
         assert!(!live.is_plain_shell(), "夹具：agent 终端");
 
-        let mut edge = ForegroundEdge::new(live.is_plain_shell());
+        let mut edge = ForegroundEdge::new();
         let calls = AtomicUsize::new(0);
         for _ in 0..5 {
-            let reading = edge.tick(|| {
+            let enabled = live.is_plain_shell() && !registry.session_has_agent("t1");
+            let reading = edge.tick(enabled, || {
                 calls.fetch_add(1, Ordering::Relaxed);
                 Some(true)
             });
@@ -670,7 +675,7 @@ mod tests {
     #[test]
     fn a_plain_shell_hosting_an_agent_cli_lets_the_hook_win() {
         fn tick(registry: &Registry, edge: &mut ForegroundEdge, answer: Option<bool>) -> bool {
-            let ForegroundReading::Changed(probe) = edge.tick(|| answer) else {
+            let ForegroundReading::Changed(probe) = edge.tick(true, || answer) else {
                 return false;
             };
             foreground_signal(probe).is_some_and(|signal| registry.apply("t1", signal))
@@ -678,7 +683,7 @@ mod tests {
 
         let registry = fresh_registry();
         register_terminal(&registry, "t1", &registration(None));
-        let mut edge = ForegroundEdge::new(true);
+        let mut edge = ForegroundEdge::new();
 
         // ① 手动起的 agent CLI 占着前台 ⇒ 探测说「命令在跑」。
         assert!(tick(&registry, &mut edge, Some(false)));
@@ -702,6 +707,98 @@ mod tests {
             registry.snapshot()[0].state,
             SessionState::Running,
             "新命令 = 新一轮，旧 hook 结论作废"
+        );
+    }
+
+    /// **身份升级后，字节活动这条腿必须停嘴**（R5）。
+    ///
+    /// 纯 shell 升级成 agent 之后，它的字节流不再携带状态信息（agent TUI 空闲时光标闪烁
+    /// 持续输出）。守卫在注册表：生产者（reader / watcher）不知道身份什么时候变，
+    /// 而「一个来源只在它真的携带信息的地方发言」本来就是仲裁层的规则
+    /// （`live-sessions-state.md` §12）。
+    #[test]
+    fn a_row_promoted_to_an_agent_ignores_byte_activity() {
+        let registry = fresh_registry();
+        register_terminal(&registry, "t1", &registration(None));
+        // 纯 shell 的探针：字节携带证据。
+        let activity = OutputActivity::new(None, true);
+
+        assert!(activity.poll(&registry, None, "t1"));
+        assert_eq!(registry.snapshot()[0].state, SessionState::Running);
+
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        assert_eq!(
+            registry.snapshot()[0].state,
+            SessionState::Unverified,
+            "升级瞬间的陈旧 Activity 必须作废"
+        );
+
+        // 没有 hook 的 agent：升级后的连续重绘不得把它推回 Running。
+        // 变异验证：摘掉 `apply_signal` 的 `from_activity` 守卫 ⇒ 首拍就变 Running，本用例转红。
+        let version = registry.version();
+        for _ in 0..5 {
+            assert!(
+                !activity.poll(&registry, None, "t1"),
+                "agent 行的字节活动零写入"
+            );
+        }
+        assert_eq!(registry.version(), version, "版本号不得抖动");
+        assert_eq!(registry.snapshot()[0].state, SessionState::Unverified);
+        assert!(
+            registry.snapshot()[0].observations.is_empty(),
+            "字节活动连观察都不该留（否则它就是一条没人能推翻的 Running）"
+        );
+
+        // 有 hook 时同理：完成态不得被后续重绘推翻。
+        assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+        let version = registry.version();
+        for _ in 0..5 {
+            assert!(!activity.poll(&registry, None, "t1"));
+        }
+        assert_eq!(registry.version(), version);
+        assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
+    }
+
+    /// **升级后的行不探测前台**（R5）：判据是「不调用」，不是「调用了但忽略」。
+    ///
+    /// `enabled` 是**每拍**算的（`live_plain_shell && !session_has_agent`）：身份可以在
+    /// 运行期变，而 `ForegroundEdge` 构造期的那份快照会永远说「这是纯 shell」。
+    /// 变异验证：把 `tick` 的 `enabled` 判据摘掉 ⇒ 探测闭包被调用，本用例转红。
+    #[test]
+    fn a_promoted_row_never_probes_the_foreground() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let registry = Arc::new(fresh_registry());
+        let plain = registration(None);
+        register_terminal(&registry, "t1", &plain);
+        let live = LiveTerminal::new(Some(&registry), Some(&plain)).expect("wired");
+        assert!(live.is_plain_shell(), "夹具：纯 shell");
+
+        let mut edge = ForegroundEdge::new();
+        // 升级前：它参与探测（首拍一定算边沿）。
+        assert_eq!(
+            edge.tick(live.is_plain_shell(), || Some(true)),
+            ForegroundReading::Changed(Some(true))
+        );
+
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        let calls = AtomicUsize::new(0);
+        for _ in 0..5 {
+            // 与 `terminal/services.rs` 每拍算的是同一个表达式。
+            let enabled = live.is_plain_shell() && !registry.session_has_agent("t1");
+            assert!(!enabled, "升级后不再参与探测");
+            assert_eq!(
+                edge.tick(enabled, || {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    Some(false)
+                }),
+                ForegroundReading::Unchanged
+            );
+        }
+        assert_eq!(
+            calls.load(Ordering::Relaxed),
+            0,
+            "升级后的行不得为一个不参与判定的判据付 syscall"
         );
     }
 

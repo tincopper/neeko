@@ -22,6 +22,7 @@
 //! 视图层（tab 标题、侧栏图标、侧栏会话列表）只是同一快照的**纯投影**：不持有状态
 //! 副本、不推断状态、不写标题。
 
+mod agent_commands;
 pub(crate) mod boot;
 pub(crate) mod commands;
 mod cursor;
@@ -40,6 +41,8 @@ pub(crate) mod wiring;
 // 而 conversation 不能反向依赖 live_sessions）；这里 re-export 保持既有调用路径。
 pub use crate::common::agent::title;
 pub use crate::common::agent::title::TitleSource;
+// 只导出端口本身：`NoopAgentCommandResolver` 是本域的默认值，没有外部消费者。
+pub use agent_commands::AgentCommandResolver;
 pub use entry::{SessionAttribution, SessionEntry, SessionKind, SessionState};
 pub use env::SESSION_ID_ENV;
 pub use events::{emit_changed, notify_if_changed, SESSIONS_EVENT};

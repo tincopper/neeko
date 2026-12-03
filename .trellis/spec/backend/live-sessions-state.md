@@ -343,7 +343,11 @@ OSC 探针）会再犯一次，而且这次连日志都看不出来（`turn` 不
 
 判据是**不调用**而不是「调用了但忽略」：后者会让 agent 终端继续付 10 次/秒的系统调用。
 实现形式是 `foreground_target: Option<(fd, pid)>`（非纯 shell ⇒ `None`）+
-`ForegroundEdge::enabled`（`false` ⇒ `tick` 直接返回 `Unchanged`，探测函数一次都不执行）。
+`ForegroundEdge::tick(enabled, probe)`（`false` ⇒ 直接返回 `Unchanged`，探测函数一次都不执行）。
+
+> `enabled` 从构造期字段改成了**每拍入参**（任务 `12-03`）：身份可以在运行期被这一行自己
+> 学会一次（§14），构造那一刻的快照会永远说「这是纯 shell」。现在的判据是每拍算的
+> `is_plain_shell() && !registry.session_has_agent(id)`。
 
 上一版（`11-30-shell-status-foreground`）PRD 写了「只对纯 shell 生效」，实现里
 `is_plain_shell` 一次都没出现 —— 于是 agent 终端（CLI 永远占着前台）被钉在 `Running`。
@@ -367,10 +371,14 @@ herdr **没有采样型来源**（屏幕规则是「一次检测一次结论」�
 **进程退出清权威**（herdr 的做法），**不是**加时间窗口 —— 时间窗口是这套模型建立时
 要消灭的那条错路。
 
+> 任务 `12-03` 之后，这条路径只在「身份**还没**升级」的行上成立：一旦这一行被认成 agent
+> （§14），前台探测整条停用，而字节腿也已被注册表拒收 —— 状态只剩 hook / CLI 自报。
+> 所以「agent 退出后回到 shell」不会有任何来源把它改回来（身份是粘性的，这是有意的）。
+
 #### 已知的语义漂移（记录在案，不修）
 
 纯 shell 里手动起的 agent CLI，其 `turn` 会按**命令边界**增长而不是「用户输入边界」：
-每条命令的起止都翻轮。`turn` 只用于比较（不落库、不上 wire），所以可接受；但**不要**
+每条命令的起止都翻轮（仅限**身份未升级**的行，见上一节末尾的注解）。`turn` 只用于比较（不落库、不上 wire），所以可接受；但**不要**
 据此推断「用户提交了几轮」—— 那个数字只有 `turn_count`（`TurnFinished` 累计）能给，
 且同样只对 agent 会话有意义。
 
@@ -510,3 +518,107 @@ tooltip 已经给出路（装 hooks 后可改善）。
 4. **`User` 标题跨换会话存活**（`title::survives_conversation_switch`）：用户亲手写的名字属于这一行。
 5. **改绑要 bump**：`native_session_id` 在 wire 上（`SessionView`），前端用它铸 conversation 定位键
    （`conversationIdOf`，任务面板用）；标题也同批变了。首次记录仍不 bump。
+
+### 14. 行的身份可以被行自己学会一次（2026-12，任务 `12-03-agent-command-detection`）
+
+`agent_id` 原先是**创建期只读**的事实：前端建 PTY 时显式传入，之后永不改变。于是「在纯 shell
+里手敲 `claude`」这条真实用法整条落在判据之外 —— 图标是终端、行文本被当标题、点行不走
+`--resume`、字节推断与前台探测还在为一个 agent TUI 说话（§12 的两条腿本该关掉）。
+
+#### 契约
+
+1. **一次性 + 单向**：`Registry::promote_agent_identity` 做 `None → Some` 的原子转移，
+   之后不再改判、**不回退**。拒绝矩阵：未知会话 / `kind != Terminal` / 已是 agent /
+   `state.is_terminal()` ⇒ `false` 且**零写入**（不 bump、不落盘）。
+2. **顺序是契约**：`report_terminal_input` 先 `resolve`（锁外）→ `promote` → **再**裁决这一行
+   能不能命名。反过来会把 `claude` 写成 `Prompt` 标题，而 `Prompt` 只能被更强的来源覆盖 ⇒
+   无 hook 的 agent 永久叫 `claude`（`session-title-domain.md` §3 第 4 条）。
+3. **锁序**：端口（`AgentCommandResolver`）内部锁 `AgentManager`，所以只能在取注册表锁
+   **之前**调用 —— 绝不在 `mutate` 闭包里调（嵌套顺序由调用点决定 = 未来死锁的形状）。
+   生产实现是**组合根适配** `app::AgentManagerResolver`（只做「锁一次 → 转调纯判据 → 放锁」，
+   持锁期间不回调注册表）—— 放在 `app/` 而不是 `agent/manager.rs`，理由与
+   `app::RegistryMemberSessions` 同：**接线归组合根，两个域都不认识对方的内部结构**。
+   默认值是恒 `None` 的 `NoopAgentCommandResolver`：未接线时行为逐字等于本任务之前。
+   **热路径**：身份已定的行不再问端口（`report_terminal_input` 的 `!session_has_agent` 短路）——
+   agent TUI 里用户每发一条消息都走这条路径，而答案在升级之后不会再变。
+4. **判据住在 agent 域**：`AgentManager::resolve_command(line) -> Option<&str>`（纯函数、无 IO）。
+   只回答「首个可执行 token 的 basename 是否命中某个 `AgentConfig.command` 的 basename」：
+   剥一层 `NAME=value` / `sudo` / `env` 前缀、去引号、取 `file_name`、剥 Windows 可执行后缀
+   （字符串判据，**不带 `#[cfg]`** —— 红线 10 管的是平台能力）。不解析 `npx` / 别名 / `$(...)`，
+   也不看参数（`codex --version` 会被判成启动，已记录为取舍）。`cd x && claude` 这类串联同样
+   不识别（判据只看**首个** token）—— 认不出的代价只是这一行保持今天的纯 shell 语义。
+5. **身份升级后两条证据腿必须同时静默**（§12 的动态版）：
+
+   | 腿 | 落点 | 形式 |
+   | --- | --- | --- |
+   | 字节活动 | `apply_signal` / `revoke_activity` 的闭包开头 | `entry.agent_id.is_some()` ⇒ 拒收（生产者照旧每拍调用，**注册表拒收**） |
+   | 前台进程组 | `wiring::pty::ForegroundEdge::tick(enabled, probe)` | `enabled` **每拍**由 `is_plain_shell() && !session_has_agent(id)` 算出；`false` ⇒ 不调用探测函数 |
+
+   `ForegroundEdge` 的 `enabled` **不能是构造期字段**：身份可以在运行期变，构造那一刻的快照
+   会永远说「这是纯 shell」。`session_has_agent` 是新增的**廉价读**（锁内 `HashMap` 查一次，
+   不 clone `SessionEntry`）—— 它每 100ms 被调用，`entry()` 会每拍克隆一份观察向量。
+
+6. **`state` 不变量的第三个执行点**：升级前纯 shell 的字节推断可能刚写下
+   `{Running, Activity}`，而升级后 `revoke_activity` 已被守卫拦住 ⇒ 不在这里删掉，它就是一条
+   **永远没人能推翻的 `Running`**。所以 `promote_agent_identity` 必须
+   `observations.retain(|o| o.source != Source::Activity)` + 重新仲裁 + 更新时间戳。
+   只丢 `Activity`：hook / CLI 的结论不依赖会话形态，仍然作数。
+   护栏：`state_always_equals_the_arbitrated_result` 的序列里含升级那一步（缺它时
+   「升级后永远没人能推翻的 Running」没有任何用例能抓到）。
+
+7. **身份是粘性的**：`claude` 退出、shell 回到提示符后，这一行仍是 `claude-code`，字节推断与
+   前台探测**不再为该行工作**。回退需要可靠的「agent 进程已退出」事实，我们没有
+   （前台回到 shell ≠ 进程退出；`turn_completed` 是回合结束，不是进程退出；跟踪子进程树在
+   ConPTY / WSL / SSH 上不可行）。语义是「这个终端是用来跑 Claude 的」；要回到纯 shell 语义
+   就新开一个终端 —— 与 agent tab 的语义一致。**不引入第三种身份状态**（`kind` 词表不动）。
+
+8. **落盘**：升级后的身份必须写穿到**已存在**的持久化行 —— `session_cursors` 的 upsert UPDATE
+   列表要含 `agent_id` / `agent_kind`，而 `ResumeCursor::with_creation_fields_of` **不得**冻结
+   它们（只冻结 `model` / `runtime_mode` / `started_at`）。漏任一处，升级只在内存里成立，
+   重启后这一行静默退回纯 shell。
+
+9. **升级时标题按来源回落**（`title::survives_agent_promotion`）：纯 shell 行上的 `Prompt` 是
+   **命令文本**（`ls` / `npm test`），升级后它不再是这一行的主题 —— 不清掉就是「Claude 图标 +
+   标题 `npm test`」。`User`（用户写的名字属于这一行）与 `Native`（CLI 自述）都留。
+   与 `survives_conversation_switch`（换会话）**不是**同一条判据：那条连 `Native` 也丢。
+   代价与缺口 3 同向：清掉之后该行要等 agent 自己的标题才重新进侧栏。
+
+#### 已知缺口（登记在案，本任务不做）
+
+1. **codex 的 OSC 7501 自报拿不到**：`OutputActivity` 的 `channel` 由 `cli_status::channel_for`
+   在 PTY 创建期定死，手工启动的行升级后仍是 `channel = None` ⇒ 只剩 hook 腿。
+2. **终端历史继续录制**：`HistoryPlan` 在创建期决定，纯 shell 升级后仍会把 agent TUI 的整屏
+   重绘写进历史日志。这是**既有**行为，不是本任务引入的回归。
+3. **无 hook 的 agent（gemini / grok / reasonix）手工启动后该行不进侧栏**：占位标签不算标题
+   （`isNamedSession`），与从侧栏打开这些 agent 的 tab 一致。正确出路是让**启动命令那一行**
+   命名，不是放宽 `isListedSession`。
+
+#### 用例与变异验证
+
+- `agent::manager::tests`（**纯判据**，agent 域）：`resolves_a_bare_command` /
+  `resolves_an_absolute_path` / `strips_env_assignments_and_sudo` /
+  `rejects_a_command_mentioned_mid_line` / `matches_custom_agents_by_their_own_command` /
+  `strips_quotes_and_windows_suffixes` / `first_registered_agent_wins_on_a_shared_command`。
+- `app::live_session_agents::tests`（**端口适配器**，组合根）：
+  `the_production_resolver_answers_from_the_agent_manager` /
+  `a_poisoned_agent_manager_lock_disables_detection_without_panicking`。
+- `registry::tests::agent_identity`：`a_registry_without_a_resolver_never_promotes_identity`
+  （回滚点）/ `a_launch_command_promotes_the_row_and_does_not_name_it`（含全链路 `state` 断言）/
+  `a_settled_row_never_asks_the_resolver_again`（热路径短路）/ `promotion_is_one_way` /
+  `promotion_drops_stale_activity_and_re_arbitrates` / `promotion_keeps_the_hook_conclusion` /
+  `promotion_drops_the_shell_command_title` / `promotion_keeps_a_user_title` /
+  `promotion_is_refused_for_agent_and_chat_rows` / `promotion_is_refused_for_a_terminal_state_row` /
+  `revoke_activity_never_touches_a_row_that_has_an_agent` / `a_plain_shell_still_names_the_row_from_its_input`
+  （差分夹具：同一行文本、不同身份 ⇒ 两种结论）。
+- `wiring::pty::tests`：`a_row_promoted_to_an_agent_ignores_byte_activity`、
+  `a_promoted_row_never_probes_the_foreground`。
+- `app_state::tests::the_assembled_registry_learns_identity_from_the_shared_agent_table`（组合根
+  接线，**行为口径**：源码字符串证不了「接的是个会说话的实现」）；`boot::tests::a_promoted_row_comes_back_as_an_agent_after_a_restart`、
+  `cursor::tests::a_promoted_row_persists_the_learned_identity`、
+  `session_store::tests::a_learned_agent_identity_overwrites_the_existing_row`（R6 全链）。
+- 变异验证（实测）：摘 `apply_signal` 的 `from_activity` 守卫 ⇒ 字节腿用例红；摘 `tick` 的
+  `enabled` 判据 ⇒ 两条前台用例红；摘升级的 `retain` ⇒ 三条红；摘 upsert 的
+  `agent_id = excluded.agent_id` ⇒ 重启用例红；把「先升级再裁决标题」换回反序 ⇒ 两条红；
+  摘 `kind != Terminal` 或 `revoke_activity` 的守卫 ⇒ 各自的用例红；摘升级里的
+  `survives_agent_promotion` 回落 ⇒ `promotion_drops_the_shell_command_title` 红；
+  摘 `report_terminal_input` 的 `!session_has_agent` 短路 ⇒ `a_settled_row_never_asks_the_resolver_again` 红。

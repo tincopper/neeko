@@ -158,17 +158,96 @@ pub fn live_session_resume_command(
     session_id: String,
     state: State<'_, AppStateWrapper>,
 ) -> Option<Vec<String>> {
-    let entry = state.live_sessions.entry(&session_id)?;
+    resume_command_for(
+        &state.live_sessions,
+        &state.conversation_manager,
+        &session_id,
+    )
+}
+
+/// [`live_session_resume_command`] 的**判据本体**（无 `State`，可直测）。
+///
+/// 抽出来不是为了「可测性」这一个理由：命令体带 `tauri::State`，而本仓没有 `tauri::test`
+/// （全仓无先例，造不出 `State`）—— 判据留在命令体内就等于**没有测试**。
+///
+/// 两道门都是必须的：`agent_id` 回答「哪个 CLI」（身份可以是运行期学会的，
+/// `Registry::promote_agent_identity`），`native_session_id` 回答「哪一条会话」
+/// （只来自 CLI hook）。缺任一个都拼不出 `--resume`，前端退回「新建一个同 agent 的终端」。
+fn resume_command_for(
+    registry: &Registry,
+    conversations: &crate::conversation::ConversationManager,
+    session_id: &str,
+) -> Option<Vec<String>> {
+    let entry = registry.entry(session_id)?;
     let agent_id = entry.agent_id?;
     let native_session_id = entry.native_session_id?;
-    state
-        .conversation_manager
-        .resume_command_for_native(&agent_id, &native_session_id, &entry.cwd)
+    conversations.resume_command_for_native(&agent_id, &native_session_id, &entry.cwd)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::chat::session_store::{SessionStore, SqliteSessionStore};
+    use crate::common::git::WorkspaceSession;
+    use crate::conversation::ConversationManager;
+    use crate::live_sessions::entry::SessionEntry;
+    use crate::live_sessions::{NativeIdOutcome, ReportAuthority, SessionKind};
+
+    /// 一条刚登记的纯 shell 终端（`agent_id = None`）。
+    fn plain_shell_registry() -> Registry {
+        let store: std::sync::Arc<dyn SessionStore> =
+            std::sync::Arc::new(SqliteSessionStore::open_in_memory().expect("memory store"));
+        let registry = Registry::new(store);
+        registry.register(SessionEntry::new(
+            "t1",
+            SessionKind::Terminal,
+            None,
+            WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        ));
+        registry
+    }
+
+    /// 手工启动 agent 后被升级的行：**有 native id 就能 `--resume`**（PRD 验收 3）。
+    ///
+    /// 差分另一半见 [`a_plain_shell_row_has_no_resume_command`]：同样的 native id，
+    /// 身份没升级就拿不到命令 —— 判据是 `agent_id`，不是「有没有 native id」。
+    #[test]
+    fn a_promoted_row_resumes_the_agent_conversation() {
+        let registry = plain_shell_registry();
+        // 生产路径：用户在纯 shell 里敲 `claude` ⇒ 端口把身份升成 `claude-code`。
+        assert!(registry.promote_agent_identity("t1", "claude-code"));
+        // hook 上报原生会话 id（`--resume` 的唯一入参）。
+        assert_eq!(
+            registry.record_native_session_id("t1", "native-42", ReportAuthority::Authoritative),
+            NativeIdOutcome::Recorded
+        );
+
+        let conversations = ConversationManager::new(crate::conversation::adapters::all_adapters());
+        assert_eq!(
+            resume_command_for(&registry, &conversations, "t1"),
+            Some(vec!["--resume".to_string(), "native-42".to_string()]),
+            "升级后的行必须能续写，而不是新建一个裸终端"
+        );
+    }
+
+    /// 同一个 native id，身份仍是纯 shell ⇒ 没有可续写的 agent 会话（不猜命令）。
+    #[test]
+    fn a_plain_shell_row_has_no_resume_command() {
+        let registry = plain_shell_registry();
+        assert_eq!(
+            registry.record_native_session_id("t1", "native-42", ReportAuthority::Authoritative),
+            NativeIdOutcome::Recorded
+        );
+
+        let conversations = ConversationManager::new(crate::conversation::adapters::all_adapters());
+        assert_eq!(resume_command_for(&registry, &conversations, "t1"), None);
+        assert_eq!(
+            resume_command_for(&registry, &conversations, "ghost"),
+            None,
+            "未知会话同样不猜"
+        );
+    }
 
     #[test]
     fn timeout_defaults_to_25_seconds() {

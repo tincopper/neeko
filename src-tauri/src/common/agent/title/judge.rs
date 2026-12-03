@@ -36,6 +36,27 @@ pub const fn survives_conversation_switch(source: TitleSource) -> bool {
     matches!(source, TitleSource::User)
 }
 
+/// 这一行**学会自己是哪个 agent**之后（`agent_id: None → Some`），当前标题是否仍然作数。
+///
+/// 与 [`survives_conversation_switch`] 是两条**不同**的判据，别合并：那条问「换了一条 CLI 会话」，
+/// 这条问「同一个终端从纯 shell 变成了 agent 终端」。差别就在 `Prompt` 一档：
+///
+/// | 来源 | 换会话后 | 身份升级后 | 为什么 |
+/// | --- | --- | --- | --- |
+/// | `User` | 留 | 留 | 用户亲手写的名字属于**这一行** |
+/// | `Native` | 丢（旧会话的） | 留 | 它本来就是 CLI 自述的名字 |
+/// | `Prompt` | 丢（旧会话的） | **丢** | 纯 shell 行上的 `Prompt` 是**命令文本**（`ls` / `npm test`），升级后它不再是这一行的主题 |
+/// | `Placeholder` | 丢 | 丢 | 占位不是标题 |
+///
+/// `Prompt` 那一格是本函数的**唯一理由**：不清掉它，行会变成「Claude 图标 + 标题 `npm test`」——
+/// 用户看到的是上一次 shell 命令冒充 agent 会话。
+///
+/// 代价（与 PRD 取舍 1 同向）：清掉之后该行要等 agent 自己的标题才会重新进侧栏。
+#[must_use]
+pub const fn survives_agent_promotion(source: TitleSource) -> bool {
+    matches!(source, TitleSource::User | TitleSource::Native)
+}
+
 /// 一条候选是否配当标题；配则返回清理后的文本。
 ///
 /// 这是标题系统的**唯一准入判据**：调用点只送「来源 + 原文 + 该会话的 agent」，

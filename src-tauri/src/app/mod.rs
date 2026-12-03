@@ -20,6 +20,7 @@
 mod boot;
 mod close;
 pub mod commands;
+mod live_session_agents;
 mod member_sessions;
 pub mod session_lifecycle;
 pub mod unit_rename;
@@ -29,4 +30,5 @@ mod team_notifier;
 pub mod work_item_dispatch;
 
 pub use boot::run;
+pub use live_session_agents::AgentManagerResolver;
 pub use member_sessions::RegistryMemberSessions;

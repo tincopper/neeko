@@ -48,6 +48,27 @@ fn only_a_user_title_survives_a_conversation_switch() {
     }
 }
 
+// ── 身份升级后的标题存亡 ─────────────────────────────────────────────────
+
+/// 身份升级（纯 shell → agent 终端）后，`Prompt` **必须回落**：它是命令文本。
+///
+/// 与换会话的判据**不同**（那里 `Native` 也丢）—— 这一条是 `Prompt` 的唯一理由：
+/// 不清掉它，侧栏会出现「Claude 图标 + 标题 `npm test`」。两侧都钉：`User` / `Native` 必须留，
+/// 否则「升级即清标题」也能通过。
+#[test]
+fn only_shell_command_text_fails_to_survive_an_agent_promotion() {
+    assert!(survives_agent_promotion(User), "用户写的名字属于这一行");
+    assert!(
+        survives_agent_promotion(Native),
+        "Native 本来就是 CLI 自述的名字"
+    );
+    assert!(
+        !survives_agent_promotion(Prompt),
+        "纯 shell 行上的 Prompt 是命令文本（`ls` / `npm test`），不是 agent 会话的主题"
+    );
+    assert!(!survives_agent_promotion(Placeholder), "占位不是标题");
+}
+
 // ── 准入：Placeholder ───────────────────────────────────────────────────
 
 /// 占位不是标题 —— 即使给了非空文本也不放行。

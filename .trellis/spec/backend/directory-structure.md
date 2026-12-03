@@ -216,6 +216,19 @@ pub use core::error::AppError;
 新增启动步骤的扩展点：在对应领域加一个 `boot.rs` 函数（自带单测），在
 `app/boot.rs::on_setup` 按顺序加一行调用 —— 不引入第二套机制（YAGNI）。
 
+#### 跨域端口适配器也住这里（`*_sessions` / `*_agents` 那一类）
+
+当一个域需要另一个域的**事实**时，它只声明一个端口（trait），**适配器写在 `app/`**：
+
+| 端口 | 适配器 | 为什么不能住两边 |
+|------|--------|------------------|
+| `agent::team::view::MemberSessionLookup` | `app::RegistryMemberSessions` | 会话域认识团队语义 / 团队域直接读 `Registry` 都是反向依赖 |
+| `live_sessions::AgentCommandResolver` | `app::AgentManagerResolver` | 会话域认识 `AgentManager` = 会话域持有一张命令表（红线 17）；agent 域核心实现会话域 trait = 判据与接线混在一处 |
+
+判据：**谁同时认识两边，适配器就住在谁那里**。组合根是唯一同时认识全部域的地方，
+所以这类文件不增加任何依赖边（`app → 两侧` 本来就存在）。适配器**不持有规则也不缓存**：
+取锁 → 转调对方的读接口 → 放锁。
+
 ### `app_state.rs` 的职责
 
 `app_state.rs` 定义 `AppStateWrapper`，集中组装所有 Manager。

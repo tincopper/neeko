@@ -349,8 +349,12 @@ fn spawn_watcher_thread(
             ));
             // 上一帧的前台探测答案 —— 它同时承担「去重」与「日志」两个职责：
             // 电平只在答案变化时写注册表，也只在答案变化时打一行。
-            let mut foreground =
-                crate::live_sessions::wiring::pty::ForegroundEdge::new(foreground_target.is_some());
+            //
+            // `enabled` 是**每拍**算的（不是构造期快照）：身份可在运行期升级 —— 纯 shell
+            // 里手敲 `claude` 之后这条行就是 agent 会话，终端形态不再参与判定。静态的那一半
+            // 是 `foreground_target.is_some()`：目标只在纯 shell 上构造（非纯 shell 恒 `None`）。
+            let plain_shell_session = foreground_target.is_some();
+            let mut foreground = crate::live_sessions::wiring::pty::ForegroundEdge::new();
 
             loop {
                 // Returns Some(exit_code) when the child has exited, None when still running.
@@ -452,9 +456,10 @@ fn spawn_watcher_thread(
                 // 问不到（`None`，含非 Unix 平台）⇒ `foreground_signal` 返回 `None`
                 // ⇒ 什么都不做，退回静默窗口 —— 行为等于接入本判据之前。
                 if let Some(registry) = live_sessions.as_deref() {
-                    let reading = foreground.tick(|| {
-                        foreground_target.and_then(|target| target.shell_is_in_foreground())
-                    });
+                    let reading = foreground.tick(
+                        plain_shell_session && !registry.session_has_agent(&watch_id),
+                        || foreground_target.and_then(|target| target.shell_is_in_foreground()),
+                    );
                     // 只在**答案变化**时记一行（100ms tick 逐帧打会刷屏），
                     // 满足 PRD R6：用户报告"状态不对"时能立刻看出判据有没有生效。
                     if let (ForegroundReading::Changed(probe), Some(target)) =

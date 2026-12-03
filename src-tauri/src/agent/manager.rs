@@ -193,12 +193,222 @@ impl AgentManager {
         }
         result
     }
+
+    /// 这一行**启动**的是哪个 agent（`None` = 不是任何已注册 agent 的启动命令）。
+    ///
+    /// # 判据是字面量，不是 shell 解析
+    ///
+    /// 只回答「用户提交的这一行是不是以某个 agent 的 CLI 命令开头」：
+    ///
+    /// 1. 取首个**可执行 token**（按空白切分）：跳过前导的 `NAME=value` 环境赋值与
+    ///    一层 `sudo` / `env` 前缀；
+    /// 2. 去引号后取 `file_name`（绝对 / 相对路径都成），再剥掉 Windows 的可执行后缀；
+    /// 3. 与该 agent 的 `config.command` 的 basename **逐字**比较。
+    ///
+    /// 不做引号拼接、`$(...)`、管道、别名展开 —— 认不出就保持「这不是 agent 启动命令」，
+    /// 那是今天的行为（这一行仍是纯 shell）。
+    ///
+    /// # 为什么后缀表不带 `#[cfg]`
+    ///
+    /// 「用户敲的是 `claude.exe`」是一条**字符串**判据，不是平台能力：没有平台分支，
+    /// 也就不该有 `#[cfg]`（红线 10 管的是真正的平台差异，这里不是）。
+    ///
+    /// # 同名命令取**先注册**的那条
+    ///
+    /// `self.agents` 的顺序就是注册顺序（内置在前、自定义追加在后）。两个 agent 共用一个
+    /// 命令时（例如用户自定义的 agent 也指向 `claude`），先注册的那条是用户更早的意图；
+    /// 认错的代价只是这一行的身份错了（可改名或新开终端），不影响进程。
+    ///
+    /// # 已知误判（有意为之）
+    ///
+    /// `codex --version` 会被判成 codex：判据只看首个 token。要区分「启动 TUI」与「问版本」
+    /// 得理解每个 CLI 的参数表，那是另一量级的维护成本（PRD「已知取舍」第 3 条）。
+    #[must_use]
+    pub fn resolve_command(&self, line: &str) -> Option<&str> {
+        let name = command_basename(first_executable_token(line)?)?;
+        self.agents
+            .iter()
+            .find(|agent| command_basename(&agent.command).is_some_and(|c| c == name))
+            .map(|agent| agent.id.as_str())
+    }
+}
+
+/// 首个**可执行 token**：跳过前导的 env 赋值与一层 `sudo` / `env` 前缀。
+///
+/// 「只剥一层」是刻意的：`sudo -u root claude` 的 `-u` 会被当成命令（不命中 ⇒ 不升级）。
+/// 递归解析 shell 语法（引号拼接、`$(...)`、别名）不在本判据的范围内 —— 认不出就保持
+/// 「这不是 agent 启动命令」，而不是猜。
+fn first_executable_token(line: &str) -> Option<&str> {
+    let mut prefix_used = false;
+    for token in line.split_whitespace() {
+        if is_env_assignment(token) {
+            continue;
+        }
+        if !prefix_used && matches!(token, "sudo" | "env") {
+            prefix_used = true;
+            continue;
+        }
+        return Some(token);
+    }
+    None
+}
+
+/// `NAME=value` 形态的环境变量赋值（`NAME` 必须是 shell 标识符）。
+///
+/// 不认这一段的话 `FOO=1 claude` 的首个 token 是 `FOO=1`，那条命令永远认不出来；
+/// 而 `--flag=value` 这种（首字符不是标识符）不会被误跳过。
+fn is_env_assignment(token: &str) -> bool {
+    let Some((name, _value)) = token.split_once('=') else {
+        return false;
+    };
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// 可执行文件名：去引号 → 取 `file_name`（绝对 / 相对路径都成）→ 剥 Windows 后缀。
+///
+/// 任一步拿不到名字就返回 `None`（空 token / 非 UTF-8）："认不出"必须保持为"不命中"。
+fn command_basename(token: &str) -> Option<&str> {
+    let token = token.trim_matches(|c| c == '\'' || c == '"');
+    let name = std::path::Path::new(token).file_name()?.to_str()?;
+    Some(strip_windows_extension(name))
+}
+
+/// 剥掉 `.exe` / `.cmd` / `.bat`（大小写不敏感：Windows 的文件名不区分大小写）。
+///
+/// 刻意不 `#[cfg]`：这是一条字符串判据，不是平台能力。
+fn strip_windows_extension(name: &str) -> &str {
+    const EXTENSIONS: [&str; 3] = [".exe", ".cmd", ".bat"];
+    for extension in EXTENSIONS {
+        let Some(split) = name.len().checked_sub(extension.len()) else {
+            continue;
+        };
+        // 后缀是 ASCII，`split` 一定落在字符边界上。
+        if split > 0
+            && name
+                .get(split..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(extension))
+        {
+            return &name[..split];
+        }
+    }
+    name
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::common::agent::chat_launch::ChatLaunch;
+
+    /// 手工在纯 shell 里敲 agent CLI 时，这一行启动的是哪个 agent。
+    ///
+    /// 判据只回答「首个 token 的 basename 命中哪个已注册命令」—— 命中 ⇒ 该 agent 的 id。
+    #[test]
+    fn resolves_a_bare_command() {
+        let manager = AgentManager::new();
+        assert_eq!(manager.resolve_command("claude"), Some("claude-code"));
+        assert_eq!(manager.resolve_command("  codex  "), Some("codex"));
+    }
+
+    /// 绝对 / 相对路径都取 `file_name`：用户可能敲 `~` 展开后的全路径或 `./bin/claude`。
+    ///
+    /// 夹具路径由平台推导（红线 13：不硬编码 POSIX 绝对路径）。
+    #[test]
+    fn resolves_an_absolute_path() {
+        let manager = AgentManager::new();
+        let absolute = std::env::temp_dir().join("bin").join("claude");
+        assert_eq!(
+            manager.resolve_command(&absolute.to_string_lossy()),
+            Some("claude-code")
+        );
+        assert_eq!(manager.resolve_command("./bin/codex"), Some("codex"));
+    }
+
+    /// 前导 env 赋值与 `sudo` / `env` 前缀不是命令本身。
+    #[test]
+    fn strips_env_assignments_and_sudo() {
+        let manager = AgentManager::new();
+        assert_eq!(manager.resolve_command("FOO=1 claude"), Some("claude-code"));
+        assert_eq!(
+            manager.resolve_command("FOO=1 BAR=2 sudo claude --resume"),
+            Some("claude-code")
+        );
+        assert_eq!(manager.resolve_command("env FOO=1 codex"), Some("codex"));
+    }
+
+    /// 参数一律不看：`claude --version` 也判成启动（PRD「已知取舍」第 3 条）。
+    #[test]
+    fn ignores_arguments_after_the_command() {
+        let manager = AgentManager::new();
+        assert_eq!(manager.resolve_command("codex --version"), Some("codex"));
+        assert_eq!(
+            manager.resolve_command("claude -p 'hello'"),
+            Some("claude-code")
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_commands() {
+        let manager = AgentManager::new();
+        for line in ["ls", "git status", "npm test", "", "   "] {
+            assert_eq!(manager.resolve_command(line), None, "{line:?}");
+        }
+    }
+
+    /// `claude` 出现在行中间时它是**参数**，不是被启动的命令。
+    #[test]
+    fn rejects_a_command_mentioned_mid_line() {
+        let manager = AgentManager::new();
+        assert_eq!(manager.resolve_command("echo claude"), None);
+        assert_eq!(manager.resolve_command("cat claude.log"), None);
+    }
+
+    /// 自定义 agent 的判据是它**自己的** `command`，不是内置表。
+    #[test]
+    fn matches_custom_agents_by_their_own_command() {
+        let mut manager = AgentManager::new();
+        manager.add_agent(AgentConfig {
+            id: "mine".into(),
+            name: "Mine".into(),
+            command: "my-agent".into(),
+            ..Default::default()
+        });
+        assert_eq!(manager.resolve_command("my-agent --flag"), Some("mine"));
+    }
+
+    /// 引号与 Windows 可执行后缀都是**字符串**判据，不带 `#[cfg]`（红线 10 的反面例子）。
+    ///
+    /// 后缀大小写不敏感（Windows 文件名不区分大小写），**命令名本身逐字比较** ——
+    /// 命令名是用户在配置里写的那个字串，不改写它。
+    #[test]
+    fn strips_quotes_and_windows_suffixes() {
+        let manager = AgentManager::new();
+        assert_eq!(manager.resolve_command("'claude'"), Some("claude-code"));
+        assert_eq!(manager.resolve_command("\"claude\""), Some("claude-code"));
+        assert_eq!(manager.resolve_command("claude.exe"), Some("claude-code"));
+        assert_eq!(manager.resolve_command("claude.CMD"), Some("claude-code"));
+        assert_eq!(manager.resolve_command("CLAUDE"), None, "命令名逐字比较");
+    }
+
+    /// 同名命令取**先注册**的那条（`get_agents` 的顺序即优先级）。
+    #[test]
+    fn first_registered_agent_wins_on_a_shared_command() {
+        let mut manager = AgentManager::new();
+        manager.add_agent(AgentConfig {
+            id: "my-claude".into(),
+            name: "My Claude".into(),
+            command: "claude".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            manager.resolve_command("claude"),
+            Some("claude-code"),
+            "内置先注册 ⇒ 共用命令时它胜出"
+        );
+    }
 
     #[test]
     fn should_initialize_with_eleven_presets() {
