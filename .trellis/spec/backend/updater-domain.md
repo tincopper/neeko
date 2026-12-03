@@ -44,6 +44,9 @@
 - `requireSignedVersion: true`：拒绝「旧签名包 + 伪造高版本号」的降级攻击；
 - 发布产物必须含 `latest.json` 与各平台 `.sig`（`bundle.createUpdaterArtifacts: true` +
   `TAURI_SIGNING_PRIVATE_KEY*`；v1 的 `TAURI_PRIVATE_KEY` 在 v2 下不生效）。
+- **macOS 的 `bundle.targets` 必须包含 `app`**（`tauri.macos.conf.json` 现为 `["app", "dmg"]`）：
+  只有 `dmg` 时 bundler 不把 `app` 计入 updater-enabled targets，`.app.tar.gz` 不会被登记，
+  `latest.json` 也就没有 `darwin-*` 条目 —— v1.0.13 首次发布实测踩中（2026-12-03）。
 - **本地 `pnpm tauri build` 也会要求签名密钥**（`createUpdaterArtifacts: true` 且无
   `TAURI_SIGNING_PRIVATE_KEY` 时构建失败）：本地打包前 export 私钥与口令；只是开发调试用
   `pnpm tauri dev`，不触发 bundler。
