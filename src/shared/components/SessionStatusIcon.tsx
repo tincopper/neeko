@@ -8,7 +8,12 @@ import type { SessionState } from '@/shared/types/liveSessions';
  *
  * 两个投影（tab 前导点 / 侧栏会话行）都复用本组件的映射表 —— 谁要是自己写
  * `state === 'running' ? 'bg-accent-green' : …`，就多出第二张表，两处迟早颜色不一致。
- * 侧栏会话子行为了省窄行空间省略 ready / stopped（见 `SessionList`），tab 前导点仍按完整状态显示。
+ *
+ * **画不画**由投影决定，**画成什么**由本表决定（两张表的分工，不要混）：
+ * - 侧栏会话子行为了省窄行空间省略 ready / stopped（见 `SessionListRow`）；
+ * - tab 前导点省略 `unverified`（见 `TabItemLeading`）：它只回答「哪个 tab 需要我」，
+ *   而「还没收到上报」对这个问题零信息，且会落在每个刚打开 / 未装 hooks 的 tab 上。
+ *   侧栏保留它 —— 那里是唯一能放「装 hooks 可改善」这条出路的地方。
  *
  * 双通道表达（`<prototype.html>` 的「状态 → 视觉」）：
  * | 状态 | 形状 | 颜色 | 动 |

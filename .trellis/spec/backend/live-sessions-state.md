@@ -179,7 +179,16 @@ SessionEntry::new(..)   // state = Unverified
 
 **`unverified` ≠ `unknown`**：前者是"会话活着，但这一轮没证据"（出路：装 hooks），
 后者是"查过了，执行域里没有这条"（出路：找会话）。混用等于对用户说假话。
-侧栏只省略 `ready` / `stopped` 的状态点 —— `unverified` **可见**。
+
+**「画不画」归投影，「画成什么」归映射表**（`SessionStatusIcon` 是唯一映射表）：
+
+| 投影 | 省略 | 理由 |
+| --- | --- | --- |
+| 侧栏会话行（`SessionListRow`） | `ready` / `stopped` | 窄行省空间；`unverified` **可见** —— 那是唯一能放「装 hooks 可改善」这条出路的地方 |
+| tab 前导点（`TabItemLeading`） | `unverified`（2026-12 用户实测反馈） | tab 上的点只回答「哪个 tab 需要我」：运行中 / 等审批 / 失败能回答，而「还没收到上报」对这个问题零信息，且会落在**每个**刚打开、未装 hooks 的 tab 上（一排灰虚环 = 噪声） |
+
+隐藏不等于编造：省略时**不画任何点**，不是画一个灰点（未注册会话同理，见
+`SessionStatusIcon` 的 `status` 契约）。
 
 ### 9. 事故：「任务跑完还是一直显示运行中」（2026-11-30 真机）
 

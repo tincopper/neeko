@@ -4,8 +4,10 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 
 import type { AgentConfig } from '@/shared/types';
+import type { SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { createSessionView } from '@/testing/factories';
 
 import TabItem from '../TabItem';
 import { renderEditorTabLeading } from '../TabItemLeading';
@@ -161,5 +163,49 @@ describe('TabItem close button pointer isolation', () => {
 
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledWith('tab-1');
+  });
+});
+
+describe('renderEditorTabLeading 状态点', () => {
+  const tab: Tab = { id: 'tab-status', title: 'agent', data: { kind: 'terminal', agentId: 'pi' } };
+
+  /** 状态 → 可见名（`SessionStatusIcon` 的 `aria-label`）：断言的是用户/读屏器看到的东西。 */
+  const LABELS = {
+    running: '运行中',
+    awaitingApproval: '等待审批',
+    failed: '失败',
+    ready: '就绪',
+    stopped: '已停止',
+  } as const;
+
+  const leading = (state?: SessionView['state']) =>
+    render(
+      <>
+        {renderEditorTabLeading(
+          tab,
+          [],
+          state ? createSessionView({ sessionId: 'pty-1', state }) : null,
+        )}
+      </>,
+    );
+
+  /// `unverified` = 「还没收到上报」。tab 上的点只回答「哪个 tab 需要我」——
+  /// 它不能回答，且会落在**每个**刚打开 / 未装 hooks 的 tab 上（用户实测：一排灰虚环）。
+  /// 反证：去掉 `TabItemLeading` 里的过滤，本用例立刻红。
+  it('未知状态不画状态点（不是画一个灰环）', () => {
+    leading('unverified');
+    expect(screen.queryByRole('img', { name: '未知' })).not.toBeInTheDocument();
+  });
+
+  /// 有结论的状态照旧显示 —— 过滤只针对「没有信息」的那一格，不能顺手把运行中/失败也吞掉。
+  it.each(Object.entries(LABELS))('%s 仍然画点', (state, label) => {
+    leading(state as SessionView['state']);
+    expect(screen.getByRole('img', { name: label })).toHaveAttribute('data-session-state', state);
+  });
+
+  /// 未注册（`null`）同样不画点：与 `SessionStatusIcon` 的 `status` 契约一致。
+  it('没有会话时不画点', () => {
+    leading();
+    expect(screen.queryByRole('img', { name: '未知' })).not.toBeInTheDocument();
   });
 });
