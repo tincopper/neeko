@@ -6,7 +6,12 @@
 `AgentManager` 里）。把它搬到前端意味着在前端复制一份 agent 命令表（红线 17：禁止影子副本），
 并且会出现「前端认出来了、后端快照仍是终端」的分裂状态 —— 而快照是侧栏的唯一来源。
 
-所以链路是：**用户提交行 → 命令层派发 → 注册表裁决 → 快照**。前端零改动（R7）。
+所以链路是：**用户提交行 → 命令层派发 → 注册表裁决 → 快照**。前端不新增任何判据（R7）。
+
+前端的**唯一**改动是把「读哪个字段」改对：tab 前导图标从 `tab.data.agentId` 改成
+`session.agentId ?? tab.data.agentId`（快照优先）—— 它本来就已经在读快照的状态点
+（`TabItemLeading` 的 `session.state`），图标却还在读建 tab 时的意图。同一个会话在两个投影
+（侧栏行 / tab）上必须是同一个图标。
 
 ## 1. 事实分层：`agent_id` 属于「行」，本任务让行学会自己是谁
 
@@ -49,9 +54,10 @@ pub trait AgentCommandResolver: Send + Sync {
 - `Registry::new(store)` 默认装 `NoopAgentCommandResolver`（恒 `None`）—— 既有 200+ 个
   注册表单测**零改动、零行为变化**；
 - 组合根 `Registry::with_agent_commands(Arc<dyn AgentCommandResolver>)` 注入生产实现；
-- 生产实现住在 agent 域（它才认识 `AgentManager`）：
-  `agent::manager::AgentManagerResolver`（持 `Arc<Mutex<AgentManager>>`，`resolve` 里
-  `lock()` 一次 + 调 C1）。
+- 生产实现是**组合根适配** `app::AgentManagerResolver`（持 `Arc<Mutex<AgentManager>>`，
+  `resolve` 里 `lock()` 一次 + 调 C1）。**它不住 `agent/manager.rs`**：判据（`resolve_command`）
+  属于 agent 域，裁决属于 live_sessions 域，**接线属于组合根** —— 与 `app::RegistryMemberSessions`
+  同一条理由（让任何一侧实现对方的端口都会把两个域焊在一起）。
 
 **调用顺序是契约**：`resolve` 必须在**取注册表锁之前**调用（端口内部会锁 `agent_manager`）。
 `Registry::report_terminal_input` 因此是「先解析 → 再进锁」，绝不在 `mutate` 闭包里调端口
@@ -115,7 +121,6 @@ pub trait AgentCommandResolver: Send + Sync {
 执行点，前两个是 `mark_entry_user_activity` 与 `revoke_activity`；spec 要补这一条）。
 
 ## 5. 标题：只认 agent 自己的标题（用户决定）
-
 R4 不需要新判据：`report_terminal_input` 现有的分支就是它 ——
 
 ```rust

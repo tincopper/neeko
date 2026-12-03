@@ -79,9 +79,10 @@ TDD：每一步先写用例、确认 Red，再实现。**没有测试的代码�
     （`.lock()` 调用点靠 deref 全部不变；`agent::boot::load_custom_agents(config, &state.agent_manager)`
     靠 deref coercion 不变）；
   - `Registry::new(store).with_history(..).with_agent_commands(Arc::new(AgentManagerResolver::new(Arc::clone(&agent_manager))))`。
-- [ ] `AgentManagerResolver` 放在 agent 域（`agent/manager.rs` 或 `agent/mod.rs` 的同级文件），
-  实现 `live_sessions::AgentCommandResolver`；`resolve` 只做 `lock()` + 转调 `resolve_command`，
+- [ ] `AgentManagerResolver` 放在**组合根**（`app/live_session_agents.rs`，与 `app/member_sessions.rs`
+  并列），实现 `live_sessions::AgentCommandResolver`；`resolve` 只做 `lock()` + 转调 `resolve_command`，
   锁中毒时记 warn 并返回 `None`（不 panic：识别失败只是回到今天的行为）。
+  端口适配器**不**住 `agent/manager.rs`：那会让域核心承担接线职责（判据与接线混在一处）。
 - [ ] 用例：`app_state` / boot 层加一条「装配后的 registry 有真 resolver」的断言
   （形态同 `app/boot.rs` 里既有的组合根断言：`concat!("…", "…")` 那种只证「接线存在」的写法）。
 
