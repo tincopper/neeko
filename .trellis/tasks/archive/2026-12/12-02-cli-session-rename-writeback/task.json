@@ -3,7 +3,7 @@
   "name": "cli-session-rename-writeback",
   "title": "Neeko 改名写回 pi：用户手改的会话名必须落到 CLI 自己的会话名",
   "description": "在 Neeko 侧栏给会话改名（TitleSource::User）后，pi 自己的会话名（session selector / getSessionName）仍是旧值：Neeko 的改名只写本应用注册表，从不写回 CLI。要求：pi（与同 API 的 omp）在下一个回合边界把用户手改的名字写回 CLI，且自动来源（Prompt/Native）永不写回。通道：hooks 组新增只读 GET /hook/{source}/session-name?session=，由组合根注入 live_sessions 的名字解析器（HookSink 的拉取对偶，ingest 仍不认识 live_sessions）。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "tincopper",
   "assignee": "tincopper",
   "createdAt": "2026-12-02",
-  "completedAt": null,
+  "completedAt": "2026-12-03",
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
@@ -22,5 +22,7 @@
   "parent": null,
   "relatedFiles": [],
   "notes": "",
-  "meta": {}
+  "meta": {
+    "commit": "99c5289a"
+  }
 }
