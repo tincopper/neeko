@@ -759,3 +759,35 @@ Session summary was not supplied.
 
 - 真机验收：侧栏改名 → 发一条消息 → pi 的 session selector 显示新名字
 - opencode 是否能写回待验证（插件 API 是否有 session.update）
+
+
+## Session 533: 手工 agent 命令识别（12-03 实施完成，待真机验证）
+<!-- trellis-session: v=2 fp=a88146f0d5dc3cb7 -->
+
+**Date**: 2026-12-03
+**Task**: 手工 agent 命令识别（12-03 实施完成，待真机验证）
+**Branch**: `main`
+
+### Summary
+
+纯 shell 里敲 agent CLI 命令后把行的 agent_id 一次性升级为对应 agent：图标/标题/--resume 走 agent 通道，字节推断与前台探测同步静默并作废陈旧 Activity 观察，身份落盘。识别判据在 agent 域（AgentManager::resolve_command），裁决在 Registry，端口由组合根注入。
+
+### Main Changes
+
+- src-tauri/src/live_sessions/{agent_commands.rs,registry.rs,registry/tests.rs,wiring/pty.rs,commands.rs,cursor.rs,boot.rs,mod.rs}; src-tauri/src/agent/{manager.rs,chat/session_store.rs}; src-tauri/src/app_state.rs; src-tauri/src/terminal/services.rs; .trellis/spec/backend/{live-sessions-state.md,session-title-domain.md}; .trellis/spec/frontend/api-layer.md
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib (3619 passed) / cargo clippy --lib --tests clean / cargo fmt --check clean / pnpm check:quick 19 条护栏全绿；变异验证 9 条（摘 from_activity 守卫、tick enabled、promote retain、upsert agent_id、标题顺序、kind 守卫、revoke 守卫、survives_agent_promotion 回落、组合根接线）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验证 PRD 验收 8 条（敲 claude → 图标变 / 不叫 claude / 空闲 30s 不显示运行中 / 重启后可 --resume）；确认后提交并归档任务

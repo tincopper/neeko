@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "证据/仲裁/来源发言范围/两层身份（本任务新增 §14：身份是行可以学会的事实）"}
+{"file": ".trellis/spec/backend/session-title-domain.md", "reason": "标题只拒绝不生成 + agent 终端不得用行文本命名（R4 的依据）"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "端口在锁外调用（先 resolve 再进注册表锁）与阻塞 IO 边界"}
+{"file": ".trellis/spec/backend/persistence-and-cache.md", "reason": "写穿投影与 persist_gate（agent_id 落盘 + 恢复）"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "端口/生产实现/纯判据的落点与文件拆分"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "夹具、差分夹具与变异验证协议"}

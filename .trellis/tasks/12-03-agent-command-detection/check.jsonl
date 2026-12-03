@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "质量门禁与 check:quick 的覆盖边界（Rust 单测不在 quick 内）"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "命令层保持极薄（report_live_session_activity 一字不改的判据）"}
+{"file": ".trellis/spec/frontend/session-naming.md", "reason": "前端只渲染快照标题（确认本任务零前端改动的边界）"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "证据腿静默判据的变异验证（摘掉 enabled ⇒ 用例必须红）"}
