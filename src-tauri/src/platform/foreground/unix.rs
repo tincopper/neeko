@@ -75,7 +75,15 @@ mod tests {
             // ── 子进程 ────────────────────────────────────────────────
             unsafe {
                 libc::setsid();
-                libc::ioctl(slave.as_raw_fd(), libc::TIOCSCTTY.into(), 0);
+                // `ioctl` 的 request 形参恒为 `c_ulong`，而 `TIOCSCTTY` 的整数宽度**随平台不同**：
+                // macOS 是 `c_uint`、Linux 是 `c_ulong`、Solaris / Cygwin 是 `c_int`。这次加宽
+                // 因此在多数 unix 上是必需的，只在 Linux 上看起来是恒等转换 ——
+                // `clippy::useless_conversion` 按**当前 target** 判定，只会在 Linux 上报
+                // （CI 的 `-D warnings` 会把它变成硬错）。允许范围收到这一条 `let` 上，
+                // 不要挪到函数 / 模块级：那会让真正无用的转换也逃过检查。
+                #[allow(clippy::useless_conversion)]
+                let request: libc::c_ulong = libc::TIOCSCTTY.into();
+                libc::ioctl(slave.as_raw_fd(), request, 0);
                 if foreign {
                     // 孙进程进入独立进程组，并被设为前台 ⇒ 前台不是 shell。
                     let grandchild = libc::fork();
