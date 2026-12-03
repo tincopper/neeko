@@ -112,6 +112,32 @@ CloseRequested → prevent_close() + emit "close-window"
 
 ---
 
+## 应用内升级后的重启（2026-12-03）
+
+`AppHandle::restart()` 与 `window.destroy()` 是**两条不同的退出路径**，不要混用：
+
+| 路径 | 触发 | 清理入口 | 是否拉起新进程 |
+| --- | --- | --- | --- |
+| `confirm_app_exit` → `window.destroy()` | 用户确认退出 | `Destroyed` → `shutdown_background_and_exit` | 否 |
+| `AppHandle::restart()` | 应用内升级安装完成 | **由命令先显式调用** `shutdown_background()` | 是 |
+
+`restart()` 在非主线程会 `request_exit` 并等待运行循环，运行循环退出时会销毁窗口 ——
+若 `Destroyed` 仍走 `shutdown_background_and_exit`（清理 + `exit(0)`），会在 Tauri 拉起新进程
+之前杀死进程。**契约**：
+
+1. 升级命令在安装前调用 `AppStateWrapper::shutdown_background()`（与退出路径共用同一份
+   `cleanup_tasks` 任务表，只跑 `run_cleanup_phases`，不退出）；
+2. 决定重启后调用 `mark_restarting()` 置位，`close.rs` 的 `Destroyed` 分支见到置位直接返回，
+   把接管交给运行时；
+3. 清理链必须幂等：`begin_shutdown` 是原子置位；watcher / LSP / 终端 `close_all_*` 对空集合
+   无副作用；HTTP / team 句柄用 `Option::take()` 取走，第二次为 `None`。
+4. 安装失败但清理已执行时**仍要重启**（回到旧版本），不允许停在后台已被拆除的半死状态。
+
+红线：新增任何「退出前清理」逻辑必须同时检查这两条路径；只改其中一条会导致升级后
+会话行被删或进程不重启。
+
+---
+
 ## 启动期窗口状态：平台配置会整体替换 `app.windows` 数组
 
 Tauri CLI（`helpers/config.rs`）用 `json_patch::merge`（RFC 7396 JSON Merge Patch）合并
