@@ -1,21 +1,26 @@
 // Unit tests for usePaneAgents: agent installation status + filtering
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Mock the agent API before importing the hook
 const mockCheckAgentsInstalled = vi.fn();
 vi.mock('@/features/agent/api/agentApi', () => ({
   checkAgentsInstalled: (...args: unknown[]) => mockCheckAgentsInstalled(...args),
+  // tab 图标经 `AgentIcon` 解析（preset / `convertFileSrc`）：本文件只关心「哪个 agent 命中」，
+  // 图标源解析不是这里的被测对象。
+  resolveAgentIconSrc: (icon: string | null | undefined) =>
+    icon ? `asset://localhost/${icon}` : null,
 }));
 
-import type { AgentConfig } from '@/shared/types';
+import type { AgentConfig, Tab } from '@/shared/types';
 
 import { usePaneAgents } from '../usePaneAgents';
 
 const mockAgents: AgentConfig[] = [
   { id: 'opencode', name: 'OpenCode', enabled: true, command: 'opencode' },
   { id: 'claude', name: 'Claude Code', enabled: true, command: 'claude' },
-  { id: 'gemini', name: 'Gemini', enabled: false, command: 'gemini' },
+  { id: 'gemini', name: 'Gemini', enabled: false, command: 'gemini', icon: 'gemini.png' },
 ];
 
 describe('usePaneAgents', () => {
@@ -97,5 +102,24 @@ describe('usePaneAgents', () => {
     await waitFor(() => {
       expect(mockCheckAgentsInstalled).toHaveBeenCalledWith(['opencode', 'claude', 'gemini'], 'p1');
     });
+  });
+
+  /** tab 图标回答「这条终端是哪个 agent」，不是「现在能不能启动它」。
+   *
+   * 禁用 / 未安装 / 被隐藏的 agent 仍可能有活着的 tab（用户手敲命令启动的，或禁用前建的），
+   * 而侧栏用的也是全量 agent 表 —— 两处必须同源，否则同一个会话在侧栏有品牌图标、在 tab 上
+   * 是终端图标（用户实测 2026-12-03）。启动准入的过滤仍归 Action Menu。 */
+  it('renderTabLeading resolves icons from the full agent list, not the launchable one', () => {
+    const { result } = renderHook(() => usePaneAgents(defaultParams));
+    const disabledAgentTab: Tab = {
+      id: 'tab-gemini',
+      title: 'gemini',
+      data: { kind: 'terminal', agentId: 'gemini' },
+    };
+
+    // 本文件是 `.ts`（无 JSX）：用 `createElement` 把回调产物挂进容器。
+    render(createElement('div', null, result.current.renderTabLeading(disabledAgentTab)));
+
+    expect(screen.getByTestId('agent-icon')).toBeInTheDocument();
   });
 });

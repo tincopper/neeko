@@ -825,9 +825,12 @@ export function createUserInputActivityReporter(opts: {
 
 1. **终端输入的分流在后端**。`term.onData` 只经 `createUserInputActivityReporter` 认出
    「用户按了回车」，然后发一条 `report_live_session_activity(sessionId, line)`（注册表
-   `Registry::report_terminal_input` 按登记时的 `agent_id` 分流）：
+   `Registry::report_terminal_input` 按**当前** `agent_id` 分流 —— 身份可以在运行期被这一行
+   自己学会一次，见 `live-sessions-state.md` §14）：
    - **纯 shell（`agent_id = None`）** ⇒ 首条输入成为 `Prompt` 标题（它没有 hook /
-     conversation 通道，这是唯一素材）；
+     conversation 通道，这是唯一素材）。**例外**：这一行如果**启动**了某个已注册 agent
+     （`claude` 这类），身份先升级成该 agent，于是这行命令**不命名**（`session-title-domain.md`
+     §3 第 4 条）；
    - **agent 终端（`agent_id = Some`）** ⇒ 只置 `has_user_input` / 清权威门，不写标题
      （这行可能是 `/model` 面板的过滤词）。
    OSC 0/2 直接丢弃（无订阅、无 IPC）。**前端不做这套分流** —— 字节形状无法区分真实请求

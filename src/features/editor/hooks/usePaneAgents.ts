@@ -60,11 +60,16 @@ export function usePaneAgents({
     [enabledAgents, installedMap],
   );
 
-  /** Tab leading 渲染回调（依赖 installed agents 与 live-session 状态，同域内聚）。 */
+  /** Tab leading 渲染回调（依赖 agent 品牌图标与 live-session 状态，同域内聚）。
+   *
+   * 传的是**全量** `agents`，不是 `installedEnabledAgents`：图标回答「这条终端是哪个 agent」，
+   * 而不是「现在能不能启动它」。禁用 / 未安装的 agent 仍可能有活着的 tab（用户手敲命令启动的、
+   * 或禁用前建的），而侧栏用的也是全量表 —— 两处必须同源（用户实测 2026-12-03：侧栏换了
+   * 图标、tab 没换）。启动准入的过滤仍归 Action Menu（它消费 `installedEnabledAgents`）。 */
   const sessions = useLiveSessionsStore((s) => s.sessions);
   const renderTabLeading = useCallback(
-    (tab: Tab) => renderEditorTabLeading(tab, installedEnabledAgents, tabSession(tab, sessions)),
-    [installedEnabledAgents, sessions],
+    (tab: Tab) => renderEditorTabLeading(tab, agents, tabSession(tab, sessions)),
+    [agents, sessions],
   );
 
   return {

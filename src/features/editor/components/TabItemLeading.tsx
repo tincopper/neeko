@@ -51,8 +51,15 @@ function getTabIcon(kind: Tab['data']['kind']) {
  * title). Extracted from TabItem so the generic TabItem stays free of editor
  * specifics; dock panels inject their own simpler renderLeading.
  *
- * `session` 是注册表快照里该 tab 对应的那一条：状态点只能来自它 —— 视图不再持有
+ * `session` 是注册表快照里该 tab 对应的那一条：状态点**只能**来自它 —— 视图不再持有
  * 状态副本（`TerminalTabData.status` 已删除：写一次、无人读，图标因此「固定」）。
+ *
+ * **图标身份同样以快照为准**（`session.agentId` 优先于 `data.agentId`）：
+ * `data.agentId` 是建 tab 那一刻的**意图**（纯 shell 终端因此是 `null`），而「这条终端现在
+ * 跑的是哪个 agent」是后端注册表的事实 —— 纯 shell 里手敲 `claude` 之后行会升级成 agent
+ * （`live-sessions-state.md` §14）。侧栏读快照，tab 也必须读同一份，否则同一个会话在侧栏是
+ * Claude 图标、在 tab 上是终端图标（用户实测 2026-12-03）。快照缺席（尚未注册）时才回落
+ * tab 自带值 —— 那正是它唯一的职责：在注册前先有个图标。
  */
 export function renderEditorTabLeading(
   tab: Tab,
@@ -62,9 +69,11 @@ export function renderEditorTabLeading(
   const Icon = getTabIcon(tab.data.kind);
   const data = tab.data;
 
+  // 快照优先（`session.agentId`），快照缺席才回落 tab 建时的意图（`data.agentId`）。
+  // 判据写在 `data.kind === 'terminal'` 分支内：`agentId` 只存在于终端 tab 的 data 上。
   const agentIconName =
-    data.kind === 'terminal' && data.agentId
-      ? (agents.find((a) => a.id === data.agentId)?.icon ?? null)
+    data.kind === 'terminal'
+      ? (agents.find((a) => a.id === (session?.agentId ?? data.agentId))?.icon ?? null)
       : null;
   const fileIcon = data.kind === 'file' ? fileIconSrc(data.fileName) : null;
   const browserFavicon = data.kind === 'browser' ? data.favicon : null;

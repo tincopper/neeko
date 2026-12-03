@@ -81,6 +81,24 @@ Icons 表（只有 claude-code / codex 两项），其余一律回退首字母 �
   不在配置里（已删 / store 未加载）⇒ 首字母 + 按成员身份派生的颜色。两种情况都**不**渲染
   一块空白方框（用户分不清“加载失败”与“没有图标”）。
 
+#### 图标问的是「**这条终端现在是哪个 agent**」，所以身份取自 live 快照（2026-12-03）
+
+`features/editor/components/TabItemLeading.tsx` 的判据是 `session.agentId ?? tab.data.agentId`，
+**快照优先**。两个理由各自都足够：
+
+| 值 | 回答的问题 | 什么时候会错 |
+| --- | --- | --- |
+| `session.agentId`（注册表快照） | 这条终端**现在**跑的是谁 | 未注册（会话还没建） |
+| `tab.data.agentId`（建 tab 时的意图） | 建 tab 那一刻**打算**跑谁 | 纯 shell tab（恒 `null`），之后用户手敲 `claude` |
+
+后端允许一条**纯 shell 终端行学会自己的 agent**（`live-sessions-state.md` §14：`None → Some`
+一次性升级）。侧栏读快照，tab 只读 `data.agentId` 就会让同一个会话在侧栏是 Claude 图标、
+在 tab 上是终端图标（用户实测）。`tab.data.agentId` 只剩一个职责：**注册前**先有个图标。
+
+同理，传给 `renderEditorTabLeading` 的是**全量** `agents`（`usePaneAgents` 传 `agents` 而非
+`installedEnabledAgents`）：图标回答“是哪个 agent”，不回答“现在能不能启动它”。禁用 / 未安装 /
+被隐藏的 agent 仍可能有活着的 tab，而侧栏用的也是全量表。启动准入的过滤仍归 Action Menu。
+
 **模式 B —— 具名函数**（用于较大的组件）：
 
 ```tsx

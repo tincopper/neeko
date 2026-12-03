@@ -21,14 +21,16 @@ function renderTabItem(
   tab: Tab,
   agents: AgentConfig[] = [],
   handlers: { onContextMenu?: (tabId: string, e: unknown) => void } = {},
+  session: SessionView | null = null,
 ) {
   return render(
     <DndContext>
       <SortableContext items={[tab.id]} strategy={horizontalListSortingStrategy}>
         <TabItem
           tab={tab}
+          session={session}
           isActive
-          renderLeading={(t) => renderEditorTabLeading(t, agents)}
+          renderLeading={(t) => renderEditorTabLeading(t, agents, session)}
           onActivate={vi.fn()}
           onClose={vi.fn()}
           onContextMenu={handlers.onContextMenu}
@@ -74,6 +76,60 @@ describe('TabItem agent icon', () => {
 
     expect(screen.queryByTestId('agent-icon')).not.toBeInTheDocument();
     expect(screen.getByText('claude session')).toBeInTheDocument();
+  });
+
+  const claudeAgent: AgentConfig = {
+    id: 'claude-code',
+    name: 'Claude Code',
+    command: 'claude',
+    args: [],
+    env: {},
+    icon: 'claude-code.png',
+    enabled: true,
+  };
+
+  /** 纯 shell tab（建 tab 时没有 agent）在会话升级后必须换成 agent 图标。
+   *
+   * 判据在快照（`session.agentId`），不在 tab 的创建期 `data.agentId`：纯 shell 里手敲
+   * `claude` 之后后端把行的身份升级成 agent（`live-sessions-state.md` §14），侧栏读快照换了
+   * 图标，而 tab 只看 `data.agentId` 就会永远是终端图标（用户实测 2026-12-03）。 */
+  it('should_use_the_session_agent_for_a_promoted_plain_shell_tab', () => {
+    const plainShellTab: Tab = {
+      id: 'tab-p',
+      title: 'Terminal 1',
+      data: { kind: 'terminal', agentId: null },
+    };
+
+    renderTabItem(
+      plainShellTab,
+      [claudeAgent],
+      {},
+      createSessionView({ sessionId: 'pty-1', agentId: 'claude-code' }),
+    );
+
+    expect(screen.getByTestId('agent-icon')).toBeInTheDocument();
+  });
+
+  /** 快照赢过 tab 自带值：两者冲突时以注册表为准（同一个问题只能有一个答案）。 */
+  it('should_prefer_the_session_agent_over_the_tab_agent', () => {
+    const staleTab: Tab = {
+      id: 'tab-s',
+      title: 'stale',
+      data: { kind: 'terminal', agentId: 'opencode' },
+    };
+    const opencode: AgentConfig = { ...claudeAgent, id: 'opencode', icon: 'opencode.png' };
+
+    renderTabItem(
+      staleTab,
+      [claudeAgent, opencode],
+      {},
+      createSessionView({ sessionId: 'pty-2', agentId: 'claude-code' }),
+    );
+
+    expect(screen.getByTestId('agent-icon')).toHaveAttribute(
+      'src',
+      expect.stringContaining('claude-code'),
+    );
   });
 });
 
