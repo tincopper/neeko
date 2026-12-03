@@ -37,16 +37,18 @@
 
 ## 验收标准
 
-- [ ] 侧栏改名 → 用户下一次发消息（回合开始）→ pi 的会话名变成新名字（`pi.getSessionName()` 可见）。
-- [ ] 未改名（`Prompt` / `Native` 标题）→ pi 的会话名**不被** Neeko 触碰（R1）。
-- [ ] 手工重复改名 / 连续多个回合 → 不会每回合重复设置同一个名字（R2）。
-- [ ] 旧版 pi（无 `pi.setSessionName`）→ 全部静默，上报照常（R3，含一条能力检测判据）。
-- [ ] 端点：有 `User` 标题 ⇒ `{"name": "..."}`；无 / 未知会话 / 非 `User` ⇒ `{"name": null}`。
-- [ ] 端点受既有 token 门保护（不带 token 一律拒绝，与 `POST /hook/{source}` 同口径）。
-- [ ] `neeko-pi-status.ts` 与 `neeko-omp-status.ts` 各有一条锚点用例（互不代偿）。
-- [ ] spec 记录：写回通道、能力表（哪些 CLI 能写回）、以及"仅 User 来源"的判据。
+- [x] 侧栏改名 → 用户下一次发消息（回合开始）→ pi 的会话名变成新名字（`pi.getSessionName()` 可见）。
+- [x] 未改名（`Prompt` / `Native` 标题）→ pi 的会话名**不被** Neeko 触碰（R1）。
+- [x] 手工重复改名 / 连续多个回合 → 不会每回合重复设置同一个名字（R2）。
+- [x] 旧版 pi（无 `pi.setSessionName`）→ 全部静默，上报照常（R3，含一条能力检测判据）。
+- [x] 端点：有 `User` 标题 ⇒ `{"name": "..."}`；无 / 未知会话 / 非 `User` ⇒ `{"name": null}`。
+- [x] 端点受既有 token 门保护（不带 token 一律拒绝，与 `POST /hook/{source}` 同口径）。
+- [x] `neeko-pi-status.ts` 与 `neeko-omp-status.ts` 各有一条锚点用例（互不代偿）。
+- [x] spec 记录：写回通道、能力表（哪些 CLI 能写回）、以及"仅 User 来源"的判据。
 
 ## 备注
+
+**真机验收（2026-12-02）**：pi 实测通过 —— 侧栏改名 → 下一回合开始时 pi 的会话名变成新名字（用户确认「改动生效了」）。
 
 - 用户当前使用的 agent：**pi**（`/new` 是 pi 的斜杠命令，现象 A/B 的复现也来自 pi）。
 - 相关任务：`12-02-live-session-new-conversation`（读侧：`/new` 后行的身份改绑）。本任务是**写侧**：

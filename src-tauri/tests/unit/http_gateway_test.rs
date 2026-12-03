@@ -29,13 +29,28 @@ const MAX_BODY_BYTES: usize = 64 * 1024;
 type Delivered = Arc<Mutex<Vec<(String, HookEvent)>>>;
 
 fn start_engine(max_body_bytes: usize) -> (ServerHarness, Delivered) {
+    start_engine_with_name(max_body_bytes, None)
+}
+
+/// 同上，但注入一个名字解析器（`None` = 谁都没有名字）。
+///
+/// 解析器的真实实现读 live-sessions 注册表（`live_sessions::wiring::hooks::
+/// cli_session_name`），它需要 `AppHandle` —— 集成测试构造不出来，所以这里注入固定答案。
+/// 生产与测试的**路由 / 鉴权门 / handler / JSON 形状完全同源**，只有答案来源不同。
+fn start_engine_with_name(
+    max_body_bytes: usize,
+    name: Option<&'static str>,
+) -> (ServerHarness, Delivered) {
     let delivered: Delivered = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&delivered);
-    let group = handlers::route_group_with(move |source, envelope| {
-        sink.lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push((source.to_owned(), envelope));
-    });
+    let group = handlers::route_group_with(
+        move |source, envelope| {
+            sink.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((source.to_owned(), envelope));
+        },
+        move |_session_id: &str| name.map(str::to_string),
+    );
 
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind loopback");
     let port = listener.local_addr().expect("local addr").port();
@@ -82,6 +97,24 @@ impl ServerHarness {
         let mut buf = Vec::new();
         stream.read_to_end(&mut buf).await.expect("read");
         parse_status(&buf)
+    }
+
+    /// `GET`：名字的反向通道（模板在回合边界问「这一行该叫什么」）。
+    async fn get(&self, path: &str, token: Option<&str>) -> (u16, String) {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", self.port))
+            .await
+            .expect("connect");
+        let token_line = token
+            .map(|t| format!("{TOKEN_HEADER}: {t}\r\n"))
+            .unwrap_or_default();
+        let raw = format!(
+            "GET {path} HTTP/1.1\r\nhost: 127.0.0.1\r\nconnection: close\r\n{token_line}\r\n"
+        );
+        stream.write_all(raw.as_bytes()).await.expect("write");
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.expect("read");
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        (parse_status(&buf), text)
     }
 
     async fn stop(self) {
@@ -231,4 +264,120 @@ async fn dsh_source_is_accepted_by_ingest() {
     assert_eq!(event.agent_session_id, "session-dsh-1");
     assert_eq!(event.title.as_deref(), Some("Headless reply"));
     h.stop().await;
+}
+
+/// 名字写回通道：**有**名字时回 `{"name": "…"}`。
+///
+/// 这条腿的消费方是 pi / omp 模板（回合边界 GET 一次然后调 CLI 改名）。形状一旦变了
+/// （字段名 / 状态码 / 嵌套），模板会静默跳过 —— 用户看到的是「改名还是不生效」。
+#[tokio::test]
+async fn session_name_returns_the_injected_name() {
+    let (server, _delivered) = start_engine_with_name(MAX_BODY_BYTES, Some("我自己的名字"));
+
+    let (status, text) = server
+        .get("/hook/pi/session-name?session=pty-1", Some(TOKEN))
+        .await;
+    assert_eq!(status, 200, "名字通道恒 200（null 也是 200）");
+    assert!(
+        text.contains("{\"name\":\"我自己的名字\"}"),
+        "回包形状必须是 {{\"name\": <字符串>}}，实际：{text}"
+    );
+
+    server.stop().await;
+}
+
+/// 没有名字（用户没改过 / 会话未知 / 缺参数）⇒ `{"name": null}`，且**恒 200**。
+///
+/// 为什么不是 204：调用方要能区分「别碰 CLI 的名字」与「端点不存在（旧实例）」。
+/// `null` 是明确的指令，204 只能靠 body 为空去猜。
+#[tokio::test]
+async fn session_name_is_json_null_when_there_is_nothing_to_write() {
+    let (server, _delivered) = start_engine(MAX_BODY_BYTES);
+
+    for path in [
+        "/hook/pi/session-name?session=pty-1",
+        "/hook/pi/session-name",
+        "/hook/pi/session-name?session=%20",
+    ] {
+        let (status, text) = server.get(path, Some(TOKEN)).await;
+        assert_eq!(status, 200, "{path}");
+        assert!(
+            text.contains("{\"name\":null}"),
+            "{path} 应回 null，实际：{text}"
+        );
+    }
+
+    server.stop().await;
+}
+
+/// 同一个鉴权门：名字通道不带 token 一律拒绝（它比上报更敏感 —— 泄露的是用户的命名）。
+#[tokio::test]
+async fn session_name_requires_the_hook_token() {
+    let (server, _delivered) = start_engine_with_name(MAX_BODY_BYTES, Some("secret-name"));
+
+    let (status, text) = server
+        .get("/hook/pi/session-name?session=pty-1", None)
+        .await;
+    assert_eq!(status, 403);
+    assert!(!text.contains("secret-name"), "拒绝时绝不回名字");
+
+    let (status, _) = server
+        .get("/hook/pi/session-name?session=pty-1", Some("stale"))
+        .await;
+    assert_eq!(status, 403, "过期 token 同样拒绝");
+
+    server.stop().await;
+}
+
+/// **畸形 query 也必须是 `200 + null`**：`Query` 抽取器的拒绝是 400，那会成为本路由的
+/// 第二种出站状态。模板按契约只看 `res.ok` + `body.name`，一条 400 会让它把「问一下名字」
+/// 变成一次静默失败（而它自己无法区分「端点出错」与「实例太旧」）。
+#[tokio::test]
+async fn a_malformed_query_still_answers_json_null() {
+    let (server, _delivered) = start_engine_with_name(MAX_BODY_BYTES, Some("secret-name"));
+
+    for path in [
+        "/hook/pi/session-name?session[]=pty-1", // 数组形态：serde 解不进 Option<String>
+        "/hook/pi/session-name?session=pty-1&session=pty-2",
+    ] {
+        let (status, text) = server.get(path, Some(TOKEN)).await;
+        assert_eq!(status, 200, "{path} 必须是 200（不能漏出抽取器的 400）");
+        assert!(
+            text.contains("{\"name\":null}"),
+            "{path} 应归一到 null，实际：{text}"
+        );
+    }
+
+    server.stop().await;
+}
+
+/// **未登记的 source 拿不到名字**：白名单是「已接入的 CLI」的唯一事实
+/// （`validation::registered_source`），与上报侧「未知 source 丢弃」同一纪律。
+///
+/// 反证：把白名单判据删掉，本用例即红 —— 那时任何本地进程拿着 token 就能枚举
+/// 「任意 session id 的用户命名」，而 POST 侧还在按白名单丢弃。
+#[tokio::test]
+async fn session_name_is_null_for_an_unregistered_source() {
+    let (server, _delivered) = start_engine_with_name(MAX_BODY_BYTES, Some("secret-name"));
+
+    let (status, text) = server
+        .get(
+            "/hook/not-a-registered-cli/session-name?session=pty-1",
+            Some(TOKEN),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert!(
+        text.contains("{\"name\":null}"),
+        "未知 source 必须回 null，实际：{text}"
+    );
+
+    // 同一 token + 已登记的 source 仍然能拿到（证明拒绝的是 source 而不是 token/路由）。
+    let (status, text) = server
+        .get("/hook/pi/session-name?session=pty-1", Some(TOKEN))
+        .await;
+    assert_eq!(status, 200);
+    assert!(text.contains("secret-name"));
+
+    server.stop().await;
 }

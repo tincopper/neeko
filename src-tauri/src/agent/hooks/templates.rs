@@ -23,6 +23,9 @@
 /// - 出站: `POST http://127.0.0.1:{port}/hook/{source}` + `x-neeko-agent-hook-token` 头；
 /// - 退出: **永远 0**（非零退出会被 CLI 当作阻断/失败，违反「绝不阻塞用户 agent」）。
 ///
+/// 本 shim **不**参与名字写回（`GET /hook/{source}/session-name`）：它作为子进程被 CLI
+/// 调起，进程里没有 CLI 的改名 API。名字写回只有 in-process 扩展（pi / omp）能做。
+///
 /// 为什么用 command hook + shim 而非 `type:"http"` hook（父任务 design T8）：
 /// http hook 的 URL 是**静态字符串**，而 Neeko 的 ingest 端口是每次启动随机（`bind :0`）
 /// 且要求多实例共存（`10-12` R6.8）—— 静态配置无法表达动态坐标，二者不可调和。
@@ -40,6 +43,10 @@ pub const OPENCODE_TEMPLATE: &str = include_str!("templates/neeko-opencode-statu
 /// `NEEKO_SESSION_ID` 是进程级 env ⇒ 子会话完成事件会带着父会话 id 上报；拿不到
 /// `parentSession` 的 inMemory 子会话用「没有会话文件」兜底）、完成腿判据（`agent_end`
 /// 在重试 / 压缩 / 队列续跑时会先发一次）与后台子 agent 花名册（根会话真的会先 settle）。
+///
+/// 第四条腿：**名字写回**（用户在本应用改名 → `pi.setSessionName`）。通道是上报的反向
+/// （`GET /hook/pi/session-name?session=…`，同一鉴权门），调用点在回合边界（`agent_start` /
+/// 完成腿 / `session_start`）；只写 `TitleSource::User`，能力缺失即整条跳过。
 pub const PI_TEMPLATE: &str = include_str!("templates/neeko-pi-status.ts");
 
 /// OMP 扩展模板 —— pi 模板的**派生变体**。

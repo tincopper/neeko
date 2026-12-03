@@ -25,6 +25,10 @@ const ENDPOINTS_DIR =
   process.env.NEEKO_AGENT_HOOK_ENDPOINTS_DIR ||
   join(homedir(), ".neeko", "agent-hooks", "endpoints");
 const REPORT_TIMEOUT_MS = 800;
+// 鉴权头名：与 Rust 侧 `validation::TOKEN_HEADER` 是**同一个**双端契约。写成常量而不是
+// 抄两遍字面量 —— 上报（post）与名字写回（syncSessionName）都要它，抄错一处就是
+// 「一条通道静默 403，被 fail-open 吞掉」。
+const AUTH_HEADER = "x-neeko-agent-hook-token";
 
 let cacheKey = "";
 let cachedCoords = [];
@@ -116,7 +120,7 @@ async function post(event, agentSessionId, detail, title) {
           signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
           headers: {
             "content-type": "application/json",
-            "x-neeko-agent-hook-token": c.token,
+            [AUTH_HEADER]: c.token,
           },
           body,
         });
@@ -125,6 +129,56 @@ async function post(event, agentSessionId, detail, title) {
       }
     }),
   );
+}
+
+// ── 名字写回（Neeko → CLI）：用户在本应用里改的名要落到 pi 自己的会话名 ──
+//
+// 通道是上报的**反向**：同一个 HTTP 组、同一个 token、同一个 800ms 预算，只是这次问
+// 「这一行该叫什么」。答案只来自「用户显式改名」（判据在服务端：`TitleSource::User`），
+// 所以这里不需要、也不该判断来源 —— 拿到名字就写，拿不到就什么也不做。
+//
+// 三条判据（缺一条都会变成「静默改错」）：
+//   ① 能力检测：旧版 pi 没有 `setSessionName` ⇒ 整条跳过。不检测会让异常每回合抛一次，
+//      而外层 catch 会把「能力缺失」伪装成「临时失败」；
+//   ② 幂等：与 `getSessionName()` 相同 ⇒ 不设置。否则每回合写一次 session_info（pi 会
+//      发 `session_info_changed`），而名字根本没变；
+//   ③ fail-open：任何异常吞掉 —— 改名是装饰，上报是功能。
+//
+// 调用点只有**回合边界**（agent_start / 完成腿 / session_start）：改名是低频事件，
+// 而 tool_call 每回合几十次，挂在那边等于给 CLI 加一轮无用的 loopback 请求。
+// 代价（有意）：改名在用户下一次发消息时才对 pi 可见。
+async function syncSessionName(pi) {
+  try {
+    if (!pi || typeof pi.setSessionName !== "function") return; // ① 能力检测
+    const sessionId = process.env.NEEKO_SESSION_ID;
+    const list = coords();
+    if (!sessionId || !list.length) return;
+    for (const c of list) {
+      try {
+        const res = await fetch(
+          `http://127.0.0.1:${c.port}/hook/pi/session-name?session=${encodeURIComponent(sessionId)}`,
+          {
+            signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+            headers: { [AUTH_HEADER]: c.token },
+          },
+        );
+        // 非 200 = 框架兜底（该组 fail-open 归一化为 204）或旧实例没有该路由 ⇒ 当「没有名字」。
+        if (!res.ok) continue;
+        const body = await res.json().catch(() => null);
+        const name = body && typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) continue;
+        const current =
+          typeof pi.getSessionName === "function" ? pi.getSessionName() : undefined;
+        if (current === name) return; // ② 幂等
+        pi.setSessionName(name); // 唯一写点
+        return;
+      } catch {
+        // 单个坐标失败 → 换下一个（与上报 fan-out 同语义）
+      }
+    }
+  } catch {
+    // ③ fail-open
+  }
 }
 
 function sessionIdOf(ctx) {
@@ -339,6 +393,8 @@ export default function (pi) {
   }
 
   onStatus("agent_start", (_event, ctx) => {
+    // 回合开始 = 写回窗口：用户在上一次对话期间改的名字在这里落到 pi 的会话名。
+    void syncSessionName(pi);
     // 身份兼底在这里也刷新一次：花名册回调没有 ctx，只能靠 `lastSessionId` 上报
     // （「空闲期孩子起来」那条路径）。只靠 `session_start` 会把这条腿绑在
     // 「session_start 必然已到」上 —— 那是对运行时的多余假设。
@@ -357,6 +413,8 @@ export default function (pi) {
   });
 
   onStatus("session_start", (_event, ctx) => {
+    // `/new` / resume 之后的第一帧：新会话要立刻拿到这一行的名字。
+    void syncSessionName(pi);
     const id = sessionIdOf(ctx) || lastSessionId;
     // 子会话不得改写 `lastSessionId`（身份兜底不能被子 agent 抢走）。
     // 换了会话（/new、resume 到别的文件）：上一代孩子的完成事件再也不会来了，
@@ -371,6 +429,7 @@ export default function (pi) {
   // 还有孩子在跑时 `completeTurn` 会拖住这次上报（判据 ③）。
   onStatus("agent_settled", (_event, ctx) => {
     settledSupported = true;
+    void syncSessionName(pi);
     completeTurn(ctx);
   });
 
@@ -378,6 +437,7 @@ export default function (pi) {
   // 一旦见过 `agent_settled` 就永久让位 —— 否则重试中间那次 `agent_end` 会先报完成。
   onStatus("agent_end", (_event, ctx) => {
     if (settledSupported) return;
+    void syncSessionName(pi);
     postCompletion(ctx);
   });
 

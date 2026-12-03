@@ -705,3 +705,77 @@ fn pi_template_reports_the_turn_start_leg() {
         "pi 模板的 agent_start 丢了 turnOpen 记账（花名册腿会把正在跑的回合判成完成）"
     );
 }
+
+/// 名字写回（Neeko → CLI）：用户手改的名字必须在**回合开始**落到 pi 自己的会话名。
+///
+/// 这条腿的存在理由不是"更好用"，而是能力边界：Neeko 的改名只写自己的注册表，
+/// pi 的 session selector 读的是 `sessionManager.getSessionName()` —— 不写回的话，
+/// 用户在侧栏改了名，进 pi 里看到的还是旧名（实测反馈 2026-12-02）。
+///
+/// 四条判据（少任何一条都会出现一种静默坏形态）：
+/// - 端点锚点（路径 + 哪个 source）：写错 source 会 404，而后端日志一片安静；
+/// - `pi.setSessionName` 是**唯一写点**；
+/// - 能力检测：旧版 pi 没有该 API ⇒ 必须整条跳过（否则每回合抛一次，被外层 catch 吞掉）；
+/// - 调用点在 `agent_start` 的 handler **体内**（挂在别处等于永不触发，或每工具调用触发一次）。
+#[test]
+fn pi_template_writes_the_user_name_back_to_the_cli() {
+    use crate::common::testing::strip_line_comments;
+
+    let template = HOOK_TARGETS
+        .iter()
+        .find(|t| t.source == "pi")
+        .expect("pi target")
+        .template;
+    let text = template_text(template);
+    let body = strip_line_comments(&handler_body(&text, "agent_start"));
+
+    assert!(
+        body.contains("syncSessionName("),
+        "pi 模板的 agent_start 没有触发名字写回：改名只在侧栏生效（读侧），CLI 侧永远旧名"
+    );
+    assert!(
+        // 模板里它是 template literal（`…${c.port}/hook/pi/session-name?session=…`），
+        // 故锚点从路径段起算 —— 仍必须带齐 path + query（source 写错就静默 404）。
+        text.contains("/hook/pi/session-name?session="),
+        "端点路径锚点缺失：模板必须问 `/hook/pi/session-name`（source 写错会静默 404）"
+    );
+    assert!(
+        text.contains("typeof pi.setSessionName !== \"function\""),
+        "缺能力检测：旧版 pi 没有 setSessionName，异常会被 fail-open 吞成「临时失败」"
+    );
+    assert!(
+        text.contains("pi.setSessionName(name)"),
+        "写回的唯一写点必须是 pi.setSessionName(name)"
+    );
+    assert!(
+        text.contains("if (current === name) return;"),
+        "缺幂等判据：每回合都会重设同一个名字（pi 会发一次 session_info_changed）"
+    );
+}
+
+/// 同一条腿的 OMP 变体。两个模板互不代偿（各自 `include_str!` 内嵌），
+/// 「一个补了一个没补」是本仓记录过两次的缺口形态。
+#[test]
+fn omp_template_writes_the_user_name_back_to_the_cli() {
+    use crate::common::testing::strip_line_comments;
+
+    let template = HOOK_TARGETS
+        .iter()
+        .find(|t| t.source == "omp")
+        .expect("omp target")
+        .template;
+    let text = template_text(template);
+    let body = strip_line_comments(&handler_body(&text, "agent_start"));
+
+    assert!(
+        body.contains("syncSessionName("),
+        "omp 模板的 agent_start 没有触发名字写回"
+    );
+    assert!(
+        text.contains("/hook/omp/session-name?session="),
+        "端点路径锚点缺失：omp 必须问自己的 source（`/hook/omp/session-name`）"
+    );
+    assert!(text.contains("typeof pi.setSessionName !== \"function\""));
+    assert!(text.contains("pi.setSessionName(name)"));
+    assert!(text.contains("if (current === name) return;"));
+}

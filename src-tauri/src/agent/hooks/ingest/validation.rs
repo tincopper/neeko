@@ -44,12 +44,24 @@ pub fn validate(source: &str, body: &[u8], mut sink: impl FnMut(&str, HookEvent)
     }
 }
 
-/// `/hook/{source}` → 白名单内的 `&'static str`。
+/// 纯白名单查找：`source` 段是否属于已接入的 CLI（零日志、零 IO）。
 ///
-/// 白名单直接来自 [`HOOK_TARGETS`] —— 路由与文件面共用同一张表，接新 CLI 只加一行数据。
+/// 所有「按 source 分派」的入口（上报 POST / 名字查询 GET）都必须经过它 —— 白名单的
+/// **唯一事实**是 [`HOOK_TARGETS`]，路由与文件面共用同一张表，接新 CLI 只加一行数据。
+/// 日志面留在各自的入口（下面 [`hook_source`]），因为「未知 source」对不同入口的
+/// 含义不同：上报被丢弃是故障，名字查询没有答案只是常态。
+#[must_use]
+pub(super) fn registered_source(source: &str) -> Option<&'static str> {
+    HOOK_TARGETS
+        .iter()
+        .find(|target| target.source == source)
+        .map(|target| target.source)
+}
+
+/// 上报入口的白名单查找（未知 source 记 warn 后返回 `None`）。
 fn hook_source(source: &str) -> Option<&'static str> {
-    match HOOK_TARGETS.iter().find(|target| target.source == source) {
-        Some(target) => Some(target.source),
+    match registered_source(source) {
+        Some(registered) => Some(registered),
         None => {
             // **可观测性缺口修补（2026-10-16 实测事故）**：未知 source 静默返回 204，
             // 与「载荷畸形」共用同一个 fail-open 出口 → 用户看到的 HTTP 状态无法区分两者。

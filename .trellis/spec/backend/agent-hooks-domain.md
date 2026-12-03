@@ -219,6 +219,107 @@ fn content_token(template: &str) -> String {
 
 ---
 
+---
+
+## 场景：名字写回（Neeko → CLI，2026-12，任务 `12-02-cli-session-rename-writeback`）
+
+### 1. Scope / Trigger
+
+- **Trigger**：用户在 Neeko 侧栏给会话改名（`TitleSource::User`），侧栏与 tab 都变了，但 **pi
+  自己的会话名仍是旧值** —— Neeko 的改名只写自己的注册表（`agent_sessions.db` + 内存），
+  CLI 的名字走另一条通道（pi 的 `sessionManager` / `/name`），此前只读不写。
+- **Scope**：`agent/hooks/ingest/handlers.rs`（端点 + `NameResolver`）、`agent/hooks/boot.rs`
+  （注入槽）、`app/boot.rs`（装配）、`live_sessions/wiring/hooks.rs::cli_session_name`
+  （唯一判据实现）、`templates/neeko-{pi,omp}-status.ts`（写回腿）。
+
+### 2. Signatures
+
+```rust
+// handlers.rs —— 拉取方向的抽象（`Deliver` 的对偶）
+pub type NameResolver = dyn Fn(&str) -> Option<String> + Send + Sync;
+pub fn route_group(app, runtime, sinks, resolver: Arc<NameResolver>) -> RouteGroup;
+pub fn route_group_with(deliver, resolver) -> RouteGroup;   // 测试缝，两参
+
+// live_sessions/wiring/hooks.rs —— 唯一的答案来源（组合根注入）
+pub(crate) fn cli_session_name(app: &AppHandle, session_id: &str) -> Option<String>;
+
+// 模板（pi / omp 同形）
+async function syncSessionName(pi) { /* GET → 幂等 → pi.setSessionName */ }
+```
+
+### 3. Contracts
+
+```
+GET /hook/{source}/session-name?session=<neeko_session_id>
+  header: x-neeko-agent-hook-token   ← 复用既有鉴权门（组级）
+  200 {"name": "用户手改的名字"}      ← 仅当该行 title_source == User
+  200 {"name": null}                 ← 其余一切：未登记的 source / 未知会话 / 缺参 /
+                                       畸形 query（`Query` 抽取器的 400 已归一到 null）
+```
+
+1. **只有 `User` 来源可写回**。`Prompt` / `Native` 是 Neeko 对会话的**推断**，写回会把推断
+   变成 CLI 的事实，而 CLI 才是主题的生产者。判据只有一份
+   （`writable_cli_name`），落在 live_sessions 侧 —— 模板拿不到来源，也不该猜。
+2. **`agent::hooks` 不认识 `live_sessions`**：端点只调用注入的闭包，具体实现放在
+   `live_sessions::wiring::hooks`，由组合根（`app/boot.rs`）装配。这与 `HookSink` 是同一条
+   纪律的两个方向：push 由各域提供 sink，pull 由各域提供 resolver。
+3. **恒 `200 {"name": …}`，不是 204**：调用方要区分「别碰 CLI 的名字」与「端点不存在 / 旧实例」；
+   `null` 是明确的指令，空 body 只能靠猜。框架级异常仍由该组的 fail-open 策略归一化。
+   「恒 200」**包括畸形 query**：`Query` 抽取器的拒绝是 400（axum 既有行为），那会成为本路由的
+   第二种出站状态 —— handler 接 `Result<Query<…>, QueryRejection>` 并把拒绝归一成 `null`。
+   **这条路由只有一种出站状态**，与上报的「恒 204」是同一条纪律的两个实例。
+4. **`source` 必须过白名单**（`validation::registered_source`，与上报共用一个查找）：未登记的
+   source 不可能是本应用拉起的 CLI，给它 `null`。不记 warn —— 查询没有答案不是故障，
+   而上报被丢弃是（诊断面只有 POST 一处）。这条同时消灭了「多出一条未登记读路径」的不对称。
+5. **能力检测在模板侧**：`typeof pi.setSessionName !== "function"` ⇒ 整条跳过。不检测会让异常
+   被外层 fail-open 吞掉，把「能力缺失」伪装成「临时失败」。
+6. **幂等**：`getSessionName() === name` ⇒ 不设置（否则每回合写一次 `session_info`）。
+7. **调用点只有回合边界**（`agent_start` / 完成腿 / `session_start`）。`tool_call` 每回合几十次，
+   挂在那儿等于给 CLI 加一轮无用 loopback 请求。代价（有意）：改名在用户下一次发消息时才对
+   CLI 可见。
+8. **不做 PTY 注入**（往终端打 `/name xxx`）：那会变成"用户输入"、被忙碌的 agent 吞掉，
+   还会污染 `has_user_input` 与标题推断的输入面。
+
+### 4. 附带教训：**外部 CLI 的 id 不得做字节切片**
+
+`HookEvent.agent_session_id` 是 CLI 上报的**任意 UTF-8**。`&id[..id.len().min(8)]`（旧日志前缀写法）
+在 `日本語…` 上 panic —— 而 panic 点在 `report_*` 的**锁外收尾**里，会让那条上报的 bump / 落盘 /
+其余 sink 全部中断，症状是「偶发没更新」，与 id 的语言毫无关系。
+
+- 唯一实现：`common::text::char_prefix`（UTF-8 安全的字符前缀，零分配）+ `live_sessions::log_id::short`
+  （日志策略：8 个字符）。`placeholder::short_id` 也复用它。
+- **判据只钉在 `short()` 上，不钉在调用点**：`log::info!` 的实参惰性求值（级别未启用时连格式化
+  都不发生），所以调用点级用例在测试里「不 panic」而生产里 panic —— 实测退回 `&id[..8]` 时
+  注册表那条非 ASCII 用例仍然绿。变异验证见 `log_id::tests::a_non_ascii_id_never_panics`。
+
+### 5. 能力表（哪些 CLI 能写回）
+
+| CLI | 写回 | 依据 |
+| --- | --- | --- |
+| pi | ✅ `pi.setSessionName(name)` | pi 扩展 API（写进 session header，session selector 立即可见） |
+| omp | ✅ 同 API（派生变体，必须同批） | `neeko-omp-status.ts` 与 pi 同扩展面 |
+| opencode | ⚠ 待验证 | 插件面只有 `ctx.session.get`；是否有 `update` 未确认，验证后另开任务 |
+| claude / codebuddy / qoder / codex | ❌ | hook 是**子进程 shim**（`neeko-report.mjs`），进程里没有 CLI API，且这几家无改名接口 |
+
+### 6. Tests Required
+
+- `tests/unit/http_gateway_test.rs`：`session_name_returns_the_injected_name` /
+  `session_name_is_json_null_when_there_is_nothing_to_write` /
+  `session_name_requires_the_hook_token`（真引擎真 socket，与上报同一鉴权门）/
+  `a_malformed_query_still_answers_json_null`（400 归一）/
+  `session_name_is_null_for_an_unregistered_source`（白名单复用）。
+- `app::boot::tests::the_name_resolver_is_wired_into_the_hook_endpoint`：**组合根判据**
+  （助手本体必须调 `cli_session_name`；该助手必须出现在 `boot(…)` 实参表）。变异验证：
+  换成空壳闭包 ⇒ ① 红；实参表里换成 `Arc::new(|_| None)` ⇒ ② 红。两端行为测试在两种变异下**全绿** ——
+  这正是它必须存在的原因（与 `the_team_observer_is_a_hook_sink` 同一失效类）。
+- `live_sessions::log_id::tests`：`trims_to_the_visible_budget` /
+  `a_non_ascii_id_never_panics`（变异验证：退回 `&id[..8]` ⇒ 红）。
+- `live_sessions::wiring::hooks::name_tests`：`only_a_user_title_is_written_back_to_the_cli`
+  （**变异验证**：去掉 `title_source == User` ⇒ 红）`/ an_empty_title_is_never_written_back`。
+- `templates::tests`：`pi_template_writes_the_user_name_back_to_the_cli` /
+  `omp_template_writes_the_user_name_back_to_the_cli`（各一条，互不代偿：端点 source 锚点、
+  唯一写点、能力检测、幂等判据、调用点落在 `agent_start` handler 体内）。
+
 ## 已知遗留（登记未实施）
 
 - **坐标文件无界累积**：文件退出不删、`instance_id` 每次随机 ⇒ `endpoints/` 随每次启动单调增长，

@@ -35,6 +35,10 @@ const ENDPOINTS_DIR =
   process.env.NEEKO_AGENT_HOOK_ENDPOINTS_DIR ||
   join(homedir(), ".neeko", "agent-hooks", "endpoints");
 const REPORT_TIMEOUT_MS = 800;
+// 鉴权头名：与 Rust 侧 `validation::TOKEN_HEADER` 是**同一个**双端契约。写成常量而不是
+// 抄两遍字面量 —— 上报（post）与名字写回（syncSessionName）都要它，抄错一处就是
+// 「一条通道静默 403，被 fail-open 吞掉」。
+const AUTH_HEADER = "x-neeko-agent-hook-token";
 
 let cacheKey = "";
 let cachedCoords = [];
@@ -126,7 +130,7 @@ async function post(event, agentSessionId, detail, title) {
           signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
           headers: {
             "content-type": "application/json",
-            "x-neeko-agent-hook-token": c.token,
+            [AUTH_HEADER]: c.token,
           },
           body,
         });
@@ -135,6 +139,46 @@ async function post(event, agentSessionId, detail, title) {
       }
     }),
   );
+}
+
+// ── 名字写回（Neeko → CLI）：与 pi 模板同形、同判据、同端点 ──
+//
+// OMP 是 pi 的派生变体，扩展 API 面相同（`pi.on` / `sessionManager`），因此这条腿必须
+// 同批存在：只补一个的症状是「pi 能写回、OMP 静默不生效」，而两个模板各自被 include_str!
+// 内嵌、互不代偿。
+//
+// 三条判据与 pi 完全一致（能力检测 / 幂等 / fail-open），调用点同样是回合边界。
+async function syncSessionName(pi) {
+  try {
+    if (!pi || typeof pi.setSessionName !== "function") return; // 能力检测
+    const sessionId = process.env.NEEKO_SESSION_ID;
+    const list = coords();
+    if (!sessionId || !list.length) return;
+    for (const c of list) {
+      try {
+        const res = await fetch(
+          `http://127.0.0.1:${c.port}/hook/omp/session-name?session=${encodeURIComponent(sessionId)}`,
+          {
+            signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
+            headers: { [AUTH_HEADER]: c.token },
+          },
+        );
+        if (!res.ok) continue;
+        const body = await res.json().catch(() => null);
+        const name = body && typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) continue;
+        const current =
+          typeof pi.getSessionName === "function" ? pi.getSessionName() : undefined;
+        if (current === name) return; // 幂等
+        pi.setSessionName(name); // 唯一写点
+        return;
+      } catch {
+        // 单个坐标失败 → 换下一个
+      }
+    }
+  } catch {
+    // fail-open
+  }
 }
 
 function sessionIdOf(ctx) {
@@ -242,6 +286,8 @@ export default function (pi) {
   }
 
   onStatus("session_start", (_event, ctx) => {
+    // `/new` / resume 之后的第一帧：新会话要立刻拿到这一行的名字。
+    void syncSessionName(pi);
     // 子会话不得改写 `lastSessionId`（身份兜底不能被子 agent 抢走）。
     lastSessionId = sessionIdOf(ctx) || lastSessionId;
   });
@@ -251,6 +297,8 @@ export default function (pi) {
   // 没有它时，字节活动一旦按「只对纯 shell 生效」关掉（见 pi 模板同名注释），
   // OMP 整轮都会显示「未知」—— 它只在结束时发 `turn_completed`，中间零上报。
   onStatus("agent_start", (_event, ctx) => {
+    // 回合开始 = 写回窗口（与 pi 模板同一时刻）。
+    void syncSessionName(pi);
     lastSessionId = sessionIdOf(ctx) || lastSessionId;
     void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, null);
   });
@@ -258,6 +306,7 @@ export default function (pi) {
   // 稳定终点（OMP 18.x 不发；旧版 / 未来版兼容腿）。
   onStatus("agent_settled", (_event, ctx) => {
     settledSupported = true;
+    void syncSessionName(pi);
     postCompletion(ctx);
   });
 
@@ -267,6 +316,7 @@ export default function (pi) {
   onStatus("agent_end", (event, ctx) => {
     if (settledSupported) return;
     if (event && event.willContinue === true) return;
+    void syncSessionName(pi);
     postCompletion(ctx);
   });
 

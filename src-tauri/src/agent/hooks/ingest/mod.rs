@@ -8,7 +8,7 @@
 //! 外部 CLI ──POST /hook/{source}──▶ crate::server（引擎：解析/限流/超时/panic/鉴权门）
 //!                                      │
 //!                                      ▼
-//!        handlers.rs   取 path+body → 调接收链路 → 恒 204（零副作用）
+//!        handlers.rs   取 path+body → 调接收链路 → 上报恒 204 / 名字查询恒 200（零副作用）
 //!                                      ▼
 //!        validation.rs 白名单 → JSON → 会话身份 → sink（三个闸门，一个出口）
 //!                                      ▼

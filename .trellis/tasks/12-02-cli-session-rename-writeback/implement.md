@@ -53,8 +53,8 @@
 
 - [x] `pnpm check:quick` 一次，绿（15 条护栏全过）
 - [x] `pnpm test:rust` 观察：3578 lib + 123 集成，0 failed
-- [ ] **真机验收（pi）**：侧栏改名 → 发一条消息 → pi 的 session selector 显示新名字
-- [ ] `add_session.py`；不主动提交
+- [x] **真机验收（pi）**：用户实测「改动生效了」（2026-12-02）
+- [x] `add_session.py`；不主动提交（等用户确认后再提交）
 
 ## 执行记录（2026-12-02）
 
@@ -78,3 +78,20 @@ setSessionName:  我自己的名字                    ← 有名字就写
 1. `NameResolver` 的签名是 `Fn(&str) -> Option<String>` 而不是设计里的 `Fn(&AppHandle, &str)`：
    `AppHandle` 由闭包在组合根捕获即可，路由组状态因此不必持有它 —— 测试缝
    （`route_group_with`）也就不需要伪造 `AppHandle`。
+
+## 复核修复（2026-12-02，neeko-check 一轮）
+
+| 级别 | 问题 | 修法（复用点） |
+| --- | --- | --- |
+| Block | `registry.rs` 用 `&id[..8]` 打日志前缀，`native_session_id` 是**外部 CLI** 的任意 UTF-8 ⇒ panic（已 rustc 复现），panic 点在锁外收尾 ⇒ 该条上报的 bump/落盘/其余 sink 全部中断 | 新增原语 `common::text::char_prefix`（UTF-8 安全、零分配）+ `live_sessions::log_id::short`（日志策略），注册表 6 处与 `placeholder::short_id` 全部改用它 |
+| Block 判据 | 调用点级用例**证明不了**任何事（`log::info!` 实参惰性求值：回退 `&id[..8]` 时注册表非 ASCII 用例仍绿） | 判据钉在 `log_id::tests::a_non_ascii_id_never_panics`（变异验证：退回字节切片 ⇒ 红） |
+| Warning | 三处模块头仍写「handler 的契约是恒定 204」，与新的 200 路由互斥 | 改为「两种路由各自只有一种出站状态」+ 表格说明 |
+| Warning | `Query` 抽取器拒绝 = 400，是本路由未声明的第二种出站状态 | handler 接 `Result<Query<…>, QueryRejection>`，拒绝归一为 `null`；用例 `a_malformed_query_still_answers_json_null` |
+| Warning | `Path(_source)` 未使用 ⇒ 未登记来源也能读名字（与 POST 的白名单不对称） | `validation::registered_source` 抽成纯查找，上报与名字查询共用；用例 `session_name_is_null_for_an_unregistered_source` |
+| Warning | 组合根接线无判据（本仓已为同失效类立过判据） | `session_name_resolver` 函数化 + `app::boot::tests::the_name_resolver_is_wired_into_the_hook_endpoint`（两条断言各做一次编译通过的变异验证） |
+| Nit | 模板里 `x-neeko-agent-hook-token` 字面量翻倍 | 模板内 `const AUTH_HEADER`（pi / omp），两处引用 |
+| Nit | 稳态路径白克隆 `previous` | 只在 Rejected / Rebound 两条日志分支克隆 |
+| Nit（不做） | resolver 是单值参数（每加一个「拉取型问题」多一个位置参数） | 只有一项实现时抽象是猜测；已在 `NameResolver` 文档记下**触发条件**：出现第二项查询时收敛成结构，不加第 4 个参数 |
+
+复核后：`pnpm test:rust` 3584 lib + 125 集成全绿；`pnpm check:quick` 15 条护栏全绿；
+变异验证 4 条全部按预期变红（字节切片 / 空壳解析器 / 实参表未接 / 白名单+Query 归一）。

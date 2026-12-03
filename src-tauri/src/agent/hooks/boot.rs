@@ -42,6 +42,10 @@ const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// `sinks` 是**消费者表**：组合根把「通知」与「live-sessions」两个消费者的入口并列传进来，
 /// 本域只负责按序投递 —— 新增消费者不改本文件（见 `ingest::dispatch` 模块头）。
 ///
+/// `resolver` 是同一张表的**反向**：`sinks` 推事件给消费者，`resolver` 让消费者回答一个
+/// 问题（「这一行该让 CLI 叫什么」）。两者都由组合根装配具体实现，本域只认识闭包类型 ——
+/// 所以 ingest 仍然不知道 `live_sessions` 的存在。
+///
 /// 返回 HTTP 句柄供组合根存入 `AppStateWrapper`（关闭协议据此优雅停机）；启动失败返回 `None`
 /// —— 失败只记 warn，不阻断启动（旁路能力）。
 #[must_use]
@@ -52,8 +56,9 @@ pub fn boot(
     config: &serde_json::Value,
     runtime: Arc<AppRuntime>,
     sinks: Vec<dispatch::HookSink>,
+    resolver: Arc<handlers::NameResolver>,
 ) -> Option<ServerHandle> {
-    let handle = match start_ingest(&app, &neeko_dir, &runtime, sinks) {
+    let handle = match start_ingest(&app, &neeko_dir, &runtime, sinks, resolver) {
         Ok(handle) => Some(handle),
         Err(err) => {
             log::warn!("[boot] start agent-hooks ingest failed: {err}");
@@ -70,6 +75,7 @@ fn start_ingest(
     neeko_dir: &std::path::Path,
     runtime: &Arc<AppRuntime>,
     sinks: Vec<dispatch::HookSink>,
+    resolver: Arc<handlers::NameResolver>,
 ) -> std::io::Result<ServerHandle> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     let port = listener.local_addr()?.port();
@@ -102,6 +108,7 @@ fn start_ingest(
         app.clone(),
         Arc::clone(runtime),
         sinks,
+        resolver,
     )];
     let handle = crate::server::serve(
         runtime,

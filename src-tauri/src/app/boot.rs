@@ -164,6 +164,7 @@ fn on_setup(app: &tauri::App) {
         config.as_ref().unwrap_or(&serde_json::Value::Null),
         state.runtime.clone(),
         hook_sinks,
+        session_name_resolver(app.handle()),
     );
     if let Some(handle) = http_handle {
         state.set_http_server(handle);
@@ -262,6 +263,24 @@ fn best_effort<T, E: std::fmt::Display>(step: &str, result: Result<T, E>) -> Opt
     }
 }
 
+/// `sinks` 的**拉取对偶**：外部 CLI 在回合边界问「这一行该让 CLI 叫什么」。
+///
+/// 为什么这条边在组合根：两个域都不知道对方 —— `agent::hooks` 只认识
+/// `handlers::NameResolver` 这个闭包类型（它与 `HookSink` 是同一条纪律的两个方向），
+/// 答案的实现归 `live_sessions`（它才认识 `SessionEntry` 与 `User` 标题）。
+///
+/// 函数化而不是内联块：这条边本身就是「谁接到谁」，是**唯一需要判据盯着的地方**
+/// （见 tests 的 `the_name_resolver_is_wired_into_the_hook_endpoint`）——
+/// 换成 `|_| None` 之后两端的行为测试全绿，只有组合根这一行会静默死掉。
+fn session_name_resolver(
+    app: &tauri::AppHandle,
+) -> Arc<crate::agent::hooks::ingest::handlers::NameResolver> {
+    let app = app.clone();
+    Arc::new(move |session_id: &str| {
+        crate::live_sessions::wiring::hooks::cli_session_name(&app, session_id)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::common::testing::{enclosed_body, strip_line_comments};
@@ -316,6 +335,57 @@ mod tests {
             args.contains("hook_sinks"),
             "`{boot}` 的实参表里没有 `hook_sinks` —— 团队观察者没接到 hook 端点（表本身\
              写得对也没用：没有任何一条上报会走到它）"
+        );
+    }
+
+    /// **接线判据**：名字的反向通道拿到了答案来源（`sinks` 的拉取对偶）。
+    ///
+    /// 与 `the_team_observer_is_a_hook_sink` **同一失效类**：把 resolver 换成 `|_| None`
+    /// （或干脆删掉那个实参）之后，
+    ///
+    /// - `live_sessions::wiring::hooks::name_tests` 绿 —— 它测的是纯判据；
+    /// - `http_gateway_test` 的名字通道用例绿 —— 它注入的是**自己的**闭包；
+    /// - 模板锚点绿 —— 它只看字面量。
+    ///
+    /// 于是「改名写回 pi」整体静默死亡，而 3600+ 条测试一条不红。判据因此只能落在
+    /// 组合根：① 助手函数本体必须调用 `live_sessions` 的实现（不是空壳）；② 那次调用
+    /// 必须出现在 `hooks::boot::boot(…)` 的**实参表**里。
+    ///
+    /// `concat!` 是必需的：`include_str!` 会把本用例自己也读进来。
+    #[test]
+    fn the_name_resolver_is_wired_into_the_hook_endpoint() {
+        let source = strip_line_comments(include_str!("boot.rs"));
+
+        // ① 助手本体：名字必须来自 live_sessions（它才知道 `User` 标题这条判据）。
+        let declaration = concat!("fn session_name_", "resolver(");
+        let at = source
+            .find(declaration)
+            .unwrap_or_else(|| panic!("boot.rs 里找不到 `{declaration}`：名字解析器没了"));
+        // 函数**体**（`declaration` 只覆盖签名开头；`enclosed_body` 要的是那个 `{`）。
+        let brace = at
+            + source[at..]
+                .find('{')
+                .unwrap_or_else(|| panic!("`{declaration}` 后面没有函数体"));
+        let body = enclosed_body(&source, brace);
+        let implementation = concat!("crate::live_sessions::wiring::hooks::", "cli_session_name");
+        assert!(
+            body.contains(implementation),
+            "`{declaration}` 的本体没有调用 `{implementation}` —— 空壳解析器（返回 None）会让\
+             改名写回静默失效：侧栏改了名，pi 里永远是旧名"
+        );
+
+        // ② 同一个助手必须被交给 hooks 端点（写得对，没接上等于没写）。
+        let boot = concat!("crate::agent::hooks::boot::", "boot(");
+        let boot_at = source
+            .find(boot)
+            .unwrap_or_else(|| panic!("boot.rs 里找不到 `{boot}`：hooks 端点入口没了"));
+        let args_open = boot_at + source[boot_at..].find('(').expect("`{boot}` 后面是实参表");
+        let args = enclosed_body(&source, args_open);
+        let wiring = concat!("session_name_", "resolver(");
+        assert!(
+            args.contains(wiring),
+            "`{boot}` 的实参表里没有 `{wiring}` —— 名字解析器没接到端点（助手写得对也没用：\
+             模板永远只会拿到 `{{\"name\":null}}`）"
         );
     }
 
