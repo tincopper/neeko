@@ -1,0 +1,14 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "后端规范索引"}
+{"file": ".trellis/spec/backend/window-lifecycle.md", "reason": "关闭协议：安装前清理 + restart 幂等"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "命令层极薄 / IPC 边界"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "锁不跨 await、异步下载"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "GatewayError/UpdaterError → AppError 映射"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端规范索引"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "updaterApi invoke 包装"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "useUpdater / useAutoUpdateCheck"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "快照整体替换、不做影子状态"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "manager 假网关测试"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "renderHook / fake timers"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "DockBar 图标按钮 / Tooltip / 弹出卡片规范"}
+{"file": ".trellis/spec/frontend/design-tokens.md", "reason": "按钮与状态色只用 utility 类/token，受 check_ui_style_tokens 约束"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "弹出层关闭（外部点击 / Esc）、焦点与确认对话框"}

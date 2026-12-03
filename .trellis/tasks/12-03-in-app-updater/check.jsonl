@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量门禁"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门禁"}
+{"file": ".trellis/spec/security/index.md", "reason": "验签、最小 capability、密钥管理"}
+{"file": ".trellis/spec/backend/window-lifecycle.md", "reason": "核对重启路径与清理幂等"}
+{"file": ".trellis/spec/unit-test/index.md", "reason": "测试覆盖要求"}

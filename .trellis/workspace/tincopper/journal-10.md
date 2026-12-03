@@ -791,3 +791,35 @@ Session summary was not supplied.
 ### Next Steps
 
 - 真机验证 PRD 验收 8 条（敲 claude → 图标变 / 不叫 claude / 空闲 30s 不显示运行中 / 重启后可 --resume）；确认后提交并归档任务
+
+
+## Session 534: 应用内版本更新与版本提示（实现）
+<!-- trellis-session: v=2 fp=f3be2c3b2bfc5880 -->
+
+**Date**: 2026-12-03
+**Task**: 应用内版本更新与版本提示（实现）
+**Branch**: `main`
+
+### Summary
+
+实现 updater 域：状态机/进度节流/网关抽象/manager、关闭协议重启路径、顶部栏更新入口与 About 区块、发布配置与 CI 签名变量
+
+### Main Changes
+
+- src-tauri/src/updater/*、platform/updater、app_state/close、tauri.conf.json、build.yml、src/features/updater/*、TitleBar leftActions、AboutPanel、config 偏好
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test 3774 passed；pnpm check:quick 34/34；vitest updater 30 passed
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 生成签名密钥并填 pubkey、GitHub Secrets、workflow_dispatch 预跑、三平台端到端升级

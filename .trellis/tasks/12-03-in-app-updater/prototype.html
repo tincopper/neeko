@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neeko Updater 原型</title>
+<style>
+/* ── 令牌：取自 src/styles/themes/dark.css / light.css ───────────────── */
+:root {
+  color-scheme: dark;
+  --bg-primary: oklch(0.178 0 0);
+  --bg-secondary: oklch(0.205 0 0);
+  --bg-tertiary: oklch(0.269 0 0);
+  --bg-hover: oklch(0.3 0 0);
+  --text-primary: oklch(0.985 0 0);
+  --text-secondary: oklch(0.85 0 0);
+  --text-muted: oklch(0.708 0 0);
+  --border-color: oklch(1 0 0 / 10%);
+  --border-subtle: rgb(255 255 255 / 0.04);
+  --accent-blue: oklch(0.7 0.1 250);
+  --accent-green: oklch(0.7 0.15 150);
+  --accent-yellow: oklch(0.8 0.15 85);
+  --accent-red: oklch(0.704 0.191 22.216);
+  --on-accent: oklch(0.178 0 0);
+  --page-bg: oklch(0.14 0 0);
+  --shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+  --font-size: 12px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-primary: #ebecf0;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #f4f5f7;
+  --bg-hover: #dcdee3;
+  --text-primary: #1e1e1e;
+  --text-secondary: #6e6e6e;
+  --text-muted: #8a8a8a;
+  --border-color: #dadbdd;
+  --border-subtle: rgb(0 0 0 / 0.09);
+  --accent-blue: #2f7cd3;
+  --accent-green: #4a9e3f;
+  --accent-yellow: #c49000;
+  --accent-red: #d32f2f;
+  --on-accent: #ffffff;
+  --page-bg: #d7d9de;
+  --shadow: 0 12px 40px rgb(0 0 0 / 0.18);
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font: 13px/1.5 var(--font-ui);
+  padding: 20px 16px 32px;
+}
+button { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 2px solid var(--accent-blue); outline-offset: 1px;
+}
+
+/* ── 原型外壳 ───────────────────────────────────────────── */
+.proto-head {
+  max-width: 1320px; margin: 0 auto 14px;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+}
+.proto-head h1 { font-size: 17px; margin: 0; font-weight: 600; }
+.proto-head p { margin: 2px 0 0; color: var(--text-muted); font-size: 12px; }
+.stage {
+  max-width: 1320px; margin: 0 auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start;
+}
+@media (max-width: 1000px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── 模拟应用窗口 ───────────────────────────────────────── */
+.window {
+  position: relative;
+  height: 640px;
+  display: flex; flex-direction: column;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  font-size: var(--font-size);
+}
+.titlebar {
+  height: 34px; flex-shrink: 0;
+  display: flex; align-items: center; gap: 10px; padding: 0 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.dots { display: flex; gap: 6px; }
+.dots i { width: 11px; height: 11px; border-radius: 50%; background: var(--bg-hover); display: block; }
+/* 真实 TitleBar：左侧 Neeko 图标（drag region）+ 右侧 actions；图标旁是更新入口 */
+.app-mark {
+  width: 20px; height: 20px; border-radius: 5px; flex-shrink: 0;
+  background: linear-gradient(140deg, oklch(0.72 0.14 300), oklch(0.62 0.16 260));
+  display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 10px;
+}
+.tb-spacer { flex: 1; }
+.tb-actions { display: flex; align-items: center; gap: 4px; }
+.tb-actions span {
+  width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center;
+  color: var(--text-muted); font-size: 10px;
+}
+.title-upd {
+  position: relative; width: 24px; height: 24px; margin-left: 2px; padding: 0;
+  border: none; border-radius: 5px; background: none; cursor: pointer;
+  display: grid; place-items: center; color: var(--accent-blue); animation: pop .25s ease-out;
+}
+.title-upd:hover { background: var(--bg-tertiary); }
+.title-upd svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.title-upd .badge {
+  position: absolute; top: 2px; right: 1px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent-blue); box-shadow: 0 0 0 2px var(--bg-primary);
+}
+.title-upd.ready { color: var(--accent-green); }
+.title-upd.ready .badge { background: var(--accent-green); }
+.title-tip {
+  position: absolute; top: 28px; left: 0; z-index: 6;
+  background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-primary);
+  font-size: 11px; padding: 3px 8px; border-radius: 5px; white-space: nowrap;
+  pointer-events: none; opacity: 0; transition: opacity .12s;
+}
+.title-upd:hover .title-tip { opacity: 1; }
+
+.app-body { flex: 1; display: flex; min-height: 0; }
+/* 左 DockBar（真实组件：w-9 h-9 按钮，内层 w-7 h-7 rounded-md） */
+.rail {
+  width: 44px; flex-shrink: 0; border-right: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; align-items: center; padding: 10px 0 6px;
+}
+.rail .proj { width: 26px; height: 26px; border-radius: 6px; background: var(--bg-tertiary); display: grid; place-items: center; margin-bottom: 6px; opacity: .75; font-size: 10px; color: var(--text-muted); }
+.rail .proj.on { background: var(--bg-hover); opacity: 1; color: var(--text-primary); }
+.rail .spacer { flex: 1; }
+.dock-btn {
+  position: relative; width: 36px; height: 36px; padding: 0; border: none; background: none; cursor: pointer;
+  display: grid; place-items: center; color: var(--text-secondary);
+}
+.dock-btn > .in { width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; transition: background .15s; }
+.dock-btn:hover > .in, .dock-btn.on > .in { background: var(--bg-hover); color: var(--text-primary); }
+.dock-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 更新按钮：三种形态 */
+.ring {
+  width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--accent-blue) calc(var(--p) * 1%), color-mix(in oklab, var(--accent-blue) 20%, transparent) 0);
+}
+.ring::after { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--bg-primary); grid-area: 1 / 1; }
+.ring svg { grid-area: 1 / 1; width: 8px; height: 8px; z-index: 1; }
+.dock-tip {
+  position: absolute; left: 44px; top: 50%; transform: translateY(-50%); z-index: 4;
+  background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-primary);
+  font-size: 11px; padding: 3px 8px; border-radius: 5px; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity .12s;
+}
+.dock-btn:hover .dock-tip { opacity: 1; }
+
+.settings { flex: 1; display: flex; min-width: 0; background: var(--bg-secondary); }
+.settings-nav {
+  width: 170px; flex-shrink: 0; padding: 14px 8px;
+  border-right: 1px solid var(--border-subtle);
+  display: flex; flex-direction: column; gap: 1px;
+}
+.settings-nav .item {
+  padding: 5px 10px; border-radius: 5px; color: var(--text-secondary); cursor: default;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.settings-nav .item.active { background: var(--bg-tertiary); color: var(--text-primary); }
+.settings-main { flex: 1; overflow: auto; padding: 22px 28px 28px; min-width: 0; }
+@media (max-width: 640px) {
+  .settings-nav { display: none; }
+  .settings-main { padding: 18px 16px; }
+}
+
+.panel-title { font-size: calc(var(--font-size) + 4px); font-weight: 600; margin: 0 0 16px; }
+.hero { display: flex; align-items: center; gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 6px; }
+.app-icon {
+  width: 52px; height: 52px; border-radius: 13px; flex-shrink: 0;
+  background: linear-gradient(140deg, oklch(0.72 0.14 300), oklch(0.62 0.16 260));
+  display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 22px;
+}
+.hero .name { font-size: calc(var(--font-size) + 6px); font-weight: 600; }
+.hero .ver { color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+
+.section-label {
+  margin: 22px 0 8px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--text-muted); font-weight: 600;
+}
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 0; border-bottom: 1px solid var(--border-subtle);
+}
+.row .label { color: var(--text-primary); }
+.row .hint { color: var(--text-muted); font-size: 11px; margin-top: 2px; }
+.kv { display: flex; justify-content: space-between; gap: 20px; padding: 8px 0; border-bottom: 1px solid var(--border-subtle); }
+.kv span:first-child { color: var(--text-muted); width: 110px; flex-shrink: 0; }
+.kv span:last-child { text-align: right; word-break: break-all; }
+
+.btn {
+  height: 28px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+  background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-primary);
+  white-space: nowrap; transition: background .15s;
+}
+.btn:hover:not(:disabled) { background: var(--bg-hover); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--accent-blue); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent-blue); }
+.btn.go { background: var(--accent-green); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+.btn.go:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent-green); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--text-secondary); }
+.btn.ghost:hover:not(:disabled) { background: var(--bg-tertiary); }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.switch { position: relative; width: 30px; height: 17px; flex-shrink: 0; }
+.switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.switch .track { position: absolute; inset: 0; border-radius: 9px; background: var(--border-color); transition: background .15s; pointer-events: none; }
+.switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.switch input:checked + .track { background: var(--accent-blue); }
+.switch input:checked + .track::after { transform: translateX(13px); }
+
+/* 更新卡片 */
+.update-card {
+  margin-top: 10px; border: 1px solid var(--border-color); border-radius: 8px;
+  background: var(--bg-primary); padding: 14px 16px;
+}
+.update-card.attn { border-color: color-mix(in oklab, var(--accent-blue) 55%, transparent); }
+.update-card.ok { border-color: color-mix(in oklab, var(--accent-green) 55%, transparent); }
+.update-card.err { border-color: color-mix(in oklab, var(--accent-red) 55%, transparent); }
+.uc-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
+.uc-title { font-weight: 600; font-size: calc(var(--font-size) + 1px); display: flex; align-items: center; gap: 8px; }
+.uc-sub { color: var(--text-muted); font-size: 11px; margin-top: 2px; }
+.pill { font-family: var(--font-mono); font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--bg-tertiary); color: var(--text-secondary); }
+.pill.new { background: color-mix(in oklab, var(--accent-blue) 22%, transparent); color: var(--accent-blue); }
+.notes { margin: 12px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--bg-secondary); max-height: 160px; overflow: auto; }
+.notes h4 { margin: 0 0 4px; font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
+.notes ul { margin: 0 0 8px; padding-left: 18px; }
+.notes li { margin: 2px 0; }
+.notes code { font-family: var(--font-mono); font-size: 11px; }
+.progress { height: 6px; border-radius: 3px; background: var(--bg-tertiary); overflow: hidden; margin: 12px 0 6px; }
+.progress > i { display: block; height: 100%; background: var(--accent-blue); transition: width .15s linear; }
+.progress.indet > i { width: 35% !important; animation: indet 1.1s ease-in-out infinite; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+.meta-line { display: flex; justify-content: space-between; color: var(--text-muted); font-size: 11px; font-family: var(--font-mono); }
+.inline-status { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+.spinner { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border-color); border-top-color: var(--accent-blue); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.err-text { color: var(--accent-red); }
+.ok-text { color: var(--accent-green); }
+.foot-actions { margin-top: 14px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+/* 状态栏（真实组件：h-4 / text-xs / gap-3 / px-3） */
+.statusbar {
+  height: 22px; flex-shrink: 0; padding: 0 12px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px; color: var(--text-secondary); user-select: none;
+}
+.sb-side { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.sb-item { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+@keyframes pop { from { transform: scale(.85); opacity: 0; } }
+
+/* 更新弹出卡片：锚定在 DockBar 更新按钮右侧，底边对齐 */
+.popover {
+  position: absolute; left: 74px; top: 38px; width: 320px; max-width: calc(100% - 88px);
+  background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px;
+  box-shadow: var(--shadow); padding: 14px; z-index: 5;
+}
+.popover .uc-title { font-size: var(--font-size); }
+.popover .notes { max-height: 110px; }
+
+/* 确认 / 安装遮罩 */
+.overlay {
+  position: absolute; inset: 0; z-index: 10;
+  background: rgb(0 0 0 / 0.45); display: grid; place-items: center; padding: 16px;
+}
+.dialog {
+  width: 400px; max-width: 100%;
+  background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 18px 20px;
+}
+.dialog h3 { margin: 0 0 8px; font-size: calc(var(--font-size) + 2px); }
+.dialog p { margin: 0 0 10px; color: var(--text-secondary); }
+.dialog ul { margin: 0 0 14px; padding-left: 18px; color: var(--text-secondary); }
+.dialog .btns { justify-content: flex-end; }
+.installing { text-align: center; color: var(--text-secondary); }
+.installing .spinner { width: 22px; height: 22px; margin: 0 auto 10px; border-width: 3px; }
+.restart-flash { position: absolute; inset: 0; background: var(--bg-primary); z-index: 20; display: grid; place-items: center; color: var(--text-muted); }
+
+.toast {
+  position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 6;
+  background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 6px;
+  padding: 6px 12px; box-shadow: var(--shadow); white-space: nowrap; animation: pop .2s ease-out;
+}
+
+/* ── 控制台 ─────────────────────────────────────────────── */
+.console {
+  background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 10px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 14px;
+}
+.console h2 { margin: 0; font-size: 14px; }
+.console .grp { display: flex; flex-direction: column; gap: 6px; }
+.console .grp > b { font-size: 11px; color: var(--text-muted); font-weight: 600; letter-spacing: .03em; }
+.console label.opt { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; padding: 3px 0; }
+.console label.opt input { margin-top: 3px; accent-color: var(--accent-blue); }
+.console label.opt small { color: var(--text-muted); display: block; font-size: 11px; }
+.console .num { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.console input[type=number] {
+  width: 64px; height: 26px; padding: 0 6px; border-radius: 5px;
+  background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color);
+}
+.state-now { font-family: var(--font-mono); font-size: 12px; padding: 6px 8px; border-radius: 6px; background: var(--bg-primary); }
+.log {
+  height: 210px; overflow: auto; margin: 0; padding: 8px; border-radius: 6px;
+  background: var(--bg-primary); font: 11px/1.5 var(--font-mono); color: var(--text-secondary);
+  white-space: pre-wrap; word-break: break-all;
+}
+.log .busy { color: var(--accent-yellow); }
+.log .ev { color: var(--accent-blue); }
+.legend { font-size: 11px; color: var(--text-muted); margin: 0; }
+</style>
+</head>
+<body>
+
+<div class="proto-head">
+  <div>
+    <h1>Neeko 应用内更新 · 交互原型</h1>
+    <p>左侧是模拟的 Neeko 窗口（顶部栏应用图标旁的更新入口 + Settings → About），右侧控制台切换远端场景与安装形态。状态机与 design.md 一致。</p>
+  </div>
+  <button class="btn" id="themeBtn" type="button">切换浅色 / 深色</button>
+</div>
+
+<div class="stage">
+  <!-- ═══ 模拟窗口 ═══ -->
+  <section class="window" id="win" aria-label="Neeko 窗口模拟">
+    <div class="titlebar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="app-mark">N</div>
+      <div id="titleUpdateSlot"></div>
+      <div class="tb-spacer"></div>
+      <div class="tb-actions" aria-label="TitleBar actions（OpenIde / TaskRun / DebugRun 占位）">
+        <span>IDE</span><span>▶</span><span>⚑</span>
+      </div>
+    </div>
+
+    <div class="app-body">
+      <nav class="rail" aria-label="DockBar">
+        <span class="proj on">NE</span><span class="proj">WB</span><span class="proj">AP</span>
+        <div class="spacer"></div>
+        <button class="dock-btn" type="button" aria-label="Add Project">
+          <span class="in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+          <span class="dock-tip">Add Project</span>
+        </button>
+        <button class="dock-btn on" type="button" aria-label="Settings">
+          <span class="in"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>
+          <span class="dock-tip">Settings</span>
+        </button>
+      </nav>
+      <div class="settings">
+        <nav class="settings-nav">
+          <div class="item">General</div>
+          <div class="item">Appearance</div>
+          <div class="item">Agents</div>
+          <div class="item">Editor</div>
+          <div class="item">Git</div>
+          <div class="item">Integrations</div>
+          <div class="item active">About</div>
+        </nav>
+        <div class="settings-main">
+          <h3 class="panel-title">About</h3>
+          <div class="hero">
+            <div class="app-icon">N</div>
+            <div>
+              <div class="name">Neeko</div>
+              <div class="ver" id="heroVer">v1.0.12 · aarch64 · macos</div>
+            </div>
+          </div>
+
+          <div class="section-label">Updates</div>
+          <div class="row">
+            <div>
+              <div class="label">Check for updates automatically</div>
+              <div class="hint">Checks 10s after launch and every 6 hours. Failures stay silent.</div>
+            </div>
+            <label class="switch" aria-label="Check for updates automatically">
+              <input type="checkbox" id="autoCheck" checked><span class="track"></span>
+            </label>
+          </div>
+          <div id="updateArea"></div>
+
+          <div class="section-label">Application</div>
+          <div class="kv"><span>Version</span><span id="kvVer">1.0.12</span></div>
+          <div class="kv"><span>Identifier</span><span>com.neeko.desktop</span></div>
+          <div class="kv"><span>Tauri</span><span>2.12.3</span></div>
+          <div class="kv"><span>License</span><span>Apache-2.0</span></div>
+        </div>
+      </div>
+    </div>
+
+    <footer class="statusbar">
+      <div class="sb-side">
+        <span class="sb-item">⎇ main</span>
+        <span class="sb-item">⊘ 0 ⚠ 2</span>
+      </div>
+      <div class="sb-side">
+        <span class="sb-item">rust-analyzer</span>
+        <span class="sb-item">Ln 42, Col 7</span>
+      </div>
+    </footer>
+
+    <div id="popoverHost"></div>
+    <div id="overlayHost"></div>
+    <div id="toastHost"></div>
+  </section>
+
+  <!-- ═══ 控制台 ═══ -->
+  <aside class="console">
+    <h2>原型控制台</h2>
+
+    <div class="grp">
+      <b>远端场景（latest.json）</b>
+      <label class="opt"><input type="radio" name="sc" value="available" checked><span>有新版本 v1.0.13<small>Found → Available</small></span></label>
+      <label class="opt"><input type="radio" name="sc" value="latest"><span>已是最新<small>NotFound → UpToDate</small></span></label>
+      <label class="opt"><input type="radio" name="sc" value="offline"><span>离线 / 清单 404<small>Transient → Failed（可重试）</small></span></label>
+      <label class="opt"><input type="radio" name="sc" value="unsupported"><span>无当前平台产物（Intel mac）<small>TargetUnsupported → Unsupported</small></span></label>
+      <label class="opt"><input type="radio" name="sc" value="badsig"><span>签名被篡改<small>下载后 Integrity → Failed（不可重试）</small></span></label>
+    </div>
+
+    <div class="grp">
+      <b>安装形态（platform::updater::install_mode）</b>
+      <label class="opt"><input type="radio" name="mode" value="inPlace" checked><span>InPlace<small>macOS .app / Windows NSIS / AppImage</small></span></label>
+      <label class="opt"><input type="radio" name="mode" value="manual"><span>Manual<small>Linux .deb：只提示，引导到 Release 页</small></span></label>
+    </div>
+
+    <div class="grp">
+      <b>活跃会话（重启确认用）</b>
+      <div class="num"><span>终端会话</span><input type="number" id="nTerm" min="0" max="20" value="3"></div>
+      <div class="num"><span>Agent 会话</span><input type="number" id="nAgent" min="0" max="20" value="1"></div>
+    </div>
+
+    <div class="grp">
+      <b>操作</b>
+      <div class="btns">
+        <button class="btn primary" type="button" id="simLaunch">模拟启动（自动检查）</button>
+        <button class="btn" type="button" id="resetAll">重置</button>
+      </div>
+      <p class="legend">自动检查真实延迟 10s，原型压缩为 1.5s。自动检查失败时顶部栏不出现任何提示。</p>
+    </div>
+
+    <div class="grp">
+      <b>当前后端快照</b>
+      <div class="state-now" id="stateNow">idle</div>
+    </div>
+
+    <div class="grp">
+      <b>事件日志（updater://status）</b>
+      <pre class="log" id="log"></pre>
+    </div>
+  </aside>
+</div>
+
+<script>
+'use strict';
+(() => {
+  // ── 远端数据 ───────────────────────────────────────────
+  const REMOTE = {
+    version: '1.0.13',
+    pubDate: '2026-12-03',
+    sizeBytes: 44_150_000,
+    notes: {
+      Features: ['Live sessions learn the agent from a typed launch command', 'In-app update check & install'],
+      Fixes: ['Tab icon takes its agent from the live snapshot', 'Hide the unknown status dot on tabs'],
+    },
+  };
+  const RELEASES = 'https://github.com/tincopper/neeko/releases';
+
+  // ── 状态机：与 design.md §2 / machine.rs 一致 ─────────────
+  function transition(s, a) {
+    const k = s.kind;
+    switch (a.type) {
+      case 'BeginCheck':
+        return ['idle', 'upToDate', 'unsupported', 'available', 'failed'].includes(k) ? { kind: 'checking' } : null;
+      case 'Found':
+        return k === 'checking' ? { kind: 'available', release: a.release, installMode: a.installMode } : null;
+      case 'NotFound':
+        return k === 'checking' ? { kind: 'upToDate' } : null;
+      case 'Unsupported':
+        return k === 'checking' ? { kind: 'unsupported' } : null;
+      case 'BeginDownload':
+        return k === 'available' && s.installMode === 'inPlace'
+          ? { kind: 'downloading', release: s.release, downloaded: 0, total: null } : null;
+      case 'Progress':
+        return k === 'downloading' ? { ...s, downloaded: a.downloaded, total: a.total } : null;
+      case 'Downloaded':
+        return k === 'downloading' ? { kind: 'ready', release: s.release } : null;
+      case 'BeginInstall':
+        return k === 'ready' ? { kind: 'installing' } : null;
+      case 'Fail':
+        return ['checking', 'downloading', 'installing'].includes(k)
+          ? { kind: 'failed', message: a.message, retryable: a.retryable } : null;
+      default:
+        return null;
+    }
+  }
+
+  // ── 前端展示策略：notifyPolicy.ts ──────────────────────────
+  function shouldShowIndicator(s, skipped) {
+    if (s.kind === 'available') return s.release.version !== skipped;
+    return s.kind === 'downloading' || s.kind === 'ready';
+  }
+  function downloadPercent(s) {
+    if (s.kind !== 'downloading' || !s.total) return null;
+    return Math.min(100, Math.floor((s.downloaded / s.total) * 100));
+  }
+
+  // ── 原型状态 ──────────────────────────────────────────────
+  const ui = {
+    status: { kind: 'idle' },
+    currentVersion: '1.0.12',
+    skipped: null,
+    lastChecked: null,
+    popoverOpen: false,
+    overlay: null, // 'confirm' | 'installing' | 'restarting'
+    timers: new Set(),
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const later = (ms, fn) => { const t = setTimeout(() => { ui.timers.delete(t); fn(); }, ms); ui.timers.add(t); return t; };
+  const clearTimers = () => { ui.timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); ui.timers.clear(); };
+  const scenario = () => document.querySelector('input[name=sc]:checked').value;
+  const installMode = () => document.querySelector('input[name=mode]:checked').value;
+  const mb = (b) => (b / 1_000_000).toFixed(1) + ' MB';
+  const cmpVer = (a, b) => {
+    const pa = a.split('.').map(Number), pb = b.split('.').map(Number);
+    for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+    return 0;
+  };
+
+  function log(text, cls) {
+    const el = $('log');
+    const line = document.createElement('div');
+    if (cls) line.className = cls;
+    const ts = new Date().toLocaleTimeString('en-GB');
+    line.textContent = `${ts}  ${text}`;
+    el.prepend(line);
+  }
+
+  function apply(action) {
+    const next = transition(ui.status, action);
+    if (!next) {
+      log(`✗ ${action.type} rejected in ${ui.status.kind} → Busy`, 'busy');
+      return false;
+    }
+    ui.status = next;
+    const payload = { ...next };
+    if (payload.release) payload.release = `{v${payload.release.version}}`;
+    log(`emit ${JSON.stringify(payload)}`, 'ev');
+    render();
+    return true;
+  }
+
+  // ── 后端命令模拟 ──────────────────────────────────────────
+  function check(origin) {
+    if (!apply({ type: 'BeginCheck' })) return;
+    later(1100, () => {
+      ui.lastChecked = new Date();
+      const sc = scenario();
+      if (sc === 'offline') {
+        apply({ type: 'Fail', message: 'update source unavailable: error sending request for url (…/latest.json)', retryable: true });
+        if (origin === 'auto') log('auto check failed → silent (no indicator)', '');
+        return;
+      }
+      if (sc === 'unsupported') return void apply({ type: 'Unsupported' });
+      if (sc === 'latest' || cmpVer(REMOTE.version, ui.currentVersion) <= 0) return void apply({ type: 'NotFound' });
+      apply({
+        type: 'Found',
+        release: {
+          version: REMOTE.version,
+          currentVersion: ui.currentVersion,
+          notes: REMOTE.notes,
+          pubDate: REMOTE.pubDate,
+          releaseUrl: `${RELEASES}/tag/v${REMOTE.version}`,
+        },
+        installMode: installMode(),
+      });
+    });
+  }
+
+  function download() {
+    if (!apply({ type: 'BeginDownload' })) return;
+    ui.popoverOpen = false;
+    const total = REMOTE.sizeBytes;
+    let got = 0;
+    const tick = setInterval(() => {
+      got = Math.min(total, got + total * (0.035 + Math.random() * 0.05));
+      apply({ type: 'Progress', downloaded: Math.round(got), total });
+      if (got >= total) {
+        clearInterval(tick);
+        ui.timers.delete(tick);
+        if (scenario() === 'badsig') {
+          apply({ type: 'Fail', message: 'update signature verification failed: signature mismatch', retryable: false });
+        } else {
+          apply({ type: 'Downloaded' });
+        }
+      }
+    }, 150);
+    ui.timers.add(tick);
+  }
+
+  function requestRestart() {
+    ui.popoverOpen = false;
+    const nTerm = Number($('nTerm').value) || 0;
+    const nAgent = Number($('nAgent').value) || 0;
+    if (nTerm + nAgent > 0) {
+      ui.overlay = 'confirm';
+      render();
+    } else {
+      installAndRestart();
+    }
+  }
+
+  function installAndRestart() {
+    if (!apply({ type: 'BeginInstall' })) return;
+    ui.overlay = 'installing';
+    render();
+    log('prepare(): shutdown_background() — terminal / remote / watcher / lsp / http / team', '');
+    later(1800, () => {
+      ui.overlay = 'restarting';
+      render();
+      log('app.restart()', '');
+      later(1200, () => {
+        ui.currentVersion = REMOTE.version;
+        ui.status = { kind: 'idle' };
+        ui.overlay = null;
+        log(`— relaunched as v${ui.currentVersion} —`, '');
+        render();
+        toast(`Neeko updated to v${ui.currentVersion}. Sessions restored.`);
+      });
+    });
+  }
+
+  function toast(msg) {
+    $('toastHost').innerHTML = `<div class="toast" role="status">${esc(msg)}</div>`;
+    later(2600, () => { $('toastHost').innerHTML = ''; });
+  }
+
+  // ── 渲染 ────────────────────────────────────────────────
+  function notesHtml(notes) {
+    return `<div class="notes">${Object.entries(notes).map(([h, items]) =>
+      `<h4>${esc(h)}</h4><ul>${items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`).join('')}</div>`;
+  }
+
+  function lastCheckedText() {
+    if (!ui.lastChecked) return 'Never checked';
+    return `Last checked ${ui.lastChecked.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+  }
+
+  function renderUpdateArea() {
+    const s = ui.status;
+    const checkBtn = `<button class="btn" type="button" data-act="check">Check for updates</button>`;
+    switch (s.kind) {
+      case 'idle':
+        return `<div class="row"><div><div class="label">Current version v${esc(ui.currentVersion)}</div><div class="hint">${lastCheckedText()}</div></div>${checkBtn}</div>`;
+      case 'checking':
+        return `<div class="row"><div class="inline-status"><span class="spinner"></span>Checking for updates…</div><button class="btn" type="button" disabled>Check for updates</button></div>`;
+      case 'upToDate':
+        return `<div class="row"><div><div class="label ok-text">✓ Neeko is up to date</div><div class="hint">v${esc(ui.currentVersion)} is the latest version · ${lastCheckedText()}</div></div>${checkBtn}</div>`;
+      case 'unsupported':
+        return `<div class="row"><div><div class="label">No update package for this platform</div><div class="hint">The latest release has no build for ${esc(navigator.platform || 'this system')}. <a href="${RELEASES}" target="_blank" rel="noopener" style="color:var(--accent-blue)">View releases</a></div></div>${checkBtn}</div>`;
+      case 'failed':
+        return `<div class="update-card err">
+          <div class="uc-head">
+            <div>
+              <div class="uc-title err-text">${s.retryable ? 'Couldn’t check for updates' : 'Update rejected'}</div>
+              <div class="uc-sub">${esc(s.message)}</div>
+            </div>
+            ${s.retryable ? '<button class="btn" type="button" data-act="check">Retry</button>' : ''}
+          </div>
+          ${s.retryable ? '' : '<div class="uc-sub" style="margin-top:8px">The downloaded package failed signature verification and was discarded. Nothing was installed.</div>'}
+          ${s.retryable ? '' : `<div class="foot-actions"><span></span>${checkBtn}</div>`}
+        </div>`;
+      case 'available': {
+        const r = s.release;
+        const skipped = ui.skipped === r.version;
+        const primary = s.installMode === 'inPlace'
+          ? `<button class="btn primary" type="button" data-act="download">Download and install</button>`
+          : `<a class="btn primary" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(r.releaseUrl)}" target="_blank" rel="noopener">Open release page</a>`;
+        return `<div class="update-card attn">
+          <div class="uc-head">
+            <div>
+              <div class="uc-title">New version available <span class="pill new">v${esc(r.version)}</span></div>
+              <div class="uc-sub">You have v${esc(r.currentVersion)} · released ${esc(r.pubDate)} · ${mb(REMOTE.sizeBytes)}</div>
+            </div>
+          </div>
+          ${notesHtml(r.notes)}
+          ${s.installMode === 'manual' ? '<div class="uc-sub" style="margin-top:10px">Installed from a .deb package — update with your package manager or download the new package.</div>' : ''}
+          <div class="foot-actions">
+            <div class="btns">${primary}</div>
+            <div class="btns">
+              ${skipped
+                ? '<span class="uc-sub">Skipped — won’t notify for this version</span><button class="btn ghost" type="button" data-act="unskip">Undo</button>'
+                : '<button class="btn ghost" type="button" data-act="skip">Skip this version</button>'}
+            </div>
+          </div>
+        </div>`;
+      }
+      case 'downloading': {
+        const p = downloadPercent(s);
+        return `<div class="update-card attn">
+          <div class="uc-title">Downloading v${esc(s.release.version)}…</div>
+          <div class="progress ${p === null ? 'indet' : ''}"><i style="width:${p ?? 0}%"></i></div>
+          <div class="meta-line"><span>${mb(s.downloaded)}${s.total ? ' / ' + mb(s.total) : ''}</span><span>${p === null ? '' : p + '%'}</span></div>
+          <div class="uc-sub" style="margin-top:8px">You can keep working. Neeko won’t restart until you choose to.</div>
+        </div>`;
+      }
+      case 'ready':
+        return `<div class="update-card ok">
+          <div class="uc-head">
+            <div>
+              <div class="uc-title ok-text">v${esc(s.release.version)} is ready to install</div>
+              <div class="uc-sub">Signature verified. Neeko will restart; sessions are restored afterwards.</div>
+            </div>
+            <button class="btn go" type="button" data-act="restart">Restart to update</button>
+          </div>
+        </div>`;
+      case 'installing':
+        return `<div class="row"><div class="inline-status"><span class="spinner"></span>Installing…</div></div>`;
+      default:
+        return '';
+    }
+  }
+
+  // 顶部栏应用图标旁的更新入口：只在 shouldShowIndicator 为真时出现
+  const ICON_UP = '<svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+  const ICON_DOWN = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>';
+  const ICON_RESTART = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
+  function renderTitleUpdate() {
+    const s = ui.status;
+    if (!shouldShowIndicator(s, ui.skipped)) return '';
+    const open = ui.popoverOpen ? ' on' : '';
+    if (s.kind === 'available') {
+      const tip = `Update available · v${esc(s.release.version)}`;
+      return `<button class="title-upd${open}" type="button" data-act="popover" aria-label="${tip}" aria-expanded="${ui.popoverOpen}">
+        ${ICON_UP}<i class="badge"></i><span class="title-tip">${tip}</span></button>`;
+    }
+    if (s.kind === 'downloading') {
+      const p = downloadPercent(s) ?? 0;
+      const tip = `Downloading v${esc(s.release.version)} · ${p}%`;
+      return `<button class="title-upd${open}" type="button" data-act="popover" aria-label="${tip}" aria-expanded="${ui.popoverOpen}">
+        <span class="ring" style="--p:${p}">${ICON_DOWN}</span><span class="title-tip">${tip}</span></button>`;
+    }
+    const tip = `v${esc(s.release.version)} ready · Restart to update`;
+    return `<button class="title-upd ready${open}" type="button" data-act="popover" aria-label="${tip}" aria-expanded="${ui.popoverOpen}">
+      ${ICON_RESTART}<i class="badge"></i><span class="title-tip">${tip}</span></button>`;
+  }
+
+  function renderPopover() {
+    const s = ui.status;
+    if (!ui.popoverOpen || !shouldShowIndicator(s, ui.skipped)) return '';
+    let body = '';
+    if (s.kind === 'available') {
+      body = `<div class="uc-title">Neeko v${esc(s.release.version)} is available</div>
+        <div class="uc-sub">You have v${esc(s.release.currentVersion)}</div>
+        ${notesHtml(s.release.notes)}
+        <div class="foot-actions">
+          ${s.installMode === 'inPlace'
+            ? '<button class="btn primary" type="button" data-act="download">Download</button>'
+            : `<a class="btn primary" style="display:inline-flex;align-items:center;text-decoration:none" href="${esc(s.release.releaseUrl)}" target="_blank" rel="noopener">Open release page</a>`}
+          <div class="btns"><button class="btn ghost" type="button" data-act="skip">Skip</button><button class="btn ghost" type="button" data-act="close">Later</button></div>
+        </div>`;
+    } else if (s.kind === 'downloading') {
+      const p = downloadPercent(s) ?? 0;
+      body = `<div class="uc-title">Downloading v${esc(s.release.version)}</div>
+        <div class="progress"><i style="width:${p}%"></i></div>
+        <div class="meta-line"><span>${mb(s.downloaded)} / ${mb(s.total || REMOTE.sizeBytes)}</span><span>${p}%</span></div>`;
+    } else {
+      body = `<div class="uc-title ok-text">v${esc(s.release.version)} is ready</div>
+        <div class="uc-sub">Restart Neeko to finish updating.</div>
+        <div class="foot-actions"><button class="btn go" type="button" data-act="restart">Restart to update</button><button class="btn ghost" type="button" data-act="close">Later</button></div>`;
+    }
+    return `<div class="popover" role="dialog" aria-label="Update">${body}</div>`;
+  }
+
+  function renderOverlay() {
+    if (ui.overlay === 'confirm') {
+      const nTerm = Number($('nTerm').value) || 0;
+      const nAgent = Number($('nAgent').value) || 0;
+      const items = [];
+      if (nTerm) items.push(`<li>${nTerm} terminal session${nTerm > 1 ? 's' : ''}</li>`);
+      if (nAgent) items.push(`<li>${nAgent} running agent session${nAgent > 1 ? 's' : ''}</li>`);
+      return `<div class="overlay"><div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlgT">
+        <h3 id="dlgT">Restart to update Neeko?</h3>
+        <p>These will be closed now and restored after the restart. Running commands will be interrupted.</p>
+        <ul>${items.join('')}</ul>
+        <div class="btns"><button class="btn" type="button" data-act="cancel">Cancel</button><button class="btn go" type="button" data-act="confirm">Restart now</button></div>
+      </div></div>`;
+    }
+    if (ui.overlay === 'installing') {
+      return `<div class="overlay"><div class="dialog installing"><div class="spinner"></div>Installing update… Neeko will restart automatically.</div></div>`;
+    }
+    if (ui.overlay === 'restarting') {
+      return `<div class="restart-flash">Restarting…</div>`;
+    }
+    return '';
+  }
+
+  function render() {
+    const s = ui.status;
+    $('heroVer').textContent = `v${ui.currentVersion} · aarch64 · macos`;
+    $('kvVer').textContent = ui.currentVersion;
+    $('updateArea').innerHTML = renderUpdateArea();
+    $('titleUpdateSlot').innerHTML = renderTitleUpdate();
+    $('popoverHost').innerHTML = renderPopover();
+    $('overlayHost').innerHTML = renderOverlay();
+    const desc = { ...s };
+    if (desc.release) desc.release = `v${desc.release.version}`;
+    $('stateNow').textContent = JSON.stringify(desc);
+    const dlg = document.querySelector('.dialog [data-act=confirm]');
+    if (dlg) dlg.focus();
+  }
+
+  // ── 事件绑定 ────────────────────────────────────────────
+  $('win').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) {
+      if (ui.popoverOpen && !e.target.closest('.popover')) { ui.popoverOpen = false; render(); }
+      return;
+    }
+    const act = btn.dataset.act;
+    switch (act) {
+      case 'check': check('manual'); break;
+      case 'download': download(); break;
+      case 'skip':
+        if (ui.status.release) { ui.skipped = ui.status.release.version; ui.popoverOpen = false; log(`settings.skippedUpdateVersion = "${ui.skipped}"`); render(); }
+        break;
+      case 'unskip': ui.skipped = null; log('settings.skippedUpdateVersion = null'); render(); break;
+      case 'popover': ui.popoverOpen = !ui.popoverOpen; render(); break;
+      case 'close': ui.popoverOpen = false; render(); break;
+      case 'restart': requestRestart(); break;
+      case 'cancel': ui.overlay = null; render(); break;
+      case 'confirm': ui.overlay = null; installAndRestart(); break;
+      default: break;
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (ui.overlay === 'confirm') { ui.overlay = null; render(); }
+    else if (ui.popoverOpen) { ui.popoverOpen = false; render(); }
+  });
+
+  $('autoCheck').addEventListener('change', (e) => log(`settings.autoCheckUpdates = ${e.target.checked}`));
+
+  $('simLaunch').addEventListener('click', () => {
+    clearTimers();
+    ui.status = { kind: 'idle' };
+    ui.overlay = null;
+    ui.popoverOpen = false;
+    log('— app launched —');
+    render();
+    if (!$('autoCheck').checked) { log('autoCheckUpdates = false → skip auto check'); return; }
+    later(1500, () => check('auto'));
+  });
+
+  $('resetAll').addEventListener('click', () => {
+    clearTimers();
+    Object.assign(ui, { status: { kind: 'idle' }, currentVersion: '1.0.12', skipped: null, lastChecked: null, popoverOpen: false, overlay: null });
+    $('log').innerHTML = '';
+    $('toastHost').innerHTML = '';
+    render();
+  });
+
+  document.querySelectorAll('input[name=mode]').forEach((el) => el.addEventListener('change', () => {
+    log(`install_mode = ${installMode()}（下一次检查生效）`);
+  }));
+
+  $('themeBtn').addEventListener('click', () => {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light';
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
