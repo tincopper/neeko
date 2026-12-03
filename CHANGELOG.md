@@ -2,6 +2,153 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.13] - 2026-12-03
+
+### 🚀 Features
+
+- **sidebar**: Drop the session count from project rows
+- **sidebar**: Highlight only the active project (H1)
+- **work-items**: Gate mount fetches on panel visibility
+- **center**: Split the center into workspace and tasks panels
+- **work-items**: Rework board density and persist the selection
+- **worktree**: Keep a unit's sessions when it is removed or renamed
+- **team**: Let members run in a same-repo worktree, tag member history
+- **runner**: Save dirty workspace files before run and debug
+- **runner**: Support concurrent debug sessions per project
+- **runner**: Bind debug toolbar actions to IntelliJ IDEA keys
+- **markdown**: Show a language icon in the fenced code block header
+- **integrations**: Add Linear credentials and a GitLab MR provider
+- **integrations**: Expose provider status and CLI probes to the frontend
+- **settings**: Add a global Integrations page for provider connections
+- **work-items**: Render the PR detail as a conversation, not a fact list
+- **work-items**: Refresh a stored run snapshot in place
+- **work-items**: Dispatch a work item to a new team
+- **terminal**: Type an initial prompt into a launched agent TUI
+- **work-items**: Dispatch work items to teams from the detail pane
+- **work-items**: Drive the stage machine from execution events
+- **agent-team**: Give step events a stable id and a page cursor
+- **work-items**: Open the original transcript of a single run
+- **settings**: Ask once before writing agent CLI configs, and move the switch
+- **live-sessions**: Add evidence arbitration as a pure function
+- **live-sessions**: Carry a turn coordinate and derive observation sources
+- **live-sessions**: Report unknown instead of guessing, and never infer completion
+- **live-sessions**: Ask the OS which process is in the foreground
+- **agent-hooks**: Write the user's session name back to the CLI
+- **guards**: Catch platform-only std::os paths on any host
+- **live-sessions**: Learn a row's agent from the typed launch command
+- **updater**: Add in-app update checks and restart-based install
+
+### 🐛 Bug Fixes
+
+- **git**: Stop bounding worktree add/remove by the 30s wall clock
+- **git**: Treat an unregistered worktree removal as success
+- **git**: Skip the window focus listener outside Tauri
+- **dock**: Drive center takeover from app-view transitions
+- **debug**: Render pre-session failure evidence in the console pane
+- **lsp**: Probe the Go toolchain instead of `gopls --version`
+- **lsp**: Pump window/logMessage into the attempt log
+- **lsp**: Don't wrap non-numeric versions in v
+- **java**: Refuse stale or placeholder class artifacts (R1-R6)
+- **editor**: Debug stop-line highlight survives git line background
+- **editor**: Drop the bottom change-color underline on the debug stop line
+- **panels**: Make bottom panels a single-slot owner with per-project memory
+- **markdown**: Collapse the fenced code block into a single frame
+- **work-items**: Give the card title the full first line
+- **work-items**: Read single-run status from the live-session authority
+- **work-items**: Stop calling a dead session a finished run
+- **work-items**: Tell the user what to do when the transcript entry is grey
+- **live-sessions**: Re-arbitrate whenever the observations change
+- **live-sessions**: Make the running claim expire in two seconds
+- **live-sessions**: Let only edges advance the turn, and only plain shells speak
+- **lsp**: Key events by constant names and payload identity
+- **lsp**: Fail fast, attribute errors, and stop retrying spawns
+- **live-sessions**: Rebind conversation when the CLI starts a new one
+- **platform**: Widen the ioctl request without upsetting clippy on linux
+- **platform**: Keep the pty fd inside the foreground adapter
+- **live-sessions**: Hide the unknown status dot on tabs
+- **editor**: Take the tab icon's agent from the live snapshot
+
+### 🚜 Refactor
+
+- **ui**: Add raised toggle group variant and xs button size
+- **app**: Unify center state judgments into one hook
+- **work-items**: Share the GitHub source preference across domains
+- **work-items**: Drive every provider through one read-path skeleton
+- **file**: Keep the files panel header on the project identity
+- **team**: Extract team launch orchestration into launch.rs
+- **work-items**: Draw the tasks panel with surfaces instead of rules
+- **work-items**: Group the run-row actions into one icon zone
+- **live-sessions**: Let arbitration judge and delete the one-way gate
+
+### 📚 Documentation
+
+- **spec**: Record the worktree long-op timeout and idempotency contract
+- **spec**: Record the path-shape assertion pitfall for Windows CI
+- **spec**: Record the unspecified-iteration-order assertion pitfall
+- **spec**: Record the unit teardown, rename and team retarget contracts
+- **trellis**: Record the density acceptance and repoint archived task paths
+- **frontend**: Document the run/debug save gate contract
+- **spec**: Record the multi-session debug contracts
+- **guards**: Forbid repo-wide search from scanning build outputs
+- **spec**: Record the external provider domain and provider preference
+- **spec**: Record the team dispatch contracts
+- **spec**: Record the surface drawing rules and the run-status contract
+- **spec**: Record the run-row action zone
+- **spec**: Record the work-item state machine contract
+- **task**: Record the execution-history design review
+- **spec**: Record the step-event read surface and its cursor
+- **task**: Plan an evidence-based session state model
+- **spec**: Record the foreground-process-group source and archive both tasks
+- **spec**: Record the two source rules this area keeps relearning
+- **spec**: Record the updater domain and restart path
+
+### 🎨 Styling
+
+- **work-items**: Tighten the tasks panel and dialog hierarchy
+
+### 🧪 Testing
+
+- **team**: Compare resolved objects instead of path spellings
+- **watcher**: Assert drain semantics instead of a plan-order count
+- **runner**: Cover build freshness and pre-launch short circuits
+- **agent-team**: Pin the member-detail event shape
+
+### ⚙️ Miscellaneous Tasks
+
+- **merge**: Bring main into feat-team with the mainline as the baseline
+- **merge**: Land the team container sidebar and team work on main
+- **trellis**: Record the runner failure contract task tree
+- **trellis**: Record java artifact guard acceptance
+- **task**: Archive 11-22-java-artifact-guard
+- **task**: Archive 11-22-debug-console-visibility
+- **task**: Archive 11-22-runner-failure-contract
+- **merge**: Land the runner failure contract work into main
+- **trellis**: Record the worktree teardown task
+- **task**: Archive 11-23-worktree-teardown-clears-sessions
+- **task**: Archive 11-17-team-panel-density
+- **task**: Archive 11-20-team-container-sidebar
+- **task**: Archive 10-30-multi-agent-orchestration
+- **task**: Add run/debug preflight task plans
+- **task**: Archive 11-24-save-before-run-debug
+- **task**: Record run/debug build freshness verification
+- **task**: Archive 11-24-run-debug-build-freshness
+- **task**: Archive 11-24-automatic-compile-run-debug
+- **task**: Archive 11-24-debug-console-running-function-switch
+- **merge**: Land the multi-session debug work into main
+- **task**: Archive 11-25-debug-toolbar-shortcuts
+- **task**: Archive 11-25-bottom-panel-exclusive-per-project
+- **task**: Archive the 11-26 integrations tasks
+- **task**: Archive 11-29-execution-history
+- **task**: Archive 11-26-task-dispatch-execution
+- **task**: Archive 07-26-unified-task-hub
+- **task**: Archive 07-26-ui-design-audit
+- **task**: Archive 11-29-agent-hooks-consent
+- **task**: Archive the level-versus-edge task
+- **task**: Archive 12-01-lsp-event-name-constant
+- **guards**: Raise the frontend lint budget to cover cold caches
+- **task**: Archive 12-02-cli-session-rename-writeback
+- **task**: Record the agent-command-detection task
+
 ## [1.0.12] - 2026-11-13
 
 ### 🐛 Bug Fixes
@@ -47,6 +194,7 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 11-12-lsp-install-lifecycle
 - **task**: Archive 11-10-session-title-observation-pipeline
 - **task**: Archive 11-12-file-drop-insert-ports
+- Release v1.0.12
 
 ## [1.0.11] - 2026-11-12
 
@@ -60,6 +208,62 @@ All notable changes to this project will be documented in this file.
 - **conversation**: Read the real codebuddy and qoder transcripts
 - **hooks**: Report where the topic text came from
 - **live-sessions**: Stop rendering empty session titles
+- **agent-team**: Add the team domain with a shared task board
+- **agent-team**: Observe hook events and settle member identity
+- **agent-team**: Expose team tools over MCP and block on team_wait
+- **server**: Accept multiple tokens per auth gate
+- **app-state**: Manage the team manager on boot
+- **agent-team**: Gate spawn on an admission table
+- **agent-team**: Add a fail-open hook entry
+- **agent-hooks**: Fan out each hook event to an extra consumer
+- **terminal**: Start sessions from an explicit argv with injected env
+- **agent-team**: Spawn members and deliver messages to them
+- **agent-team**: Start a team session around a pty lead
+- **agent-team**: Reclaim expired leases from a timer
+- **agent-team**: Read team state and pulse the panel
+- **terminal**: Adopt a session the backend already started
+- **agent-team**: Show the roster and the board in a dock panel
+- **agent-team**: Reach the tool surface without touching user config
+- **agent-team**: Show why a CLI cannot lead a team
+- **agent-team**: Tell a spawned session that it is a team lead
+- **agent-team**: Let a team declare who may join it
+- **agent-team**: Configure the team while opening it
+- **agent-team**: Coordinate a CLI team over a shared board
+- **agent-team**: Add the team panel
+- **ui**: Let the resize handle follow its group's orientation
+- **agent-team**: Split the list page so both halves stay in view
+- **agent-team**: Let the panel delete a closed team
+- **work-items**: Add the local work item domain and execution records
+- **work-items**: Add the work item store and IPC layer
+- **work-items**: Add the Tasks panel with board, list and detail views
+- **work-items**: Expose the Tasks panel in the dock
+- **work-items**: Surface GitHub pull requests as a read-only provider
+- **work-items**: Add relative time, surface layer discovery and filter utils
+- **work-items**: Restyle board and list with island-aligned surfaces
+- **app**: Give center views a single geometry owner
+- **dock**: Make left-zone collapse a per-view property and add project Tasks entry
+- **team**: Add persona roles and session-aware team model
+- **team**: Redesign workspace with boards and role library
+- **team**: Resume member sessions from native session ids
+- **team**: Require assignees and bound spawned members to the board
+- **agent-team**: Show assignee and owner in flow nodes with viewport controls
+- **team**: Land task retry and reference-based hand-off
+- **agent-team**: Validate a team name in a single place
+- **agent-team**: Open a member's terminal after a resume
+- **agent-team**: Rename a team from the list or the header
+- **agent-team**: Name a team when creating it
+- **agent-team**: Take member icons from the agent config
+- **agent-team**: Fold the team header into two lines with a menu
+- **agent-team**: Slim roster rows down to a two-line card
+- **agent-team**: Compact the task board and cut card noise
+- **agent-team**: Switch the team panel copy to English
+- **live-sessions**: Expose session attribution and the team's unit identity
+- **agent-team**: Own the team list in a store and filter member sessions
+- **agent-team**: Show a team row under each workspace unit
+- **agent-team**: Let the board tab own its view, drop the sidebar button
+- **agent-team**: Cache team rosters per team behind the team pulse
+- **shared**: Add a team row shape to SessionRow
+- **team-sidebar**: Render teams as project-level container rows
 
 ### 🐛 Bug Fixes
 
@@ -70,6 +274,18 @@ All notable changes to this project will be documented in this file.
 - **db**: Derive schema version from migration steps
 - **sidebar**: Defer session listing and dedupe resumed rows
 - **terminal**: Make the resume replay separator English
+- **agent-team**: Record MCP injection as three modes
+- **agent-team**: Refuse members that cannot reach the tool surface
+- **agent-team**: Serialize the session envelope as camelCase
+- **ui**: Keep font-size tokens when merging classes
+- **agent-team**: Ask the lead question when listing leads
+- **conversation**: Rescan agent when session cache misses
+- **agent-hooks**: Stop fileless child sessions from faking parent completion
+- **team**: Accept bearer credentials and wrap codex PTY input as paste
+- **live-sessions**: Fence team member sessions out of sidebar lifecycle
+- **agent-team**: Stop double-highlighting the unit and the team row
+- **terminal**: Make attaching attach-only, never a substitute session
+- **live-sessions**: Make a sidebar click switch the project too
 - **agent-hooks**: Stop fileless child sessions from faking parent completion
 
 ### 🚜 Refactor
@@ -77,6 +293,11 @@ All notable changes to this project will be documented in this file.
 - **agent-icon**: Unify agent icon rendering in one component
 - **sidebar**: Unify hover slots and streamline row status
 - **agent**: Give agent facts and title verdicts one home
+- **text**: Extract strip_ansi into common and cover private-mode escapes
+- **terminal**: Return the created tab id from createTaskTerminal
+- **conversation**: Resolve session scope from workspace identity
+- **agent-team**: Drop the flow graph legend
+- **live-sessions**: Group member sessions by team and keep unit rows lit
 
 ### 📚 Documentation
 
@@ -92,12 +313,42 @@ All notable changes to this project will be documented in this file.
 - **spec**: Document the title ladder and the shared noise pipeline
 - **task**: Record the session title observation pipeline
 - **task**: Plan the event observation attribution task
+- **task**: Plan the multi-agent merge with mainline as the baseline
+- **trellis**: Record the team domain contracts
+- **trellis**: Record the connector prerequisites
+- **trellis**: Record the team execution contracts
+- **trellis**: Record the team entry, admission and lease contracts
+- **trellis**: Record the team panel contracts
+- **trellis**: Record the injection gears and the picker contract
+- **agent-team**: Record the contracts and the review findings
+- **work-items**: Settle the MVP scope and the execution ladder
+- **agent-team**: Hand the declarative flow executor over to work items
+- **spec**: Capture the work items domain and store contracts
+- **work-items**: Record the provider milestone and what is left
+- **spec**: Record center frame, surface layering and copy language rules
+- **team**: Add UI interaction research and prototypes
+- **team**: Document personas, navigation and session recovery
+- **spec**: Record the fileless child-session gate
+- **spec**: Record team board, session, and interaction contracts
+- **spec**: Record team rename, name rules and the icon source
+- **spec**: Record the team panel density contract
+- **spec**: Record the three team member session guards
+- **spec**: Record the sidebar team entry contract
+- **spec**: Record that attaching is attach-only
+- **spec**: Record that a sidebar click switches the project too
+- **spec**: Record that tab navigation state lives in tab data
+- **spec**: Record container rows and the single current-row derivation
 - **spec**: Record the fileless child-session gate
 
 ### 🧪 Testing
 
 - **watcher**: Attribute sink events to their unit
 - **watcher**: Run the service-layer suites without OS watchers
+- **agent-team**: Centralise the team fixtures
+- **work-items**: Pin coverage floors for the new modules
+- **work-items**: Run DOM-free tests in the node environment
+- **work-items**: Add guardrails for surfaces, copy language and toolbar
+- **work-items**: Align existing specs with the new layout and copy
 
 ### ⚙️ Miscellaneous Tasks
 
@@ -105,6 +356,27 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 11-08-agent-icon-unify
 - **task**: Archive 11-11-event-observation-attribution
 - **build**: Keep only the rlib crate type and trim dev debug info
+- **guards**: Register team invariants and document a projection exception
+- **trellis**: Record the multi-agent orchestration task
+- **lint**: Register work-items in the import firewall
+- **merge**: Bring multi-agent into feat-team with the mainline as the baseline
+- **task**: Record the merge commit on the merge task
+- **task**: Archive 11-11-merge-multi-agent-into-feat-team
+- **tasks**: Seed planning artifacts for handoff and task actions
+- **task**: Archive 11-13-team-task-assignee-and-graph
+- **task**: Archive 11-11-team-session-resume
+- **task**: Archive 11-12-codex-member-mcp-and-submit
+- **task**: Archive 11-13-team-task-actions
+- **task**: Archive 11-13-team-handoff-by-reference
+- **trellis**: Update team panel density task notes
+- **trellis**: Record the team session lifecycle task
+- **trellis**: Archive the team session lifecycle task
+- **trellis**: Record the sidebar team entry task
+- **trellis**: Archive the sidebar team entry task
+- **trellis**: Archive the attach-only terminal task
+- **trellis**: Archive the sidebar project switch task
+- **trellis**: Archive the board view memory task
+- **trellis**: Record the team container sidebar task
 - **guards**: Raise the test_fe budget to match its measured cost
 - **changelog**: Skip journal-record commits
 - Release v1.0.11
