@@ -3,6 +3,7 @@
 use crate::updater::InstallMode;
 
 /// 是否运行在 AppImage 中由 `$APPIMAGE` 判定（AppImage 运行时必然设置该变量）。
+#[must_use]
 pub fn install_mode() -> InstallMode {
     // 仅探测存在性：值本身是打包时的绝对路径，不需要保留。
     mode_for(std::env::var_os("APPIMAGE").is_some())
