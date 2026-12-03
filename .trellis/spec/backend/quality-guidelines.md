@@ -549,6 +549,17 @@ pub const fn build_edit_submenu(
 - 每个主题一个目录，目录内每平台一个实现文件（`macos.rs` / `linux.rs` / `windows.rs` / `unix.rs`）。
 - `mod` 声明与 `pub use` **必须同时 cfg 门控**：非活动平台的模块不编译，避免 `dead_code` 警告（clippy `-D warnings` 会拦截）。各平台实现由 CI 三平台矩阵分别编译验证。
 - **平台专属 import 只允许出现在专属实现文件内**（如 `macos.rs` 的 `use tauri::menu::PredefinedMenuItem`）；`mod.rs` 门面与业务代码禁止引入任何平台专属 import，否则非目标平台触发 `unused_imports`。
+- **平台专属「类型」与 import 同等对待**：`std::os::fd::RawFd` / `std::os::unix::…` /
+  `std::os::windows::…` 这类路径在通用文件或 `default.rs` 里出现，就是**目标平台直接编译失败**
+  （`error[E0432]: unresolved import`，2026-12 实测：`terminal/services.rs` 的签名里写了
+  `Option<std::os::fd::RawFd>`、`platform/foreground/default.rs` 顶层 `use std::os::fd::RawFd`，
+  Linux/macOS 全绿、Windows 三处报错）。`#[cfg_attr(not(unix), allow(unused_variables))]`
+  **不是修法**：它只压警告，类型照样解析失败，而且把平台差异写进了通用文件。
+  正确形状 = **平台数据用不透明类型收进适配器**：`platform/<theme>/unix.rs` 定义
+  `ProbeTarget`（含 fd 等平台字段）+ 构造器接受通用类型（如 `&dyn portable_pty::MasterPty`），
+  `default.rs` 给**同签名**的空类型（构造恒 `None`）；通用层只表达「有没有目标」
+  （`Option<ProbeTarget>`），零 `#[cfg]`、零 `std::os`。判据：通用文件里 grep 不到
+  `std::os::`（唯一例外是自身已 item 级门控的参数，如 `#[cfg(unix)] master_fd: Option<RawFd>`）。
 - 业务代码只依赖 `platform::<theme>::` 统一接口，删除原函数体内的 `#[cfg]` 块。
 - 单平台专属主题（macOS-only / Windows-only / Linux-only）同样适用本模式：非目标平台在独立 stub 文件（如 `default.rs`）提供同签名默认实现（返回 `Ok(None)` / no-op），`mod.rs` 保持纯声明，业务代码无条件调用。
 - 非目标平台默认 stub **必须声明为 `const fn`**（体为纯 `Ok(None)` / no-op 的常量函数），否则 clippy `missing_const_for_fn` 在 `-D warnings` 下拦截 CI；stub 文件在开发机（macOS）本地不编译，属不可见失败域，由 CI 平台矩阵兜底。

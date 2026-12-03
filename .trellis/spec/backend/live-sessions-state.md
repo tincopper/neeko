@@ -260,7 +260,7 @@ exit code **不是状态**（`false` / `grep` 无匹配返回非零是命令结�
 
 | 项 | 位置 / 结论 |
 | --- | --- |
-| 平台实现 | `platform/foreground/{unix,default}.rs`（红线 10）：Unix `tcgetpgrp`，其余恒 `None` |
+| 平台实现 | `platform/foreground/{unix,default}.rs`（红线 10）：Unix `tcgetpgrp`，其余恒 `None`。探测目标是不透明值 `ProbeTarget`（Unix = master fd + shell pid；其余平台给出同签名的空类型且构造恒 `None`）—— fd 不进入 `terminal/services.rs`，那里的调用点零 `#[cfg]` |
 | 采样 | 复用 watcher 的 100ms tick，**不新开线程**；一次系统调用、无分配 |
 | 信号映射 | `wiring::pty::foreground_signal(Option<bool>) -> Option<Signal>` |
 | 作用范围 | 只 Local、只纯 shell（`agent_id = None`）；WSL/SSH 明确不接 |

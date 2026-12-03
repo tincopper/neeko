@@ -177,6 +177,20 @@ pub(super) fn spawn_pty_pipeline(
     // 拿不到 ⇒ `None` ⇒ 该会话退回静默窗口（PRD R3）。
     let shell_pid = child.process_id();
 
+    // 纯 shell 判据（PRD R3）：agent 终端有 hook / CLI 自报，**终端形态不参与判定**。
+    // 判据来自登记事实（`agent_id`），不另造一份副本。两个消费者共用这一个值 ——
+    // 前台探测（watcher）与字节推断（探针）：它们都只在纯 shell 上携带信息。
+    let plain_shell = live.is_some_and(|live| live.is_plain_shell());
+
+    // 前台探测的**目标**：由平台层构造（Unix = master fd + shell pid；其余平台恒 `None`）。
+    //
+    // 必须在这里构造：`pair.master` 马上被 move 进 `PtyHandle`。本文件从此**不认识** fd
+    // 这个类型 —— 红线 10 的判据是「通用文件里不出现平台专属类型 / `#[cfg]`」，而
+    // 「本平台有没有这个概念」由 `ProbeTarget` 的两种实现回答。
+    let foreground_target = plain_shell
+        .then(|| crate::platform::foreground::ProbeTarget::new(&*pair.master, shell_pid))
+        .flatten();
+
     pty_handles
         .lock()
         .map_err(|e| anyhow::anyhow!("Lock poisoned: {}", e))?
@@ -198,11 +212,6 @@ pub(super) fn spawn_pty_pipeline(
         live.register(app_handle, id);
     }
 
-    // 纯 shell 判据（PRD R3）：agent 终端有 hook / CLI 自报，**终端形态不参与判定**。
-    // 判据来自登记事实（`agent_id`），不另造一份副本。两个消费者共用这一个值 ——
-    // 前台探测（watcher）与字节推断（探针）：它们都只在纯 shell 上携带信息。
-    let plain_shell = live.is_some_and(|live| live.is_plain_shell());
-
     // 活动探针：reader 线程 stamp，watcher 线程 poll（输出流动 = 在跑 / 静默 = 撤诉）。
     let activity = crate::live_sessions::wiring::pty::OutputActivity::new(
         live.and_then(|l| l.status_channel()),
@@ -219,12 +228,7 @@ pub(super) fn spawn_pty_pipeline(
         live.map(|live| live.shared_registry()),
         activity.clone(),
         app_handle,
-        plain_shell,
-        #[cfg(unix)]
-        master_fd,
-        #[cfg(not(unix))]
-        None,
-        shell_pid,
+        foreground_target,
     )?;
     #[cfg(unix)]
     spawn_reader_thread(id, reader, config, drains, activity, recorder, master_fd)?;
@@ -322,29 +326,12 @@ fn spawn_watcher_thread(
     live_sessions: Option<Arc<crate::live_sessions::Registry>>,
     activity: crate::live_sessions::wiring::pty::OutputActivity,
     app_handle: &tauri::AppHandle,
-    // 只纯 shell 才探测前台进程组（PRD R3）；agent 终端的终端形态零参与。
-    #[cfg_attr(not(unix), allow(unused_variables))] plain_shell: bool,
-    // 纯 shell 状态的判据来源（Unix 前台进程组；其余平台 `None`）。
-    // 两者都是「问 OS」的输入，收进结构体只会多一层壳。
-    #[cfg_attr(not(unix), allow(unused_variables))] master_fd: Option<std::os::fd::RawFd>,
-    #[cfg_attr(not(unix), allow(unused_variables))] shell_pid: Option<u32>,
+    // 前台探测的目标（平台层的类型：Unix = fd+pid，其余平台构造不出）。
+    // 只纯 shell 才有它（PRD R3）：agent 终端的终端形态零参与，连构造都不发生。
+    // `None` = 不参与探测（不是纯 shell / 本平台没有这个概念 / 拿不到 fd 或 pid）。
+    foreground_target: Option<crate::platform::foreground::ProbeTarget>,
 ) -> Result<()> {
     let watch_id = id.to_string();
-    // 前台探测的**目标**：`None` = 不参与探测（不是纯 shell / 非 Unix / 拿不到 fd 或 pid）。
-    //
-    // 把它做成「有没有目标」而不是 tick 内的 if：agent 终端连**调用**都不会发生 ——
-    // 判据是「不调用」，不是「调用了但忽略」（否则它仍要付 10 次/秒的系统调用）。
-    #[cfg(unix)]
-    let foreground_target = if plain_shell {
-        master_fd.zip(shell_pid)
-    } else {
-        None
-    };
-    #[cfg(not(unix))]
-    let foreground_target: Option<(std::os::fd::RawFd, u32)> = {
-        let _ = (plain_shell, master_fd, shell_pid);
-        None
-    };
     let watch_pty_handles = pty_handles.clone();
     let watch_sessions = sessions.clone();
     let watch_drains = drains.clone();
@@ -466,14 +453,14 @@ fn spawn_watcher_thread(
                 // ⇒ 什么都不做，退回静默窗口 —— 行为等于接入本判据之前。
                 if let Some(registry) = live_sessions.as_deref() {
                     let reading = foreground.tick(|| {
-                        let (fd, pid) = foreground_target?;
-                        crate::platform::foreground::shell_is_in_foreground(fd, pid)
+                        foreground_target.and_then(|target| target.shell_is_in_foreground())
                     });
                     // 只在**答案变化**时记一行（100ms tick 逐帧打会刷屏），
                     // 满足 PRD R6：用户报告"状态不对"时能立刻看出判据有没有生效。
-                    if let (ForegroundReading::Changed(probe), Some((_, pid))) =
+                    if let (ForegroundReading::Changed(probe), Some(target)) =
                         (reading, foreground_target)
                     {
+                        let pid = target.shell_pid();
                         match probe {
                             Some(true) => log_info(&format!(
                                 "{}-WATCHER foreground=shell (pid {pid}) for {} ⇒ idle",

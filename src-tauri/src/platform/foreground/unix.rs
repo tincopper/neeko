@@ -2,6 +2,48 @@
 
 use std::os::fd::RawFd;
 
+/// 前台探测的**目标**：一次 tick 需要的全部输入（PTY master 的 fd + shell 自己的 pid）。
+///
+/// # 为什么这个类型必须存在（红线 10）
+///
+/// fd 是 Unix 才有的概念，而消费它的 `terminal/services.rs` 是**平台无关**的管道代码：
+/// 一旦它的签名里出现 `std::os::fd::RawFd`，Windows 就编译不过（该模块路径在 `os` 下被
+/// `cfg(unix)` 门控）。2026-12 的真实故障正是这一条 —— 当时的修法想用
+/// `#[cfg_attr(not(unix), allow(unused_variables))]` 让类型「在 Windows 也解析一下」，
+/// 但那只是把平台差异写进了通用文件，编译错误照样在。
+///
+/// 正确形状：平台层把「探测需要什么」收成一个**不透明值**，通用层只表达
+/// 「有没有目标」（`Option<ProbeTarget>`），构造与解释都留在本模块 —— 非目标平台给出
+/// 同签名的空类型（`default.rs`），因此调用点**零 `#[cfg]`**。
+#[derive(Clone, Copy)]
+pub struct ProbeTarget {
+    master_fd: RawFd,
+    shell_pid: u32,
+}
+
+impl ProbeTarget {
+    /// 从 portable-pty 的 master 与子进程 pid 构造；拿不到 fd 或 pid ⇒ `None`（退回静默窗口）。
+    #[must_use]
+    pub fn new(master: &dyn portable_pty::MasterPty, shell_pid: Option<u32>) -> Option<Self> {
+        Some(Self {
+            master_fd: master.as_raw_fd()?,
+            shell_pid: shell_pid?,
+        })
+    }
+
+    /// 前台进程组是否为这条会话的 shell（语义与自由函数 [`shell_is_in_foreground`] 同一份）。
+    #[must_use]
+    pub fn shell_is_in_foreground(&self) -> Option<bool> {
+        shell_is_in_foreground(self.master_fd, self.shell_pid)
+    }
+
+    /// shell 自己的 pid —— 日志用：探测失败时也要能说清"问的是谁"。
+    #[must_use]
+    pub const fn shell_pid(&self) -> u32 {
+        self.shell_pid
+    }
+}
+
 /// 前台进程组是否为 `shell_pid`。
 ///
 /// - `Some(true)` —— 前台是 shell 自己（prompt 在等输入，没有命令在跑）；
