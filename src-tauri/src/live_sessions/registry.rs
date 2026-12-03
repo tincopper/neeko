@@ -10,6 +10,11 @@
 //!    （凭空建条目 = 侧栏多出一条没人创建的会话）。
 //! 4. 锁内只做 map 操作与克隆；落盘与日志一律在锁外
 //!    （`concurrency-guidelines.md` 红线 3 口径）。
+//! 5. **身份可以改绑，但只由权威事件触发**：一条行（PTY 级 `session_id`）里的 CLI 会话
+//!    （`native_session_id`）可能在 `new` / `/new` 后换掉。换会话是一次**原子转移**
+//!    （id + 标题回落 + 轮次坐标，见 `rebind_conversation`），且只接受
+//!    [`ReportAuthority::Authoritative`] 的上报 —— 信息事件携带的 id 可能是子会话的
+//!    （第 39 轮事故），而模板是数据，注册表不能假设数据永远对。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -22,6 +27,7 @@ use crate::agent::chat::session_store::{ResumeCursor, SessionStore};
 use crate::common::git::WorkspaceSession;
 use crate::live_sessions::cursor::dedupe_restorable;
 use crate::live_sessions::entry::{SessionEntry, SessionState, TitleSource};
+use crate::live_sessions::log_id;
 use crate::live_sessions::state::Signal;
 use crate::live_sessions::title;
 
@@ -51,6 +57,47 @@ pub struct Registry {
     /// 附属资源（终端历史日志等）的生命周期通知端口。组合根注入；未注入时是空操作，
     /// 让纯注册表单测**零文件系统副作用**（依赖倒置：本域不认识 terminal 域）。
     history: crate::common::terminal::history::SharedHistory,
+}
+
+/// 一条 hook 上报的**权威性**：它能否改写这条会话的身份。
+///
+/// 身份指 `--resume` 的目标（`native_session_id`）与它附带的标题 / 轮次坐标。
+/// 分两档而不是用 `bool`，因为调用点写出 `Authoritative` 比写 `true` 更难误解，
+/// 而「哪些事件算权威」的答案只有一处（`wiring::hooks::authoritative_signal`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportAuthority {
+    /// 纯信息事件（只带标题）：可以命名，但**不得**换掉这条会话的身份。
+    ///
+    /// 子 agent 的上报可能是这种形状 —— 拿它改绑就会把父行指到子会话（第 39 轮事故）。
+    Informational,
+    /// 语义权威事件（回合边界 / 审批 / 失败）：携带的是 CLI 对**当前**会话的自述。
+    Authoritative,
+}
+
+impl ReportAuthority {
+    /// 这条上报是否允许改绑会话身份。
+    #[must_use]
+    pub const fn allows_rebind(self) -> bool {
+        matches!(self, Self::Authoritative)
+    }
+}
+
+/// 原生会话 id 的写入结果（`Rebound` 是本任务新增的事实：CLI 在同一 PTY 内换了会话）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeIdOutcome {
+    /// 会话未知：什么都没写，也不建条目。
+    Unknown,
+    /// 上报的 id 是空白：没有身份信息，忽略。
+    Blank,
+    /// 与已记录的 id 相同：纯噪声，零写入。
+    Unchanged,
+    /// 首次记录（`None → Some`）：落盘但不 bump（UI 上没有可见变化）。
+    Recorded,
+    /// **换会话**：CLI 在同一个 PTY 里换了会话（`new` / `/new` / resume 到别的文件）。
+    /// id 与标题、轮次坐标一起改，并 bump（`native_session_id` 在 wire 上，前端要重拉）。
+    Rebound,
+    /// 与已记录的 id 不同，但这条上报不是权威事件 ⇒ 拒绝改绑（保留旧身份）。
+    Rejected,
 }
 
 impl Registry {
@@ -515,34 +562,100 @@ impl Registry {
         moved.len()
     }
 
-    /// 记录 agent 侧的原生会话 id（hook 上报携带）。返回「是否真的写了」。
+    /// 记录 agent 侧的原生会话 id（hook 上报携带），并把「CLI 换了会话」识别为一次转移。
     ///
-    /// **不 bump 版本**：这个字段不进 wire 契约（视图不显示、不派生），只有点击恢复时
-    /// 后端自己读一次。为一个 UI 看不见的字段刷快照，会让侧栏跟着重渲染。
+    /// 各种情形各有结论（返回值即事实，调用方只需要记日志 / 计数）：
     ///
-    /// 但**必须落盘**（在锁外）：它是重启后 `live_session_resume_command` 读 `--resume`
-    /// 参数的唯一来源 —— 不落盘就等于「重启后每次恢复都只能新建终端」。
+    /// | 已记录 | 上报 | 结论 |
+    /// | --- | --- | --- |
+    /// | 无 | 任意 | `Unchanged` / `Blank`：不写 |
+    /// | `None` | 非空 | `Recorded`：落盘，**不 bump**（UI 没变化） |
+    /// | 同一个 id | 非空 | `Unchanged`：零写入 |
+    /// | 不同 id | 非空，**权威** | `Rebound`：换 id + 标题回落 + 轮次清零，落盘并 bump |
+    /// | 不同 id | 非空，**信息** | `Rejected`：保留旧身份（子会话不得改写父行） |
     ///
-    /// 只写一次：CLI 的同一条会话后续 hook 上报里 native id 不会变，重复写是噪声。
-    pub fn record_native_session_id(&self, session_id: &str, native_session_id: &str) -> bool {
+    /// # 为什么不是 first-writer-wins（旧实现）
+    ///
+    /// 旧注释写着「CLI 的同一条会话后续 hook 上报里 native id 不会变」—— 它把**行**当成了
+    /// **会话**。CLI 内 `new` / `/new` 恰好相反：同一个 PTY（同一行）里换一条会话。冻住 id
+    /// 的后果是这一行永远指着第一个会话：点行恢复执行 `--resume <旧 id>`（现象 A）。
+    ///
+    /// # 为什么不是「总是覆盖」
+    ///
+    /// 子 agent 的上报带着它自己的 session id，无条件覆盖会把父行的身份带走
+    /// （`agent-chat-transports.md` 第 39 轮的实测）。子会话门修在模板侧，而模板是数据 ——
+    /// 注册表不能假设数据永远对，所以改绑有门槛：只认权威事件。
+    ///
+    /// # 为什么不 bump 改成 bump
+    ///
+    /// `native_session_id` **在 wire 上**（`SessionView`），前端拿它铸 conversation 定位键
+    /// （`conversationIdOf`，任务面板用）。改绑换了标题与定位键，不 bump 就会让前端继续
+    /// 拿着旧会话去查上下文 —— 现象 A 在另一条通道上的复现。
+    pub fn record_native_session_id(
+        &self,
+        session_id: &str,
+        native_session_id: &str,
+        authority: ReportAuthority,
+    ) -> NativeIdOutcome {
         let native_session_id = native_session_id.trim();
         if native_session_id.is_empty() {
-            return false;
+            return NativeIdOutcome::Blank;
         }
-        let written = {
+        // 锁内只做 map 操作与克隆（红线 3 口径）；落盘与日志一律在锁外。
+        //
+        // 只有「被拒绝 / 改绑」两条日志分支需要旧 id，故 `previous` 只在这两处克隆 ——
+        // 稳态路径（`Unchanged`，每回合数次）不付这份分配。
+        let (outcome, previous) = {
             let mut sessions = self.guard();
             let Some(entry) = sessions.get_mut(session_id) else {
-                return false;
+                return NativeIdOutcome::Unknown;
             };
-            if entry.native_session_id.is_some() {
-                return false;
+            match entry.native_session_id.as_deref() {
+                Some(current) if current == native_session_id => (NativeIdOutcome::Unchanged, None),
+                None => {
+                    entry.native_session_id = Some(native_session_id.to_string());
+                    (NativeIdOutcome::Recorded, None)
+                }
+                Some(current) if !authority.allows_rebind() => {
+                    (NativeIdOutcome::Rejected, Some(current.to_string()))
+                }
+                Some(current) => {
+                    let previous = current.to_string();
+                    rebind_conversation(entry, native_session_id);
+                    (NativeIdOutcome::Rebound, Some(previous))
+                }
             }
-            entry.native_session_id = Some(native_session_id.to_string());
-            true
         };
-        // 锁外落盘（闸门内重读最新快照）：不 bump（它不进 wire 契约）。
-        self.persist_entry(session_id);
-        written
+        match outcome {
+            NativeIdOutcome::Unknown => {
+                log::debug!("[live_sessions] native id for unknown session: {session_id}");
+            }
+            NativeIdOutcome::Rejected => {
+                // 排障面：这条上报**想**换身份但不够权威（子会话 / 旧模板）。
+                log::debug!(
+                    "[live_sessions] informational report cannot rebind {}: {:?} → {}",
+                    log_id::short(session_id),
+                    previous.as_deref(),
+                    log_id::short(native_session_id)
+                );
+            }
+            NativeIdOutcome::Rebound => {
+                log::info!(
+                    "[live_sessions] {} switched conversation {:?} → {}",
+                    log_id::short(session_id),
+                    previous.as_deref(),
+                    log_id::short(native_session_id)
+                );
+                self.bump();
+                self.persist_entry(session_id);
+            }
+            NativeIdOutcome::Recorded => {
+                // 落盘（闸门内重读最新快照）：重启后 `--resume` 的唯一依据。
+                self.persist_entry(session_id);
+            }
+            NativeIdOutcome::Blank | NativeIdOutcome::Unchanged => {}
+        }
+        outcome
     }
 
     /// 按 id 取一条条目的快照（点击恢复时读 agent / native id / cwd）。
@@ -791,6 +904,41 @@ impl Registry {
 /// **标题的唯一写入点**。规则集中在这里：准入（`title::admit`，什么不配）、截断、
 /// 单调升级（`title::should_upgrade`，谁能覆盖谁）、同值不写。调用方只决定
 /// 「何时尝试」而不复述规则。
+/// 换会话：同一个 PTY（同一行）里 CLI 换了一条会话（`new` / `/new` / resume 到别的文件）。
+///
+/// 「哪些字段属于会话」是这里的判据 —— 属于会话的必须一起换，属于行的不能动：
+///
+/// | 字段 | 层 | 处理 |
+/// | --- | --- | --- |
+/// | `native_session_id` | 会话 | 改成新的（`--resume` 的目标）|
+/// | `title` / `title_source` | 会话 | 回落到构造态（空串 + `Placeholder`），`User` 除外 |
+/// | `turn` / `observations` | 会话 | 清零（旧会话的坐标不得算进新会话）|
+/// | `state` | 会话 | `Unverified`（没有观察 ⇒ 不知道）；终态行不复活 |
+/// | `has_user_input` / `turn_count` / `workspace` | 行 | 不动（用户用过这个终端；历史计数属于行）|
+///
+/// # 为什么清标题是「回到构造态」而不是第二个文本写点
+///
+/// 空串 + `Placeholder` **就是** [`SessionEntry::new`] 的不变量形状，因此这里不是「再写一个
+/// 标题」，而是「这条会话没有名字了」。`upgrade_title` 仍是唯一的**文本**写点。
+///
+/// 顺序契约：本函数必须在同一个上报的标题解析**之前**被调用（`wiring::hooks::project`）。
+/// 否则 `Prompt` 的「只命名一次」闸门读到旧标题，换会话后永远拿不到新名字 —— claude /
+/// codebuddy / qoder 的主题唯一来源就是 `UserPromptSubmit.prompt`，它们会永久哑掉。
+fn rebind_conversation(entry: &mut SessionEntry, native_session_id: &str) {
+    entry.native_session_id = Some(native_session_id.to_string());
+    if !title::survives_conversation_switch(entry.title_source) {
+        entry.title.clear();
+        entry.title_source = TitleSource::Placeholder;
+    }
+    entry.turn = 0;
+    entry.observations.clear();
+    // 终态吸收：关掉的 tab 里 CLI 已经不再写 hook，这里不复活它。
+    if !entry.state.is_terminal() {
+        entry.state = SessionState::Unverified;
+    }
+    entry.updated_at = Utc::now();
+}
+
 fn upgrade_title(entry: &mut SessionEntry, source: TitleSource, text: &str) -> bool {
     let Some(title) = title::admit(source, text, entry.agent_id.as_deref()) else {
         // 只在「这条会话还没有任何名字」时记一笔：那正是排障「为什么侧栏没名字」
@@ -912,7 +1060,7 @@ fn apply_transition(
         // 靠猜 —— 而本域的历史缺陷恰恰都是「状态停在旧结论上」，猜不出成因。
         log::info!(
             "[live_sessions] {} {:?} → {:?} ({source:?} {signal:?}, turn {})",
-            &session_id[..session_id.len().min(8)],
+            log_id::short(session_id),
             entry.state,
             next,
             entry.turn

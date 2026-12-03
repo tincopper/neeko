@@ -661,37 +661,161 @@ fn adopt_of_an_unlisted_source_still_adopts_and_bumps() {
     assert!(store.cursor("new").is_none(), "未列出的新条目不落盘");
 }
 
-/// 原生会话 id：只写一次、未知会话不建条目、**不 bump 版本**（它不进 wire 契约）。
+/// 原生会话 id 的真值表：首次落盘不 bump、同 id 零写入、**换会话要原子转移**、
+/// 信息事件不得改绑、未知会话不建条目。
 #[test]
-fn native_session_id_is_recorded_once_without_bumping_the_version() {
+fn native_session_id_outcomes_follow_the_authority_table() {
     let (registry, store) = registry();
     registry.register(entry("s1", "/proj"));
     let before = registry.version();
 
-    assert!(registry.record_native_session_id("s1", " native-42 "));
+    assert_eq!(
+        registry.record_native_session_id("s1", " native-42 ", ReportAuthority::Authoritative),
+        NativeIdOutcome::Recorded
+    );
     assert_eq!(
         registry.entry("s1").and_then(|e| e.native_session_id),
         Some("native-42".to_string()),
         "trim 后落库"
     );
-    assert_eq!(registry.version(), before, "UI 看不见的字段不刷快照");
+    assert_eq!(registry.version(), before, "首次记录 UI 没变化 ⇒ 不刷快照");
     assert_eq!(
         store.cursor("s1").and_then(|c| c.native_session_id),
         Some("native-42".to_string()),
         "原生 id 必须落盘：它是点击恢复（--resume）的唯一入参"
     );
 
-    assert!(
-        !registry.record_native_session_id("s1", "another"),
-        "同一条会话的原生 id 不变，重复写是噪声"
+    assert_eq!(
+        registry.record_native_session_id("s1", "native-42", ReportAuthority::Informational),
+        NativeIdOutcome::Unchanged,
+        "同一个 id 重复上报是噪声（与权威性无关）"
     );
-    assert!(!registry.record_native_session_id("ghost", "native-9"));
-    assert!(!registry.record_native_session_id("s1", "   "), "空白不写");
+    assert_eq!(
+        registry.record_native_session_id("ghost", "native-9", ReportAuthority::Authoritative),
+        NativeIdOutcome::Unknown
+    );
+    assert_eq!(
+        registry.record_native_session_id("s1", "   ", ReportAuthority::Authoritative),
+        NativeIdOutcome::Blank,
+        "空白不是身份"
+    );
     assert_eq!(registry.snapshot().len(), 1, "不得为未知会话建条目");
     assert_eq!(
         store.cursor("s1").and_then(|c| c.native_session_id),
         Some("native-42".to_string()),
-        "晚到的上报不得覆盖已记下的原生 id"
+        "被拒绝的上报不得覆盖已记下的原生 id"
+    );
+}
+
+/// 现象 A 的核心：`/new` 之后这条行必须指到**新**会话（否则点行恢复执行 `--resume 旧 id`）。
+/// 旧标题是旧会话的投影，必须一起回落 —— 否则新会话顶着旧主题。
+#[test]
+fn rebind_switches_native_id_and_resets_the_title() {
+    let (registry, store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.record_native_session_id("s1", "old", ReportAuthority::Authoritative);
+    assert!(registry.set_title("s1", TitleSource::Native, "旧会话的主题"));
+
+    assert_eq!(
+        registry.record_native_session_id("s1", "fresh", ReportAuthority::Authoritative),
+        NativeIdOutcome::Rebound
+    );
+    let entry = registry.entry("s1").expect("entry");
+    assert_eq!(entry.native_session_id.as_deref(), Some("fresh"));
+    assert_eq!(entry.title, "", "旧会话的主题不得冒充新会话");
+    assert_eq!(entry.title_source, TitleSource::Placeholder);
+    assert_eq!(
+        store.cursor("s1").and_then(|c| c.native_session_id),
+        Some("fresh".to_string()),
+        "重启后恢复的目标也必须是新会话"
+    );
+    // 重启路径：持久化行投影回侧栏条目时携带的同样是新会话（否则重启后又回到现象 A）。
+    let restored = store
+        .cursor("s1")
+        .and_then(|cursor| cursor.into_entry())
+        .expect("restorable cursor");
+    assert_eq!(restored.native_session_id.as_deref(), Some("fresh"));
+}
+
+/// 用户改过的名字属于**这一行**（那个终端），不属于某一条 CLI 会话 —— 换会话不改它。
+/// 但身份仍要换：两件事同一次上报里完成。
+#[test]
+fn rebind_keeps_a_user_title() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.record_native_session_id("s1", "old", ReportAuthority::Authoritative);
+    assert!(registry.set_title("s1", TitleSource::User, "我自己的名字"));
+
+    assert_eq!(
+        registry.record_native_session_id("s1", "fresh", ReportAuthority::Authoritative),
+        NativeIdOutcome::Rebound
+    );
+    let entry = registry.entry("s1").expect("entry");
+    assert_eq!(entry.title, "我自己的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+    assert_eq!(entry.native_session_id.as_deref(), Some("fresh"));
+}
+
+/// 只有权威事件能改绑：纯信息事件（只带标题）携带的 id 不参与身份判定。
+///
+/// 这条是第 39 轮事故的结构性防御：子 agent 的上报可能是信息事件，拿它改绑会把
+/// 父行指到子会话的 transcript。
+#[test]
+fn informational_report_cannot_rebind_the_conversation() {
+    let (registry, store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.record_native_session_id("s1", "old", ReportAuthority::Authoritative);
+
+    assert_eq!(
+        registry.record_native_session_id("s1", "child", ReportAuthority::Informational),
+        NativeIdOutcome::Rejected
+    );
+    let entry = registry.entry("s1").expect("entry");
+    assert_eq!(
+        entry.native_session_id.as_deref(),
+        Some("old"),
+        "身份不被改写"
+    );
+    assert_eq!(
+        store.cursor("s1").and_then(|c| c.native_session_id),
+        Some("old".to_string())
+    );
+}
+
+/// 轮次坐标属于会话：旧会话的观察不得算进新会话（否则新会话第一轮就顶着旧结论）。
+#[test]
+fn rebind_clears_turn_coordinates() {
+    let (registry, _store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.record_native_session_id("s1", "old", ReportAuthority::Authoritative);
+    assert!(registry.apply("s1", Signal::TurnStarted));
+    assert_eq!(registry.entry("s1").expect("entry").turn, 1);
+
+    registry.record_native_session_id("s1", "fresh", ReportAuthority::Authoritative);
+    let entry = registry.entry("s1").expect("entry");
+    assert_eq!(entry.turn, 0, "新会话从第 0 轮开始");
+    assert!(entry.observations.is_empty(), "旧观察一条都不留");
+    assert_eq!(
+        entry.state,
+        SessionState::Unverified,
+        "没有观察 ⇒ 不知道（不得拿旧结论充数）"
+    );
+}
+
+/// 换会话同时换了标题与 conversation 定位键（两者都在 wire 上）⇒ 必须刷快照，否则前端
+/// 继续拿着旧会话查上下文。
+#[test]
+fn rebind_bumps_the_version() {
+    let (registry, store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.record_native_session_id("s1", "old", ReportAuthority::Authoritative);
+    let before = registry.version();
+
+    registry.record_native_session_id("s1", "fresh", ReportAuthority::Authoritative);
+    assert!(registry.version() > before, "前端必须重拉");
+    assert_eq!(
+        store.cursor("s1").and_then(|c| c.native_session_id),
+        Some("fresh".to_string())
     );
 }
 
@@ -1646,4 +1770,46 @@ fn a_terminal_session_is_not_live_anymore() {
     registry.register(member_entry("s-w2", "/w", "tm_1", "w2@tm_1"));
     registry.unregister("s-w2");
     assert_eq!(registry.live_session_for_member("tm_1", "w2@tm_1"), None);
+}
+
+/// **回归钉（外部输入不得让日志 panic）**：`native_session_id` 来自 CLI 上报，是任意 UTF-8。
+///
+/// 旧实现用 `&id[..id.len().min(8)]` 打日志前缀 —— 非 ASCII id 会 panic，而 panic 点在
+/// `report_*` 的**锁外收尾**里：那条上报的后续步骤（bump / 落盘 / 其余 sink）整条消失，
+/// 症状是「偶发没更新」，与 id 的语言毫无关系的表象。
+///
+/// 判据取「改绑成功 + 换绑后的旧 id 也能正常打日志」两半：只断言不 panic 的话，
+/// 把日志整行删掉也能通过。
+#[test]
+fn a_non_ascii_native_id_rebinds_and_logs_without_panicking() {
+    let (registry, store) = registry();
+    registry.register(entry("s1", "/proj"));
+    registry.record_native_session_id("s1", "旧会话-日本語", ReportAuthority::Authoritative);
+
+    // Rejected 分支（debug 日志）也走同一条短 id 实现。
+    assert_eq!(
+        registry.record_native_session_id("s1", "子会话-日本語", ReportAuthority::Informational),
+        NativeIdOutcome::Rejected
+    );
+    // Rebound 分支（info 日志）。
+    assert_eq!(
+        registry.record_native_session_id(
+            "s1",
+            "新会话-日本語セッションです",
+            ReportAuthority::Authoritative
+        ),
+        NativeIdOutcome::Rebound
+    );
+
+    let entry = registry.entry("s1").expect("entry");
+    assert_eq!(
+        entry.native_session_id.as_deref(),
+        Some("新会话-日本語セッションです"),
+        "id 必须逐字保存（日志里截断，状态里不截断）"
+    );
+    assert_eq!(
+        store.cursor("s1").and_then(|c| c.native_session_id),
+        Some("新会话-日本語セッションです".to_string()),
+        "落盘同样不截断：--resume 要的是完整 id"
+    );
 }

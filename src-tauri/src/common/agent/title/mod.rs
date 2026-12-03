@@ -51,7 +51,7 @@ mod source;
 mod text;
 
 pub use candidate::{admit_candidates, TitleCandidate};
-pub use judge::{admit, should_upgrade};
+pub use judge::{admit, should_upgrade, survives_conversation_switch};
 pub use placeholder::placeholder_label;
 pub use source::TitleSource;
 pub use text::MAX_TITLE_CHARS;

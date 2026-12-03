@@ -43,7 +43,7 @@ use crate::agent::hooks::ingest::event::HookEvent;
 use crate::conversation::ConversationManager;
 use crate::live_sessions::emit_changed;
 use crate::live_sessions::entry::TitleSource;
-use crate::live_sessions::registry::Registry;
+use crate::live_sessions::registry::{Registry, ReportAuthority};
 use crate::live_sessions::state::Signal;
 use crate::AppStateWrapper;
 
@@ -117,20 +117,32 @@ pub(crate) fn project(
     let Some(session_id) = attributed_session(event) else {
         return false;
     };
-    // 原生会话 id：`resume_command` 的唯一入参，点击恢复时用（不进 wire 契约）。
-    registry.record_native_session_id(session_id, &event.agent_session_id);
+    // 权威位**算一次、用两次**：身份是否能改绑，与状态怎么分派，必须是同一个判据。
+    // 两处各判一次就是第二张「哪些事件算数」的表 —— 它们漂移的那天，症状是
+    // 「状态跳了但身份没换」（或反过来）。
+    let signal = authoritative_signal(event.event.as_str());
+    let authority = if signal.is_some() {
+        ReportAuthority::Authoritative
+    } else {
+        ReportAuthority::Informational
+    };
+    // 原生会话 id（`resume_command` 的唯一入参）：**必须在标题解析之前写**。
+    // 换会话会清掉旧标题，而 `resolve_title` 的「`Prompt` 只命名一次」闸门读的正是
+    // `has_real_title()` —— 顺序反过来，claude / codebuddy / qoder（主题唯一来源是
+    // `UserPromptSubmit.prompt`）换会话后会永久保留旧名字。
+    registry.record_native_session_id(session_id, &event.agent_session_id, authority);
     let title = resolve_title(registry, event, session_id, cached_title_for);
     let title = title
         .as_ref()
         .map(|(source, text)| (*source, text.as_str()));
-    match authoritative_signal(event.event.as_str()) {
+    match signal {
         Some(signal) => {
             // 排查面：**哪个事件真的到了**。hook 链路失效时症状与「来源不存在」完全一样
             // （会话停在输出推断上），而事件名是唯一能区分二者的证据。
             log::debug!(
                 "[live_sessions] hook {} → {signal:?} for {}",
                 event.event,
-                &session_id[..session_id.len().min(8)]
+                crate::live_sessions::log_id::short(session_id)
             );
             registry.report_authoritative(session_id, title, signal)
         }
@@ -203,6 +215,27 @@ pub(crate) fn on_hook_event(
         emit_changed(app, registry.version());
     }
     changed
+}
+
+/// 写回 CLI 的会话名（push 的对偶：pull）。
+///
+/// # 只有 `User` 来源可写回
+///
+/// 名字从 Neeko 流向 CLI 是一次**指令**，而它不是：`Prompt` / `Native` 是我们对会话的推断，
+/// 写回会把「Neeko 的猜测」变成「CLI 的事实」，而 CLI 自己的命名质量比我们高（它才是主题的
+/// 生产者）。所以只有用户在本应用里**显式改名**（[`TitleSource::User`]）才越过这条线 ——
+/// 与 `survives_conversation_switch` 同源：用户手写的名字属于这一行。
+///
+/// 判定抽成纯函数（`writable_cli_name`）：它是 C1 的唯一判据，测试不需要 `AppHandle`。
+pub(crate) fn cli_session_name(app: &tauri::AppHandle, session_id: &str) -> Option<String> {
+    let state = app.state::<AppStateWrapper>();
+    writable_cli_name(&state.live_sessions.entry(session_id)?)
+}
+
+/// 该行应该写回 CLI 的会话名（`None` = 不碰 CLI 的命名）。
+fn writable_cli_name(entry: &crate::live_sessions::SessionEntry) -> Option<String> {
+    (entry.title_source == TitleSource::User && !entry.title.is_empty())
+        .then(|| entry.title.clone())
 }
 
 /// 装配用的消费者入口（组合根把它与通知 sink 并列传给 `agent::hooks::boot`）。
@@ -409,6 +442,76 @@ mod tests {
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.title, "修复登录跳转竞态");
         assert_eq!(entry.title_source, TitleSource::Native);
+    }
+
+    /// 现象 B 的端到端锚点：CLI 在**同一个 PTY** 里换了会话（`/new`），下一条上报带着
+    /// 新的 `agent_session_id` 与新的主题 ⇒ 这一行必须换成新会话的名字与身份。
+    ///
+    /// 双向反证（两个产物各一行代码）：
+    /// - 把 `record_native_session_id` 改回 first-writer-wins（旧实现）⇒ 标题仍固在旧主题
+    ///   （`Prompt` 的「只命名一次」闸门读到旧标题），本用例红；
+    /// - 把身份写入挪到 `resolve_title` **之后** ⇒ 同样红 —— 顺序是契约，不是巧合。
+    #[test]
+    fn a_prompt_renames_the_row_after_the_cli_switched_conversations() {
+        let registry = registry_with_terminal("pty-1");
+        assert!(super::project(
+            &registry,
+            &event_with_source(
+                EVENT_TURN_STARTED,
+                Some("pty-1"),
+                Some("先修一下登录跳转的竞态"),
+                Some("prompt"),
+            ),
+            &|_, _| None,
+        ));
+        assert_eq!(registry.snapshot()[0].title_source, TitleSource::Prompt);
+
+        // `/new`：CLI 换了会话，同一个 PTY 下发来新的原生 id 与新的首条意图。
+        let mut switched = event_with_source(
+            EVENT_TURN_STARTED,
+            Some("pty-1"),
+            Some("给支付回调补上幂等"),
+            Some("prompt"),
+        );
+        switched.agent_session_id = "agent-2".into();
+        assert!(super::project(&registry, &switched, &|_, _| None));
+
+        let entry = &registry.snapshot()[0];
+        assert_eq!(
+            entry.native_session_id.as_deref(),
+            Some("agent-2"),
+            "点行恢复的 --resume 目标必须是新会话（现象 A）"
+        );
+        assert_eq!(
+            entry.title, "给支付回调补上幂等",
+            "新会话要能重新命名（现象 B）"
+        );
+        assert_eq!(entry.title_source, TitleSource::Prompt);
+    }
+
+    /// 换会话后如果那条上报**不带**主题（`turn_completed` 且 CLI 没给 topic），行上不能
+    /// 继续挂着旧会话的主题 —— 回落占位（“这一行现在没有名字”）比说假话好。
+    #[test]
+    fn a_switch_without_a_topic_drops_the_stale_title() {
+        let registry = registry_with_terminal("pty-1");
+        assert!(super::project(
+            &registry,
+            &event(
+                event_keys::TURN_COMPLETED,
+                Some("pty-1"),
+                Some("旧会话的主题")
+            ),
+            &|_, _| None,
+        ));
+
+        let mut switched = event(event_keys::TURN_COMPLETED, Some("pty-1"), None);
+        switched.agent_session_id = "agent-2".into();
+        super::project(&registry, &switched, &|_, _| None);
+
+        let entry = &registry.snapshot()[0];
+        assert_eq!(entry.title, "", "旧主题是旧会话的投影");
+        assert_eq!(entry.title_source, TitleSource::Placeholder);
+        assert_eq!(entry.native_session_id.as_deref(), Some("agent-2"));
     }
 
     /// 已安装的旧 shim 不带 `title_source`：按既有语义解释为 CLI 自述（Native），
@@ -719,5 +822,55 @@ mod tests {
         assert_eq!(entry.title_source, TitleSource::Placeholder);
         assert!(entry.has_user_input);
         assert_eq!(entry.state, SessionState::Ready);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use crate::common::git::WorkspaceSession;
+    use crate::live_sessions::entry::{SessionEntry, SessionKind};
+
+    fn entry_with(source: TitleSource, title: &str) -> SessionEntry {
+        let mut entry = SessionEntry::new(
+            "pty-1",
+            SessionKind::Terminal,
+            Some("pi".into()),
+            WorkspaceSession::of("p1", Some("/proj-wt".into())),
+            "/proj-wt",
+        );
+        entry.title = title.to_string();
+        entry.title_source = source;
+        entry
+    }
+
+    /// **只有**用户显式改名可以写回 CLI。
+    ///
+    /// 这条判据的否定侧比肯定侧更重要：`Native` / `Prompt` 是我们对会话的**推断**，
+    /// 写回会把推断变成 CLI 的事实（而 CLI 才是主题的生产者）。变异验证：去掉
+    /// `title_source == User` 这一半，`Native` 用例立刻红。
+    #[test]
+    fn only_a_user_title_is_written_back_to_the_cli() {
+        assert_eq!(
+            writable_cli_name(&entry_with(TitleSource::User, "我自己的名字")).as_deref(),
+            Some("我自己的名字")
+        );
+        for automatic in [
+            TitleSource::Native,
+            TitleSource::Prompt,
+            TitleSource::Placeholder,
+        ] {
+            assert_eq!(
+                writable_cli_name(&entry_with(automatic, "自动标题")),
+                None,
+                "{automatic:?} 是推断，不得写回 CLI 的命名"
+            );
+        }
+    }
+
+    /// 空白不是名字：`User` + 空串（损坏 / 清空后）不得把 CLI 的名字写成空。
+    #[test]
+    fn an_empty_title_is_never_written_back() {
+        assert_eq!(writable_cli_name(&entry_with(TitleSource::User, "")), None);
     }
 }

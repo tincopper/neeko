@@ -33,6 +33,21 @@ fn user_title_is_never_overridden_by_automatic_sources() {
     }
 }
 
+/// 换会话后只有 `User` 标题存活：其余来源都是**旧会话**的投影。
+///
+/// 这条判据的消费点是注册表的 rebind（清标题）。只有判负一侧会让「什么都清」也能通过，
+/// 因此两侧都钉：`User` 必须留（用户亲手写的名字属于那一行，不属于某条 CLI 会话）。
+#[test]
+fn only_a_user_title_survives_a_conversation_switch() {
+    assert!(survives_conversation_switch(User));
+    for stale in [Native, Prompt, Placeholder] {
+        assert!(
+            !survives_conversation_switch(stale),
+            "{stale:?} 是旧会话的投影，换会话后必须回落"
+        );
+    }
+}
+
 // ── 准入：Placeholder ───────────────────────────────────────────────────
 
 /// 占位不是标题 —— 即使给了非空文本也不放行。

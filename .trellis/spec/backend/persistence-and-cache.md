@@ -433,6 +433,7 @@ report 家族的调用频率本身是「一回合一次」，无需再压。
 | 会话首次进入侧栏（`has_user_input` 置位 / 首次 Engage） | 建行（标题可能同批到达） |
 | 标题升级 / 用户改名（`User` 来源） | 更新 `title` / `title_source` —— 用户改的名字必须活过重启 |
 | `native_session_id` 回填 | 更新 —— 点击恢复的唯一入参 |
+| CLI 在同一 PTY 内换会话（`new` / `/new`） | 更新 `native_session_id` + 标题回落 + 轮次清零（见 `live-sessions-state.md` §「行与会话是两层身份」） |
 | 状态转移 | 沿用 §4b.3b 的节流 |
 | `unregister`（用户删除 / 进程结束） | **DELETE** 行（不是标 `Closed`） |
 | `begin_shutdown` 之后 | 只摘内存，**不删行**（退出不等于清空） |

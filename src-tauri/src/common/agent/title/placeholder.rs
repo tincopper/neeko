@@ -10,6 +10,8 @@
 //!
 //! 稳定性要求：同一会话在同一目录下反复取标签必须逐字相同（侧栏行不能跳）。
 
+use crate::common::text::char_prefix;
+
 use super::text::truncate;
 use super::MAX_TITLE_CHARS;
 
@@ -55,16 +57,13 @@ fn cwd_basename(cwd: &str) -> Option<&str> {
 }
 
 /// 会话 id 的前 8 个字符（后端铸造的 id 非空；空则给一个恒非空的兜底串）。
+///
+/// 截取本身是 [`char_prefix`]（UTF-8 安全）—— 这里只加「空 id 的兜底」这条**标签语义**：
+/// 占位标签必须非空（它是渲染契约），而日志短 id 见 `live_sessions::log_id`（空就是空）。
 fn short_id(session_id: &str) -> &str {
     let trimmed = session_id.trim();
     if trimmed.is_empty() {
         return "session";
     }
-    let end = trimmed
-        .char_indices()
-        .map(|(i, c)| i + c.len_utf8())
-        .take_while(|&end| end <= 8)
-        .last()
-        .unwrap_or_else(|| trimmed.chars().next().map_or(0, char::len_utf8));
-    &trimmed[..end]
+    char_prefix(trimmed, 8)
 }

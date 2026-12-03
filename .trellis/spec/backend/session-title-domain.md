@@ -45,6 +45,10 @@ User（用户改名） > Native（CLI 自述 / conversation provider title）
   **不猜测主题**，因此不构成红线 17 的影子副本 —— 它就是该会话的显示身份。
 - wire 形态（`SessionView.title`）**永远非空**；`SessionEntry.title` 仍只在有真标题时非空
   （持久化不变量 `Placeholder ⟺ title == ""` 不动）。
+- **换会话时只有 `User` 存活**（`title::survives_conversation_switch`）：CLI 内 `new` / `/new`
+  换了会话之后，`Native` / `Prompt` / `Placeholder` 都是**旧会话**的投影，必须回落；用户改名
+  属于**这一行**（那个终端），不属于某一条 CLI 会话，因此不动。与 `should_upgrade` 同向：
+  换会话不是「自动来源胜过 `User`」的例外。详见 `live-sessions-state.md` §13。
 
 ## 3. 观测通道（易腐层，全部是数据）
 
@@ -54,6 +58,7 @@ User（用户改名） > Native（CLI 自述 / conversation provider title）
 | Neeko 发出的 prompt | chat / prompt 参数 | `TitleSource::Prompt` |
 | CLI hook | CLI 生命周期事件 | shim → `/hook/{source}` → `wiring::hooks::project`（来源由载荷声明） |
 | 转录扫描 | 打开 History / 后台扫描 | adapter `parse_meta` → conversation 缓存（**机会性回落**） |
+| **写回 CLI**（反向） | 用户改名后、下一个回合边界 | 模板 `GET /hook/{source}/session-name` → CLI 自己的改名 API（pi / omp）。只写 `User` 来源，能力缺失即跳过。判据与能力表见 `agent-hooks-domain.md` §名字写回 |
 
 三条硬约束：
 

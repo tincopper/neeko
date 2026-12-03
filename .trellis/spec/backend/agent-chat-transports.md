@@ -405,8 +405,10 @@ live_session_resume_command(session_id)   ← 前端点击时调一次
 
 1. **原生 id 只来自 hook**。neeko 自己的 `session_id` 对 CLI 毫无意义，拼不出 `--resume`；
    没装 hook 的 agent 永远拿不到它 —— 这是能力的真实边界，不是缺陷。
-2. **不进 wire 契约**：`native_session_id` 是后端内部字段（视图不显示、不派生），
-   `record_native_session_id` 因此**不 bump 版本**（否则侧栏为一个看不见的字段重渲染）。
+2. **`native_session_id` 在 wire 上，但只有一个消费方向**：前端不显示它（视图不派生），
+   只用它铸 conversation 定位键（`conversationIdOf`，任务面板用）。因此 `record_native_session_id`
+   的 bump 策略按情形分：**首次记录不 bump**（UI 上没有可见变化）；**换会话必须 bump**
+   （标题与定位键一起变了，不重拉就会继续用旧会话查上下文）。
 3. **不经过 conversation 扫描缓存**（`resume_command_for_native`）：要求用户先去 Histor
    打开一次才能恢复，是死入口。
 4. **`taskCommand` 是完整命令行**：一旦设置，`TerminalViewBase` 会跳过自动拉起 agent

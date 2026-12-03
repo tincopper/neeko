@@ -22,6 +22,20 @@ pub fn should_upgrade(current: TitleSource, incoming: TitleSource) -> bool {
     incoming >= current
 }
 
+/// 换会话（CLI 内 `new` / `/new`）之后，当前标题是否**跨会话存活**。
+///
+/// 同一 PTY 里换一条 CLI 会话时，行的身份不变、会话的内容全换：旧会话的主题不得继续冒充
+/// 新会话。唯一例外是 [`TitleSource::User`] —— 用户亲手写的名字属于**这一行**（那个终端），
+/// 不属于某一条 CLI 会话，因此换会话不改它。其余来源都是某一条会话的投影（CLI 自述 / 首条
+/// 意图 / 占位），随旧会话一起作废。
+///
+/// 这条判据与 [`should_upgrade`] 同向：自动来源永不胜过 `User`，换会话也不该成为例外。
+/// 写成函数而不是调用点的 `if`，是因为「清标题」是一处危险写入 —— 判据必须可直测、可变异。
+#[must_use]
+pub const fn survives_conversation_switch(source: TitleSource) -> bool {
+    matches!(source, TitleSource::User)
+}
+
 /// 一条候选是否配当标题；配则返回清理后的文本。
 ///
 /// 这是标题系统的**唯一准入判据**：调用点只送「来源 + 原文 + 该会话的 agent」，

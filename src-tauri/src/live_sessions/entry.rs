@@ -156,8 +156,11 @@ pub struct SessionEntry {
     /// `conversation::adapter::resume_command` 唯一的入参 —— neeko 自己的 `session_id`
     /// 对 CLI 毫无意义，拿它拼不出 `--resume`。
     ///
-    /// **不进 wire 契约**：视图不需要它（UI 不显示、也不据此派生），只有
-    /// `live_session_resume_command` 在点击时读一次。
+    /// **进 wire 契约，但只有一个方向**：视图不显示它，前端只用它铸 conversation
+    /// 定位键（`conversationIdOf`，任务面板用）；后端 `live_session_resume_command` 也读它。
+    ///
+    /// **可改绑**：CLI 在同一 PTY 里 `new` / `/new` 之后就换成了另一条会话，具体转移与
+    /// 「只认权威事件」的门槛见 [`Registry::record_native_session_id`]。
     pub native_session_id: Option<String>,
     /// 会话开始时刻。
     pub started_at: DateTime<Utc>,

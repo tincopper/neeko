@@ -1,4 +1,4 @@
-//! 通用文本原语：ANSI 转义序列剥离。
+//! 通用文本原语：ANSI 转义序列剥离 + UTF-8 安全的字符前缀截取。
 //!
 //! # 为什么在 `common` 而不是某个业务域
 //!
@@ -57,6 +57,27 @@ pub fn strip_ansi(s: &str) -> String {
     ANSI_ESCAPE.replace_all(s, "").to_string()
 }
 
+/// 按**字符**截取前缀（绝不切在 UTF-8 中间）。零分配，返回借用的切片。
+///
+/// # 为什么这是一个通用原语，而不是某个域的私有工具
+///
+/// 「截 N 个字符」只因为 **Rust 字符串是 UTF-8** 而存在，与会话 / 标题 / git 无关 ——
+/// 判据仍是本模块头那条「谁会因为什么理由改它」。它的两个当下消费者（侧栏占位标签
+/// `placeholder::short_id` 与日志短 id `live_sessions::log_id`）共同点不是业务，而是
+/// **同一个字节边界陷阱**：`&s[..8]` 在 ASCII 上正确、在 `日本語…` 上 panic。
+///
+/// 这类 panic 的代价被低估：它发生在**日志**行上，而日志行常在锁外收尾里，panic 会把
+/// 那条上报的后续步骤整条掐掉 —— 表现为「偶发没更新」，且原因与现象毫无关系
+/// （2026-12 真实缺陷：CLI 上报的原生会话 id 是外部输入，字节切片 panic）。
+///
+/// `max_chars == 0` 返回空串；`s` 短于预算时原样返回（零拷贝）。
+#[must_use]
+pub fn char_prefix(s: &str, max_chars: usize) -> &str {
+    s.char_indices()
+        .nth(max_chars)
+        .map_or(s, |(offset, _)| &s[..offset])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +132,29 @@ mod tests {
     fn empty_and_escape_only_inputs() {
         assert_eq!(strip_ansi(""), "");
         assert_eq!(strip_ansi("\x1b[0m\x1b[?25h"), "");
+    }
+
+    /// **字节边界**：这是本函数存在的理由，也是唯一能证明它「不是又一个 truncate」的判据。
+    ///
+    /// 断言的是**不 panic 且不丢字符**：`&s[..8]` 在这里会 panic（'語' 占 bytes 6..9），
+    /// 而按字节取「前 8 字节」即使不 panic 也会切出半个字符。
+    #[test]
+    fn char_prefix_never_splits_a_codepoint() {
+        let cjk = "日本語セッション";
+        assert_eq!(char_prefix(cjk, 8), cjk, "少于预算时原样返回");
+        assert_eq!(char_prefix(cjk, 2), "日本");
+        assert_eq!(char_prefix(cjk, 0), "");
+        // 混合宽度：'a' 1B + 'あ' 3B —— 按字节截 2 会切在 'あ' 中间。
+        assert_eq!(char_prefix("aあb", 2), "aあ");
+        assert_eq!(char_prefix("aあb", 1), "a");
+    }
+
+    /// 边界：短于预算、等于预算、空串、纯 ASCII。
+    #[test]
+    fn char_prefix_returns_whole_input_within_budget() {
+        assert_eq!(char_prefix("abc", 8), "abc");
+        assert_eq!(char_prefix("abcd1234", 8), "abcd1234");
+        assert_eq!(char_prefix("", 8), "");
+        assert_eq!(char_prefix("abcd12345", 8), "abcd1234");
     }
 }

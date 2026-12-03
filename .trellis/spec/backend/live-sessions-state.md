@@ -461,3 +461,43 @@ tooltip 已经给出路（装 hooks 后可改善）。
   （`agent 终端的字节不得写注册表` / `assertion failed: !agent.poll(..)`）；
   把 `agent_start` 的那行 `void post(...)` 改成注释 ⇒ 模板用例变红（说明 `strip_line_comments`
   与 handler 范围两者都真的在起作用）。
+
+### 13. 行与会话是两层身份：`new` / `/new` 后必须改绑（2026-12，任务 `12-02-live-session-new-conversation`）
+
+侧栏一行与它承载的「会话」不是同一个东西：
+
+```
+行（row）              = neeko session_id         — PTY 级，随进程树继承，一个终端一个，稳定
+  └─ 会话（conversation）= native_session_id      — CLI 级，可以换（new / /new / resume 到别的文件）
+```
+
+属于**会话**的字段：`native_session_id`、`title` / `title_source`、`turn` / `observations`、`state`。
+属于**行**的字段：`session_id`、`workspace`、`cwd`、`agent_id`、`kind`、`attribution`、
+`has_user_input`（用户用过这个终端）、`turn_count`（行的历史计数，工作项 settle 消费）。
+
+**事故**：`Registry::record_native_session_id` 曾是 first-writer-wins，注释的理由是「CLI 的同一条
+会话后续上报里 native id 不会变」—— 它把**行**当成了**会话**。`/new` 之后这条行永远指着第一个
+会话：点行恢复执行 `--resume <旧 id>` 打开旧对话（现象 A）；标题也换不掉（现象 B），因为
+`resolve_title` 的「`Prompt` 只命名一次」闸门读的是 `has_real_title()`，旧标题一直非空。
+
+**契约**（`Registry::record_native_session_id` 的真值表）：
+
+| 已记录 | 上报 | 结论 |
+| --- | --- | --- |
+| `None` | 非空 | `Recorded`：落盘，**不 bump**（UI 没有可见变化） |
+| 同一个 id | 非空 | `Unchanged`：零写入 |
+| 不同 id | 非空且**权威** | `Rebound`：原子转移 + 落盘 + **bump** |
+| 不同 id | 非空但**信息** | `Rejected`：保留旧身份 |
+
+1. **改绑只认权威事件**（`ReportAuthority`）。判据只有一份：`wiring::hooks::authoritative_signal`
+   的返回值 —— 在 `project` 里**算一次、用两次**（身份写入 + 状态分派）。信息事件携带的 id 可能
+   来自子会话（第 39 轮事故），而模板是数据，注册表不能假设数据永远对。**新接 CLI 必须先有
+   子会话门，才能把它的生命周期事件放进权威白名单**。
+2. **改绑是原子转移，不是字段级散写**（`registry::rebind_conversation`）：换 id、标题回落到构造态
+   （空串 + `Placeholder`，`upgrade_title` 仍是唯一的**文本**写点）、`turn = 0`、清空观察、非终态
+   行置 `Unverified`。`has_user_input` / `turn_count` 不动 —— 它们属于行。
+3. **顺序是契约**：改绑必须在同一个上报的标题解析**之前**。反过来的症状是 claude / codebuddy /
+   qoder（主题唯一来源 `UserPromptSubmit.prompt`）换会话后永久保留旧名字。
+4. **`User` 标题跨换会话存活**（`title::survives_conversation_switch`）：用户亲手写的名字属于这一行。
+5. **改绑要 bump**：`native_session_id` 在 wire 上（`SessionView`），前端用它铸 conversation 定位键
+   （`conversationIdOf`，任务面板用）；标题也同批变了。首次记录仍不 bump。
