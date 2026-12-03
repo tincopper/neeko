@@ -558,8 +558,18 @@ pub const fn build_edit_submenu(
   正确形状 = **平台数据用不透明类型收进适配器**：`platform/<theme>/unix.rs` 定义
   `ProbeTarget`（含 fd 等平台字段）+ 构造器接受通用类型（如 `&dyn portable_pty::MasterPty`），
   `default.rs` 给**同签名**的空类型（构造恒 `None`）；通用层只表达「有没有目标」
-  （`Option<ProbeTarget>`），零 `#[cfg]`、零 `std::os`。判据：通用文件里 grep 不到
-  `std::os::`（唯一例外是自身已 item 级门控的参数，如 `#[cfg(unix)] master_fd: Option<RawFd>`）。
+  （`Option<ProbeTarget>`），零 `#[cfg]`、零 `std::os`。
+  **机器判据：`check_platform_type_leaks`** —— 对每个 `std::os::{fd,unix,windows}` 引用求
+  「该行存活平台（模块挂载门控 ∩ 所在 `#[cfg]`）」是否被「该路径可用平台」包含：
+
+  | 写法 | 存活平台 | 结论 |
+  | --- | --- | --- |
+  | 通用文件里无门控的 `std::os::fd` | linux+macos+windows | ❌ |
+  | `#[cfg(unix)]` 函数里的 `std::os::fd` | linux+macos | ✅ |
+  | `#[cfg(windows)]` 函数里的 `std::os::unix` | windows | ❌（集合不相交） |
+  | `platform/x/unix.rs`（挂载 `#[cfg(unix)]`）里的 fd | linux+macos | ✅ |
+  | `platform/x/default.rs`（挂载 `#[cfg(not(unix))]`）里的 `std::os::fd` | windows | ❌（2026-12 的事故形态） |
+  | 父模块 `#[cfg(windows)] mod job_object;` 里的 `std::os::windows` | windows | ✅（spec 的平台专属独立模块豁免） |
 - 业务代码只依赖 `platform::<theme>::` 统一接口，删除原函数体内的 `#[cfg]` 块。
 - 单平台专属主题（macOS-only / Windows-only / Linux-only）同样适用本模式：非目标平台在独立 stub 文件（如 `default.rs`）提供同签名默认实现（返回 `Ok(None)` / no-op），`mod.rs` 保持纯声明，业务代码无条件调用。
 - 非目标平台默认 stub **必须声明为 `const fn`**（体为纯 `Ok(None)` / no-op 的常量函数），否则 clippy `missing_const_for_fn` 在 `-D warnings` 下拦截 CI；stub 文件在开发机（macOS）本地不编译，属不可见失败域，由 CI 平台矩阵兜底。

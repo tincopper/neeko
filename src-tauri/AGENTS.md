@@ -131,7 +131,7 @@ import —— 未门控会在非目标平台触发 `unused_imports`，被 clippy
 **item 级**门控 —— 整测试（平台维度上移测试名）、item 级 gated `const` / fixture（每平台一条真实腿，
 无腿平台给同签名 stub）；**禁止**把 `#[cfg]` 挂在函数体内的语句 / 裸块 / 断言 / match arm / 字段
 init 上（门控粒度 < 作用域粒度 = `unused_*` 与「断言在非目标平台静默消失」的共同温床）。
-判据 `check_platform_cfg_placement`（零容忍，已接 `pnpm lint` 与 CI）。
+判据 `check_platform_cfg_placement` / `check_platform_type_leaks`（零容忍，已接 `pnpm lint` 与 CI）。
 
 **11. 换行边界（Line-Ending Boundary）** —— Git 客户端同时面对「git 归一化视图」（blob/diff/status，
 受 `text`/`core.autocrlf` 影响时统一 LF，**确定**）与「工作区物化字节」（由平台 + git 配置决定，
