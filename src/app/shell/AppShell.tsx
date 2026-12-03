@@ -3,6 +3,7 @@ import { memo } from 'react';
 import { QuickOpenPalette } from '@/features/quick-open';
 import { StatusBar } from '@/features/status-bar';
 import { ReferencesPeekDialog, SymbolNavPalette } from '@/features/symbol-nav';
+import { UpdateTitleButton } from '@/features/updater';
 import { DockLayout, TitleBar } from '@/layout';
 import type { DockBarEntry, MoveViewHandler } from '@/layout';
 
@@ -59,7 +60,7 @@ function AppShell({
       }}
     >
       {/* ── 窗口框架 · 顶 ───────────────────────────── */}
-      <TitleBar actions={<TitleBarActions />} />
+      <TitleBar actions={<TitleBarActions />} leftActions={<UpdateTitleButton />} />
 
       {/* ── 工作区（海）：三栏可调区 + 底部固定面板宿主 ── */}
       <div className="flex-1 flex flex-col min-h-0 bg-bg-primary">

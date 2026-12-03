@@ -1,0 +1,17 @@
+/** 更新卡片的展示格式化（纯函数）。 */
+
+const MEGABYTE = 1_000_000;
+
+/** 字节数 → 人类可读（保留 1 位小数，MB 起步）。 */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  return `${(bytes / MEGABYTE).toFixed(1)} MB`;
+}
+
+/** Unix 秒 → 本地日期（`2026-12-03`）；缺失或非法返回 `null`。 */
+export function formatReleaseDate(unixSeconds: number | null): string | null {
+  if (unixSeconds === null || !Number.isFinite(unixSeconds) || unixSeconds <= 0) return null;
+  const date = new Date(unixSeconds * 1000);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString().slice(0, 10);
+}

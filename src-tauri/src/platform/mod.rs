@@ -55,4 +55,6 @@ pub mod secret_store;
 pub mod shell_launch;
 /// 系统通知投递的平台后端（macOS=UNUserNotificationCenter，含点击回流；其余回退官方插件）。
 pub mod system_notify;
+/// 更新安装形态探测（AppImage / .deb / .app / NSIS）。
+pub mod updater;
 pub mod watch_backend;

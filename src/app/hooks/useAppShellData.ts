@@ -19,6 +19,7 @@ import {
 import { useSessionBootstrap, useSessionPersistence } from '@/features/session';
 import { useAgentPreload } from '@/features/settings';
 import { useApplyProjectSkills } from '@/features/skill';
+import { useAutoUpdateCheck, useUpdaterBridge } from '@/features/updater';
 import { CLOSE_TAB_EVENT } from '@/shared/events';
 import { useKeyboardShortcuts } from '@/shared/hooks/useKeyboardShortcuts';
 import { notify } from '@/shared/store/notificationStore';
@@ -54,6 +55,9 @@ export interface UseAppShellDataResult extends AppShellData {
  */
 export function useAppShellData(): UseAppShellDataResult {
   const { config, saveConfig, customThemes, hydrated } = useAppConfigOwner();
+  // 更新域：订阅状态事件（全局一次）+ 启动/周期自动检查（偏好来自 config）。
+  useUpdaterBridge();
+  useAutoUpdateCheck(config.autoCheckUpdates !== false);
   // agent 配置缓存的启动期预热（终端在未命中时不启动 agent，见 agentStore）。
   useAgentPreload();
   // 与命令式 handler（app 层在 Provider 之外装配的入口）共用同一个映射 —— 不是第二份实现

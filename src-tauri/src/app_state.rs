@@ -15,6 +15,7 @@ use crate::project::ProjectManager;
 use crate::session::StorageManager;
 use crate::terminal::TerminalRouter;
 use crate::AppError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// Central application state holding all managers and shared resources.
@@ -151,6 +152,13 @@ pub struct AppStateWrapper {
     /// 定下来，运行期不允许被中途替换（否则「这份 state 用哪个凭据后端」在两次赋值之间
     /// 不确定，且把装配细节泄露给调用方）。
     secret_store: Arc<dyn crate::platform::secret_store::SecretStore>,
+    /// 「正在重启」标志：应用内升级安装完成后置位。
+    ///
+    /// `AppHandle::restart()` 在退出主循环时可能触发窗口 `Destroyed`，而
+    /// `Destroyed` 的默认处理是 `shutdown_background_and_exit`（清理 + `exit(0)`）——
+    /// 那会在 Tauri 拉起新进程之前杀死进程。置位后关闭协议跳过清理与退出，
+    /// 把重启交给运行时完成。
+    restarting: AtomicBool,
 }
 
 /// Workspace 解析的**完整投影**：`(项目环境, 执行目标, 已解析 Workspace 身份)`。
@@ -175,10 +183,40 @@ impl AppStateWrapper {
     /// - `finalizers`：对所有域生效的**收割器**，只在全部 task 结束后才跑。
     ///   `kill_all_live` 是整树 SIGKILL（毫秒级），与优雅域并行就会截断在途写入。
     pub fn shutdown_background_and_exit(&self) {
-        // 第一行：置「退出中」标志 —— 之后任何清理路径触发的 `unregister` 都只摘内存条目，
-        // 不删持久化行。否则「退出」会被写成「用户删光了所有会话」，下次启动侧栏为空。
         self.live_sessions.begin_shutdown();
+        let (tasks, finalizers) = self.cleanup_tasks();
+        crate::common::shutdown::run_cleanup_and_exit(tasks, finalizers);
+    }
 
+    /// 只关闭后台服务、**不退出进程**（应用内升级安装前使用）。
+    ///
+    /// 与 [`Self::shutdown_background_and_exit`] 共用同一份任务表；`begin_shutdown`
+    /// 是幂等的原子置位，清理任务本身也按「取走句柄」或「关闭已空集合」设计，
+    /// 因此重复调用安全（`app.restart()` 触发的 `Destroyed` 会再进一次退出路径）。
+    pub fn shutdown_background(&self) {
+        self.live_sessions.begin_shutdown();
+        let (tasks, finalizers) = self.cleanup_tasks();
+        crate::common::shutdown::run_cleanup_phases(tasks, finalizers);
+    }
+
+    /// 标记「正在重启」：关闭协议据此跳过 `shutdown_background_and_exit`。
+    pub fn mark_restarting(&self) {
+        self.restarting.store(true, Ordering::SeqCst);
+    }
+
+    /// 是否已进入应用内升级后的重启流程。
+    #[must_use]
+    pub fn is_restarting(&self) -> bool {
+        self.restarting.load(Ordering::SeqCst)
+    }
+
+    /// 构造两阶段清理任务表（各域收尾 → 收割器）。
+    fn cleanup_tasks(
+        &self,
+    ) -> (
+        Vec<crate::common::shutdown::CleanupTask>,
+        Vec<crate::common::shutdown::CleanupTask>,
+    ) {
         let terminal_manager = self.terminal_router.local().clone();
         let remote_terminal_manager = self.terminal_router.remote().clone();
         let watcher_manager = self.watcher_manager.clone();
@@ -251,7 +289,7 @@ impl AppStateWrapper {
             Box::new(crate::common::executor::kill_all_live),
         )];
 
-        crate::common::shutdown::run_cleanup_and_exit(tasks, finalizers);
+        (tasks, finalizers)
     }
 
     /// 存入 HTTP 服务端句柄（setup 阶段由 agent-hooks boot 成功后调用一次）。
@@ -774,6 +812,7 @@ impl AppStateWrapper {
             team_reaper: Arc::new(Mutex::new(None)),
             main_window: RwLock::new(None),
             secret_store,
+            restarting: AtomicBool::new(false),
         }
     }
 

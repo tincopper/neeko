@@ -77,6 +77,8 @@ pub mod task;
 pub mod terminal;
 /// Theme synchronization for agents and terminals.
 pub mod theme;
+/// 应用内版本更新（检查 / 下载验签 / 安装重启）。
+pub mod updater;
 /// 统一任务中心（Local Provider 工作项 + 执行记录）。
 pub mod work_items;
 
@@ -124,6 +126,11 @@ macro_rules! neeko_invoke_handler {
             // ── app lifecycle ────────────────────────────────────────────────
             $crate::about::commands::get_app_info,
             $crate::app::commands::confirm_app_exit,
+            // ── updater ──────────────────────────────────────────────────────
+            $crate::updater::commands::updater_get_status,
+            $crate::updater::commands::updater_check,
+            $crate::updater::commands::updater_download,
+            $crate::updater::commands::updater_install_and_restart,
             // ── terminal ─────────────────────────────────────────────────────
             $crate::terminal::commands::create_terminal_session,
             $crate::terminal::commands::close_terminal_session,

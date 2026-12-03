@@ -10,6 +10,23 @@ import { applyConfigSave, persistConfigSave } from '@/features/settings/api/appC
 import { __resetConfigWriteGateForTests } from '@/shared/utils/configWriteGate';
 
 describe('appConfigNormalize', () => {
+  describe('normalizeLoadedConfig — 更新偏好', () => {
+    it('默认开启自动检查', () => {
+      const { config } = normalizeLoadedConfig({});
+      expect(config.autoCheckUpdates).toBe(true);
+    });
+
+    it('保留用户关闭自动检查的选择', () => {
+      const { config } = normalizeLoadedConfig({ autoCheckUpdates: false });
+      expect(config.autoCheckUpdates).toBe(false);
+    });
+
+    it('非法值回落为默认开启', () => {
+      const { config } = normalizeLoadedConfig({ autoCheckUpdates: 'yes' });
+      expect(config.autoCheckUpdates).toBe(true);
+    });
+  });
+
   describe('normalizeLoadedConfig — 未建模键保留（回归 2026-10-16）', () => {
     /**
      * 这是本次修复的**核心判据**。`config.json` 是多域共享文件，而 `save_config` 是

@@ -51,6 +51,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   enableDevTools: false,
   autoLocateFileOnTabSwitch: true,
   editorGitChangeHighlight: true,
+  autoCheckUpdates: true,
   watcherExclude: [],
   lsp: {
     autoStart: 'onFirstFile',
@@ -207,6 +208,10 @@ export function normalizeLoadedConfig(loaded: unknown): LoadedAppConfig {
       typeof saved.editorGitChangeHighlight === 'boolean'
         ? saved.editorGitChangeHighlight
         : DEFAULT_CONFIG.editorGitChangeHighlight,
+    autoCheckUpdates:
+      typeof saved.autoCheckUpdates === 'boolean'
+        ? saved.autoCheckUpdates
+        : DEFAULT_CONFIG.autoCheckUpdates,
     watcherExclude: Array.isArray(saved.watcherExclude)
       ? saved.watcherExclude.filter((p): p is string => typeof p === 'string')
       : (DEFAULT_CONFIG.watcherExclude ?? []),

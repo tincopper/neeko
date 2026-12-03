@@ -53,9 +53,16 @@ pub(crate) fn on_window_event(
             }
         }
         tauri::WindowEvent::Destroyed => {
-            window
-                .state::<AppStateWrapper>()
-                .shutdown_background_and_exit();
+            let state = window.state::<AppStateWrapper>();
+            // 应用内升级：安装完成后由 `AppHandle::restart()` 拉起新进程。此时清理已跑过，
+            // 再走一次 `shutdown_background_and_exit` 会在新进程起来之前 `exit(0)`。
+            if state.is_restarting() {
+                log::info!(
+                    "window destroyed during update restart; leaving process takeover to runtime"
+                );
+                return;
+            }
+            state.shutdown_background_and_exit();
         }
         _ => {}
     }

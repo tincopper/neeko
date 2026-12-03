@@ -2,6 +2,7 @@ import React from 'react';
 
 import neekoIcon from '@/assets/neeko-icon.png';
 import { useAppInfo } from '@/features/settings/hooks/useAppInfo';
+import { UpdateSection } from '@/features/updater';
 
 /** About 页键值行（value 为独立文本节点，便于测试与样式控制）。 */
 const InfoRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
@@ -42,6 +43,14 @@ function AboutPanel() {
             </div>
           </div>
 
+          <h4 className="text-[0.8em] font-semibold uppercase tracking-wide text-text-muted mt-5 mb-1">
+            Updates
+          </h4>
+          <UpdateSection />
+
+          <h4 className="text-[0.8em] font-semibold uppercase tracking-wide text-text-muted mt-5 mb-1">
+            Application
+          </h4>
           <InfoRow label="Version" value={state.info.version} />
           <InfoRow label="Identifier" value={state.info.identifier} />
           <InfoRow label="Tauri" value={state.info.tauriVersion} />

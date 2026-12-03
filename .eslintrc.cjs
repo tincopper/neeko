@@ -11,7 +11,7 @@ const FEATURE_DIRS = [
   'conversation', 'dock-tabs', 'editor', 'file', 'git', 'library', 'live-sessions',
   'lsp', 'notification', 'project',
   'quick-open', 'runner', 'search', 'session', 'settings', 'skill', 'status-bar',
-  'symbol-nav', 'task', 'terminal', 'theme', 'work-items',
+  'symbol-nav', 'task', 'terminal', 'theme', 'updater', 'work-items',
 ];
 // except 相对 from（feature 根）解析。store/types/api 兼容单文件与目录形态。
 const FIREWALL_EXCEPT = [

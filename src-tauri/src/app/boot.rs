@@ -27,6 +27,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
+        // 应用内更新：下载与 minisign 验签由插件完成，配置见 `tauri.conf.json` 的
+        // `plugins.updater`（endpoints / pubkey）。
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol("neeko", crate::browser::uri_scheme::create_handler())
         .manage(Arc::clone(&library_store))
         .manage(AppStateWrapper::new_with_library_store(library_store))
@@ -96,6 +99,15 @@ fn on_setup(app: &tauri::App) {
     let state = app.handle().state::<AppStateWrapper>();
 
     inject_main_window(app, &state);
+
+    // 应用内更新：网关 + 状态广播 sink。检查时机由前端决定（启动后延迟），
+    // 这里只把对象交给 Tauri 托管，不做任何 IO。
+    let updater_handle = app.handle().clone();
+    app.manage(Arc::new(crate::updater::AppUpdater::new(
+        crate::updater::TauriGateway::new(updater_handle.clone()),
+        Arc::new(crate::updater::TauriStatusSink::new(updater_handle)),
+        crate::platform::updater::install_mode(),
+    )));
 
     // 侧栏列表恢复：只把持久化行回填成 `Stopped` 条目 —— **不**建 tab、**不**起进程，
     // 进程恢复发生在用户点击那一行之后（`useActivateSession`）。不 emit：前端尚未挂载，

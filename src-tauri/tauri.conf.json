@@ -17,7 +17,9 @@
       "assetProtocol": {
         "enable": true,
         "scope": {
-          "allow": ["**"],
+          "allow": [
+            "**"
+          ],
           "requireLiteralLeadingDot": false
         }
       }
@@ -51,6 +53,19 @@
     "copyright": "Copyright © 2024 汤圆（Tincopper）. All rights reserved.",
     "macOS": {
       "signingIdentity": null
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENBMjgyRDc2NDc3OUZCODkKUldTSiszbEhkaTBveW41UGFvTW1UUGhobFhIYk5ZY1NqdUVZNDFoc2FHaUZ1TDFlTHFCd3VTN2EK",
+      "endpoints": [
+        "https://github.com/tincopper/neeko/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

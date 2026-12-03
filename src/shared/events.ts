@@ -22,6 +22,10 @@ export const GIT_CHANGED_EVENT = 'git-changed';
  *（与 `src-tauri/src/git/events.rs` 常量保持同步） */
 export const GIT_OPERATION_OUTPUT_EVENT = 'git-operation-output';
 
+/** 应用内更新状态快照（整体替换）
+ *（与 `src-tauri/src/updater/events.rs` 常量保持同步）：`updater://status` */
+export const UPDATER_STATUS_EVENT = 'updater://status';
+
 /** 应用关闭请求事件（后端阻止关闭后通知前端弹「确认退出」框）：`app-close-requested` */
 export const APP_CLOSE_REQUESTED_EVENT = 'app-close-requested';
 
