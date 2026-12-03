@@ -30,8 +30,6 @@
     "test:fe:coverage": "vitest run --coverage",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "test:rust:coverage": "cargo llvm-cov --manifest-path src-tauri/Cargo.toml --summary-only --fail-under-lines 60",
-    "test:host": "bash tools/java-host/test.sh",
-    "build:host": "bash tools/java-host/build.sh",
     "test:coverage": "python3 tools/guards/run.py run --stage manual",
     "check": "python3 tools/guards/run.py run --stage local --jobs auto",
     "check:quick": "python3 tools/guards/quick.py",

@@ -23,7 +23,7 @@ use crate::AppStateWrapper;
 pub(crate) struct DapContext<'a> {
     /// 项目上下文（项目根 / 执行环境 / 配置读取）。
     pub(crate) state: &'a AppStateWrapper,
-    /// 会话注册表（所有权 + debuggee 生命周期）。
+    /// 会话注册表（会话所有权与查找）。
     pub(crate) sessions: &'a SessionRegistry,
     /// 断点仓储（per-project 状态，单锁）。
     pub(crate) breakpoints: &'a BreakpointStore,

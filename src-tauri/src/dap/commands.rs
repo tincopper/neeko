@@ -13,8 +13,8 @@ use super::events::{DapEventSink, TauriEventSink};
 use super::launch_config;
 use super::project_context;
 use super::types::{
-    BreakpointLine, BreakpointSpec, DapSessionInfo, DebugBuildOutput, JavaDebugTarget,
-    JavaJdtlsTarget, LaunchConfig, StackFrameDto, VariableDto,
+    BreakpointLine, BreakpointSpec, DapSessionInfo, DebugBuildOutput, JavaJdtlsTarget,
+    LaunchConfig, StackFrameDto, VariableDto,
 };
 use crate::common::types::FileContent;
 use crate::AppError;
@@ -292,52 +292,10 @@ pub async fn debug_build_test_binary(
     .await
 }
 
-/// Java attach-first 调试：spawn 测试 JVM（Console Launcher + jdwp suspend=y，
-/// `target.command` 由前端 buildJavaDebugCommand 构造）→ 解析 jdwp 端口 →
-/// JavaAdapter attach 会话。编排在 Java 语言后端（`adapter::java::backend`），
-/// JVM 生命周期随会话清理。
-/// `target.classpath` 为 debuggee 运行时 classpath 条目（前端 buildJavaClasspathEntries），
-/// 供 host 解析库源码。`worktree_path` = 执行单元根（激活 worktree / 主仓）——
-/// cwd 校验基准与适配器 workspace（worktree 可在项目根之外）。
-#[tauri::command]
-pub async fn debug_java_attach(
-    project_id: String,
-    worktree_path: Option<String>,
-    target: JavaDebugTarget,
-    state: State<'_, AppStateWrapper>,
-    app: AppHandle,
-) -> Result<DapSessionInfo, AppError> {
-    match state
-        .dap_manager
-        .start_language_debug(
-            &state,
-            event_sink(app),
-            crate::dap::adapter::DebugRequest::JavaAttach {
-                project_id,
-                worktree_path,
-                target,
-            },
-        )
-        .await?
-    {
-        // A 路径 attach-first：成功即会话（无 Warming/Unavailable 分支 —— 探测在 plan 内，
-        // 不可用以 Err 上抛）。
-        crate::dap::adapter::DebugStartOutcome::Session { session } => Ok(session),
-        crate::dap::adapter::DebugStartOutcome::Warming { detail } => Err(AppError::Dap(format!(
-            "java debug warming unexpectedly: {detail}"
-        ))),
-        crate::dap::adapter::DebugStartOutcome::Unavailable { message, .. } => {
-            Err(AppError::Dap(message))
-        }
-    }
-}
-
 /// B'（JDTLS 后端）调试：能力探测 → 直连 JDTLS 内 DAP 端口 → `launch`。
 ///
 /// 只做参数接收 + 调度（编排在 [`DapManager::start_language_debug`]）。结果三态
-/// （`session` / `warming` / `unavailable`）**不含自动换引擎**：不可用时由前端按
-/// `staticallyDetectable` 决定"一次性询问改用 Host"还是"报错 + 显式入口"；
-/// A（host）路径仍走 `debug_java_attach`。
+/// （`session` / `warming` / `unavailable`）：不可用时前端提示等待/安装 Java 语言服务器后重试。
 #[tauri::command]
 pub async fn debug_java_start(
     project_id: String,

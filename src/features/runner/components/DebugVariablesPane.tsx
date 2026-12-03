@@ -8,7 +8,6 @@ import { buildScrollKey } from '@/shared/utils/scrollMemory';
 
 import { selectedSessionForProject } from '../store/debug/sessionSelectors';
 import { useDebugStore } from '../store/debugStore';
-import { useJavaDebugStore } from '../store/javaDebugStore';
 import type { VariableDto } from '../types';
 import type { VariableRow } from '../variableTree';
 import { buildVariableRows } from '../variableTree';
@@ -113,8 +112,6 @@ function DebugVariablesPane() {
   const expandedRefs = record?.expandedRefs ?? EMPTY_REFS;
   const loadingRefs = record?.loadingRefs ?? EMPTY_REFS;
   const varErrors = record?.varErrors ?? EMPTY_ERRORS;
-  const backendLabelForSession = useJavaDebugStore((s) => s.backendLabelForSession);
-  const javaBackendLabel = backendLabelForSession(session?.sessionId ?? null);
   const scrollRef = useScrollMemory<HTMLDivElement>(
     buildScrollKey('panel.debug.variables', projectId),
   );
@@ -123,10 +120,6 @@ function DebugVariablesPane() {
 
   const live = !!session && session.status !== 'terminated' && session.status !== 'ended';
   const isStopped = live && session?.status === 'stopped';
-  // host 后端的求值恒降级（NoopProviders）→ 直接禁用输入并说明原因，
-  // 而不是让用户敲了表达式才收到错误（能力受限必须可见）。
-  const evaluationAvailable = javaBackendLabel === null || javaBackendLabel === 'jdtls';
-
   const variableRows = useMemo(
     () => buildVariableRows(variables, childrenByRef, expandedRefs, loadingRefs, varErrors),
     [variables, childrenByRef, expandedRefs, loadingRefs, varErrors],
@@ -152,14 +145,8 @@ function DebugVariablesPane() {
           onKeyDown={(e) => {
             if (e.key === 'Enter') void handleEval();
           }}
-          placeholder={
-            !evaluationAvailable
-              ? `Expression evaluation needs the JDTLS backend (current: ${javaBackendLabel})`
-              : isStopped
-                ? 'Evaluate expression…'
-                : 'Evaluate when paused'
-          }
-          disabled={!isStopped || !evaluationAvailable}
+          placeholder={isStopped ? 'Evaluate expression…' : 'Evaluate when paused'}
+          disabled={!isStopped}
           className="flex-1 min-w-0 bg-transparent text-[var(--font-size)] text-text-primary placeholder:text-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue disabled:opacity-40 font-mono"
         />
       </div>

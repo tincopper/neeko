@@ -61,31 +61,6 @@ export function dapStartSessionConfig(
   return invoke<DapSessionInfo>('dap_start_session_config', { projectId, worktreePath, config });
 }
 
-/** `debug_java_attach` 的 nested target（Rust `JavaDebugTarget`；IPC 契约为 camelCase）。 */
-export interface JavaAttachTarget {
-  /** 已就绪的 debuggee shell 命令（前端 `buildJavaDebugCommand` 产物）。 */
-  command: string;
-  /** 运行目录（模块根）。 */
-  cwd: string;
-  /** 会话显示名中的用例名。 */
-  testName: string;
-  /** debuggee 运行时 classpath 条目。 */
-  classpath: string[];
-}
-
-/** Java attach-first（J3）：后端 spawn 测试 JVM（jdwp suspend=y）→ 解析端口 → attach 会话。
- *  `classpath` 为 debuggee 运行时 classpath 条目：随 attach 载荷的 `sourcePaths`
- *  送达 host，供其解析第三方库 / JDK 源码。
- *  `worktreePath` = 执行单元根（激活 worktree / 项目根）；后端用它做 cwd 校验基准
- *  与适配器 workspace（worktree 可在项目根之外）。 */
-export function debugJavaAttach(
-  projectId: ProjectId,
-  worktreePath: string | null,
-  target: JavaAttachTarget,
-): Promise<DapSessionInfo> {
-  return invoke<DapSessionInfo>('debug_java_attach', { projectId, worktreePath, target });
-}
-
 export function dapStopSession(sessionId: string): Promise<void> {
   return invoke('dap_stop_session', { sessionId });
 }

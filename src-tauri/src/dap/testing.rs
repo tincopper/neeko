@@ -92,7 +92,7 @@ impl DapFixture {
         .await
         .expect("fixture: connect session");
         let id = session.session_id.clone();
-        self.sessions.insert(session, None).await;
+        self.sessions.insert(session).await;
         id
     }
 }

@@ -95,17 +95,11 @@ export interface ConsoleLine {
 /** Which pane is focused in the bottom debug panel. */
 export type DebugPanelTab = 'session' | 'console' | 'breakpoints';
 
-/** `dap.javaBackend` 的取值：唯一定义在 `@/shared/types`，此处重导出以保持既有导入路径。 */
-export type { JavaDebugBackend } from '@/shared/types';
-
-/** Java 调试会话实际走的后端标注（`null` = 非 Java 会话）。 */
-export type JavaBackendLabel = 'jdtls' | 'host' | 'host (fallback)';
-
 /**
  * B'（JDTLS 后端）的调试目标。
  *
- * `mainClass` / `args` 由**唯一一份**用例身份 → 启动参数构造逻辑产出（Run/Debug 同源，
- * 与 `debugJavaAttach` 共用同一构造器），Rust 侧只补真机 classpath 与 Console Launcher jar。
+ * `mainClass` / `args` 由**唯一一份**用例身份 → 启动参数构造逻辑产出（Run/Debug 同源），
+ * Rust 侧只补真机 classpath 与 Console Launcher jar。
  */
 export interface JavaJdtlsTarget {
   /** 能力探测用的类（测试类或 main 类 FQCN）。 */

@@ -189,7 +189,6 @@ mod tests {
             cwd: Some("${workspaceFolder}".into()),
             args: vec!["-m".into(), "com.example.CalcTest#testAdd".into()],
             mode: None,
-            port: None,
             pre_launch_task: None,
             stop_on_entry: Some(false),
             classpath: vec!["/abs/target/test-classes".into()],

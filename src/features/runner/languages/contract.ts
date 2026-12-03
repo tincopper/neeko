@@ -41,7 +41,7 @@ export type ReadTextProbe = (absPath: string) => Promise<string | null>;
 /** 用例点击直跑（不弹菜单）；`false` → 弹 Run/Debug 菜单。 */
 export interface RunCapabilities {
   readonly directRun: boolean;
-  /** Debug 通道：`attach`（Java attach-first）/ `native`（lldb·dlv）/ `null`（无 Debug）。 */
+  /** Debug 通道：`attach`（Java → 外部 DAP 端点）/ `native`（lldb·dlv）/ `null`（无 Debug）。 */
   readonly debug: 'attach' | 'native' | null;
 }
 
@@ -215,7 +215,7 @@ export interface UiHooks {
 export interface DebugHooks {
   /** adapter 不可用时的安装指引（面向用户）。 */
   adapterHint(): string;
-  /** 是否跳过 adapter 存在性门控（Java：走 JDTLS 后端时不需要 host jar）。 */
+  /** 是否跳过 adapter 存在性门控（Java：调试由 JDTLS 提供，无独立适配器进程）。 */
   skipAdapterGate?(configType: string): Promise<boolean>;
   /**
    * 会话输出逐行不变式检查（Java：Console Launcher 汇总「0 用例」→ 必须终止会话，

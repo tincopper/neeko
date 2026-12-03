@@ -5,7 +5,7 @@
 清单** —— 那曾经是一份与 `gates.json` 重复、必然漂移的清单。只有「改动文件的单元测试」
 需要改动集这个机制，故这一层单独测。
 
-测试只覆盖**决策逻辑**，不真的调用 vitest / test:host —— 那会让单测跑几十秒，并把
+测试只覆盖**决策逻辑**，不真的调用 vitest —— 那会让单测跑几十秒，并把
 「工具装没装」变成测试前提（本仓 `check_gate_topology` A5 事故的教训：护栏读真实文件 →
 夹具缺该文件 → 20 条测试全 ERROR）。但**执行上下文必须测**：`run_step` 的历史缺陷
 （不传 cwd、不建模超时/工具缺失）正是「全 mock 掉 subprocess 就看不见」的那一类。
@@ -46,13 +46,6 @@ class PlanTest(unittest.TestCase):
         """测试文件本身也是前端改动（`vitest related` 实测会跑它自己）。"""
         self.assertEqual(self.kinds(["src/x/__tests__/a.test.ts"]), ["frontend_tests"])
 
-    def test_java_host_change_declares_the_test_gap_instead_of_running_it(self):
-        """`test:host` 是重量级档的（用户决定）—— 它只被 test_host / build_host 覆盖，
-        所以排除后必须**显式声明缺口**，不能静默跳过，否则「绿」会被读成「都查过了」。"""
-        result = quick.plan(["tools/java-host/src/Foo.java"])
-        self.assertEqual(result.steps, [])
-        self.assertTrue(any("test:host" in n for n in result.notes))
-
     def test_rust_change_declares_the_test_gap_instead_of_silently_skipping(self):
         """Rust 无 import 图，推不出该跑哪些测试 —— 必须说出来，不能让「绿」被读成「都查过了」。"""
         result = quick.plan(["src-tauri/src/lib.rs"])
@@ -62,15 +55,11 @@ class PlanTest(unittest.TestCase):
     def test_rust_gap_is_not_declared_when_no_rust_changed(self):
         self.assertEqual(quick.plan(["src/a.ts"]).notes, [])
 
-    def test_java_host_gap_is_not_declared_when_not_touched(self):
-        self.assertEqual(quick.plan(["src/a.ts"]).notes, [])
-
     def test_mixed_change_collects_every_applicable_step(self):
-        kinds = self.kinds(["src/a.ts", "tools/java-host/x.java", "src-tauri/src/lib.rs"])
+        kinds = self.kinds(["src/a.ts", "src-tauri/src/lib.rs"])
         self.assertEqual(kinds, ["frontend_tests"])
-        # 两侧的缺口各自声明一条，不互相吞掉。
-        result = quick.plan(["tools/java-host/x.java", "src-tauri/src/lib.rs"])
-        self.assertEqual(len(result.notes), 2)
+        result = quick.plan(["src/a.ts", "src-tauri/src/lib.rs"])
+        self.assertEqual(len(result.notes), 1)
 
     def test_unrelated_files_produce_no_steps(self):
         self.assertEqual(quick.plan(["docs/x.md", "package.json"]).steps, [])
@@ -103,19 +92,6 @@ class PlanTest(unittest.TestCase):
         """Windows 上 git 可能给出反斜杠路径 —— 归一后才判，否则会漏报（前端改动不被测）。"""
         self.assertTrue(quick._is_frontend("src\\features\\a.ts"))
         self.assertFalse(quick._is_frontend("src-tauri\\src\\agent\\hooks\\templates\\t.ts"))
-
-    def test_java_host_classification_normalizes_windows_separators(self):
-        """**前缀型**判据必须归一反斜杠 —— 与 `_is_rust`（纯后缀）不同。
-
-        `_is_java_host` 判的是「以 JAVA_HOST_DIR 开头」，而 Windows 上
-        编辑器/手工传参可能给 `tools\\java-host\\x.java`；不归一则 `startswith` 判假，
-        Java host 改动被静默排除出测试计划（假失败）。
-
-        反证：把 `_is_java_host` 的 `.replace("\\\\", "/")` 去掉，本用例必红。
-        """
-        self.assertTrue(quick._is_java_host("tools\\java-host\\x.java"))
-        self.assertTrue(quick._is_java_host("tools/java-host/x.java"))
-        self.assertFalse(quick._is_java_host("src\\a.java"))
 
     def test_kinds_are_unique_so_they_can_be_used_as_dispatch_keys(self):
         kinds = self.kinds(["src/a.ts", "src/b.tsx"])
@@ -151,11 +127,10 @@ class StaticChecksTest(unittest.TestCase):
     def test_no_heavy_gate_is_invoked_from_this_module(self):
         """轻量档不许拉起重量级门禁命令 —— 那是 push 的事。
 
-        回归：本模块曾跑 `pnpm test:host`（用户判定为重量级，已排除）。`.rs` 的
-        `cargo test` 同理不做（只看 `RUST_TEST_GAP` 声明）。
+        `.rs` 的 `cargo test` 同理不做（只看 `RUST_TEST_GAP` 声明）。
         """
         source = pathlib.Path(quick.__file__).read_text(encoding="utf-8")
-        for forbidden in ("test:host", "test:fe", "test:rust", "cargo", "build:host"):
+        for forbidden in ("test:fe", "test:rust", "cargo"):
             self.assertNotIn(
                 f'("{forbidden}"',
                 source,

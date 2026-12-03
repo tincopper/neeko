@@ -635,9 +635,6 @@ assert!(!matches!(err, AppError::Unsupported(_)));  // 覆写仍在
 **顺带代价**：真进程用例还会把 `STARTUP_TIMEOUT`(10s) + 命令发现重试(8×250ms) 拖进单元
 测试的墙钟——修掉后该用例 0.78s → 0.01s。
 
-**例外**：`tools/java-host/test.sh` 这类**明确标注**为 host 集成测试（`test:host` 独立 gate）
-的入口不受本条约束。
-
 ### 8. 对 `include_str!` 嵌入的正文做跨行断言（Windows CI 必挂）
 
 `include_str!` 嵌进二进制的是**宿主工作区的字节**。Windows 上 `core.autocrlf=true` 的 checkout

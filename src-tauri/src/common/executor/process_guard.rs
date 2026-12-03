@@ -1,8 +1,7 @@
 //! 子进程清理守卫：信号触发 + reaper 收敛 + RAII 兜底。
 //!
 //! 与 [`CommandExecutor::into_wait_and_kill`](super::CommandExecutor::into_wait_and_kill)
-//! 配套使用。DAP 的两类子进程（debug adapter 本体、Java attach-first 的
-//! debuggee 测试 JVM）共用同一生命周期模型：
+//! 配套使用。DAP 的适配器子进程（spawn 形态）使用该生命周期模型：
 //!
 //! - `terminate` 是**异步**的 —— 旧实现在 async 上下文用
 //!   `std::sync::mpsc::recv_timeout` 同步等待，最长 2s 堵住 tokio worker；

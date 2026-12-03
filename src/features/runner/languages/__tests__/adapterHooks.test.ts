@@ -8,10 +8,10 @@ import { adapterHookFor } from '../registry';
  * 会话生命周期钩子的 characterization 测试（方案 B 阶段 4）。
  *
  * 这些判定原先硬编码在通用 `debugStore` 里（`config.type === 'go' | 'java'` 三语言文案分支 +
- * `javaBackendLabel === 'jdtls'` 零命中终止），**当时无任何测试覆盖**。迁到语言模块前先钉住
+ * 后端标签零命中终止），**当时无任何测试覆盖**。迁到语言模块前先钉住
  * 行为，避免搬迁时静默改变：
  * 1. adapter 文案/门控按 DAP `type` 取（未登记 type → `null`，调用方走通用兜底文案）；
- * 2. 「0 用例」不变式只在 JDTLS 后端成立、且同一会话只报一次。
+ * 2. 「0 用例」不变式对 JDTLS 会话成立、且同一会话只报一次。
  */
 describe('adapterHookFor — DAP type → 语言模块', () => {
   it('java / go 直连；lldb 与 codelldb 都归 Rust', () => {
@@ -34,8 +34,12 @@ describe('adapterHookFor — DAP type → 语言模块', () => {
     expect(new Set(hints).size).toBe(3);
   });
 
-  it('仅 Java 声明 adapter 门控跳过（JDTLS 后端不需要 host jar）', () => {
-    expect(adapterHookFor('java')?.debugHooks?.skipAdapterGate).toBeTypeOf('function');
+  it('仅 Java 恒跳过 adapter 门控（JDTLS 提供调试，无独立适配器进程）', async () => {
+    const skip = adapterHookFor('java')?.debugHooks?.skipAdapterGate;
+    expect(skip).toBeTypeOf('function');
+    // 恒 true：通用层不再对 Java 发起 adapter 存在性探测。
+    await expect(skip?.('java')).resolves.toBe(true);
+    await expect(skip?.('junit')).resolves.toBe(true);
     expect(adapterHookFor('go')?.debugHooks?.skipAdapterGate).toBeUndefined();
     expect(adapterHookFor('lldb')?.debugHooks?.skipAdapterGate).toBeUndefined();
   });
@@ -44,36 +48,18 @@ describe('adapterHookFor — DAP type → 语言模块', () => {
 describe('javaConsoleInvariant — Console Launcher「0 用例」不变式', () => {
   const zeroSummaryLine = 'Thanks for using JUnit! Support its maintenance by becoming a sponsor!';
 
-  it('非 JDTLS 后端 → 不干预（host 路径有自己的失败呈现）', () => {
-    expect(
-      javaConsoleInvariant('0 tests found', { backendLabel: 'host', alreadyReported: false }),
-    ).toBeNull();
-    expect(
-      javaConsoleInvariant('0 tests found', { backendLabel: null, alreadyReported: false }),
-    ).toBeNull();
-  });
-
   it('JDTLS 后端 + 已报过 → 不再重复（一次语义由闩锁保证）', () => {
-    expect(
-      javaConsoleInvariant('0 tests found', { backendLabel: 'jdtls', alreadyReported: true }),
-    ).toBeNull();
+    expect(javaConsoleInvariant('0 tests found', true)).toBeNull();
   });
 
   it('JDTLS 后端 + 非零命中汇总行 → null（普通输出不触发终止）', () => {
-    expect(
-      javaConsoleInvariant('2 tests found', { backendLabel: 'jdtls', alreadyReported: false }),
-    ).toBeNull();
+    expect(javaConsoleInvariant('2 tests found', false)).toBeNull();
     // 该行本身是 Console Launcher 的常规文案（不含「0 tests」汇总），不得误判。
-    expect(
-      javaConsoleInvariant(zeroSummaryLine, { backendLabel: 'jdtls', alreadyReported: false }),
-    ).toBeNull();
+    expect(javaConsoleInvariant(zeroSummaryLine, false)).toBeNull();
   });
 
   it('JDTLS 后端 + 命中汇总行 → 终止会话并给出可自助的原因', () => {
-    const verdict = javaConsoleInvariant('[         0 tests found          ]', {
-      backendLabel: 'jdtls',
-      alreadyReported: false,
-    });
+    const verdict = javaConsoleInvariant('[         0 tests found          ]', false);
     expect(verdict?.stop).toBe(true);
     expect(verdict?.message).toContain('No tests were discovered for the requested selector');
   });

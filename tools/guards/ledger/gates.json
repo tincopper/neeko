@@ -109,17 +109,6 @@
       "fix_hint": "按 cargo test 失败用例修实现；新增行为必须补测试（TDD 红线）"
     },
     {
-      "id": "test_host",
-      "title": "Java 调试 host 自检（需 JDK；非 POSIX 平台显式跳过）",
-      "argv": ["pnpm", "test:host"],
-      "kind": "test",
-      "stages": ["local", "push"],
-      "platforms": ["linux", "macos"],
-      "budget_ms": 300000,
-      "scopes": ["tools/java-host/"],
-      "fix_hint": "按 test.sh 输出修 host 实现；缺 JDK 时脚本会自报跳过原因（metrics 可见）"
-    },
-    {
       "id": "test_fe_coverage",
       "title": "前端测试 + 覆盖率地板（vitest --coverage）",
       "argv": ["pnpm", "test:fe:coverage"],
@@ -151,18 +140,6 @@
         "package.json"
       ],
       "fix_hint": "补 Rust 测试抬回 --fail-under-lines 地板；地板定义在 package.json，故 package.json 也在 scope 内"
-    },
-    {
-      "id": "build_host",
-      "title": "Java host 构建 + 自检（build.sh，需 JDK）",
-      "argv": ["pnpm", "build:host"],
-      "kind": "test",
-      "stages": ["ci"],
-      "ci_job": "java-host-check",
-      "platforms": ["linux", "macos"],
-      "budget_ms": 600000,
-      "scopes": ["tools/java-host/"],
-      "fix_hint": "按 build.sh 输出修 host 构建；build.sh 第 3 步即 test.sh 自检"
     }
   ]
 }

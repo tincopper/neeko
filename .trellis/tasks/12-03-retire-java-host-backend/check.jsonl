@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "核对 Java 调试契约与删除后一致"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量门禁"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门禁"}
+{"file": ".trellis/spec/unit-test/index.md", "reason": "测试覆盖要求"}
+{"file": ".trellis/spec/security/index.md", "reason": "删除命令后 capabilities 与 IPC 面无残留"}

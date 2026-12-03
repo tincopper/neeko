@@ -2,7 +2,6 @@ import { Bell, Plug } from 'lucide-react';
 import React from 'react';
 
 import {
-  Bug,
   AppearanceIcon,
   CodeIcon,
   EditorIcon,
@@ -19,7 +18,6 @@ export type NavCategory =
   | 'agents'
   | 'ide'
   | 'git'
-  | 'debug'
   | 'shortcuts'
   | 'appearance'
   | 'lsp'
@@ -75,11 +73,6 @@ export const NAV_ITEMS: NavItem[] = [
     id: 'git',
     label: 'Git',
     icon: React.createElement(GitLogoIcon, { size: 16 }),
-  },
-  {
-    id: 'debug',
-    label: 'Debug',
-    icon: React.createElement(Bug, { size: 16 }),
   },
   {
     id: 'shortcuts',

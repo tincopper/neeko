@@ -24,10 +24,9 @@ export function isZeroTestSummary(line: string): boolean {
  */
 export function javaConsoleInvariant(
   line: string,
-  state: { backendLabel: string | null; alreadyReported: boolean },
+  alreadyReported: boolean,
 ): { stop: true; message: string } | null {
-  // 只在 JDTLS 后端成立：host（自写 adapter）路径的启动失败有自己的呈现。
-  if (state.backendLabel !== 'jdtls' || state.alreadyReported) return null;
+  if (alreadyReported) return null;
   if (!isZeroTestSummary(line)) return null;
   return {
     stop: true,

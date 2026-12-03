@@ -141,9 +141,9 @@ class CiTopologyTest(unittest.TestCase):
         self.assertEqual(self.check(gates, ci).verdict, PASS)
 
     def test_prefix_command_does_not_satisfy_a_longer_script(self):
-        """`pnpm build` 不得被 `pnpm build:host` 误命中（词边界）。"""
+        """`pnpm build` 不得被 `pnpm build:web` 误命中（词边界）。"""
         gates = [gate_entry(gate_id="build_web", argv=("pnpm", "build"), ci_job="frontend-build")]
-        result = self.check(gates, ci_with_job("frontend-build", "pnpm build:host"))
+        result = self.check(gates, ci_with_job("frontend-build", "pnpm build:web"))
         self.assertEqual(result.verdict, VIOLATION)
 
     def test_suffix_command_does_not_satisfy_a_shorter_script(self):

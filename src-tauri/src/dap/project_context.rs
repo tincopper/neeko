@@ -311,7 +311,7 @@ mod tests {
                 "dap": { "adapterBinaries": {
                     "delve": "/p/dlv",
                     "codelldb": "/p/codelldb",
-                    "junit": "/p/java-host"
+                    "junit": "/p/java-adapter"
                 }}
             }),
         );
@@ -334,7 +334,7 @@ mod tests {
             adapter_binary_override(&state, AdapterKind::Java)
                 .await
                 .as_deref(),
-            Some("/p/java-host"),
+            Some("/p/java-adapter"),
             "`junit` 必须归一到 Java"
         );
 

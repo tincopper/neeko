@@ -2,9 +2,8 @@
 //!
 //! ## 两条硬约束（都由本模块保证，调用点不必再各自小心）
 //!
-//! 1. **会话与 debuggee 同生共死**：合并进 [`ManagedSession`] 单一表是刻意的 ——
-//!    停止/替换只有 [`ManagedSession::shutdown`] 一条清理路径（原双 map 需 4 处手写
-//!    同步，漏一处即 JVM 泄漏）。
+//! 1. **会话所有权集中**：停止/替换只有 [`ManagedSession::shutdown`] 一条清理路径
+//!    （原双 map 需 4 处手写同步，漏一处即进程/连接泄漏）。
 //! 2. **绝不在持锁期间 await 会话方法**：注册表锁的临界区只有 HashMap 查表/插入/移除。
 //!    需要 `session.info()` / `session.stop()` 的调用点一律先取 **Arc 快照**、放锁、
 //!    再 await（原实现在 `active_for_project` / `list_sessions` 里持 manager 级锁跨
@@ -17,32 +16,22 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use super::super::session::DapSession;
-use crate::common::executor::ProcessGuard;
 
-/// 会话条目：DAP 会话 + 其附属 debuggee（Java attach-first 的测试 JVM）。
-///
-/// go/lldb 会话的 `debuggee` 为 `None`。
+/// 会话条目：DAP 会话（适配器进程由 `DapSession` 自己持有）。
 pub(crate) struct ManagedSession {
     session: Arc<DapSession>,
-    /// Java attach-first 的 debuggee；`None` 表示无附属进程。
-    debuggee: Option<ProcessGuard>,
 }
 
 impl ManagedSession {
-    /// 组装一个条目（会话与 debuggee 同一插入点落库，消除
-    /// 「先插会话、后挂 debuggee」之间的并发停止泄漏窗口）。
+    /// 组装一个条目。
     #[must_use]
-    pub(crate) const fn new(session: Arc<DapSession>, debuggee: Option<ProcessGuard>) -> Self {
-        Self { session, debuggee }
+    pub(crate) const fn new(session: Arc<DapSession>) -> Self {
+        Self { session }
     }
 
-    /// 先停 DAP 会话，再终止 debuggee —— attach 模式的 disconnect 只 detach、
-    /// 不杀 debuggee，必须由 Neeko 兜底。
+    /// 停止 DAP 会话（含 disconnect / 适配器进程收尾）。
     pub(crate) async fn shutdown(self) {
         self.session.stop().await;
-        if let Some(debuggee) = self.debuggee {
-            debuggee.terminate().await;
-        }
     }
 }
 
@@ -59,12 +48,12 @@ impl SessionRegistry {
         Self::default()
     }
 
-    /// 登记一个会话（与它的 debuggee 一起）。
-    pub(crate) async fn insert(&self, session: Arc<DapSession>, debuggee: Option<ProcessGuard>) {
-        self.sessions.lock().await.insert(
-            session.session_id.clone(),
-            ManagedSession::new(session, debuggee),
-        );
+    /// 登记一个会话。
+    pub(crate) async fn insert(&self, session: Arc<DapSession>) {
+        self.sessions
+            .lock()
+            .await
+            .insert(session.session_id.clone(), ManagedSession::new(session));
     }
 
     /// 取出并移除一个会话（停止路径：调用方在放锁后 `shutdown`）。
@@ -120,7 +109,7 @@ mod tests {
         let adapter = FakeAdapter::start().await;
         let s = session(&adapter, "p1").await;
         let id = s.session_id.clone();
-        registry.insert(Arc::clone(&s), None).await;
+        registry.insert(Arc::clone(&s)).await;
 
         assert!(registry.get(&id).await.is_some());
         assert!(registry.get("missing").await.is_none());
@@ -139,7 +128,7 @@ mod tests {
         let adapter = FakeAdapter::start().await;
         let s = session(&adapter, "p1").await;
         let id = s.session_id.clone();
-        registry.insert(s, None).await;
+        registry.insert(s).await;
 
         let entry = registry.take(&id).await.expect("taken");
         assert!(registry.get(&id).await.is_none());
@@ -168,9 +157,9 @@ mod tests {
             p1b.session_id.clone(),
             p2.session_id.clone(),
         );
-        registry.insert(p1a, None).await;
-        registry.insert(p1b, None).await;
-        registry.insert(p2, None).await;
+        registry.insert(p1a).await;
+        registry.insert(p1b).await;
+        registry.insert(p2).await;
 
         let taken = registry.take(&id1a).await.expect("target session");
         assert!(registry.get(&id1a).await.is_none());

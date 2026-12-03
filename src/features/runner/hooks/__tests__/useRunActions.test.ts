@@ -5,9 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockStart = vi.hoisted(() => vi.fn());
 const mockStartWithConfig = vi.hoisted(() => vi.fn());
-const mockStartJavaAttach = vi.hoisted(() => vi.fn());
 const mockStartJavaDebug = vi.hoisted(() => vi.fn());
-const mockSetJavaBackendLabel = vi.hoisted(() => vi.fn());
 const mockOpenDebugPanel = vi.hoisted(() => vi.fn());
 const mockPushConsole = vi.hoisted(() => vi.fn());
 const mockPushLaunchConsole = vi.hoisted(() => vi.fn());
@@ -65,31 +63,14 @@ vi.mock('@/features/runner/store/debugStore', () => ({
 vi.mock('@/features/runner/store/javaDebugStore', () => ({
   useJavaDebugStore: {
     getState: () => ({
-      startJavaAttach: mockStartJavaAttach,
       startJavaDebug: mockStartJavaDebug,
-      setBackendLabel: mockSetJavaBackendLabel,
-      backendLabelForSession: () => null,
-      bindSessionBackend: vi.fn(),
-      markHostFallback: vi.fn(),
-      clearHostFallback: vi.fn(),
-      isHostFallback: () => false,
       resetSession: vi.fn(),
       hasZeroTestReported: () => false,
       markZeroTestReported: vi.fn(),
-      backendLabelBySession: {},
       zeroTestReportedBySession: {},
-      pendingBackendLabelByProject: {},
     }),
   },
 }));
-
-// 本文件聚焦 **A（自写 host）路径** 的回归：显式把后端钉成 `host`。
-// B'（JDTLS 后端）的 dispatch 决策由 `shared/utils/__tests__/javaDebugBackend.test.ts`
-// 覆盖，端到端由真机 spike 验证（见 research/jdtls-debug-spike.md）。
-vi.mock('@/features/settings/api/settingsApi', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/features/settings/api/settingsApi')>();
-  return { ...actual, loadJavaDebugBackend: async () => 'host' };
-});
 
 import { clearCargoManifestCache } from '@/features/runner/languages/rust/manifest';
 import {
@@ -117,7 +98,6 @@ describe('useRunActions', () => {
     mockBeforeStart.mockReset().mockResolvedValue(true);
     mockStart.mockReset();
     mockStartWithConfig.mockReset();
-    mockStartJavaAttach.mockReset();
     mockOpenDebugPanel.mockReset();
     mockPushConsole.mockReset();
     mockPushLaunchConsole.mockReset();
@@ -130,13 +110,6 @@ describe('useRunActions', () => {
       projectId: 'proj-1',
       projectPath: '/tmp/proj',
       configName: 'test',
-      status: 'starting',
-    });
-    mockStartJavaAttach.mockResolvedValue({
-      sessionId: 'dap-9',
-      projectId: 'proj-1',
-      projectPath: '/tmp/proj',
-      configName: 'Debug test: testAdd',
       status: 'starting',
     });
     mockStart.mockResolvedValue({ processId: 'pty-1', dispose: vi.fn() });
@@ -311,7 +284,6 @@ describe('useRunActions', () => {
         expect(useNotificationStore.getState().notifications.length).toBeGreaterThan(0),
       );
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockStartJavaAttach).not.toHaveBeenCalled();
       expect(
         useNotificationStore
           .getState()
@@ -1236,56 +1208,6 @@ describe('useRunActions', () => {
         { originSource: 'src/main.rs' },
       );
     });
-
-    it('Java：编译产物预检通过 → startJavaAttach（jdwp 命令）', async () => {
-      const { result } = renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: 'src/main/java/com/example/App.java',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-      act(() => result.current.handleDebug({ kind: 'main', entry: { line: 4, language: 'java' } }));
-
-      await waitFor(() => expect(mockStartJavaAttach).toHaveBeenCalledTimes(1));
-      expect(mockStartJavaAttach).toHaveBeenCalledWith(
-        'proj-1',
-        'java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0' +
-          " -cp '/tmp/proj/target/classes:/tmp/proj/target/test-classes' com.example.App",
-        '/tmp/proj',
-        'Debug main: com.example.App',
-        ['/tmp/proj/target/classes', '/tmp/proj/target/test-classes'],
-        'src/main/java/com/example/App.java',
-      );
-    });
-
-    it('Java：未编译时阻断并通知，不启动会话', async () => {
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
-        if (
-          cmd === 'file_exists' &&
-          String(args?.path ?? '').includes('.neeko/junit-platform-console-standalone')
-        )
-          return Promise.resolve(true);
-        return Promise.resolve(false);
-      });
-      const { result } = renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: 'src/main/java/com/example/App.java',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-      act(() => result.current.handleDebug({ kind: 'main', entry: { line: 4, language: 'java' } }));
-
-      await waitFor(() => expect(mockStartJavaAttach).not.toHaveBeenCalled());
-      expect(useNotificationStore.getState().notifications.some((n) => n.title === 'Debug')).toBe(
-        true,
-      );
-    });
   });
 
   describe('debug (Rust → headless build → parse binary → lldb session)', () => {
@@ -1755,220 +1677,6 @@ describe('useRunActions', () => {
           cwd: '/tmp/proj',
         }),
       );
-    });
-  });
-
-  describe('debug (Java → attach-first: spawn JVM + JavaAdapter attach)', () => {
-    const renderJavaDebugHook = () =>
-      renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: 'src/test/java/com/example/CalculatorTest.java',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-    it('save 失败 → 不进入 Java attach，也不打开 pending 面板', async () => {
-      mockBeforeStart.mockResolvedValue(false);
-      const { result } = renderJavaDebugHook();
-      const attachBefore = mockStartJavaAttach.mock.calls.length;
-      const panelBefore = mockOpenDebugPanel.mock.calls.length;
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'testAdd', line: 4, lang: 'java' },
-        }),
-      );
-
-      await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
-      expect(mockStartJavaAttach.mock.calls.length).toBe(attachBefore);
-      expect(mockOpenDebugPanel.mock.calls.length).toBe(panelBefore);
-    });
-
-    it('should_call_startJavaAttach_with_jdwp_command_after_pending_panel', async () => {
-      const { result } = renderJavaDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'testAdd', line: 4, lang: 'java' },
-        }),
-      );
-
-      // pending：DebugPanel 打开 + 启动 JVM 提示
-      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console'));
-      expect(mockPushConsole).toHaveBeenCalledWith(
-        'proj-1',
-        'sys',
-        expect.stringContaining('Java test JVM'),
-      );
-
-      // attach-first：单条后端命令承载 spawn JVM + attach 全流程，无无头构建
-      await waitFor(() => expect(mockStartJavaAttach).toHaveBeenCalledTimes(1));
-      expect(mockStartJavaAttach).toHaveBeenCalledWith(
-        'proj-1',
-        'java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0' +
-          " -jar '/Users/tester/.neeko/junit-platform-console-standalone-1.14.4.jar'" +
-          " --class-path='/tmp/proj/target/classes:/tmp/proj/target/test-classes'" +
-          " -m 'com.example.CalculatorTest#testAdd' --reports-dir='/tmp/proj/.neeko/junit-reports'",
-        '/tmp/proj',
-        'Debug test: com.example.CalculatorTest#testAdd',
-        ['/tmp/proj/target/classes', '/tmp/proj/target/test-classes'],
-        expect.stringContaining('CalculatorTest.java'),
-      );
-      // 不触发无头构建（debug_build_test_binary 仅用于 mvn classpath 生成；无 pom 时零调用）
-      expect(mockInvoke.mock.calls.some((c) => c[0] === 'debug_build_test_binary')).toBe(false);
-      // 不触发任务会话
-      expect(mockStart).not.toHaveBeenCalled();
-      expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
-    });
-
-    it('should_worktree_cwd_when_worktree_active', async () => {
-      useWorkspaceStore.getState().setActiveWorkspace('proj-1', '/tmp/wt/neeko');
-      const { result } = renderJavaDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'testAdd', line: 4, lang: 'java' },
-        }),
-      );
-
-      await waitFor(() => expect(mockStartJavaAttach).toHaveBeenCalledTimes(1));
-      // cwd = worktree 根（Run 语义一致）；reports-dir 也落在 worktree 下
-      expect(mockStartJavaAttach).toHaveBeenCalledWith(
-        'proj-1',
-        expect.stringContaining("--reports-dir='/tmp/wt/neeko/.neeko/junit-reports'"),
-        '/tmp/wt/neeko',
-        'Debug test: com.example.CalculatorTest#testAdd',
-        ['/tmp/wt/neeko/target/classes', '/tmp/wt/neeko/target/test-classes'],
-        expect.stringContaining('CalculatorTest.java'),
-      );
-    });
-
-    it('should_not_duplicate_notification_when_java_attach_start_fails', async () => {
-      mockStartJavaAttach.mockRejectedValue(new Error('host jar missing'));
-      const { result } = renderJavaDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'testAdd', line: 4, lang: 'java' },
-        }),
-      );
-
-      await waitFor(() => expect(mockStartJavaAttach).toHaveBeenCalledTimes(1));
-      // launchSession 错误路径已通知，此处不重复
-      expect(useNotificationStore.getState().notifications).toHaveLength(0);
-    });
-
-    it('should_use_module_root_for_multimodule_layout', async () => {
-      // 多模块工程：最近 pom.xml 在 learning-algorithm/ → cwd/classpath/reports 全按模块根
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
-        const p = String(args?.path ?? '');
-        if (cmd === 'file_exists' && p.includes('.neeko/junit-platform-console-standalone'))
-          return Promise.resolve(true);
-        if (cmd === 'file_exists' && p === '/tmp/proj/learning-algorithm/pom.xml')
-          return Promise.resolve(true);
-        if (
-          cmd === 'file_exists' &&
-          p ===
-            '/tmp/proj/learning-algorithm/target/test-classes/com/tomgs/algorithm/base/BaseTest.class'
-        )
-          return Promise.resolve(true);
-        // 产物闸门：stat / 桩嗅探默认「新鲜且非桩」（本用例只关心多模块根解析）
-        if (cmd === 'read_file_stat') return Promise.resolve({ size: 10, mtimeMs: 2_000 });
-        if (cmd === 'read_file_bytes') return Promise.resolve(new ArrayBuffer(8));
-        return Promise.resolve(false);
-      });
-      const { result } = renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: 'learning-algorithm/src/main/java/com/tomgs/algorithm/base/BaseTest.java',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'test0', line: 10, lang: 'java' },
-        }),
-      );
-
-      await waitFor(() => expect(mockStartJavaAttach).toHaveBeenCalledTimes(1));
-      expect(mockStartJavaAttach).toHaveBeenCalledWith(
-        'proj-1',
-        'java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0' +
-          " -jar '/Users/tester/.neeko/junit-platform-console-standalone-1.14.4.jar'" +
-          " --class-path='/tmp/proj/learning-algorithm/target/classes:/tmp/proj/learning-algorithm/target/test-classes'" +
-          " -m 'com.tomgs.algorithm.base.BaseTest#test0'" +
-          " --reports-dir='/tmp/proj/learning-algorithm/.neeko/junit-reports'",
-        '/tmp/proj/learning-algorithm',
-        'Debug test: com.tomgs.algorithm.base.BaseTest#test0',
-        [
-          '/tmp/proj/learning-algorithm/target/classes',
-          '/tmp/proj/learning-algorithm/target/test-classes',
-        ],
-        expect.stringContaining('BaseTest.java'),
-      );
-    });
-
-    it('should_block_attach_with_guidance_when_class_uncompiled', async () => {
-      // target/ 下无 class 产物 → 不启动会话（避免 Debug 面板永久 running），指引先编译
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
-        if (
-          cmd === 'file_exists' &&
-          String(args?.path ?? '').includes('.neeko/junit-platform-console-standalone')
-        )
-          return Promise.resolve(true);
-        if (cmd === 'file_exists' && String(args?.path ?? '').endsWith('pom.xml'))
-          return Promise.resolve(true); // Maven 模块 → 闸门走自愈
-        return Promise.resolve(false);
-      });
-      // 自愈编译失败 → 阻断消息含编译器原文（替代旧的「存在性预检」文案）
-      mockInvoke.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
-        if (
-          cmd === 'file_exists' &&
-          String(args?.path ?? '').includes('.neeko/junit-platform-console-standalone')
-        )
-          return Promise.resolve(true);
-        if (cmd === 'file_exists' && String(args?.path ?? '').endsWith('pom.xml'))
-          return Promise.resolve(true);
-        if (cmd === 'debug_build_test_binary')
-          return Promise.resolve({ exit_code: 1, stdout: '', stderr: 'javac: cannot find symbol' });
-        return Promise.resolve(false);
-      });
-      const { result } = renderJavaDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'testAdd', line: 4, lang: 'java' },
-        }),
-      );
-
-      await waitFor(() =>
-        expect(mockPushLaunchConsole).toHaveBeenCalledWith(
-          'proj-1',
-          'err',
-          expect.stringContaining('compilation failed'),
-        ),
-      );
-      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
-        'proj-1',
-        'err',
-        expect.stringContaining('cannot find symbol'),
-      );
-      expect(mockStartJavaAttach).not.toHaveBeenCalled();
-      expect(
-        useNotificationStore
-          .getState()
-          .notifications.some((n) => n.message.includes('compilation failed')),
-      ).toBe(true);
     });
   });
 

@@ -1,7 +1,6 @@
 //! Java 语言调试后端聚合点（§9.5 方案 C）。
 //!
-//! - `java.rs`：协议层 `JavaAdapter`（spawn / launch args，无状态）。
-//! - `debuggee.rs`：Java attach-first 的测试 JVM 生命周期。
+//! - `protocol.rs`：协议层 `JavaAdapter`（JDTLS launch 载荷，无状态）。
 //! - `capability.rs`：能力探测端口 `JavaDebugCapabilityProvider`（dap 定义抽象，lsp 实现）。
 //! - `source_path.rs`：断点源路径翻译端口 `JavaSourcePathProvider`（dap 定义抽象，lsp 实现）。
 //!
@@ -11,7 +10,6 @@
 
 pub mod backend;
 pub mod capability;
-pub mod debuggee;
 pub mod protocol;
 pub mod source_path;
 

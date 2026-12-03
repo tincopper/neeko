@@ -6,7 +6,7 @@
  * gutter 列（`cm-breakpoint-gutter`，断点列复用）显示绿色 play 图标，点击按语言能力分流：
  * - `directRun` 语言（TS/JS）：直接 `onRun(target)`（无 Debug 能力，单项菜单无意义）；
  * - 其余（Rust/Go/Java，测试与 main 皆然）：`onMenuRequest(target, x, y)` → React 层在图标 rect
- *   旁弹 Run/Debug 浮层（Java Debug 为 attach-first，Go 走 dlv mode:exec）。
+ *   旁弹 Run/Debug 浮层（Java Debug 连 JDTLS 的 DAP 端点，Go 走 dlv mode:exec）。
  *
  * 点击路由由统一 gutter 列级委托处理（registry mousedown 经 `[data-gutter-contributions]`
  * 显式命中 → onClick）；图标本体为纯视觉片段，不自吞事件，保证路由唯一。
@@ -201,7 +201,7 @@ export function createRunContribution(
 
     onClick(hit: GutterHit<RunTarget>): boolean {
       // 直跑 vs 菜单由注册表能力声明驱动（`directRun`），不再按 lang 字符串判断。
-      // 菜单含 Run + Debug（Debug 通道由同一注册表的 `debug` 能力声明，Java 为 attach-first）。
+      // 菜单含 Run + Debug（Debug 通道由同一注册表的 `debug` 能力声明，Java 为外部端点）。
       // 返回 true 吞掉，不冒泡给列级 toggle。
       if (capabilitiesFor(targetLang(hit.payload)).directRun) {
         onRun(hit.payload);

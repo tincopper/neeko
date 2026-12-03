@@ -203,10 +203,6 @@ EXPECTED_GATES = {
         ("pnpm", "test:rust"), "test", ("local", "push", "ci"),
         "backend-test", ("linux", "macos", "windows"), 900_000,
     ),
-    "test_host": (
-        ("pnpm", "test:host"), "test", ("local", "push"),
-        "", ("linux", "macos"), 300_000,
-    ),
     "test_fe_coverage": (
         ("pnpm", "test:fe:coverage"), "test", ("ci", "manual"),
         "frontend-test", ("linux", "macos", "windows"), 600_000,
@@ -214,10 +210,6 @@ EXPECTED_GATES = {
     "test_rust_coverage": (
         ("pnpm", "test:rust:coverage"), "test", ("ci", "manual"),
         "backend-coverage", ("linux", "macos", "windows"), 1_200_000,
-    ),
-    "build_host": (
-        ("pnpm", "build:host"), "test", ("ci",),
-        "java-host-check", ("linux", "macos"), 600_000,
     ),
 }
 
@@ -280,7 +272,6 @@ class ScopeCoverageTest(unittest.TestCase):
         "src-tauri/Cargo.lock",
         "src-tauri/build.rs",
     )
-    HOST = ("tools/java-host/build.sh", "tools/java-host/test.sh")
 
     MUST_COVER = {
         "lint_fe": FRONTEND,
@@ -292,8 +283,6 @@ class ScopeCoverageTest(unittest.TestCase):
         "rust_check": RUST,
         "test_rust": RUST,
         "test_rust_coverage": RUST + ("package.json",),
-        "test_host": HOST,
-        "build_host": HOST,
     }
 
     def test_declared_scopes_cover_every_required_input(self):
@@ -343,14 +332,12 @@ class ContextCommandSetTest(unittest.TestCase):
         )
 
     def test_pnpm_test_is_the_test_suite_at_local(self):
-        self.assertEqual(
-            self.command_ids("local", suite="test"), ["test_fe", "test_host", "test_rust"]
-        )
+        self.assertEqual(self.command_ids("local", suite="test"), ["test_fe", "test_rust"])
 
     def test_pnpm_check_is_the_union_at_local(self):
         self.assertEqual(
             self.command_ids("local"),
-            ["lint_fe", "lint_rust_all_targets", "test_fe", "test_host", "test_rust"],
+            ["lint_fe", "lint_rust_all_targets", "test_fe", "test_rust"],
         )
         # 进程内判据清单 = tools/guards/checks/ 目录本身，本文件不维护第二份名字/计数
         # （清单会被抄错、也会漏更新；见 core/registry.py）。只需确认集合非空，
@@ -363,7 +350,7 @@ class ContextCommandSetTest(unittest.TestCase):
         )
 
     def test_pre_push_carries_the_tests_plus_all_targets_lint(self):
-        """push 档 = 3 条测试门禁 + 1 条测试码 lint。
+        """push 档 = 2 条测试门禁 + 1 条测试码 lint。
 
         `lint_rust_all_targets` 虽属 lint，但要编译测试目标（分钟级），按**延迟预算**
         落在 push 档（commit 档只做低延迟静态检查）；它在 ci 档同时是**非 macOS 平台**
@@ -371,7 +358,7 @@ class ContextCommandSetTest(unittest.TestCase):
         """
         self.assertEqual(
             self.command_ids("push"),
-            ["lint_rust_all_targets", "test_fe", "test_host", "test_rust"],
+            ["lint_rust_all_targets", "test_fe", "test_rust"],
         )
 
     def test_pre_commit_runs_the_lint_gates(self):

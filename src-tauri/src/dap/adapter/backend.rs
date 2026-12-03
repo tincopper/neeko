@@ -15,30 +15,19 @@ use async_trait::async_trait;
 
 use super::plugin::DebugAdapterPlugin;
 use crate::common::executor::factory::ExecTarget;
-use crate::common::executor::ProcessGuard;
-use crate::dap::types::{JavaDebugTarget, JavaJdtlsTarget, LaunchConfig};
+use crate::dap::types::{JavaJdtlsTarget, LaunchConfig};
 use crate::AppError;
 use crate::AppStateWrapper;
 
 /// 一次调试动作的统一请求面（带 kind 的擦除容器）。
 ///
-/// 目前仅 Java 有编排后端（A 与 B' 两种 target）。Go / Lldb 不经过本类型 —— 它们走
+/// 目前仅 Java 有编排后端（B'）。Go / Lldb 不经过本类型 —— 它们走
 /// 既有 `DapManager::start_session` 通用 spawn 路径。新增语言的请求在需要编排时加入变体。
 ///
 /// `project_id` 随请求携带：编排需要它解析执行环境（`AppStateWrapper::resolve_project`）
 /// 与项目根，与 target 同源于一次编辑器 Debug 动作。
 #[derive(Debug, Clone)]
 pub enum DebugRequest {
-    /// Java A（自写 host，attach-first）：spawn 测试 JVM + attach。
-    JavaAttach {
-        /// 目标项目 id（解析执行环境 / 项目根用）。
-        project_id: String,
-        /// 执行单元根（激活 worktree 根 / 主仓）—— 编排所需的 cwd 校验基准与
-        /// 适配器 workspace。与 `target.cwd` 同源于一次编辑器 Debug 动作。
-        worktree_path: Option<String>,
-        /// attach-first 调试目标（command / cwd / test_name / classpath）。
-        target: JavaDebugTarget,
-    },
     /// Java B'（JDTLS 内 java-debug，launch）：能力探测 → 直连外部端点。
     JavaJdtls {
         /// 目标项目 id（解析执行环境 / 项目根用）。
@@ -59,9 +48,7 @@ impl DebugRequest {
     #[must_use]
     pub const fn kind(&self) -> crate::dap::types::AdapterKind {
         match self {
-            Self::JavaAttach { .. } | Self::JavaJdtls { .. } => {
-                crate::dap::types::AdapterKind::Java
-            }
+            Self::JavaJdtls { .. } => crate::dap::types::AdapterKind::Java,
         }
     }
 
@@ -69,7 +56,7 @@ impl DebugRequest {
     #[must_use]
     pub fn project_id(&self) -> &str {
         match self {
-            Self::JavaAttach { project_id, .. } | Self::JavaJdtls { project_id, .. } => project_id,
+            Self::JavaJdtls { project_id, .. } => project_id,
         }
     }
 
@@ -80,28 +67,21 @@ impl DebugRequest {
     #[must_use]
     pub fn worktree_path(&self) -> Option<&str> {
         match self {
-            Self::JavaAttach { worktree_path, .. } | Self::JavaJdtls { worktree_path, .. } => {
-                worktree_path.as_deref()
-            }
+            Self::JavaJdtls { worktree_path, .. } => worktree_path.as_deref(),
         }
     }
 }
 
 /// backend `plan` 的输出：会话形态（owned，避免借用生命周期）。
 ///
-/// - [`SessionRoutePlan::Spawn`]：Neeko spawn 子进程（go / lldb / Java-A），可带附属 debuggee。
-/// - [`SessionRoutePlan::Connect`]：直连 Neeko 不拥有的外部 DAP 端点（B'）。
+/// - [`SessionRoutePlan::Spawn`]：Neeko spawn 适配器子进程（新编排语言的扩展点）。
+/// - [`SessionRoutePlan::Connect`]：直连 Neeko 不拥有的外部 DAP 端点（Java → JDTLS）。
 ///
-/// 不 `derive(Debug)`：`ProcessGuard` 不实现 `Debug`（进程句柄无自省价值）。
+/// 不 `derive(Debug)`：会话形态目前无可自省字段；保留 enum 以便新增编排语言时
+/// 由 `match` 强制处理新形态（开闭原则）。
 pub enum SessionRoutePlan {
     /// 传统 spawn 形态。
-    Spawn {
-        /// 可选附属进程清理句柄（Java-A 的测试 JVM）。
-        debuggee: Option<ProcessGuard>,
-        /// 附属 debuggee 的输出行流（`("<stream>", line)`）；会话建立后由调用方挂载输出泵。
-        /// 无附属进程时为 `None`。
-        debuggee_output: Option<tokio::sync::mpsc::Receiver<(String, String)>>,
-    },
+    Spawn,
     /// 外部 DAP 端点（`127.0.0.1:<port>`），不 spawn、无进程守卫。
     Connect {
         /// 外部端点地址。
@@ -112,7 +92,7 @@ pub enum SessionRoutePlan {
 /// backend `plan` 的统一结果：三态（不自动换引擎，见 §2.5）——与 `debug_java_start`
 /// 的 IPC 契约一致，前端按 `kind` 分发。
 ///
-/// 不 `derive(Debug)`：`Launch.route` 含 `ProcessGuard`（不实现 `Debug`）。
+/// 不 `derive(Debug)`：变体集合可能随编排语言增加，保持显式构造/匹配即可。
 pub enum SessionPlan {
     /// 可以起会话。
     Launch {
@@ -246,16 +226,6 @@ mod tests {
     /// 且**新增变体时 `match` 强制补分支**（不再有调用点硬编码语言名）。
     #[test]
     fn debug_request_reports_language_kind_and_project() {
-        let attach = DebugRequest::JavaAttach {
-            project_id: "p1".into(),
-            worktree_path: Some("/wt/fix-1".into()),
-            target: JavaDebugTarget {
-                command: "java".into(),
-                cwd: "/wt/fix-1".into(),
-                test_name: "t".into(),
-                classpath: vec![],
-            },
-        };
         let jdtls = DebugRequest::JavaJdtls {
             project_id: "p2".into(),
             worktree_path: None,
@@ -270,12 +240,9 @@ mod tests {
             },
         };
 
-        assert_eq!(attach.kind(), crate::dap::types::AdapterKind::Java);
         assert_eq!(jdtls.kind(), crate::dap::types::AdapterKind::Java);
-        assert_eq!(attach.project_id(), "p1");
         assert_eq!(jdtls.project_id(), "p2");
         // 执行单元根随请求携带（主仓 = None），语言后端与启动器共用它。
-        assert_eq!(attach.worktree_path(), Some("/wt/fix-1"));
         assert_eq!(jdtls.worktree_path(), None);
     }
 }

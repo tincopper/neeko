@@ -11,13 +11,11 @@ import {
   JUNIT_CONSOLE_LAUNCHER_VERSION,
   buildJavaClasspath,
   buildJavaClasspathEntries,
-  buildJavaDebugCommand,
   buildJavaLauncherArgs,
   buildJavaLauncherPath,
   buildJavaMainRunCommand,
   buildJavaRunCommand,
   buildJunitReportsDir,
-  buildMainJavaDebugCommand,
   buildMavenTestCompileCommand,
   deriveJavaFqcn,
   isMavenAggregatePom,
@@ -55,16 +53,6 @@ const runCmd = async (
 
 const mainRunCmd = async (filePath: string, runRoot: string, opts: { javaEnv?: JavaRunEnv } = {}) =>
   buildJavaMainRunCommand(filePath, runRoot, await javaEnvOf(runRoot, opts.javaEnv));
-
-const javaDebugCmdWithEnv = async (
-  tc: TestCaseInfo,
-  relPath: string,
-  runRoot: string | null | undefined,
-  javaEnv?: JavaRunEnv,
-) => buildJavaDebugCommand(tc, relPath, runRoot, await javaEnvOf(runRoot, javaEnv));
-
-const mainJavaDebugCmdWithEnv = async (filePath: string, runRoot: string, javaEnv: JavaRunEnv) =>
-  buildMainJavaDebugCommand(filePath, runRoot, await javaEnvOf(runRoot, javaEnv));
 
 describe('buildJavaRunCommand', () => {
   /**
@@ -281,74 +269,7 @@ describe('buildJunitReportsDir', () => {
   });
 });
 
-describe('buildJavaDebugCommand', () => {
-  // J3 attach-first：与 Run 命令同源（FQCN/reports-dir/classpath 推导一致），仅注入
-  // jdwp 参数 `-agentlib:jdwp=...,server=y,suspend=y,address=0`（JVM 自选端口，
-  // 后端解析 stdout `Listening for transport dt_socket at address: <port>`）。
-  const homeEnv: JavaRunEnv = {
-    launcherPath: `/Users/tester/.neeko/${junitLauncherJarName()}`,
-    readText: async () => null,
-    classpathSeparator: ':',
-  };
-
-  it('should_inject_jdwp_agent_before_jar_and_keep_run_selectors_with_classpath', async () => {
-    expect(
-      await javaDebugCmdWithEnv(
-        javaCase,
-        'src/test/java/com/example/CalculatorTest.java',
-        '/tmp/proj',
-        homeEnv,
-      ),
-    ).toBe(
-      'java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0' +
-        ` -jar '/Users/tester/.neeko/${junitLauncherJarName()}'` +
-        " --class-path='/tmp/proj/target/classes:/tmp/proj/target/test-classes'" +
-        " -m 'com.example.CalculatorTest#testAdd' --reports-dir='/tmp/proj/.neeko/junit-reports'",
-    );
-  });
-
-  it('should_fall_back_to_relative_reports_dir_without_run_root', async () => {
-    expect(
-      await javaDebugCmdWithEnv(javaCase, 'src/test/java/CalculatorTest.java', undefined, homeEnv),
-    ).toContain("--reports-dir='.neeko/junit-reports'");
-  });
-
-  it('should_quote_method_with_spaces_via_shell_quote', async () => {
-    const spaced: TestCaseInfo = { name: 'should pass', line: 4, lang: 'java' };
-    const cmd = await javaDebugCmdWithEnv(
-      spaced,
-      'src/test/java/org/foo/BarTests.java',
-      '/p',
-      homeEnv,
-    );
-    expect(cmd).toContain("'org.foo.BarTests#should pass'");
-  });
-
-  it('should_append_maven_deps_to_classpath_in_debug_command', async () => {
-    const depsEnv: JavaRunEnv = {
-      launcherPath: '/opt/neeko/junit-platform-console-standalone.jar',
-      readText: async () => '/root/.m2/dep.jar',
-      classpathSeparator: ':',
-    };
-    const cmd = await javaDebugCmdWithEnv(
-      javaCase,
-      'src/test/java/com/example/CalculatorTest.java',
-      '/proj',
-      depsEnv,
-    );
-    expect(cmd).toContain(
-      "--class-path='/proj/target/classes:/proj/target/test-classes:/root/.m2/dep.jar'",
-    );
-  });
-});
-
 describe('junitLauncherJarName', () => {
-  /**
-   * Windows 目标：分隔符必须是 `;`，且 `deps` 要按 `;` **正确拆分**。
-   * 若仍按 `:` 处理，`C:\a.jar;C:\b.jar` 会被当成**单条**条目 —— 交给 host 后
-   * 静默解析不到依赖源码（不会报错，只是没有源码可显示）。
-   */
-
   it('should_build_versioned_launcher_jar_name', () => {
     expect(junitLauncherJarName()).toBe(
       `junit-platform-console-standalone-${JUNIT_CONSOLE_LAUNCHER_VERSION}.jar`,
@@ -460,18 +381,6 @@ describe('buildJavaMainRunCommand', () => {
       mainRunCmd('src/main/java/com/example/App.java', '/tmp/proj', { javaEnv }),
     ).resolves.toBe(
       "java -cp '/tmp/proj/target/classes:/tmp/proj/target/test-classes' com.example.App",
-    );
-  });
-});
-
-describe('buildMainJavaDebugCommand', () => {
-  it('java -agentlib:jdwp + -cp target 输出 + FQCN（无选择器）', async () => {
-    const env: JavaRunEnv = { readText: async () => null, classpathSeparator: ':' };
-    await expect(
-      mainJavaDebugCmdWithEnv('src/main/java/com/example/App.java', '/tmp/proj', env),
-    ).resolves.toBe(
-      'java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0' +
-        " -cp '/tmp/proj/target/classes:/tmp/proj/target/test-classes' com.example.App",
     );
   });
 });

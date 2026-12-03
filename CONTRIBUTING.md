@@ -67,13 +67,12 @@ pnpm tauri dev        # start the dev app (frontend on port 1420)
 | `pnpm lint:rust:all-targets` | Rust static checks incl. test targets (`cargo fmt --check` + `clippy --all-targets -D warnings`) — the tier `pnpm lint` / push / CI use |
 | `pnpm lint:fix` | Write-back fixes: `cargo fmt` (Rust) + ESLint `--fix` (frontend) |
 | `pnpm type-check` | TypeScript type check only |
-| `pnpm test` | All test gates: `test:fe` + `test:rust` + `test:host` |
+| `pnpm test` | All test gates: `test:fe` + `test:rust` |
 | `pnpm test:fe` | Frontend tests once (`test:fe:watch` for watch) |
 | `pnpm test:fe:coverage` | Frontend tests with coverage — enforces the floors in `vitest.config.ts` |
 | `pnpm test:rust` | Run Rust tests |
 | `pnpm test:rust:coverage` | Rust tests with coverage — enforces `--fail-under-lines` from `package.json` |
 | `pnpm test:coverage` | Both coverage gates |
-| `pnpm test:host` | Java debug host self-check (needs a JDK; skips loudly otherwise) |
 | `pnpm check` | Everything local: `lint` + every test gate (one framework call) |
 | `pnpm release <version>` | Bump version, generate changelog, tag (see [Release](#release-process)) |
 
@@ -196,7 +195,7 @@ guard framework** — which gates run in which context is declared once in
 | `commit-msg` | every commit | `pnpm commitlint` |
 | `pre-push` | every push | `pnpm guards run --stage push --changed {push_files} --jobs 4` |
 
-The tests, the host self-check and the full-target lint run at push, not at commit:
+The tests and the full-target lint run at push, not at commit:
 commit stays a fast static gate (`lint_fe` + lib-only `lint_rust`, ~10s warm), push pays
 for the minutes-scale work. `lint_rust_all_targets`（`fmt + clippy --all-targets`）is the
 only Rust static check outside the commit tier — it covers the lib (so `lint_rust` need

@@ -304,7 +304,7 @@ impl DapSession {
         let launch_args = plugin.build_launch_args(config, project_path)?;
         let stop_on_entry = config.stop_on_entry.unwrap_or(false);
         let entry_fn = plugin.entry_function_for_stop_on_entry(stop_on_entry);
-        // 请求命令名来自配置：`launch`（默认 / B'）或 `attach`（Java A 路径）。
+        // 请求命令名来自插件：本仓所有适配器均返回 `launch`（attach 形态已随 A 下线）。
         let start_cmd = plugin.launch_request_command(config);
 
         match plugin.handshake_order() {
@@ -567,7 +567,7 @@ impl DapSession {
         // Drop Delve leftovers (`__debug_bin*` / `debug.test`) under the project tree.
         //
         // 两条约束：
-        // 1. **适配器专属**：只有 Delve 会留下这类产物，lldb / Java attach-first 都不会 ——
+        // 1. **适配器专属**：只有 Delve 会留下这类产物，lldb / Java 都不会 ——
         //    无条件遍历项目树是白做功（Java 会话尤其频繁）。
         // 2. **不得阻塞**：`cleanup_debug_artifacts` 是同步目录遍历（深度 ≤ 8），而本函数处于
         //    会话收尾路径（适配器事件 / 用户停止 / 被调试进程退出），必须放进 `spawn_blocking`
@@ -650,7 +650,7 @@ impl DapSession {
 
     /// 按 `sourceReference` 取回虚拟源码内容（DAP `source` 请求）。
     ///
-    /// 适配器不落盘源码时（远程调试 / debuggee 侧提供源码）只有引用可用。
+    /// 适配器不落盘源码时（远程调试 / 被调试进程侧提供源码）只有引用可用。
     /// 超过 [`MAX_SOURCE_BYTES`] 一律拒绝而不是截断：截断的源码会静默误导定位，
     /// 且守住 IPC 单次返回上限。
     pub async fn source_content(&self, source_reference: i64) -> Result<String, AppError> {
@@ -748,20 +748,6 @@ impl DapSession {
     /// 已消失，协商只会等到超时；适配器随后（或已经）关流，`client` 的 EOF 处理会再走一次
     /// 收尾，幂等。
     ///
-    /// 幂等：与 `stop()` / 适配器 `terminated` 竞争时由 `finish_terminated` 的守卫决定只生效一次，
-    /// 因此"停止后又收到管道 EOF"不会重复收尾。
-    pub(crate) async fn debuggee_exited(&self, detail: &str) {
-        let guard = self.kill.lock().await.take();
-        if let Some(guard) = guard {
-            guard.terminate().await;
-        }
-        self.finish_terminated(
-            Some(detail.to_string()),
-            json!({ "reason": "debuggee-exited" }),
-        )
-        .await;
-    }
-
     /// Stop the debug session and disconnect from the adapter.
     pub async fn stop(&self) {
         let _ = self
@@ -820,7 +806,7 @@ impl DapSession {
         self.sink.session_status(self.info().await);
     }
 
-    /// Forward an external process line (e.g. Java debuggee JVM stdout) as a
+    /// Forward an external source's line (e.g. a build note) as a
     /// DAP `output` event. Body shape matches the adapter proc_out fan-in
     /// (`{ category, output }`), so the frontend renders it identically.
     ///

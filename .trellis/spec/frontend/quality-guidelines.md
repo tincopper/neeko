@@ -13,7 +13,7 @@
 3. **Vitest** 回归测试（`pnpm test:fe`）
 
 CI 在 `frontend-check` job 跑 `pnpm lint:fe`（eslint + tsc），在 `frontend-test` job 跑 `pnpm test:fe`
-—— 与本地 commit 档、push 档**同一条命令**。本地一把梭是 `pnpm check`（含 Rust 侧与 host 自检）。
+—— 与本地 commit 档、push 档**同一条命令**。本地一把梭是 `pnpm check`（含 Rust 侧）。
 
 ### ESLint 配置要点
 
@@ -547,8 +547,8 @@ pnpm type-check     # 仅 TypeScript 类型检查
 pnpm lint:fix       # 写回修复：cargo fmt（Rust）+ eslint --fix（前端）
 pnpm test:fe        # 跑一次前端测试（push 档用它）
 pnpm test:fe:coverage  # 带覆盖率跑同一套（CI 用它；地板见 vitest.config.ts）
-pnpm test           # 三套串接：test:fe + test:rust + test:host
-pnpm check          # 本地全量：lint + 两套单元测试 + host 自检（--jobs auto，按机器并发）
+pnpm test           # 两套串接：test:fe + test:rust
+pnpm check          # 本地全量：lint + 两套单元测试（--jobs auto，按机器并发）
 pnpm check:quick    # 开发循环的默认检查（纯业务改动 ~12s，见下表）；覆盖面窄于 check，全量留给 push（见下）
 ```
 
@@ -621,8 +621,6 @@ pnpm check:quick    # 开发循环的默认检查（纯业务改动 ~12s，见�
 > **只有单元测试需要「改动集」**：前端用 `vitest related <改动文件>`（vitest 原生按 import
 > 图反推）。两处**不做而是声明缺口**（都不静默跳过，否则「绿」会被读成「都查过了」）：
 > - `.rs`：Rust 无 import 图，`cargo test` 的粒度是整个 crate，推不出该跑哪些测试。
-> - `tools/java-host/**`：它的**唯一**门禁就是重量级的 `test:host`（本命令不含）。
->   —— 该目录不受任何 lint 门禁覆盖，所以这条声明尤其重要。
 >
 > **`vitest related` 的盲区**（这是它覆盖面窄于 `check` 的根本原因）：动态 `import()`、
 > `vi.mock` 隔离掉真实依赖、模块级单例（store）造成的跨文件影响都可能**漏判**。
@@ -657,7 +655,6 @@ pnpm check:quick    # 开发循环的默认检查（纯业务改动 ~12s，见�
 - `backend-check`：`cargo check`（三平台矩阵）+ `pnpm lint:rust:all-targets` + `pnpm guards run --stage ci`
 - `backend-test`：`pnpm test:rust`（三平台矩阵）
 - `backend-coverage`：`pnpm test:rust:coverage`（仅 ubuntu，按路径过滤；见后端 spec 的覆盖率要求）
-- `java-host-check`：`pnpm build:host`（内含 `pnpm test:host` 的同一份自检）
 
 ### 发布构建（`.github/workflows/build.yml`）
 

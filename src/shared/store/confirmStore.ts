@@ -18,7 +18,7 @@ export interface ConfirmRequest {
   title: string;
   /** 正文（可多行；把「为什么问」讲清楚）。 */
   message: string;
-  /** 确认按钮文案（动词短语，如 `Use host backend`）。 */
+  /** 确认按钮文案（动词短语，如 `Install plugin`）。 */
   confirmLabel: string;
   /** 取消按钮文案（默认 `Cancel`，由 `ConfirmDialog` 决定）。 */
   cancelLabel?: string;

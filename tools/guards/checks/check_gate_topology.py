@@ -8,7 +8,7 @@
 
 - **A1**：声明了 `ci` 上下文的 gate，其命令必须在 `ci.yml` 的 `ci_job` 这个 job 的
   `run:` 步骤里找到。支持 `pnpm <script>` 与裸命令（如 `cargo check`）两种形态，
-  且带词边界（`pnpm build` 不得被 `pnpm build:host` 满足）。
+  且带词边界（`pnpm build` 不得被 `pnpm build:web` 满足）。
 - **A3**：`lefthook.yml` 的 pre-commit / pre-push 只允许出现对护栏框架的**单次**调用，
   不得再出现手写门禁命令，也不允许 `&&`。（commit-msg 的 commitlint 不在 A3 范围。）
 - **A5**：并发度派生策略只有一处（`core/platform.py`）。调用点不得把 `JOBS_CAP` 抄成字面量
@@ -69,7 +69,7 @@ GUARD = Guard(
 
 
 def _command_in(line: str, command: str) -> bool:
-    """带词边界的整串匹配：`pnpm build` 不命中 `pnpm build:host`，反之亦然。"""
+    """带词边界的整串匹配：`pnpm build` 不命中 `pnpm build:web`，反之亦然。"""
     return re.search(rf"(?<![\w:.-]){re.escape(command)}(?![\w:.-])", line) is not None
 
 

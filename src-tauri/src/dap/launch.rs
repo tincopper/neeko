@@ -1,4 +1,4 @@
-//! 启动编排：launch.json 解析 → 会话形态决策 → 建立会话 → 挂载断点与 debuggee 泵。
+//! 启动编排：launch.json 解析 → 会话形态决策 → 建立会话 → 挂载断点。
 //!
 //! ## 职责边界
 //!
@@ -13,8 +13,8 @@
 //! 1. **同一项目可有多个活动会话**：每次握手成功的会话独立登记，启动不会替换既有会话。
 //! 2. **不自动换引擎**：语言后端 `plan` 返回 `Warming` / `Unavailable` 时**不建会话**，
 //!    由前端决定询问还是报错（design §2.5）。
-//! 3. **debuggee 与会话同生共死**：`SessionRoute` 携带的清理句柄随会话在同一插入点落库，
-//!    提前返回时由 `ProcessGuard` 的 RAII 兜底，不泄漏 JVM。
+//! 3. **适配器进程与会话同生共死**：spawn 形态的进程句柄由 `DapSession` 持有，
+//!    会话移除/替换即终止，提前返回时由 `ProcessGuard` 的 RAII 兜底。
 //! 4. **断点身份只翻适配器副本**：翻译在 `source_translation`，本模块只负责把
 //!    note 落到 Debug Console（不可翻译必须可见）。
 
@@ -29,7 +29,6 @@ use super::project_context::{adapter_binary_override, resolve_exec_workspace, Ex
 use super::session::DapSession;
 use super::source_translation;
 use super::types::{BreakpointSpec, DapSessionInfo, LaunchConfig};
-use crate::common::executor::ProcessGuard;
 use crate::AppError;
 
 /// Start a new DAP debug session for a project with the given config.
@@ -92,13 +91,12 @@ pub(crate) async fn start_session(
 /// and register it without affecting other sessions in the project.
 ///
 /// `endpoint` 选择会话形态：
-/// - `None` → 传统路径：解析 adapter 二进制并 spawn 子进程（go / lldb / Java-A）；
-/// - `Some(addr)` → 外部端点路径：直连 Neeko **不拥有**的 DAP 服务器（B'，服务器
-///   长在 JDTLS JVM 内），不 spawn、无进程守卫、可用性由调用方的能力探测负责。
+/// - `None` → 传统路径：解析 adapter 二进制并 spawn 子进程（go / lldb）；
+/// - `Some(addr)` → 外部端点路径：直连 Neeko **不拥有**的 DAP 服务器（Java → JDTLS
+///   进程内的 java-debug），不 spawn、无进程守卫、可用性由调用方的能力探测负责。
 ///
-/// `debuggee`（Java A 的测试 JVM 清理句柄）随会话在同一插入点落库，保证
-/// 「条目存在 ⟺ debuggee 被其持有」；函数任一路径提前返回时，句柄 drop 即触发
-/// `ProcessGuard` 的 RAII 终止，不泄漏 JVM（外部端点路径恒为 `None`）。
+/// spawn 形态的进程句柄由 `DapSession` 持有；函数任一路径提前返回时，
+/// `ProcessGuard` 的 RAII 会终止进程，不泄漏。
 pub(crate) async fn launch_session(
     ctx: &DapContext<'_>,
     sink: Arc<dyn DapEventSink>,
@@ -113,7 +111,7 @@ pub(crate) async fn launch_session(
     // 适配器的 workspace / 变量展开根 / 外部源码判定根（worktree 可在项目根之外）。
     let target = exec.target.clone();
 
-    let SessionRoute { debuggee, endpoint } = route;
+    let SessionRoute { endpoint } = route;
     let config = expand_config(&raw_config, std::path::Path::new(&exec.root), current_file);
     // 启动/重跑路径同样走 effective 过滤（评审 P1）：mute 下新会话载荷为空。
     // 断点 + 静音位一次快照取全（同源），避免两次取锁之间被改写。
@@ -179,9 +177,7 @@ pub(crate) async fn launch_session(
     }
 
     let info = session.info().await;
-    // 会话与 debuggee 同一插入点落库（原子）：消除「先插会话、后挂
-    // debuggee」之间的并发停止泄漏窗口。
-    ctx.sessions.insert(session, debuggee).await;
+    ctx.sessions.insert(session).await;
     Ok(info)
 }
 
@@ -211,11 +207,8 @@ pub(crate) async fn start_session_config(
 /// 语言编排调试入口：按 `request` 的语言 kind 查编排后端（§9.4 方案 C），
 /// `backend.plan` 决策（Launch / Warming / Unavailable）→ `launch_session` 起会话。
 ///
-/// - Java A（attach-first）：plan 已 spawn 测试 JVM 并解析 jdwp 端口，route 携带
-///   debuggee guard + 输出通道；本函数起 attach 会话后挂载 JVM 输出泵（管道关闭
-///   ⟺ JVM 退出 ⟺ 会话结束，对齐原 `start_java_via_host` 的 `pump_output` 语义）。
-/// - Java B'（jdtls）：plan 已做能力探测（Ready/Warming/Unavailable），
-///   Ready 时 route 携带外部端点，直连（`DapSession::connect`）。
+/// - Java（JDTLS）：plan 已做能力探测（Ready/Warming/Unavailable），Ready 时 route
+///   携带外部端点，直连（`DapSession::connect`）。
 ///
 /// **不自动换引擎**（design §2.5）：不可用只返回 `DebugStartOutcome::Unavailable`，
 /// 由前端按 `statically_detectable` 决定询问还是报错。
@@ -243,22 +236,15 @@ pub(crate) async fn start_language_debug(
             config,
             notes,
         } => {
-            let (debuggee, endpoint, output_rx) = match route {
-                crate::dap::adapter::SessionRoutePlan::Spawn {
-                    debuggee,
-                    debuggee_output,
-                } => (debuggee, None, debuggee_output),
-                crate::dap::adapter::SessionRoutePlan::Connect { endpoint } => {
-                    (None, Some(endpoint), None)
-                }
+            let endpoint = match route {
+                crate::dap::adapter::SessionRoutePlan::Spawn => None,
+                crate::dap::adapter::SessionRoutePlan::Connect { endpoint } => Some(endpoint),
             };
             let route = SessionRoute {
-                debuggee,
                 endpoint: endpoint.as_deref(),
             };
             let info = launch_session(ctx, sink, &project_id, &exec, *config, None, route).await?;
             emit_console_notes(ctx, &info.session_id, &notes).await;
-            mount_debuggee_output(ctx, info.session_id.clone(), output_rx).await;
             Ok(crate::dap::adapter::DebugStartOutcome::Session { session: info })
         }
         crate::dap::adapter::SessionPlan::Warming { detail } => {
@@ -285,35 +271,6 @@ async fn emit_console_notes(ctx: &DapContext<'_>, session_id: &str, notes: &[Str
     for note in notes {
         session.emit_output("console", note);
     }
-}
-
-/// 挂载附属 debuggee 的输出泵（Java-A 的测试 JVM）：管道关闭 ⟺ JVM 退出 ⟺ 会话结束。
-///
-/// 用户 Stop / 适配器 terminated 已收尾时，`finish_terminated` 的幂等守卫让
-/// 收尾成为 no-op。无输出通道（非 spawn 形态 / 无附属进程）时是 no-op。
-async fn mount_debuggee_output(
-    ctx: &DapContext<'_>,
-    session_id: String,
-    output_rx: Option<tokio::sync::mpsc::Receiver<(String, String)>>,
-) {
-    let Some(output_rx) = output_rx else {
-        return;
-    };
-    let Some(session) = ctx.sessions.get(&session_id).await else {
-        return;
-    };
-    let emit_session = Arc::clone(&session);
-    let exit_session = Arc::clone(&session);
-    tokio::spawn(async move {
-        super::launch_support::pump_output(
-            output_rx,
-            move |category, line| emit_session.emit_output(category, line),
-            move || async move {
-                exit_session.debuggee_exited("Debuggee exited").await;
-            },
-        )
-        .await;
-    });
 }
 
 /// 优先挑 program 目录**包含当前文件**的 launch 配置。
@@ -352,24 +309,19 @@ fn pick_config_for_file(
     best.map(|(_, c)| c)
 }
 
-/// 会话形态：`spawn`（子进程：go / lldb / Java-A）或 `connect`（外部 DAP 端点：B'）。
+/// 会话形态：`spawn`（子进程：go / lldb）或 `connect`（外部 DAP 端点：Java → JDTLS）。
 ///
 /// 收进单一结构体，避免 `launch_session` 的参数继续膨胀（clippy `too_many_arguments`），
 /// 也让"是否拥有子进程"这一点在调用点就显式。
 pub(crate) struct SessionRoute<'a> {
-    /// A（自写 host）的测试 JVM 清理句柄；仅 spawn 形态使用。
-    pub(crate) debuggee: Option<ProcessGuard>,
     /// 外部 DAP 端点（`127.0.0.1:<port>`）；`None` 表示 spawn 形态。
     pub(crate) endpoint: Option<&'a str>,
 }
 
 impl SessionRoute<'_> {
-    /// 传统 spawn 形态（go / lldb / Java-A）。
+    /// 传统 spawn 形态（go / lldb）。
     const fn spawn() -> Self {
-        Self {
-            debuggee: None,
-            endpoint: None,
-        }
+        Self { endpoint: None }
     }
 }
 
@@ -385,7 +337,7 @@ mod tests {
     };
     use crate::dap::breakpoints::service as bp_service;
     use crate::dap::testing::{go_launch_config, DapFixture, FakeAdapter, RecordingSink};
-    use crate::dap::types::{AdapterKind, BreakpointLine, JavaDebugTarget};
+    use crate::dap::types::{AdapterKind, BreakpointLine};
     use crate::AppStateWrapper;
     use std::path::PathBuf;
 
@@ -440,7 +392,7 @@ mod tests {
                     notes,
                 } => SessionPlan::Launch {
                     route: match route {
-                        SessionRoutePlan::Spawn { .. } => SessionRoutePlan::Connect {
+                        SessionRoutePlan::Spawn => SessionRoutePlan::Connect {
                             endpoint: String::new(),
                         },
                         SessionRoutePlan::Connect { endpoint } => SessionRoutePlan::Connect {
@@ -491,32 +443,35 @@ mod tests {
             config,
             None,
             SessionRoute {
-                debuggee: None,
                 endpoint: Some(adapter.addr()),
             },
         )
         .await
     }
 
-    /// `type: "junit"` + `request: "attach"`（JavaAdapter 的 attach 载荷只需 port）。
+    /// `type: "junit"` 的 launch 配置（别名 → Java 后端的翻译用例）。
     fn alias_config(type_: &str) -> LaunchConfig {
         LaunchConfig {
             type_: type_.into(),
-            request: "attach".into(),
-            port: Some(1),
+            request: "launch".into(),
+            main_class: Some("com.example.Alias".into()),
+            classpath: vec!["/cp".into()],
             ..go_launch_config("Alias")
         }
     }
 
-    fn java_attach_request(project_id: &str) -> DebugRequest {
-        DebugRequest::JavaAttach {
+    fn java_jdtls_request(project_id: &str) -> DebugRequest {
+        DebugRequest::JavaJdtls {
             project_id: project_id.to_string(),
             worktree_path: None,
-            target: JavaDebugTarget {
-                command: "java".into(),
+            target: crate::dap::types::JavaJdtlsTarget {
+                probe_class: "A".into(),
                 cwd: "/proj".into(),
                 test_name: "t".into(),
-                classpath: vec![],
+                main_class: "A".into(),
+                args: vec![],
+                launcher_jar: None,
+                project_name: None,
             },
         }
     }
@@ -723,7 +678,7 @@ mod tests {
             let outcome = start_language_debug(
                 &f.ctx(),
                 RecordingSink::new(),
-                java_attach_request(&f.project_id),
+                java_jdtls_request(&f.project_id),
             )
             .await
             .expect("plan 决策不是错误");
@@ -758,7 +713,7 @@ mod tests {
         let outcome = start_language_debug(
             &f.ctx(),
             RecordingSink::new(),
-            java_attach_request(&f.project_id),
+            java_jdtls_request(&f.project_id),
         )
         .await
         .expect("launch");

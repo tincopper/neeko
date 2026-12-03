@@ -16,7 +16,7 @@ pub struct LaunchConfig {
     /// Adapter type: `lldb` (Rust) or `go` (Delve).
     #[serde(rename = "type")]
     pub type_: String,
-    /// `launch` or `attach` (MVP: launch; Java attach-first 用 attach)。
+    /// `launch` or `attach`（MVP 与 Java 的 JDTLS 后端均用 launch）。
     pub request: String,
     /// Path to the program/debug target.
     #[serde(default)]
@@ -30,21 +30,14 @@ pub struct LaunchConfig {
     /// Go: `debug` | `test` | …
     #[serde(default)]
     pub mode: Option<String>,
-    /// Java attach-first：已运行测试 JVM 的 jdwp 监听端口（`address=<port>`）。
-    /// JavaAdapter.build_launch_args 据此生成 DAP attach 请求（SocketAttachingConnector）。
-    #[serde(default)]
-    pub port: Option<u16>,
     /// Optional shell command run in project env before launch (e.g. `cargo build`).
     #[serde(default)]
     pub pre_launch_task: Option<String>,
     /// Stop at program entry before running (default false — only user breakpoints).
     #[serde(default)]
     pub stop_on_entry: Option<bool>,
-    /// Java attach-first：debuggee 的运行时 classpath 条目（`target/classes`、
-    /// 依赖 jar…）。A 路径下 JavaAdapter 把它并入 attach 载荷的 `sourcePaths`
-    /// （attach 无 `classPaths` 字段，见 `Requests$AttachArguments`），host 侧据此
-    /// 解析第三方库 / JDK 源码；B' 路径下它就是 launch 载荷的 `classPaths`。
-    /// 其他适配器忽略。
+    /// Java（JDTLS）launch 载荷的 `classPaths`（`target/classes`、依赖 jar…），
+    /// 由 JDTLS 的 `resolveClasspath` 提供真值。其他适配器忽略。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub classpath: Vec<String>,
     /// **Java adapter 专属**（§9.4 方案 C）：B'（launch）的 DAP `mainClass`。
@@ -73,24 +66,6 @@ pub struct LaunchConfig {
 /// 且远低于 2MB 的 IPC 返回红线。超限一律拒绝而不是截断 —— 截断的源码会静默
 /// 误导定位。
 pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
-
-/// Java attach-first 的 debuggee 启动目标。
-///
-/// 四个字段同源（编辑器同一次 Debug 动作产出）且共同回答「要调试什么」——
-/// 收进单一结构体，避免 manager / 命令层之间的长参数列表各自漂移。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JavaDebugTarget {
-    /// 已就绪的 debuggee shell 命令（前端 `buildJavaDebugCommand` 产物）。
-    pub command: String,
-    /// 运行目录（模块根）；空值拒绝。
-    pub cwd: String,
-    /// 会话显示名（由前端语言模块产出，含包/类前缀；后端原样用作 `config.name`）。
-    pub test_name: String,
-    /// debuggee 运行时 classpath 条目（前端 `buildJavaClasspathEntries` 产物）：
-    /// 随 attach 载荷的 `sourcePaths` 送达 host，供其解析第三方库 / JDK 源码。
-    pub classpath: Vec<String>,
-}
 
 /// File-backed launch file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -451,7 +426,7 @@ pub enum AdapterKind {
     Go,
     /// LLDB-based debugger for Rust and native binaries.
     Lldb,
-    /// Java debug host（自写 JVM 托管 com.microsoft.java.debug.core，attach-first）。
+    /// Java 调试（JDTLS 进程内的 java-debug，launch 形态）。
     Java,
 }
 
@@ -474,48 +449,6 @@ impl AdapterKind {
             Self::Lldb => "lldb",
             Self::Java => "java",
         }
-    }
-}
-
-/// `dap.javaBackend` 的取值：Java 调试后端选择。
-///
-/// 缺键 / 非法值 / 读取失败一律按 [`JavaDebugBackend::Auto`]（配置契约）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JavaDebugBackend {
-    /// 默认：优先 B'（JDTLS 内 java-debug）；不可用时**不自动换引擎**，由前端按
-    /// `statically_detectable` 决定"一次性询问"还是"报错 + 显式入口"。
-    Auto,
-    /// 只用 B'：任何不可用都只报错（不询问）。
-    Jdtls,
-    /// 只用 A（自写 host，功能受限）；前端直接走 `debug_java_attach`。
-    Host,
-}
-
-impl JavaDebugBackend {
-    /// 解析配置值（大小写敏感，与既有配置键风格一致）。
-    #[must_use]
-    pub fn parse(raw: Option<&str>) -> Self {
-        match raw {
-            Some("jdtls") => Self::Jdtls,
-            Some("host") => Self::Host,
-            _ => Self::Auto,
-        }
-    }
-
-    /// 配置值字面量。
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Jdtls => "jdtls",
-            Self::Host => "host",
-        }
-    }
-
-    /// 是否允许走 B'（`host` 明确不允许）。
-    #[must_use]
-    pub const fn allows_jdtls(self) -> bool {
-        !matches!(self, Self::Host)
     }
 }
 
@@ -593,49 +526,9 @@ pub struct DebugBuildOutput {
 }
 
 #[cfg(test)]
-mod java_backend_tests {
+mod java_ipc_tests {
     use super::*;
 
-    /// 缺键 / 非法 / 空串一律 `auto`（配置契约：读取失败不阻断调试）。
-    #[test]
-    fn java_backend_defaults_to_auto() {
-        for raw in [None, Some(""), Some("AUTO"), Some("jdtl"), Some("nope")] {
-            assert_eq!(
-                JavaDebugBackend::parse(raw),
-                JavaDebugBackend::Auto,
-                "{raw:?}"
-            );
-        }
-        assert_eq!(
-            JavaDebugBackend::parse(Some("jdtls")),
-            JavaDebugBackend::Jdtls
-        );
-        assert_eq!(
-            JavaDebugBackend::parse(Some("host")),
-            JavaDebugBackend::Host
-        );
-    }
-
-    /// 只有显式 `host` 才禁止 B'；`auto` 与 `jdtls` 都允许（差异只在前端 UX）。
-    #[test]
-    fn only_host_forbids_jdtls() {
-        assert!(JavaDebugBackend::Auto.allows_jdtls());
-        assert!(JavaDebugBackend::Jdtls.allows_jdtls());
-        assert!(!JavaDebugBackend::Host.allows_jdtls());
-        for b in [
-            JavaDebugBackend::Auto,
-            JavaDebugBackend::Jdtls,
-            JavaDebugBackend::Host,
-        ] {
-            assert_eq!(
-                JavaDebugBackend::parse(Some(b.as_str())),
-                b,
-                "字面量必须可回环"
-            );
-        }
-    }
-
-    /// IPC 契约：`JavaJdtlsTarget` 为 camelCase；`launcherJar` 缺省为 None。
     #[test]
     fn jdtls_target_deserializes_camel_case_with_defaults() {
         let target: JavaJdtlsTarget = serde_json::from_value(serde_json::json!({
@@ -649,22 +542,6 @@ mod java_backend_tests {
         assert!(target.args.is_empty());
         assert!(target.launcher_jar.is_none());
         assert!(target.project_name.is_none());
-    }
-
-    /// IPC 契约：`JavaDebugTarget` 为 camelCase（`debug_java_attach` 的 nested `target` 参数）。
-    #[test]
-    fn java_debug_target_deserializes_camel_case() {
-        let target: JavaDebugTarget = serde_json::from_value(serde_json::json!({
-            "command": "java -agentlib:jdwp=x",
-            "cwd": "/wt/fix-1/module-a",
-            "testName": "testAdd",
-            "classpath": ["/a", "/b"]
-        }))
-        .expect("deserialize");
-        assert_eq!(target.command, "java -agentlib:jdwp=x");
-        assert_eq!(target.cwd, "/wt/fix-1/module-a");
-        assert_eq!(target.test_name, "testAdd");
-        assert_eq!(target.classpath, vec!["/a".to_string(), "/b".to_string()]);
     }
 
     /// 结果三态以 `kind` 为 tag（前端按 kind 分发）——断言统一的 `DebugStartOutcome`

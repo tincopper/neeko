@@ -3,8 +3,9 @@
 //! 组合 `JavaAdapter`（协议层）+ 两个 lsp 域端口（能力探测 / 断点源路径翻译），
 //! 回答"怎么为 Java 做完整调试"：
 //!
-//! - A（自写 host，attach-first）：spawn 测试 JVM → 解析 jdwp 端口 → attach 会话。
-//! - B'（JDTLS 内 java-debug，launch）：能力探测三态 → 直连外部端点 → launch。
+//! - JDTLS 内 java-debug（launch）：能力探测三态 → 直连外部端点 → launch。
+//!
+//! 自写 host（A，attach-first）已于 2026-12-03 下线。
 //!
 //! 端口在构造时注入（依赖倒置：dap 定义抽象、lsp 提供实现，组合根装配），
 //! 使 dap 不持有 `LspManager`、单测可注入 fake（§2.7）。
@@ -15,13 +16,12 @@ use async_trait::async_trait;
 
 use super::super::backend::{DebugRequest, LanguageBackend, SessionPlan, SessionRoutePlan};
 use super::capability::JavaDebugCapability;
-use super::debuggee::JavaDebuggee;
 use super::protocol::JavaAdapter;
 use crate::common::executor::factory::ExecTarget;
 use crate::dap::adapter::java::source_path::JavaSourcePathProvider;
 use crate::dap::adapter::SourcePathResolution;
 use crate::dap::launch_support;
-use crate::dap::types::{JavaDebugBackend, LaunchConfig};
+use crate::dap::types::LaunchConfig;
 use crate::AppError;
 use crate::AppStateWrapper;
 
@@ -66,13 +66,12 @@ impl LanguageBackend for JavaBackend {
 
     async fn plan(
         &self,
-        state: &AppStateWrapper,
+        _state: &AppStateWrapper,
         exec: &crate::dap::project_context::ExecWorkspace,
         request: &DebugRequest,
     ) -> Result<SessionPlan, AppError> {
         match request {
-            DebugRequest::JavaAttach { target, .. } => self.plan_attach(exec, target).await,
-            DebugRequest::JavaJdtls { target, .. } => self.plan_jdtls(state, exec, target).await,
+            DebugRequest::JavaJdtls { target, .. } => self.plan_jdtls(exec, target).await,
         }
     }
 
@@ -90,98 +89,12 @@ impl LanguageBackend for JavaBackend {
 }
 
 impl JavaBackend {
-    /// A（自写 host，attach-first）全流程编排。
-    ///
-    /// `command` 形态（buildJavaDebugCommand 的产物）：
-    ///   `java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0
-    ///    -jar junit-platform-console-standalone.jar -c <FQCN> -m '<FQCN#method>'
-    ///    --reports-dir=<dir>`
-    /// `address=0` 让 JVM 自选空闲端口并打印
-    /// `Listening for transport dt_socket at address: <port>`（stdout），
-    /// host 侧 attach 走 SocketAttachingConnector（无 classPaths 校验）。
-    ///
-    /// `classpath` 为 debuggee 的运行时 classpath 条目（前端
-    /// `buildJavaClasspathEntries` 产物）：随 attach 载荷的 `sourcePaths` 送达
-    /// host，供其解析第三方库 / JDK 源码（见 `adapter::java`）。
-    ///
-    /// 只做"决策 + debuggee spawn"（spawn 是 attach 前置，失败即 guard drop 清理），
-    /// **不起会话**；返回 `Launch` 后由 manager 调 `launch_session` 建立 attach 会话，
-    /// 随后经 `DebugRequest::JavaAttach` 的输出通道挂载 JVM 输出泵。
-    async fn plan_attach(
-        &self,
-        exec: &crate::dap::project_context::ExecWorkspace,
-        target: &crate::dap::types::JavaDebugTarget,
-    ) -> Result<SessionPlan, AppError> {
-        let crate::dap::types::JavaDebugTarget {
-            command,
-            cwd,
-            test_name,
-            classpath,
-        } = target;
-        if command.trim().is_empty() {
-            return Err(AppError::InvalidInput(
-                "java debug command must not be empty".into(),
-            ));
-        }
-        if cwd.trim().is_empty() {
-            return Err(AppError::InvalidInput(
-                "java debug cwd must not be empty".into(),
-            ));
-        }
-        // 执行单元已由调用方解析（单元根不变式）：cwd 校验基准与 debuggee 工作目录。
-        if java_debug_unsupported(&exec.target) {
-            return Err(unsupported_remote_error());
-        }
-        let dir = launch_support::resolve_build_dir(&exec.target, &exec.root, cwd).await?;
-        // Windows 本地经 cmd /C：POSIX 单引号转 cmd 双引号（对齐 debug_build_test_binary）。
-        let command = if matches!(exec.target, ExecTarget::Local) && cfg!(windows) {
-            launch_support::windows_cmd_quote(command)
-        } else {
-            command.clone()
-        };
-        // script 形态：Windows 本地经 `cmd /C`、Unix `sh -c`，WSL/SSH 经登录 shell ——
-        // shell 选择由执行层决定，本处不感知。
-        // ── 1-3. spawn 测试 JVM → 解析 jdwp 端口 → 输出泵 + 清理句柄 ───────────
-        // 进程生命周期内聚在 JavaDebuggee（失败路径自带清理）。
-        let JavaDebuggee {
-            port,
-            output_rx,
-            guard,
-        } = JavaDebuggee::launch(&exec.target, &command, dir.as_str()).await?;
-        // ── 4. attach 配置（JavaAdapter.build_launch_args 消费 port）───────────
-        let config = LaunchConfig {
-            name: test_name.clone(),
-            type_: "java".into(),
-            request: "attach".into(),
-            program: None,
-            cwd: Some(dir),
-            args: vec![],
-            mode: None,
-            port: Some(port),
-            pre_launch_task: None,
-            stop_on_entry: Some(false),
-            classpath: classpath.clone(),
-            main_class: None,
-            project_name: None,
-            module_paths: Vec::new(),
-        };
-        Ok(SessionPlan::Launch {
-            route: SessionRoutePlan::Spawn {
-                debuggee: Some(guard),
-                debuggee_output: Some(output_rx),
-            },
-            config: Box::new(config),
-            notes: vec![],
-        })
-    }
-
-    /// B'（JDTLS 后端）的路由决策（无副作用）：配置权威读取 → 参数校验 → 能力探测 → 载荷组装。
+    /// JDTLS 后端（唯一 Java 路径）的路由决策（无副作用）：参数校验 → 能力探测 → 载荷组装。
     ///
     /// 返回 `Launch` 时**尚未**建立任何会话；调用方负责起会话。这样"不可用时绝不
     /// 建会话、绝不换引擎"是可单测的不变式。
     async fn plan_jdtls(
         &self,
-        state: &AppStateWrapper,
         exec: &crate::dap::project_context::ExecWorkspace,
         target: &crate::dap::types::JavaJdtlsTarget,
     ) -> Result<SessionPlan, AppError> {
@@ -199,13 +112,6 @@ impl JavaBackend {
         if target.main_class.trim().is_empty() {
             return Err(AppError::InvalidInput(
                 "java debug main class must not be empty".into(),
-            ));
-        }
-
-        // 权威配置：显式 host 时前端本不该调用本命令，报错而非静默改道。
-        if !load_java_backend(state).await.allows_jdtls() {
-            return Err(AppError::InvalidInput(
-                "dap.javaBackend is \"host\"; use debug_java_attach for the host backend".into(),
             ));
         }
 
@@ -273,7 +179,6 @@ impl JavaBackend {
             cwd: Some(dir),
             args: target.args.clone(),
             mode: None,
-            port: None,
             pre_launch_task: None,
             stop_on_entry: Some(false),
             classpath: class_paths,
@@ -313,28 +218,6 @@ fn unsupported_remote_error() -> AppError {
     )
 }
 
-/// 读取 config `dap.javaBackend`（缺键 / 非法值 / 读取失败一律 `auto`）。
-///
-/// **异步**：`load_config` 是阻塞文件读（Gate #3），经 `run_blocking_result` 隔离到阻塞
-/// 线程池 —— 对齐 `project_context::adapter_binary_override` 对同一 `load_config` 的先例
-/// （红线 3：async 路径不做裸阻塞 IO）。`StorageManager` 只含一个 `PathBuf` 且 `Clone`，
-/// 克隆后即可安全移交阻塞线程池。
-async fn load_java_backend(state: &AppStateWrapper) -> JavaDebugBackend {
-    let storage = state.storage_manager.clone();
-    let raw = crate::common::runtime::run_blocking_result(move || {
-        storage.load_config().map_err(AppError::from)
-    })
-    .await
-    .ok()
-    .and_then(|config| {
-        config
-            .pointer("/dap/javaBackend")
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
-    });
-    JavaDebugBackend::parse(raw.as_deref())
-}
-
 /// 把不可用原因转成面向用户的文案（附可操作指引；B' 无 adapter stderr 可聚合，
 /// 服务器侧细节在既有 LSP 服务器日志里）。
 fn describe_unavailable(
@@ -349,8 +232,8 @@ fn describe_unavailable(
         }
         crate::dap::adapter::java::capability::JavaDebugUnavailable::BundleMissing => {
             "The Java debug plugin (com.microsoft.java.debug.plugin) is not loaded in the Java \
-             language server. Restart the Java language server session to load it, or switch to \
-             the host backend (limited: no expression evaluation)."
+             language server. Download it from Settings → LSP, then restart the Java language \
+             server session so the debug server registers its commands."
                 .into()
         }
         crate::dap::adapter::java::capability::JavaDebugUnavailable::ProbeFailed(msg) => format!(
@@ -539,34 +422,6 @@ mod tests {
         }
     }
 
-    /// 显式 `host` 时后端拒绝服务（不得静默改道到 B'）。
-    #[tokio::test]
-    async fn plan_java_debug_rejects_host_backend() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let (state, project_id) = java_route_state(&tmp, ready_capability());
-        state
-            .storage_manager
-            .save_config(&serde_json::json!({ "dap": { "javaBackend": "host" } }))
-            .expect("save_config");
-
-        let err = match fake_backend(ready_capability())
-            .plan(
-                &state,
-                &workspace_of(&state, &project_id).await,
-                &DebugRequest::JavaJdtls {
-                    project_id,
-                    worktree_path: None,
-                    target: jdtls_target("/proj"),
-                },
-            )
-            .await
-        {
-            Err(e) => e,
-            Ok(_) => panic!("host backend must be refused"),
-        };
-        assert!(err.to_string().contains("host"), "{err}");
-    }
-
     /// 参数校验：空 cwd / 空 class 一律 `InvalidInput`（不进入能力探测）。
     #[tokio::test]
     async fn plan_java_debug_validates_required_inputs() {
@@ -686,6 +541,14 @@ mod tests {
             } => {
                 assert!(statically_detectable, "BundleMissing 属静态可判定");
                 assert!(message.contains("debug plugin"), "{message}");
+                assert!(
+                    !message.contains("host backend"),
+                    "不得再引导用户切换到已下线的 host 后端（唯一后端是 JDTLS）: {message}"
+                );
+                assert!(
+                    message.contains("Settings → LSP"),
+                    "修复指引必须指向唯一存在的入口（Settings → LSP）: {message}"
+                );
             }
             other => panic!("expected Unavailable, got {}", plan_name(&other)),
         }
@@ -737,13 +600,12 @@ mod tests {
                     crate::dap::adapter::SessionRoutePlan::Connect { endpoint } => {
                         assert_eq!(endpoint, "127.0.0.1:56984");
                     }
-                    // B' 直连外部端点，绝无 spawn debuggee。
-                    crate::dap::adapter::SessionRoutePlan::Spawn { .. } => {
+                    // Java 直连外部端点，绝不走 spawn 形态。
+                    crate::dap::adapter::SessionRoutePlan::Spawn => {
                         panic!("expected Connect, got Spawn")
                     }
                 }
                 assert_eq!(config.request, "launch");
-                assert_eq!(config.port, None, "launch 形态不带 attach 端口");
                 assert_eq!(
                     config.main_class.as_deref(),
                     Some("org.junit.platform.console.ConsoleLauncher")
@@ -853,78 +715,5 @@ mod tests {
             err.to_string().contains("outside the workspace root"),
             "{err}"
         );
-    }
-
-    /// `dap.javaBackend` 权威读取：缺键/非法一律 `auto`。
-    #[tokio::test]
-    async fn java_backend_is_read_from_config_with_auto_default() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let state = isolated_state(&tmp);
-        assert_eq!(
-            load_java_backend(&state).await,
-            JavaDebugBackend::Auto,
-            "缺键 → auto"
-        );
-
-        for (raw, want) in [
-            ("jdtls", JavaDebugBackend::Jdtls),
-            ("host", JavaDebugBackend::Host),
-            ("bogus", JavaDebugBackend::Auto),
-        ] {
-            state
-                .storage_manager
-                .save_config(&serde_json::json!({ "dap": { "javaBackend": raw } }))
-                .expect("save_config");
-            assert_eq!(load_java_backend(&state).await, want, "{raw}");
-        }
-    }
-
-    /// A（attach-first）：空 command / 空 cwd 在**边界**拒绝（不进 spawn）。
-    #[tokio::test]
-    async fn plan_java_attach_validates_required_inputs() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let (state, project_id) = java_route_state(&tmp, ready_capability());
-
-        let empty_cmd = crate::dap::types::JavaDebugTarget {
-            command: "  ".into(),
-            cwd: "/proj".into(),
-            test_name: "t".into(),
-            classpath: vec![],
-        };
-        assert!(matches!(
-            fake_backend(ready_capability())
-                .plan(
-                    &state,
-                    &workspace_of(&state, &project_id).await,
-                    &DebugRequest::JavaAttach {
-                        project_id: project_id.clone(),
-                        worktree_path: None,
-                        target: empty_cmd,
-                    },
-                )
-                .await,
-            Err(AppError::InvalidInput(_))
-        ));
-
-        let empty_cwd = crate::dap::types::JavaDebugTarget {
-            command: "java -jar x.jar".into(),
-            cwd: "  ".into(),
-            test_name: "t".into(),
-            classpath: vec![],
-        };
-        assert!(matches!(
-            fake_backend(ready_capability())
-                .plan(
-                    &state,
-                    &workspace_of(&state, &project_id).await,
-                    &DebugRequest::JavaAttach {
-                        project_id,
-                        worktree_path: None,
-                        target: empty_cwd,
-                    },
-                )
-                .await,
-            Err(AppError::InvalidInput(_))
-        ));
     }
 }

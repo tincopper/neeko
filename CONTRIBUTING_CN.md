@@ -62,13 +62,12 @@ pnpm tauri dev        # 启动开发模式（前端端口 1420）
 | `pnpm lint:rust` | Rust 静态检查（`cargo fmt --check` + `clippy -D warnings`） |
 | `pnpm lint:fix` | 写回修复：`cargo fmt`（Rust）+ ESLint `--fix`（前端） |
 | `pnpm type-check` | 仅 TypeScript 类型检查 |
-| `pnpm test` | 全部测试门禁：`test:fe` + `test:rust` + `test:host` |
+| `pnpm test` | 全部测试门禁：`test:fe` + `test:rust` |
 | `pnpm test:fe` | 运行一次前端测试（监听用 `test:fe:watch`） |
 | `pnpm test:fe:coverage` | 带覆盖率跑前端测试 —— 会执行 `vitest.config.ts` 里的地板 |
 | `pnpm test:rust` | 运行 Rust 测试 |
 | `pnpm test:rust:coverage` | 带覆盖率跑 Rust 测试 —— 执行 `package.json` 里的 `--fail-under-lines` |
 | `pnpm test:coverage` | 两套覆盖率门禁 |
-| `pnpm test:host` | Java 调试 host 自检（需 JDK，缺失时明确跳过） |
 | `pnpm check` | 本地全量：`lint` + 全部测试门禁（单次框架调用） |
 | `pnpm release <version>` | 升级版本、生成 changelog、打 tag（见[发布流程](#发布流程)） |
 
@@ -178,7 +177,7 @@ Hooks 通过 `pnpm prepare`（或 `pnpm lefthook install`）安装。
 | `commit-msg` | 每次提交 | `pnpm commitlint` |
 | `pre-push` | 每次推送 | `pnpm guards run --stage push --changed {push_files} --jobs 3` |
 
-单元测试与 host 自检都只在 push 档跑（commit 保持静态门，暖缓存 ~10s）。跳过不再来自手写 glob，
+单元测试都只在 push 档跑（commit 保持静态门，暖缓存 ~10s）。跳过不再来自手写 glob，
 而是各门禁自报的 `scopes` —— 能改变某条门禁结论的文件，都由该门禁自己的声明覆盖。
 
 ### 新增一条护栏

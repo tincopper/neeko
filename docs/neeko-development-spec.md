@@ -363,7 +363,7 @@ Rust 静态门与前端静态门一样，**定义单点在 `package.json`**，CI
 pnpm lint:rust             # = cargo fmt --all -- --check && cargo clippy -- -D warnings（提交档快检查，lib-only）
 pnpm lint:rust:all-targets # = 同上 + --all-targets（local / push / CI 的 Rust 静态门）
 pnpm lint                  # 全部静态检查：lint:fe（eslint + tsc）+ lint:rust:all-targets + 全部护栏
-pnpm check                 # 本地全量门禁：lint + test + test:rust + test:host
+pnpm check                 # 本地全量门禁：lint + test + test:rust
 ```
 
 ---

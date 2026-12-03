@@ -130,14 +130,13 @@ impl JavaSourcePathProvider for LspJavaSourcePath {
         };
 
         // 非本地环境（WSL / SSH）：`jdt:` 身份的解析要读源码缓存与 JDK / 依赖归档，而它们
-        // 都在**目标环境**里（缓存由 host jar 在那边写 `~/.neeko`，classpath 条目同样是目标
-        // 环境路径）。宿主进程读不到就不去猜 —— 明确说清限制，而不是在错误的地方找一遍、
+        // 都在**目标环境**里（classpath 条目是目标环境路径，缓存也只在那边可写）。宿主进程
+        // 读不到就不去猜 —— 明确说清限制，而不是在错误的地方找一遍、
         // 再给出"该 JDK 里没有这个模块"这种误导性原因。宿主侧解压需经 `core::exec` 在目标
         // 环境执行，属独立工作。
         //
-        // 注意约束范围：**只有 `jdt:` 身份**受影响。普通文件路径（`Fs`，含 A 路径在 WSL 下
-        // 由 host jar 解压出的真实缓存路径）在上面的 match 里已原样返回，仍由执行器在目标
-        // 环境读取 —— 那条链路不受影响。
+        // 注意约束范围：**只有 `jdt:` 身份**受影响。普通文件路径（`Fs`）在上面的 match 里
+        // 已原样返回，仍由执行器在目标环境读取 —— 那条链路不受影响。
         if !matches!(target, ExecTarget::Local) {
             return SourcePathResolution::Unresolvable {
                 reason: "Java source caching is only supported for local projects: a WSL / remote \

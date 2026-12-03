@@ -10,7 +10,6 @@ import { useDebugPanelShortcuts } from '../hooks/useDebugPanelShortcuts';
 import { useDragResize } from '../hooks/useDragResize';
 import { useSelectedDebugSession } from '../hooks/useSelectedDebugSession';
 import { useDebugStore } from '../store/debugStore';
-import { useJavaDebugStore } from '../store/javaDebugStore';
 import type { DebugPanelTab } from '../types';
 
 import DebugBreakpointsPane from './DebugBreakpointsPane';
@@ -46,18 +45,6 @@ function DebugPanel() {
   const activeProjectId = projectId;
   const selectSession = useDebugStore((s) => s.selectSession);
 
-  /** 「重试 JDTLS」：清除本会话的降级记忆并提示再点 Debug（不自动重启会话）。 */
-  const handleRetryJdtls = useCallback(() => {
-    if (!activeProjectId) return;
-    useJavaDebugStore.getState().clearHostFallback(activeProjectId);
-    useDebugStore
-      .getState()
-      .pushLaunchConsole(
-        activeProjectId,
-        'sys',
-        'JDTLS backend re-enabled for this project — click Debug to retry.',
-      );
-  }, [activeProjectId]);
   const panelTab = useDebugStore((s) => s.panelTab);
   const closePanel = useDebugStore((s) => s.closePanel);
   const setPanelTab = useDebugStore((s) => s.setPanelTab);
@@ -77,7 +64,6 @@ function DebugPanel() {
     () => [...projectDiagnostics, ...(record?.consoleLines ?? [])],
     [projectDiagnostics, record],
   );
-  const backendLabelForSession = useJavaDebugStore((s) => s.backendLabelForSession);
   const projectError = useDebugStore((s) =>
     projectId ? (s.projectErrors[projectId] ?? null) : null,
   );
@@ -89,7 +75,6 @@ function DebugPanel() {
    * 与「哪些属于日志」本就没有判据。
    */
   const visibleError = projectError ?? record?.error ?? null;
-  const javaBackendLabel = backendLabelForSession(session?.sessionId ?? null);
   const breakpointsMap = useDebugStore((s) => (projectId ? s.breakpoints[projectId] : undefined));
   const bpCount = useMemo(
     () => (projectId ? listAllBreakpoints(projectId).length : 0),
@@ -187,9 +172,7 @@ function DebugPanel() {
           <DebugSessionBadge
             sessions={sessions}
             selectedSessionId={selectedSessionId}
-            javaBackendLabel={javaBackendLabel}
             onSelectSession={selectSession}
-            onRetryJdtls={handleRetryJdtls}
           />
 
           <div className="w-px h-3.5 bg-border shrink-0" />

@@ -5,18 +5,14 @@ import { Bug } from '@/shared/components/icons';
 import { fullSessionLabel, shortSessionLabel } from '@/shared/utils/sessionLabel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/Select';
 
-import type { DapSessionInfo, JavaBackendLabel } from '../types';
+import type { DapSessionInfo } from '../types';
 
 interface DebugSessionBadgeProps {
   /** 当前项目的调试会话，包含 live 与终态记录。 */
   sessions: readonly DapSessionInfo[];
   /** 当前项目选中的 session ID；无选择时为 null。 */
   selectedSessionId: string | null;
-  /** Java 后端标注只对应当前选中 session。 */
-  javaBackendLabel: JavaBackendLabel | null;
   onSelectSession: (sessionId: string) => void;
-  /** 「重试 JDTLS」：由父层清除项目降级记忆。 */
-  onRetryJdtls: () => void;
 }
 
 const STATUS_DOT: Record<string, string> = {
@@ -43,16 +39,13 @@ function statusLabel(status: string): string {
   }
 }
 
-/** Debug 品牌、当前 session selector 与其 Java backend 标注。 */
+/** Debug 品牌与当前 session selector。 */
 function DebugSessionBadge({
   sessions,
   selectedSessionId,
-  javaBackendLabel,
   onSelectSession,
-  onRetryJdtls,
 }: DebugSessionBadgeProps) {
   const selected = sessions.find((session) => session.sessionId === selectedSessionId) ?? null;
-  const canRetry = javaBackendLabel === 'host (fallback)';
 
   return (
     <div className="inline-flex items-center gap-1.5 px-2.5 min-w-0 max-w-[min(40vw,320px)]">
@@ -120,27 +113,6 @@ function DebugSessionBadge({
       ) : (
         <span className="text-[calc(var(--font-size)-1px)] text-text-muted">No session</span>
       )}
-      {javaBackendLabel ? (
-        <button
-          type="button"
-          disabled={!canRetry}
-          onClick={onRetryJdtls}
-          title={
-            canRetry
-              ? 'Click to re-enable the JDTLS backend for this project, then Debug again'
-              : `Java backend: ${javaBackendLabel}`
-          }
-          className={cn(
-            'shrink-0 rounded-sm px-1 text-[calc(var(--font-size)-2px)]',
-            javaBackendLabel === 'jdtls'
-              ? 'text-text-muted bg-bg-tertiary/40'
-              : 'text-status-warning bg-status-warning/10',
-            canRetry && 'cursor-pointer hover:underline',
-          )}
-        >
-          {javaBackendLabel}
-        </button>
-      ) : null}
     </div>
   );
 }

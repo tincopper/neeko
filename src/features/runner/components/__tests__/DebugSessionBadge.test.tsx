@@ -23,18 +23,15 @@ const SESSIONS: DapSessionInfo[] = [
 
 function setup(overrides: Partial<React.ComponentProps<typeof DebugSessionBadge>> = {}) {
   const onSelectSession = vi.fn();
-  const onRetryJdtls = vi.fn();
   render(
     <DebugSessionBadge
       sessions={SESSIONS}
       selectedSessionId="dap-1"
-      javaBackendLabel={null}
       onSelectSession={onSelectSession}
-      onRetryJdtls={onRetryJdtls}
       {...overrides}
     />,
   );
-  return { onSelectSession, onRetryJdtls };
+  return { onSelectSession };
 }
 
 describe('DebugSessionBadge session selector', () => {

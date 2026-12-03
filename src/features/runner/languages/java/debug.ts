@@ -1,16 +1,15 @@
 /**
- * Java Debug 编排（attach-first jdwp + JDTLS 后端双通道）。
+ * Java Debug 编排（仅 JDTLS 的 java-debug 后端；自写 host 已于 2026-12-03 下线）。
  *
  * 方案 B 阶段 3：本文件原先住在 `exec/java.ts`（通用目录），现整体归位到语言目录 —— Java 的
  * 全部知识（发现 / 命令 / 运行前置 / 调试 / 结果）自此都在 `languages/java/` 下。
  *
- * IO 一律经 `languages/io` 的 [`langIo`]（LSP bundle / 重启、后端配置、文件与构建），
+ * IO 一律经 `languages/io` 的 [`langIo`]（LSP bundle / 重启、文件与构建），
  * 故本模块不直接 import lsp / settings / shared store。
  */
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useJavaDebugStore } from '@/features/runner/store/javaDebugStore';
-import type { JavaDebugBackend, JavaJdtlsTarget } from '@/features/runner/types';
-import { prefersJdtlsBackend } from '@/shared/utils/javaDebugBackend';
+import type { JavaJdtlsTarget } from '@/features/runner/types';
 
 import { runCwdOf, type TestActionContext } from '../../exec/context';
 import { failDebugSession } from '../../exec/debugConsole';
@@ -19,37 +18,22 @@ import { langIo } from '../io';
 
 import { ensureJavaArtifacts, javaBuildSystem } from './artifacts';
 import {
-  buildJavaClasspathEntries,
-  buildJavaDebugCommand,
   buildJavaLauncherArgs,
   buildJavaLauncherPath,
-  buildMainJavaDebugCommand,
   deriveJavaFqcn,
   isMavenAggregatePom,
   javaClassName,
   mavenArtifactId,
   JUNIT_CONSOLE_LAUNCHER_MAIN_CLASS,
 } from './commands';
-import {
-  javaCommandEnv,
-  junitLauncherDownloadUrl,
-  prepareJavaMainRun,
-  prepareJavaRun,
-  resolveJavaRunRoot,
-} from './env';
+import { junitLauncherDownloadUrl, resolveJavaRunRoot } from './env';
 import { javaIo } from './io';
 import { javaMainSessionLabel, javaTestSessionLabel } from './names';
-import {
-  enrichJavaTestCase,
-  fetchJavaSymbols,
-  javaSelectorProblem,
-  withJavaNestedClassPath,
-} from './symbols';
+import { enrichJavaTestCase, fetchJavaSymbols, javaSelectorProblem } from './symbols';
 
 /**
- * Java Debug（测试与 main 共用，J3 attach-first）：编译产物预检 → classpath/launcher
- * 前置 → jdwp 命令 → `startJavaAttach`（后端 spawn JVM → 解析 jdwp 端口 → JavaAdapter
- * attach 会话）。成功切 session tab；失败走 launchSession 既有错误路径。
+ * Java Debug（测试与 main 共用）：编译产物预检 → JDTLS 能力探测 → `launch`。
+ * 成功切 session tab；失败走既有错误路径。
  */
 /**
  * B'（JDTLS 后端）分支：能力探测 → 直连 JDTLS 内 DAP 端口 → `launch`。
@@ -118,21 +102,6 @@ function debugNotifyInfo(message: string) {
   langIo.notify({ type: 'info', title: 'Debug', message });
 }
 
-/**
- * 「改用 Host 后端」的确认（唯一文案来源：两个 terminal 分支共用）。
- *
- * 走 `confirmAction`（应用级确认入口）而不是 `window.confirm`：后者在 Tauri 的
- * WKWebView 下可能直接返回 false，会让这条降级入口变成**死路**；且它绕过应用的
- * 对话框样式与文案规范。
- */
-function confirmHostFallback(reason: string): Promise<boolean> {
-  return langIo.confirm({
-    title: 'Debug with the host backend?',
-    message: `${reason}\n\nExpression evaluation is not available with the host backend.`,
-    confirmLabel: 'Use host backend',
-  });
-}
-
 /** 「下载 java-debug 插件并重启 Java 语言服务器」的确认。 */
 function confirmInstallBundle(reason: string): Promise<boolean> {
   return langIo.confirm({
@@ -146,8 +115,7 @@ async function debugJavaViaJdtls(
   target: RunTarget,
   ctx: TestActionContext,
   javaRoot: string,
-  backend: JavaDebugBackend,
-): Promise<boolean> {
+): Promise<void> {
   const isTest = target.kind === 'test';
   const fqcn = deriveJavaFqcn(ctx.filePath);
   let probeClass = fqcn;
@@ -162,16 +130,7 @@ async function debugJavaViaJdtls(
   const buildProblem = await javaBuildGuard(javaRoot, modulePom);
   if (buildProblem) {
     failDebugSession({ projectId: ctx.projectId, message: buildProblem });
-    // `auto` 下这属**静态可判定**的 terminal（B' 永远无法用于无构建系统的工程）：
-    // 与 BundleMissing 同样给"一次性确认改用 Host"，而不是留下死路。
-    if (backend === 'auto') {
-      if (await confirmHostFallback(buildProblem)) {
-        useJavaDebugStore.getState().markHostFallback(ctx.projectId);
-        useJavaDebugStore.getState().setBackendLabel(ctx.projectId, 'host (fallback)');
-        return false;
-      }
-    }
-    return true;
+    return;
   }
 
   if (isTest) {
@@ -181,7 +140,7 @@ async function debugJavaViaJdtls(
       const problem = javaSelectorProblem(symbols, target.testCase);
       if (problem) {
         failDebugSession({ projectId: ctx.projectId, message: problem });
-        return true;
+        return;
       }
     }
     const home = await langIo.homeDir();
@@ -191,7 +150,7 @@ async function debugJavaViaJdtls(
         `JUnit Platform Console Launcher is required (one-time download).\n` +
         `Download: ${junitLauncherDownloadUrl()}\nSave to: ${launcherPath}`;
       failDebugSession({ projectId: ctx.projectId, message: msg });
-      return true;
+      return;
     }
     // `@Nested` 内层类链（与 Run 链路同源，复用上面已取的符号表）；无法判断时原样。
     const testCase = symbols ? enrichJavaTestCase(target.testCase, symbols) : target.testCase;
@@ -217,10 +176,10 @@ async function debugJavaViaJdtls(
   };
   const result = await useJavaDebugStore.getState().startJavaDebug(ctx.projectId, jdtlsTarget);
   // undefined = 被在途启动链拦截（评审 P3 互斥）——视同无事发生。
-  if (!result || result.kind !== 'unavailable') return true;
+  if (!result || result.kind !== 'unavailable') return;
 
-  // 静态可判定的 terminal：**先给真正的修复**（下载 bundle + 重启 Java 会话 + 重试一次）；
-  // 只有在用户放弃修复时（且 auto）才询问是否降级到 Host —— 降级永不自动发生。
+  // 静态可判定的 terminal：**先给真正的修复**（下载 bundle + 重启 Java 会话 + 重试一次）。
+  // 没有降级通道 —— JDTLS 是唯一后端；修复失败时保留错误与提示，由用户决定何时重试。
   if (result.staticallyDetectable) {
     const wantFix = await confirmInstallBundle(result.message);
     if (wantFix) {
@@ -228,7 +187,7 @@ async function debugJavaViaJdtls(
         await javaIo.ensureDebugBundle();
         if (ctx.projectPath) await javaIo.restartLspSession(ctx.projectPath);
         const retry = await useJavaDebugStore.getState().startJavaDebug(ctx.projectId, jdtlsTarget);
-        if (!retry || retry.kind === 'session') return true;
+        if (!retry || retry.kind === 'session') return;
         const note =
           retry.kind === 'warming'
             ? 'java-debug plugin installed. The Java language server is restarting — click Debug again in a moment.'
@@ -237,23 +196,13 @@ async function debugJavaViaJdtls(
               }`;
         useDebugStore.getState().pushConsoleFor(ctx.projectId, 'sys', note);
         debugNotifyInfo(note);
-        return true;
+        return;
       } catch (e) {
         const msg = `Failed to install the java-debug plugin: ${String(e)}`;
         failDebugSession({ projectId: ctx.projectId, message: msg });
       }
     }
-    if (backend === 'auto') {
-      // 用户**显式**确认的降级：记住（仅本项目会话）+ 标注为 fallback。
-      if (await confirmHostFallback(result.message)) {
-        useJavaDebugStore.getState().markHostFallback(ctx.projectId);
-        useJavaDebugStore.getState().setBackendLabel(ctx.projectId, 'host (fallback)');
-        return false;
-      }
-      return true;
-    }
   }
-  return true;
 }
 
 export async function debugJava(target: RunTarget, ctx: TestActionContext): Promise<void> {
@@ -281,69 +230,5 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
     });
     return;
   }
-  // 后端 dispatch：配置读取仅作 hint（后端在同一次调用内权威复核）。
-  // `host` → 既有 A 路径（逐字不变）；`auto` / `jdtls` → B'。
-  const backend = await javaIo.readDebugBackend();
-  // 本项目已**显式确认**降级 → 尊重用户选择，不再探测（「重试 JDTLS」可清除该记忆）。
-  const rememberedFallback = useJavaDebugStore.getState().isHostFallback(ctx.projectId);
-  if (!rememberedFallback && prefersJdtlsBackend(backend)) {
-    const consumed = await debugJavaViaJdtls(target, ctx, javaRoot, backend);
-    if (consumed) return;
-  }
-  // A（自写 host）路径：标注后端能力受限（无求值），供面板禁用求值输入。
-  // 记住的降级要区分于"配置直选 host"，便于面板给出「重试 JDTLS」。
-  useJavaDebugStore
-    .getState()
-    .setBackendLabel(
-      ctx.projectId,
-      useJavaDebugStore.getState().isHostFallback(ctx.projectId) ? 'host (fallback)' : 'host',
-    );
-  if (target.kind === 'test') {
-    debug.pushConsoleFor(
-      ctx.projectId,
-      'sys',
-      'Starting Java test JVM (jdwp suspended, waiting for attach)…',
-    );
-    const javaEnv = await prepareJavaRun(ctx, javaRoot, langIo);
-    if (!javaEnv) return;
-    const env = await javaCommandEnv(javaRoot, javaEnv, ctx.projectId, langIo);
-    // `@Nested` 内层类链（同 Run 链路）：降级时原样 → 选择器与历史一致。
-    const testCase = await withJavaNestedClassPath(ctx, target.testCase, langIo);
-    const command = buildJavaDebugCommand(testCase, ctx.filePath, javaRoot, env);
-    // 逐条 classpath 交给 host：JDI 栈帧只有包相对源码路径，host 需要 classpath
-    // 才能定位依赖 jar 的 sources / JDK src.zip（详见 JavaAdapter/Host 注释）。
-    const classpath = buildJavaClasspathEntries(javaRoot, env.deps, env.separator);
-    try {
-      const sessionLabel = javaTestSessionLabel('Debug', ctx.filePath, testCase);
-      await useJavaDebugStore
-        .getState()
-        .startJavaAttach(ctx.projectId, command, javaRoot, sessionLabel, classpath, ctx.filePath);
-    } catch {
-      // launchSession 错误路径已处理（console + 通知），此处不重复
-    }
-    return;
-  }
-  debug.pushConsoleFor(
-    ctx.projectId,
-    'sys',
-    'Starting Java app JVM (jdwp suspended, waiting for attach)…',
-  );
-  const javaEnv = await prepareJavaMainRun(ctx, javaRoot, langIo);
-  const env = await javaCommandEnv(javaRoot, javaEnv, ctx.projectId, langIo);
-  const command = buildMainJavaDebugCommand(ctx.filePath, javaRoot, env);
-  const classpath = buildJavaClasspathEntries(javaRoot, env.deps, env.separator);
-  try {
-    await useJavaDebugStore
-      .getState()
-      .startJavaAttach(
-        ctx.projectId,
-        command,
-        javaRoot,
-        javaMainSessionLabel('Debug', ctx.filePath),
-        classpath,
-        ctx.filePath,
-      );
-  } catch {
-    // launchSession 错误路径已处理（console + 通知），此处不重复
-  }
+  await debugJavaViaJdtls(target, ctx, javaRoot);
 }

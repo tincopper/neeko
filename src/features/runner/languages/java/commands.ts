@@ -70,7 +70,7 @@ export function junitLauncherJarName(version = JUNIT_CONSOLE_LAUNCHER_VERSION): 
 }
 
 /**
- * launcher jar 供给路径：`<home>/.neeko/<jar>`（Neeko 全局缓存惯例，与 java-host
+ * launcher jar 供给路径：`<home>/.neeko/<jar>`（Neeko 全局缓存惯例，与 Java 调试
  * 同根）。jar 缺失时由调用方提示下载（research §2.1 Maven Central URL），首次运行
  * 需网络下载一次，之后幂等复用。
  * home 未知时回退 bare 文件名（cwd 下查找，兼容用户自备 jar / 手动放置）。
@@ -237,61 +237,4 @@ export function buildJavaMainRunCommand(
   const fqcn = deriveJavaFqcn(filePath);
   const cp = buildJavaClasspath(runRoot ?? '', env.deps, env.separator);
   return `java -cp ${shQuote(cp)} ${fqcn}`;
-}
-
-/**
- * Java Debug 前置命令（J3 attach-first，与 Run 命令同源、仅注入 jdwp 参数）：
- * `java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0
- *  -jar <launcher> --class-path=<cp> -m '<FQCN#method>'
- *  --reports-dir=<dir>`
- *
- * - `-agentlib:jdwp=…,server=y,suspend=y,address=0`：JVM 自选空闲 jdwp 端口并在
- *   main 前挂起（等 DAP attach），stdout 打印 `Listening for transport dt_socket
- *   at address: <port>` —— Rust `debug_java_attach` 解析该端口。
- * - 用例过滤与 Run 完全一致（只传 `-m` 方法选择器，FQCN 同 `deriveJavaFqcn`）；
- *   `--reports-dir` 保留：调试结束后 JUnit XML 状态流仍可回填 gutter。
- * - `--class-path` 与 Run 同源（buildJavaClasspath：target/ 输出 + Maven 依赖产物）——
- *   attach 模式下 JDI 连已运行 JVM 后按 classpath 定位源码/类；`java -jar` 下
- *   JVM 忽略 `-cp`，只能经 Console Launcher `--class-path` 传入。
-…
- */
-
-/**
- * Java main Debug 前置命令（attach-first，与测试仅差「无选择器」）：
- * `java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0
- *  -cp <cp> <FQCN>` —— 直接跑应用 main，JVM 挂到 attach 后才执行。
- */
-export function buildMainJavaDebugCommand(
-  filePath: string,
-  runRoot: string,
-  env: JavaCommandEnv,
-): string {
-  const fqcn = deriveJavaFqcn(filePath);
-  const cp = buildJavaClasspath(runRoot ?? '', env.deps, env.separator);
-  return (
-    `java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0` +
-    ` -cp ${shQuote(cp)} ${fqcn}`
-  );
-}
-
-/**
- * Java 测试 Debug 前置命令（J3 attach-first，与 Run 命令同源、仅注入 jdwp 参数）：
- * `java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0
- *  -jar <launcher> --class-path=<cp> -m '<FQCN#method>' --reports-dir=<dir>`
- * launcher jar 走 ~/.neeko/ 缓存供给（buildJavaLauncherPath），`javaEnv` 注入路径
- * 与 classpath 读取探针（同 buildRunCommand）。
- */
-export function buildJavaDebugCommand(
-  testCase: TestCaseInfo,
-  relPath: string,
-  runRoot: string | null | undefined,
-  env: JavaCommandEnv,
-): string {
-  const fqcn = deriveJavaFqcn(relPath);
-  const cp = buildJavaClasspath(runRoot ?? '', env.deps, env.separator);
-  return (
-    `java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=0` +
-    ` -jar ${shQuote(env.launcher)} --class-path=${shQuote(cp)}` +
-    ` -m ${shQuote(javaMethodSelector(fqcn, testCase))} --reports-dir=${shQuote(buildJunitReportsDir(runRoot ?? ''))}`
-  );
 }

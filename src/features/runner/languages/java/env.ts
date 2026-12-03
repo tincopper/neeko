@@ -27,7 +27,7 @@ import {
 
 /** Java 运行环境注入：launcher 路径 + Maven classpath 产物读取探针 + 目标 JVM 分隔符。 */
 /**
- * Java 运行环境注入（buildRunCommand / buildJavaDebugCommand 的 java 分支）：
+ * Java 运行环境注入（Run 命令链的 java 分支）：
  * - `launcherPath`：Console Launcher jar 绝对路径（缺失回退 bare 文件名）；
  * - `readText`：读取 `mvn dependency:build-classpath` 产物（.neeko/java-classpath.txt）
  *   的探针（调用方 bind projectId）；缺失时 deps 为空 → classpath 仅含 target/ 输出目录。

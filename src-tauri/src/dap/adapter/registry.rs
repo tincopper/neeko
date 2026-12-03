@@ -14,7 +14,7 @@ use crate::AppError;
 
 /// Singleton Go adapter plugin.
 static GO: GoAdapter = GoAdapter;
-/// Singleton Java host adapter plugin.
+/// Singleton Java adapter plugin (JDTLS launch payload only).
 static JAVA: JavaAdapter = JavaAdapter;
 /// Singleton LLDB adapter plugin.
 static LLDB: LldbAdapter = LldbAdapter;
@@ -75,7 +75,7 @@ mod tests {
         assert!(plugin_for("python").is_err());
     }
 
-    /// Java 形态由配置决定：attach（A：自写 host）与 launch（B'：JDTLS 内 server）。
+    /// Java 只有 JDTLS 的 `launch` 形态（自写 host 已于 2026-12-03 下线）。
     #[test]
     fn should_resolve_java_plugin() {
         let p = plugin_for("java").expect("java");
@@ -84,15 +84,10 @@ mod tests {
         assert_eq!(p.handshake_order(), HandshakeOrder::LaunchBeforeBreakpoints);
         assert_eq!(p.entry_function_for_stop_on_entry(true), None);
 
-        let attach = crate::dap::types::LaunchConfig {
-            request: "attach".into(),
-            ..java_probe_cfg()
-        };
         let launch = crate::dap::types::LaunchConfig {
             request: "launch".into(),
             ..java_probe_cfg()
         };
-        assert_eq!(p.launch_request_command(&attach), "attach");
         assert_eq!(p.launch_request_command(&launch), "launch");
 
         let junit = plugin_for("junit").expect("junit");
@@ -135,7 +130,6 @@ mod tests {
             cwd: None,
             args: vec![],
             mode: None,
-            port: None,
             pre_launch_task: None,
             stop_on_entry: None,
             classpath: vec![],
@@ -145,7 +139,7 @@ mod tests {
 
     #[tokio::test]
     async fn should_probe_java_availability_without_panicking() {
-        // 本机无 host jar / 无 java 时返回 false，不抛错；有 java + jar 时才可能 true。
+        // Java 不探测适配器进程（恒 false，由 JDTLS 能力探测负责），且不抛错。
         let _ = adapter_available("java", &ExecTarget::Local).await;
         let _ = adapter_available("python", &ExecTarget::Local).await;
     }

@@ -13,7 +13,6 @@
  * 届时本文件的 import 全部变成本目录内兄弟模块。命令构造同理来自 `utils/testCommands`（阶段 2）。
  */
 import { useJavaDebugStore } from '@/features/runner/store/javaDebugStore';
-import { shouldSkipJavaAdapterGate } from '@/shared/utils/javaDebugBackend';
 
 import { buildTestConfigId } from '../../exec/shell';
 import type { LangIo, LanguageModule } from '../contract';
@@ -24,7 +23,6 @@ import { buildJavaMainRunCommand, buildJavaRunCommand } from './commands';
 import { debugJava } from './debug';
 import { discoverJavaMains, discoverJavaTests } from './discover';
 import { javaCommandEnv, prepareJavaMainRun, prepareJavaRun, resolveJavaRunRoot } from './env';
-import { javaIo } from './io';
 import { javaMainSessionLabel, javaTestSessionLabel } from './names';
 import { readJavaResults } from './results';
 import { javaConsoleInvariant } from './runtime';
@@ -50,6 +48,7 @@ export const JAVA: LanguageModule = {
   discover: (sd) => ({ tests: discoverJavaTests(sd), mains: discoverJavaMains(sd) }),
   readResults: readJavaResults,
   ui: { labels: defaultLabels },
+  // `attach`：调试由语言后端（JDTLS）接管，通用层不直接 spawn 适配器。
   capabilities: { directRun: false, debug: 'attach' },
 
   async planTestRun({ ctx, testCase, runRoot, io }) {
@@ -117,22 +116,18 @@ export const JAVA: LanguageModule = {
   planDebug: (input) => debugJava(input.target, input.ctx),
   /**
    * 会话生命周期的 Java 专属判定（原先散落在通用 store 里）：
-   * - adapter 指引与门控：JDTLS 后端不需要 host jar，故非 `host` 时跳过存在性门控；
+   * - adapter 指引与门控：Java 调试由 JDTLS 提供，没有独立适配器进程 —— 恒跳过门控；
    * - 「0 用例」不变式：Console Launcher 汇总 0 用例 → 终止会话（闩锁在 store 上）。
    */
   debugHooks: {
     adapterHint: () =>
-      'Run tools/java-host/build.sh to build the Java debug host (requires JDK >= 11), ' +
-      'or point `dap.adapterBinaries.java` at a host jar',
-    skipAdapterGate: async (configType) =>
-      shouldSkipJavaAdapterGate(configType, await javaIo.readDebugBackend()),
+      'Java debugging runs through the Java language server (JDTLS) with the java-debug bundle. ' +
+      'Install JDTLS from Settings → LSP and retry once it finishes importing the project.',
+    skipAdapterGate: async () => true,
     // 判定 + **闩锁**都在本语言自己的 store 上（通用层不再持有该状态）。
     inspectConsoleLine: (line, context) => {
       const java = useJavaDebugStore.getState();
-      const verdict = javaConsoleInvariant(line, {
-        backendLabel: java.backendLabelForSession(context.sessionId),
-        alreadyReported: java.hasZeroTestReported(context.sessionId),
-      });
+      const verdict = javaConsoleInvariant(line, java.hasZeroTestReported(context.sessionId));
       if (verdict) java.markZeroTestReported(context.sessionId);
       return verdict;
     },

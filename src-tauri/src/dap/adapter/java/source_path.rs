@@ -25,20 +25,19 @@
 //!
 //! 形态 2 需要 JDT handle，而 LSP 的 `jdt://contents/…?<attrs>` query 是 jdtls 自己的属性
 //! 编码（`JavaCore.create` 认不出），Neeko 无法取得 handle。故唯一可行方向是**下发真实文件
-//! 路径** —— 这也让 host（A）与 jdtls（B'）收敛到同一形态，不再需要任何私有约定。
+//! 路径** —— 与 java-debug 期望的形态一致，不需要任何私有约定。
 //!
 //! ## 单一身份不变式
 //!
 //! 翻译**只在 DAP 边界发生**：`jdt:/…` 仍是 tab / 断点 key / 黄线 / 导航历史的规范身份
 //! （`.neeko/breakpoints.json` 不迁移），只是不再出现在下发给适配器的载荷里。
-//! 落盘复用 host 的缓存布局，而前端 `fileRef.jdtIdentityOfJdkCachePath` 会把该真实路径
-//! **映射回同一个 `jdt:/…` 身份** —— 因此"落盘"不会产生第二种 tab 身份。
+//! 落盘复用 `java-src-cache` 布局，而前端 `fileRef.jdtIdentityOfJdkCachePath` 会把该真实
+//! 路径**映射回同一个 `jdt:/…` 身份** —— 因此"落盘"不会产生第二种 tab 身份。
 //!
 //! ## 跨语言契约：缓存布局
 //!
-//! 布局由 host 的 `ClasspathSources` 拥有（`tools/java-host/src/com/neeko/debug/ClasspathSources.java`），
-//! 本模块**镜像**它以便查找/落盘，两侧各有测试锁定（host `SimpleSourceLookUpProviderTest`
-//! 与本模块 `#[cfg(test)]`）：
+//! 布局由本模块与 `lsp::java_source_materializer` 共同维护（自写 host 已于 2026-12-03
+//! 下线，布局作为历史兼容契约保留），本模块的 `#[cfg(test)]` 锁定它：
 //!
 //! - JDK：`java-src-cache/jdk-src-<ver>/<module>/<pkg 段…>/<Name>.java`
 //! - 依赖：`java-src-cache/<stem>/<pkg 段…>/<Name>.java`（stem = 条目 jar 名去 `.jar`）

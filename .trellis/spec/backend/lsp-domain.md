@@ -746,3 +746,32 @@ error**（`on_reader_exit` 里 `if !init_completed { return false }`），由 ma
 `manager.rs` 的 `server_error_does_not_consume_restart_budget` /
 `successful_request_resets_restart_streak` / `channel_failure_rebuilds_the_session` /
 `handshake_failure_reports_one_error`。
+
+## jdtls 启动即崩：先看 Eclipse 自己的日志（2026-12-03 实测）
+
+**症状**：前端报 `LSP initialization: no response received | server stderr: WARNING: Using
+incubator modules: jdk.incubator.vector`，`neeko.log` 里 initialize 发出后约 **0.8s** 就有
+`reader exited ... before initialize completed`。stderr 只有启动警告，没有堆栈。
+
+**原因**：jdtls 的 workspace 快照损坏。Eclipse 在 `.metadata/.log` 里写：
+
+```
+org.eclipse.core.internal.dtree.ObjectNotFoundException:
+  Tree element '/<project>/<module>/target/classes/logback.xml' not found
+  at SaveManager.restore(...)
+  at org.eclipse.core.resources.ResourcesPlugin.start(...)
+```
+
+`ResourcesPlugin` 启动失败 ⇒ OSGi 进程退出 ⇒ stdout 关闭 ⇒ reader 退出 ⇒ 立即
+「no response received」。**真正的错误不在 stderr**，只看 stderr 会误判成超时/慢启动。
+
+**排查落点**：brew 安装的 jdtls 不传 `-data`，数据目录为
+`~/Library/Caches/jdtls/jdtls-<sha1(basename(cwd))>`（Linux 为 `~/.cache/jdtls/...`）。
+检查该目录 `.metadata/.log` 的时间戳与 `ObjectNotFoundException`。
+
+**修复**：删除该项目的数据目录，jdtls 下次启动重建并重新导入（代价是首次导入时间）。
+`java.rs` 的 `shutdown_grace_ms: 10_000` 只能降低正常退出时的损坏概率；强杀 / OS 崩溃
+仍会产生半写快照，属于外部故障而非代码回归。
+
+**可改进方向（未实现）**：会话创建失败时把数据目录 `.metadata/.log` 的尾部并入错误证据；
+检测到 `SaveManager.restore` 失败时提示（或经用户确认后）重置 workspace。

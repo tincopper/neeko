@@ -79,7 +79,7 @@ pub fn download_url() -> String {
 /// 结构性校验：PK 头 + 含 `plugin.xml` + 体积下限。
 ///
 /// 这是**离线**能做的完整性判断，用于：
-/// ① 拒绝被截断的下载；② 拒绝用户手工放置的错误文件（如把 host jar 放到该路径）。
+/// ① 拒绝被截断的下载；② 拒绝用户手工放置的错误文件（如把别的 jar 放到该路径）。
 pub fn verify_bundle(path: &Path) -> Result<(), String> {
     let meta = std::fs::metadata(path)
         .map_err(|e| format!("bundle not readable at {}: {e}", path.display()))?;

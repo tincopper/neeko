@@ -100,7 +100,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 ```json
 {
   "scripts": {
-    "test": "pnpm test:fe && pnpm test:rust && pnpm test:host",
+    "test": "pnpm test:fe && pnpm test:rust",
     "test:fe": "vitest run",
     "test:fe:watch": "vitest",
     "test:fe:coverage": "vitest run --coverage"

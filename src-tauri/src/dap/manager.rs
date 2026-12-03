@@ -23,7 +23,7 @@ use crate::AppStateWrapper;
 
 /// Manages DAP debug sessions, breakpoints, and launch configurations.
 pub struct DapManager {
-    /// 会话注册表（所有权 + debuggee 生命周期；per-project 查找）。
+    /// 会话注册表（会话所有权；per-project 查找）。
     sessions: SessionRegistry,
     /// 断点仓储（per-project 状态：断点表 + 静音位 + 装载位，单锁）。
     breakpoints: BreakpointStore,
@@ -120,9 +120,9 @@ impl DapManager {
 
     /// Stop a DAP session by session_id.
     ///
-    /// 单条清理路径：停 DAP 会话 → 终止附属 debuggee（Java-A 测试 JVM）。
+    /// 单条清理路径：从注册表移出并停 DAP 会话（含适配器进程收尾）。
     pub async fn stop_session(&self, session_id: &str) -> Result<(), AppError> {
-        // 先移出注册表（放锁），再 `shutdown`（停会话 + 杀 debuggee 都是 await）。
+        // 先移出注册表（放锁），再 `shutdown`（停会话的 disconnect 是 await）。
         let Some(entry) = self.sessions.take(session_id).await else {
             return Err(AppError::NotFound(format!(
                 "Session not found: {session_id}"
@@ -239,9 +239,9 @@ impl DapManager {
     /// 会话存在 → 项目匹配 → 处于 Stopped → 请求的源码命中当前调用栈。
     ///
     /// **为什么要解析**：适配器给的 `Source.path` 未必是文件路径 ——
-    /// B'（JDTLS 内 java-debug）对 JDK / 依赖类返回 `jdt://contents/…?<handle>`（`Source.path`
-    /// 也是它），A（自写 host）返回 `java-src-cache` 解压路径，前端还可能传规范身份
-    /// `jdt:/<module>/<pkg>/<Name>.java` —— 三者指向**同一份源码**。故统一经
+    /// Java（JDTLS 内 java-debug）对 JDK / 依赖类返回 `jdt://contents/…?<handle>`
+    /// （`Source.path` 也是它），前端还可能传规范身份
+    /// `jdt:/<module>/<pkg>/<Name>.java` —— 二者指向**同一份源码**。故统一经
     /// [`super::source_translation`] 翻译成真实文件后再比对，**授权与读取共用同一个
     /// 解析结果**（否则会出现"授权通过但打开失败"）。
     ///
@@ -348,7 +348,6 @@ impl DapManager {
             config,
             None,
             launch::SessionRoute {
-                debuggee: None,
                 endpoint: Some(endpoint),
             },
         )

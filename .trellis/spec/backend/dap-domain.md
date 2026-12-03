@@ -252,7 +252,7 @@ set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
 
 | 模块 | 测什么 | 需要什么夹具 |
 |---|---|---|
-| `launch.rs` | 启动/重跑、别名归一、debuggee note、**plan 三态分发**、**多 session 并存** | `DapFixture` + `FakeAdapter`（直调 `launch_session` / `start_language_debug`） |
+| `launch.rs` | 启动/重跑、别名归一、断点 note、**plan 三态分发**、**多 session 并存** | `DapFixture` + `FakeAdapter`（直调 `launch_session` / `start_language_debug`） |
 | `breakpoints/service.rs` | 断点全链路、mute 同步、落盘/装载 | `DapFixture` + `DapSession::connect` |
 | `source_translation.rs` | 身份翻译、授权判定、非 UTF-8 拒绝 | 合成帧 + fake 语言端口（无需会话） |
 | `manager.rs` | **仅门面契约**：`NotFound` 口径、`stop_session` 幂等、外部源码入口、断点落盘 roundtrip（`set_breakpoints_persists_disabled_and_muted`，disabled+muted 持久化只经公开 IPC 面可见） | `FakeAdapter` + 唯一 seam |
@@ -261,6 +261,17 @@ set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
 **对应模块**里补 `FakeAdapter` 端到端用例（不要都堆到 `manager.rs`）。
 
 ### 已知的契约细节（容易误判为 bug）
+
+- **Java 调试只有 JDTLS 一条路径**（2026-12-03 下线自写 host）：`dap.javaBackend` 配置键、
+  `debug_java_attach` 命令、`JavaDebugTarget` / `JavaDebugBackend` 类型与
+  `tools/java-host/` 均已删除。Java 会话走 `SessionRoutePlan::Connect` 直连 JDTLS 内
+  java-debug 的 DAP 端口；`JavaAdapter` 只保留 `launch` 载荷组装，
+  `resolve_spawn` / `is_available` 是最小实现（恒失败 / 恒 false），**不要**给它加回
+  spawn 分支。老配置里的 `dap.javaBackend` 键按未建模键透传，无消费者。
+  随 A 一起删除的还有 `debuggee` 管线（`SessionRoutePlan::Spawn` 的附属进程字段、
+  `SessionRegistry` 的 debuggee 持有、`pump_output` / `debuggee_exited`）——它只服务 A
+  的测试 JVM，所有构造点恒为 `None`。现在的 `SessionRoutePlan::Spawn` 是 unit variant，
+  仅为未来编排语言保留的扩展点。
 
 - `dap.adapterBinaries.<key>` 的键空间**在读取入口归一**（2026-09-17 修复）：
   规范键是 `AdapterKind::as_str()`（`go` / `lldb` / `java`），同时接受 launch.json 的

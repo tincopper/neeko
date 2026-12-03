@@ -823,3 +823,41 @@ Session summary was not supplied.
 ### Next Steps
 
 - 生成签名密钥并填 pubkey、GitHub Secrets、workflow_dispatch 预跑、三平台端到端升级
+
+
+## Session 535: 下线 Java 自写调试 host（A 路径）
+<!-- trellis-session: v=2 fp=54d1dbeaab93e9f0 -->
+
+**Date**: 2026-12-03
+**Task**: 下线 Java 自写调试 host（A 路径）
+**Branch**: `main`
+
+### Summary
+
+Java 调试只保留 JDTLS java-debug（B'）：删除自写 host 的运行时、配置、回退 UI、工具链与门禁。
+
+### Main Changes
+
+- 后端删除 debug_java_attach / debuggee.rs / host spawn 与 attach 载荷，plan 只匹配 JavaJdtls
+- 前端删除 attach 命令、host 回退 store、后端选择器与标签，Java 调试只走 B'
+- 删除 tools/java-host、test_host/build_host、CI java-host-check 及 npm 脚本
+- 同步护栏自测、CONTRIBUTING 命令表与 dap-domain spec
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test：3751 passed / 15 ignored
+- [OK] pnpm check:quick：44/44 通过
+- [OK] 护栏自测 862 通过，check_gate_topology 0 漂移
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机手测 Java 调试全链路（需 JDK + jdtls）
+- 用户确认后提交

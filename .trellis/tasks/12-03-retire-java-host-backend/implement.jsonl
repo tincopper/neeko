@@ -1,0 +1,10 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "后端规范索引"}
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "DAP 域契约：Java 调试后端章节需同步改写"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "删除 debug_java_attach 命令与注册"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "不可用提示从切换后端改为安装/等待"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "删除后的死代码与平台规则"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端规范索引"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "javaDebugStore 字段删除的边界"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "feature 文件删除与门面导出"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "DAP 测试删除/改写"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "runner 测试删除/改写"}

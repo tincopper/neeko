@@ -11,7 +11,7 @@
 | --- | --- |
 | 静态检查：eslint + tsc + fmt + clippy | 集成测试 |
 | 仓库护栏（进程内判据，清单即 `checks/` 目录） | 全量单元测试（`test_fe` / `test_rust`） |
-| 改动文件的单元测试（`vitest related`） | `test:host` / 覆盖率地板 / 生产打包 |
+| 改动文件的单元测试（`vitest related`） | 覆盖率地板 / 生产打包 |
 
 三个设计点：
 
@@ -25,9 +25,8 @@
    的静态数据里，而 `vitest related <files>` 必须按改动集动态拼 —— 这一段框架表达不了，
    所以留在这里。
 3. **诚实声明缺口。** 轻量档不含的东西必须说出来，否则「绿」会被读成「都查过了」。
-   两处缺口：Rust（无 import 图，`cargo test` 粒度是整个 crate）、
-   Java host（`tools/java-host/**` 的唯一门禁就是重量级的 `test:host`）。
-   两处都不静默跳过 —— 那会让一个实际没有任何检查覆盖的改动看起来是「绿」的。
+   唯一缺口是 Rust（无 import 图，`cargo test` 粒度是整个 crate）。不静默跳过 ——
+   那会让一个实际没有任何检查覆盖的改动看起来是「绿」的。
 
 耗时前提（不成立就会退到 60–140s，排查「变慢了」先看这三条，不要先怀疑代码）：
 
@@ -70,14 +69,6 @@ RUST_TEST_GAP = (
     "改动含 .rs：本命令**不跑 `cargo test`** —— Rust 无 import 图，测试粒度是整个 crate，"
     "从改动文件反推不出该跑哪些测试。这条缺口由 pre-push hook 与 CI 的 test_rust 覆盖；"
     "需要本地直测时跑 `pnpm test:rust`。"
-)
-
-# Java host：`tools/java-host/**` 的**唯一**门禁就是 test_host / build_host（都是重量级，
-# 本命令不含）。所以这里不能静默跳过 —— 那会让一个没有任何检查覆盖的改动看起来是「绿」的。
-JAVA_HOST_DIR = "tools/java-host/"
-JAVA_HOST_TEST_GAP = (
-    "改动含 tools/java-host/**：本命令**不跑 `pnpm test:host`**（重量级，"
-    "且它是该目录的唯一门禁）。host 判据请跑 `pnpm check`。"
 )
 
 
@@ -133,12 +124,8 @@ def _is_frontend(path: str) -> bool:
 def _is_rust(path: str) -> bool:
     # **不需要**反斜杠归一：判据是纯后缀 `.rs`，分隔符与它无关
     #（`src\a.rs` 与 `src/a.rs` 都命中）。归一化真正必要的是**前缀型**判据
-    #（`_is_frontend` / `_is_java_host`）—— 那里反斜杠会让 `startswith` 失效。
+    #（`_is_frontend`）—— 那里反斜杠会让 `startswith` 失效。
     return path.endswith(".rs")
-
-
-def _is_java_host(path: str) -> bool:
-    return path.replace("\\", "/").startswith(JAVA_HOST_DIR)
 
 
 def plan(changed) -> Plan:
@@ -162,9 +149,6 @@ def plan(changed) -> Plan:
 
     if any(_is_rust(p) for p in changed):
         result.notes.append(RUST_TEST_GAP)
-
-    if any(_is_java_host(p) for p in changed):
-        result.notes.append(JAVA_HOST_TEST_GAP)
 
     return result
 
