@@ -44,7 +44,10 @@ interface FileEditorViewProps {
   isHtml: boolean;
   isSvg: boolean;
   isJson: boolean;
+  /** store 回写快照：预览 / 翻译视图消费（最多滞后一个防抖周期）。 */
   currentContent: string;
+  /** 非受控 CodeMirror 的初始文本（C2）：之后只由外部写入 dispatch 替换。 */
+  editorValue: string;
   basePath: string | undefined;
   canEdit: boolean;
   /** 注释翻译入口需要它取 syntaxTree；与 CodeMirror 实例同一引用源。 */
@@ -53,8 +56,7 @@ interface FileEditorViewProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- CM Extension 型从 hooks 推断，避免跨包类型依赖
   cmTheme: any;
   cmClassName: string;
-  /** CodeMirror 交互回调 */
-  onEditorChange: (value: string) => void;
+  /** CodeMirror 视图创建回调（快照 / 断点 / doc sync 的挂载点） */
   onCreateEditor: (view: EditorView) => void;
   /** 外部修改对话框回调 */
   onKeepEdits: () => void;
@@ -88,13 +90,13 @@ function FileEditorView({
   isSvg,
   isJson,
   currentContent,
+  editorValue,
   basePath,
   canEdit,
   editorViewRef,
   extensions,
   cmTheme,
   cmClassName,
-  onEditorChange,
   onCreateEditor,
   onKeepEdits,
   onReload,
@@ -205,10 +207,11 @@ function FileEditorView({
           )
         ) : (
           <CodeMirror
-            value={currentContent}
+            // C2：非受控 —— value 只在首次挂载生效；之后的文档变化一律走 EditorView dispatch
+            // （键盘输入 + 外部写入），不再每键把整份文档序列化回 React。
+            value={editorValue}
             height="100%"
             extensions={extensions as never}
-            onChange={onEditorChange}
             onCreateEditor={onCreateEditor}
             editable={true}
             readOnly={!canEdit}

@@ -155,7 +155,6 @@ export function useFileView(
   openFile: (rawPath: string) => Promise<boolean>;
   closeTab: (tabId: string) => void;
   activateTab: (tabId: string) => void;                       // 内部走 editorStore.activateTab(tabKey, tabId)
-  updateTabContent: (tabId: string, content: string) => void;
   saveFile: (content: string, tabId?: string, closeAfterSave?: boolean) => Promise<boolean>;
   saveTabById: (tabId: string) => Promise<boolean>;
   setTabDirty: (tabId: string, isDirty: boolean) => void;
@@ -198,7 +197,7 @@ export function useFileView(
 - Hook 断言
 `openFile` 重复打开同一路径不增加 file tab 数量。
 `closeTab` 关闭最后一个 tab 后该 `tabKey` 的 `activeTabId` 为 `null`。
-`updateTabContent` 后 `isDirty` 与原始内容比较一致。
+保存 / 编辑器回写后 `isDirty` 与 `savedBaselineOf` 一致（非受控文档模型见 `editor-document-model.md`）。
 - 集成断言
 `FilesPanel` 切到 files 面板时触发目录加载；`onFileSave` 的返回值决定脏标记是否维持。
 `FileActionsContext` 只提供动作，状态一律从 store 读。

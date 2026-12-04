@@ -3,6 +3,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useActiveSessionRefs } from '@/shared/hooks/useActiveSessionRefs';
 import { useEditorStore } from '@/shared/store/editorStore';
+import {
+  parseActiveSessionRefsKey,
+  selectActiveSessionRefs,
+  selectActiveSessionRefsKey,
+} from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { EditorSplitLayout, ProjectTabs, Tab } from '@/shared/types';
@@ -91,5 +96,50 @@ describe('useActiveSessionRefs — 「当前前台会话」的全局唯一派生
 
     rerender();
     expect(result.current).toBe(first);
+  });
+});
+
+describe('useActiveSessionRefs — 内容变化不重算（C1）', () => {
+  it('只改前台 tab 的内容（非会话身份）⇒ 返回同一 refs 引用、不触发渲染', () => {
+    seedEditor([{ key: MAIN_A, sessionId: 'pty-a' }]);
+    useProjectStore.setState({ activeProjectId: P1 });
+
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useActiveSessionRefs();
+    });
+    const first = result.current;
+    const rendersBefore = renders;
+
+    act(() => {
+      // 模拟每次按键：terminal tab 数据被替换（内容/标题变化），身份字段不变
+      const space = useEditorStore.getState().tabs[MAIN_A];
+      const tab = space.tabs[0];
+      useEditorStore.setState({
+        tabs: {
+          ...useEditorStore.getState().tabs,
+          [MAIN_A]: { tabs: [{ ...tab, title: 'pty-a (edited)' }] },
+        },
+      });
+    });
+
+    expect(renders).toBe(rendersBefore);
+    expect(result.current).toBe(first);
+  });
+});
+
+describe('selectActiveSessionRefsKey ⇄ parseActiveSessionRefsKey（C1 互逆）', () => {
+  it('序列化再还原得到同一组 refs；身份不变时键逐字节相等', () => {
+    seedEditor([{ key: MAIN_A, sessionId: 'pty-a' }]);
+    const state = useEditorStore.getState();
+    const key = selectActiveSessionRefsKey(state, MAIN_A);
+    expect(parseActiveSessionRefsKey(key)).toEqual(selectActiveSessionRefs(state, MAIN_A));
+    expect(selectActiveSessionRefsKey(useEditorStore.getState(), MAIN_A)).toBe(key);
+  });
+
+  it('无当前单元 ⇒ 空键，还原为空数组', () => {
+    expect(selectActiveSessionRefsKey(useEditorStore.getState(), null)).toBe('');
+    expect(parseActiveSessionRefsKey('')).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 
 import { useSaveAsStore } from '@/features/action-menu/store/saveAsStore';
+import { flushAllEditors } from '@/features/editor/api/editorFlush';
 import { readFileContent, writeFileContent } from '@/features/file/api/fileApi';
 import { useFileStore } from '@/features/file/store';
 import { closeEditorTab } from '@/features/terminal';
@@ -136,28 +137,6 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
   );
 
   /**
-   * Update tab content (for dirty tracking)
-   */
-  const updateTabContent = useCallback(
-    (tabId: string, content: string) => {
-      const tk = tabKeyRef.current;
-      if (!tk) return;
-
-      const projTabs = useEditorStore.getState().tabs[tk];
-      if (!projTabs) return;
-
-      const tab = projTabs.tabs.find((t) => t.id === tabId);
-      if (!tab || tab.data.kind !== 'file') return;
-
-      useEditorStore.getState().updateTab(tk, tabId, {
-        content: { ...tab.data.content, content },
-        isDirty: content !== tab.data.content.content,
-      });
-    },
-    [tabKeyRef],
-  );
-
-  /**
    * Save file content.
    * 传入 `tabId` 时保存指定 tab；`closeAfterSave` 标记本次保存来自关闭确认链路
    * （untitled 触发 Save As 后，保存成功即关 tab）——Ctrl+S 手动保存不传。
@@ -204,11 +183,8 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
         // 后台组保存 / 切换后保存若用现场重组的 ref，会写错工作树（单元漂移）。
         await writeFileContent(requireTabWorkspaceSession(fileTab), fileTab.data.filePath, content);
 
-        // Update tab: mark as not dirty, update content
-        useEditorStore.getState().updateTab(tk, fileTab.id, {
-          content: { ...fileTab.data.content, content },
-          isDirty: false,
-        });
+        // C2：保存成功 = 新基线，但不递增 revision（保存期间的新输入不得被回退）。
+        useEditorStore.getState().commitSavedContent(tk, fileTab.id, content);
         return true;
       } catch (e) {
         setError(String(e));
@@ -231,32 +207,16 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
       const tab = projTabs?.tabs.find((t) => t.id === tabId);
       if (!tab || tab.data.kind !== 'file') return false;
 
+      // C2：关闭确认保存读的是 store 快照 —— 先把所有视图的最新内容回写进来。
+      flushAllEditors();
+      const fresh = useEditorStore.getState().tabs[tk]?.tabs.find((t) => t.id === tabId);
+      const content =
+        fresh && fresh.data.kind === 'file' ? fresh.data.content.content : tab.data.content.content;
+
       // 关闭确认链路：untitled 走 Save As 成功后由对话框关 tab（closeAfterSave）
-      return saveFile(tab.data.content.content, tabId, true);
+      return saveFile(content, tabId, true);
     },
     [tabKeyRef, saveFile],
-  );
-
-  /**
-   * Mark tab as dirty
-   */
-  const setTabDirty = useCallback(
-    (tabId: string, isDirty: boolean) => {
-      const tk = tabKeyRef.current;
-      if (!tk) return;
-
-      const projTabs = useEditorStore.getState().tabs[tk];
-      if (!projTabs) return;
-
-      const tab = projTabs.tabs.find((t) => t.id === tabId);
-      if (!tab || tab.data.kind !== 'file') return;
-
-      useEditorStore.getState().updateTab(tk, tabId, {
-        content: tab.data.content,
-        isDirty,
-      });
-    },
-    [tabKeyRef],
   );
 
   /**
@@ -277,10 +237,8 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
     openFile,
     closeTab,
     activateTab,
-    updateTabContent,
     saveFile,
     saveTabById,
-    setTabDirty,
     clearFileView,
   };
 }

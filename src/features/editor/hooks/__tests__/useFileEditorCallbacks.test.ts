@@ -3,9 +3,10 @@ import { renderHook, act } from '@testing-library/react';
 import { createElement, type ReactNode, RefObject } from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
+import { registerEditorFlush, unregisterEditorFlush } from '@/features/editor/api/editorFlush';
 import { FileActionsProvider } from '@/features/editor/FileActionsContext';
 
-import { useFileEditorCallbacks } from '../useFileEditorCallbacks';
+import { useFileEditorCallbacks, usePreviewModeSwitch } from '../useFileEditorCallbacks';
 
 const writeTextMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)));
 
@@ -32,7 +33,6 @@ const STUB_ACTIONS = {
   onFileActivateTab: vi.fn(),
   onFileSave: vi.fn(async () => true),
   onFileSaveTab: vi.fn(async () => true),
-  onFileContentChange: vi.fn(),
   onLoadFileTree: vi.fn(),
   onExpandDir: vi.fn(async () => {}),
 };
@@ -86,5 +86,44 @@ describe('useFileEditorCallbacks — 选中文本复制（单一真值：view.st
     });
 
     expect(writeTextMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('usePreviewModeSwitch（C2：预览消费回写快照）', () => {
+  it('togglePreview 先回写视图再切模式（顺序不可颠倒）', () => {
+    const owner = {};
+    const order: string[] = [];
+    registerEditorFlush(owner, () => order.push('flush'));
+    const setPreviewMode = vi.fn(() => order.push('set'));
+
+    try {
+      const { result } = renderHook(() =>
+        usePreviewModeSwitch({
+          editorViewRef: { current: owner as unknown as EditorView },
+          setPreviewMode,
+        }),
+      );
+
+      act(() => {
+        result.current.togglePreview();
+      });
+
+      expect(order).toEqual(['flush', 'set']);
+    } finally {
+      unregisterEditorFlush(owner);
+    }
+  });
+
+  it('setViewMode 同样先回写；无视图时不抛错', () => {
+    const setPreviewMode = vi.fn();
+    const { result } = renderHook(() =>
+      usePreviewModeSwitch({ editorViewRef: { current: null }, setPreviewMode }),
+    );
+
+    act(() => {
+      result.current.setViewMode('translate');
+    });
+
+    expect(setPreviewMode).toHaveBeenCalledWith('translate');
   });
 });

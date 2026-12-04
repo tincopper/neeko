@@ -1,0 +1,31 @@
+{
+  "id": "editor-typing-feel",
+  "name": "editor-typing-feel",
+  "title": "编辑器编码手感优化（打字延迟 + 自动缩进）",
+  "description": "消除每次按键的整文档序列化与大面积 React 重渲（非受控编辑器 + 订阅收窄），并对齐 VSCode/IDEA 的自动缩进、回车、括号等编辑手感",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-03",
+  "completedAt": "2026-12-04",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-03-editor-render-isolation",
+    "12-03-editor-uncontrolled-doc",
+    "12-03-editor-editing-feel",
+    "12-04-editor-enter-indent"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

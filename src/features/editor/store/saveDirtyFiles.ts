@@ -1,3 +1,4 @@
+import { flushAllEditors } from '@/features/editor/api/editorFlush';
 import { writeFileContent } from '@/features/file/api/fileApi';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { notify } from '@/shared/store/notificationStore';
@@ -23,6 +24,11 @@ export function saveDirtyFilesForWorkspace(
   const pending = inFlight.get(workspace.key);
   if (pending) return pending;
 
+  // C2：真正开始保存前让所有已挂载视图回写（未受控文档只在空闲 / 卸载 / 保存前进
+  // store），否则读到的是最多一个防抖周期前的快照。必须在 in-flight 判空之后：
+  // 否则会把「上一次保存期间的新输入」写进 store，让进行中的那次保存误判为
+  // buffer-changed 并失败。
+  flushAllEditors();
   const saving = saveDirtySnapshot(workspace).finally(() => {
     if (inFlight.get(workspace.key) === saving) inFlight.delete(workspace.key);
   });
@@ -81,10 +87,8 @@ async function saveDirtySnapshot(workspace: WorkspaceSession): Promise<SaveDirty
       return { ok: false, reason: 'buffer-changed', filePath: data.filePath };
     }
 
-    useEditorStore.getState().updateTab(workspace.key, snapshot.id, {
-      kind: 'file',
-      isDirty: false,
-    });
+    // C2：保存成功 = 新基线，但不递增 revision（不把保存期间的输入回退掉）。
+    useEditorStore.getState().commitSavedContent(workspace.key, snapshot.id, data.content.content);
     savedCount += 1;
   }
 

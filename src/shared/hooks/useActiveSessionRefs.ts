@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
 
 import { useEditorStore } from '@/shared/store/editorStore';
-import { selectActiveSessionRefs } from '@/shared/store/editorTabSelectors';
+import {
+  parseActiveSessionRefsKey,
+  selectActiveSessionRefsKey,
+} from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import type { SessionRef } from '@/shared/types/liveSessions';
@@ -21,18 +24,17 @@ const NO_ACTIVE_SESSION_REFS: readonly SessionRef[] = [];
  * 都必须消费**这一份** refs，禁止各自再判一次 `workspaceKey === activeKey` —— 那会造出
  * 第二份「当前」判据（R8.2 / 红线 17：不建影子状态）。
  *
- * `tabs` / `editorLayout` 是稳定切片，只在它们或激活单元真的变化时重算；不要把会新建
- * 数组的 selector 直接交给 `useEditorStore`（每次 getSnapshot 都会触发 `Object.is` 失配）。
+ * 订阅面是 `selectActiveSessionRefsKey` 产出的**原始值字符串**（C1）：文件内容回写会替换
+ * tab 对象，但会话身份不变 —— 用字符串订阅，编辑器按键不会让侧边栏重算。refs 数组由键
+ * 还原，只在身份真的变化时才换引用。
  */
 export function useActiveSessionRefs(): readonly SessionRef[] {
   const activeProjectId = useProjectStore((s) => s.activeProjectId);
   const activeWorkspaceKey = useActiveWorkspaceKey(activeProjectId);
-  const tabs = useEditorStore((s) => s.tabs);
-  const editorLayout = useEditorStore((s) => s.editorLayout);
+  const refsKey = useEditorStore((s) => selectActiveSessionRefsKey(s, activeWorkspaceKey));
 
   return useMemo(() => {
-    if (!activeWorkspaceKey) return NO_ACTIVE_SESSION_REFS;
-    const refs = selectActiveSessionRefs({ tabs, editorLayout }, activeWorkspaceKey);
+    const refs = parseActiveSessionRefsKey(refsKey);
     return refs.length > 0 ? refs : NO_ACTIVE_SESSION_REFS;
-  }, [activeWorkspaceKey, tabs, editorLayout]);
+  }, [refsKey]);
 }

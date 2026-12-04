@@ -89,7 +89,12 @@ vi.mock('../../hooks/useFileEditorCallbacks', () => ({
     handleInternalLinkClick: vi.fn(),
     handleOpenSearch: vi.fn(),
     handleCopySelection: vi.fn(),
+    togglePreview: vi.fn(),
+    setViewMode: vi.fn(),
   }),
+  // callbacks 的稳定引用契约由 useFileEditorViewCallbacks.test 覆盖；这里只需可调用。
+  useFileEditorViewCallbacks: (params: unknown) => params,
+  usePreviewModeSwitch: () => ({ togglePreview: vi.fn(), setViewMode: vi.fn() }),
 }));
 
 // ContextMenu 只作为「菜单已被条件渲染」的探针，行为归它自己的测试。
@@ -131,7 +136,6 @@ function editorElement(tab: FileTab = makeTab()) {
       editorGitChangeHighlight={false}
       worktreePath={null}
       onSave={vi.fn(async () => true)}
-      onContentChange={vi.fn()}
     />
   );
 }

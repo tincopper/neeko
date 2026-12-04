@@ -81,7 +81,6 @@ const fileActionsValue = {
   onFileActivateTab: vi.fn(),
   onFileSave: vi.fn().mockResolvedValue(true),
   onFileSaveTab: vi.fn().mockResolvedValue(true),
-  onFileContentChange: vi.fn(),
   onLoadFileTree: vi.fn(),
   onExpandDir: vi.fn().mockResolvedValue(undefined),
 };

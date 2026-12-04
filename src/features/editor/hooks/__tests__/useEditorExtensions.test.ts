@@ -19,34 +19,36 @@ import { useEditorExtensions } from '../useEditorExtensions';
  * 放进扩展列表」无人断言 —— 一旦该行被删/被重排，全部测试依旧全绿，用户侧波浪线
  * 「出现后消失」的回归会静默复现。
  */
+/** 命名不带 `use` 前缀：内部只是 renderHook 包装，不是自定义 Hook。 */
+function renderAssembledExtensions() {
+  return renderHook(() =>
+    useEditorExtensions({
+      fontFamily: '',
+      fontSize: 14,
+      langExtension: null,
+      saveKeymap: [],
+      viewStateExt: [],
+      lspClientExt: [],
+      lspKeymap: [],
+      quickFixExt: [],
+      cmdClickExt: [],
+      linkHighlightExt: [],
+      bpGutterExt: [],
+      docSyncExt: [],
+      indentUnit: { kind: 'space', width: 2 },
+      handleLnClick: vi.fn(() => false),
+      handleLnHover: vi.fn(() => false),
+      handleLnLeave: vi.fn(() => false),
+    }),
+  );
+}
+
 describe('useEditorExtensions — 诊断投影装配契约', () => {
   const views: EditorView[] = [];
 
   afterEach(() => {
     for (const view of views.splice(0)) view.destroy();
   });
-
-  /** 命名不带 `use` 前缀：内部只是 renderHook 包装，不是自定义 Hook。 */
-  function renderAssembledExtensions() {
-    return renderHook(() =>
-      useEditorExtensions({
-        fontFamily: '',
-        fontSize: 14,
-        langExtension: null,
-        saveKeymap: [],
-        viewStateExt: [],
-        lspClientExt: [],
-        lspKeymap: [],
-        quickFixExt: [],
-        cmdClickExt: [],
-        linkHighlightExt: [],
-        bpGutterExt: [],
-        handleLnClick: vi.fn(() => false),
-        handleLnHover: vi.fn(() => false),
-        handleLnLeave: vi.fn(() => false),
-      }),
-    );
-  }
 
   it('扩展列表包含诊断投影（模块级单例，不引入配置抖动）', () => {
     const { result } = renderAssembledExtensions();
@@ -77,5 +79,70 @@ describe('useEditorExtensions — 诊断投影装配契约', () => {
     await flushMicrotasks();
 
     expect(view.dom.querySelector('.cm-lintRange-error')).not.toBeNull();
+  });
+});
+
+describe('行操作键位护栏（C3）', () => {
+  it('Alt+↑↓ 移动行、Shift+Alt+↑↓ 复制行、Shift+Mod+K 删除行仍在装配后的 keymap 中', async () => {
+    const { EditorState } = await import('@codemirror/state');
+    const { keymap } = await import('@codemirror/view');
+    const { copyLineUp, deleteLine, moveLineUp, moveLineDown, copyLineDown } =
+      await import('@codemirror/commands');
+
+    const { result } = renderAssembledExtensions();
+    const state = EditorState.create({ extensions: result.current.extensions as never });
+    const bindings = state.facet(keymap).flat().flat() as Array<{
+      key?: string;
+      run?: unknown;
+      shift?: unknown;
+    }>;
+
+    const runOf = (key: string) => bindings.find((b) => b.key === key)?.run;
+
+    expect(runOf('Alt-ArrowUp')).toBe(moveLineUp);
+    expect(runOf('Alt-ArrowDown')).toBe(moveLineDown);
+    expect(runOf('Shift-Alt-ArrowUp')).toBe(copyLineUp);
+    expect(runOf('Shift-Alt-ArrowDown')).toBe(copyLineDown);
+    expect(runOf('Shift-Mod-k')).toBe(deleteLine);
+  });
+});
+
+describe('Tab 键优先级（C3）', () => {
+  it('补全接受（acceptCompletion）排在插入缩进之前；Shift+Tab 只绑反缩进', async () => {
+    const { EditorState } = await import('@codemirror/state');
+    const { keymap } = await import('@codemirror/view');
+    const { acceptCompletion } = await import('@codemirror/autocomplete');
+    const { indentLess } = await import('@codemirror/commands');
+
+    const { result } = renderAssembledExtensions();
+    const state = EditorState.create({ extensions: result.current.extensions as never });
+    const bindings = state.facet(keymap).flat().flat() as Array<{
+      key?: string;
+      run?: unknown;
+      shift?: unknown;
+    }>;
+
+    const tabBindings = bindings.filter((b) => b.key === 'Tab');
+    expect(tabBindings[0]?.run).toBe(acceptCompletion);
+    // Shift+Tab 绑定在同一 keymap 条目上（binding.shift 字段）
+    expect(tabBindings.some((b) => b.run !== acceptCompletion && b.shift === indentLess)).toBe(
+      true,
+    );
+  });
+});
+
+describe('回车缩进装配（C4）', () => {
+  it('Enter 绑定排在 defaultKeymap 之前（语法优先 + 结构兜底）', async () => {
+    const { EditorState } = await import('@codemirror/state');
+    const { keymap } = await import('@codemirror/view');
+    const { insertNewlineWithStructuralIndent } =
+      await import('@/features/editor/indent/enterIndent');
+
+    const { result } = renderAssembledExtensions();
+    const state = EditorState.create({ extensions: result.current.extensions as never });
+    const bindings = state.facet(keymap).flat().flat() as Array<{ key?: string; run?: unknown }>;
+
+    const enterRuns = bindings.filter((b) => b.key === 'Enter').map((b) => b.run);
+    expect(enterRuns[0]).toBe(insertNewlineWithStructuralIndent);
   });
 });

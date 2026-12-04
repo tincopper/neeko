@@ -1,3 +1,4 @@
+import type { EditorView } from '@codemirror/view';
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createProject } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
+import { registerEditorFlush, unregisterEditorFlush } from '../../api/editorFlush';
 import { useEditorSave } from '../useEditorSave';
 
 /** 测试身份源：项目 id → WorkspaceSession（主仓形态）。 */
@@ -74,6 +76,7 @@ function makeWrapper(showToast: (message: string, type?: 'info' | 'error') => vo
 
 function renderSaveHook(showToast: (message: string, type?: 'info' | 'error') => void = vi.fn()) {
   const tab = makeFileTab();
+  const editorViewRef = { current: null as EditorView | null };
   return renderHook(
     () =>
       useEditorSave({
@@ -83,7 +86,7 @@ function renderSaveHook(showToast: (message: string, type?: 'info' | 'error') =>
         projectPath: '/tmp/test-project',
         setIsSaving: vi.fn(),
         onSave: vi.fn(),
-        onContentChange: vi.fn(),
+        editorViewRef,
       }),
     { wrapper: makeWrapper(showToast) },
   );
@@ -171,10 +174,10 @@ describe('useEditorSave saveKeymap 身份稳定（配置纯净不变量）', () 
 
     const setIsSaving = vi.fn();
     const onSave = vi.fn();
-    const onContentChange = vi.fn();
     // 生产环境这两个引用恒定（useState setter / useCallback），测试必须同构
     let tab = makeFileTab();
 
+    const editorViewRef = { current: null as EditorView | null };
     const { result, rerender } = renderHook(
       () =>
         useEditorSave({
@@ -184,7 +187,7 @@ describe('useEditorSave saveKeymap 身份稳定（配置纯净不变量）', () 
           projectPath: '/tmp/test-project',
           setIsSaving,
           onSave,
-          onContentChange,
+          editorViewRef,
         }),
       { wrapper: makeWrapper(vi.fn()) },
     );
@@ -211,6 +214,7 @@ describe('useEditorSave saveKeymap 身份稳定（配置纯净不变量）', () 
     const onSave = vi.fn(async () => true);
     const tab = makeFileTab();
 
+    const editorViewRef = { current: null as EditorView | null };
     const { result } = renderHook(
       () =>
         useEditorSave({
@@ -220,7 +224,7 @@ describe('useEditorSave saveKeymap 身份稳定（配置纯净不变量）', () 
           projectPath: '/tmp/test-project',
           setIsSaving,
           onSave,
-          onContentChange: vi.fn(),
+          editorViewRef,
         }),
       { wrapper: makeWrapper(vi.fn()) },
     );
@@ -234,5 +238,41 @@ describe('useEditorSave saveKeymap 身份稳定（配置纯净不变量）', () 
     expect(onSave).toHaveBeenCalledWith('v2');
     expect(setIsSaving).toHaveBeenNthCalledWith(1, true);
     expect(setIsSaving).toHaveBeenLastCalledWith(false);
+  });
+
+  it('Ctrl+S 落在防抖窗口内 ⇒ 先回写视图，保存的是最新内容（不是旧快照）', async () => {
+    seedStoreFileTab({ content: 'old', isDirty: true });
+
+    const onSave = vi.fn(async () => true);
+    const tab = makeFileTab();
+    // 视图实例作为 flush 注册表的 key（与 useEditorDocSync 的登记方式一致）
+    const viewOwner = {};
+    registerEditorFlush(viewOwner, () => {
+      useEditorStore.getState().syncEditorContent(TAB_KEY, TAB_ID, 'latest-in-view');
+    });
+
+    try {
+      const { result } = renderHook(
+        () =>
+          useEditorSave({
+            tab,
+            tabKey: TAB_KEY,
+            tabId: TAB_ID,
+            projectPath: '/tmp/test-project',
+            setIsSaving: vi.fn(),
+            onSave,
+            editorViewRef: { current: viewOwner as unknown as EditorView },
+          }),
+        { wrapper: makeWrapper(vi.fn()) },
+      );
+
+      await act(async () => {
+        await result.current.handleSave();
+      });
+
+      expect(onSave).toHaveBeenCalledWith('latest-in-view');
+    } finally {
+      unregisterEditorFlush(viewOwner);
+    }
   });
 });

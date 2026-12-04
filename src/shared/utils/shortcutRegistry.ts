@@ -37,6 +37,13 @@ export interface ShortcutAction {
    * Default false — most shortcuts are blocked while typing.
    */
   allowInEditable?: boolean;
+  /**
+   * macOS only（C3）：焦点在代码编辑器（`.cm-editor`）内时让位给 CodeMirror。
+   *
+   * 用途：`Alt+Left/Right` 在 macOS 是原生「按词移动」，但在 Win/Linux 上 IDEA 风格是
+   * 切标签页。数据驱动（字段）而非在 handler 里按 action id 分支 —— 新增此类键位只需加字段。
+   */
+  yieldToCodeEditorOnMac?: boolean;
 }
 
 export const SHORTCUT_CATEGORIES: { id: ShortcutCategory; label: string }[] = [
@@ -70,6 +77,8 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     defaultBinding: 'Alt+Left',
     category: 'tabs',
     allowInEditable: true,
+    // macOS：编辑器内 Option+← 是原生按词移动，让给 CodeMirror（C3）。
+    yieldToCodeEditorOnMac: true,
   },
   {
     id: 'nextTab',
@@ -78,6 +87,7 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     defaultBinding: 'Alt+Right',
     category: 'tabs',
     allowInEditable: true,
+    yieldToCodeEditorOnMac: true,
   },
   {
     id: 'switchTabNext',
@@ -700,4 +710,20 @@ export function isSwitchProjectBinding(binding: string): boolean {
 
 export function isRecordableAction(action: ShortcutAction): boolean {
   return action.recordable !== false && !isSwitchProjectBinding(action.defaultBinding);
+}
+
+/**
+ * macOS 上是否应把本次按键让给代码编辑器（C3）。
+ *
+ * 只影响 `yieldToCodeEditorOnMac` 的动作；判据是焦点祖先里是否有 `.cm-editor`
+ * （CodeMirror 根节点）。终端（xterm）不在其中，仍按全局绑定处理。
+ */
+export function shouldYieldToCodeEditor(
+  def: Pick<ShortcutAction, 'yieldToCodeEditorOnMac'> | undefined,
+  event: Pick<KeyboardEvent, 'target'>,
+  isMac: boolean = IS_MACOS,
+): boolean {
+  if (!isMac || !def?.yieldToCodeEditorOnMac) return false;
+  const target = event.target as Element | null;
+  return !!target?.closest?.('.cm-editor');
 }

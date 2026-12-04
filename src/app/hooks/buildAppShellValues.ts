@@ -49,7 +49,6 @@ export interface AppShellData {
     activateTab: FileActionsContextValue['onFileActivateTab'];
     saveFile: FileActionsContextValue['onFileSave'];
     saveTabById: FileActionsContextValue['onFileSaveTab'];
-    updateTabContent: FileActionsContextValue['onFileContentChange'];
   };
   // wsl
   wslEntries: ConnectionProjectContextValue['wslEntries'];
@@ -208,7 +207,6 @@ export function buildAppShellValues(data: AppShellData) {
     onFileActivateTab: fileView.activateTab,
     onFileSave: fileView.saveFile,
     onFileSaveTab: fileView.saveTabById,
-    onFileContentChange: fileView.updateTabContent,
   };
   const connectionProjectValue: ConnectionProjectContextValue = {
     // WSL fields

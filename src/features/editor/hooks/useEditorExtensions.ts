@@ -1,5 +1,5 @@
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
-import { history, historyKeymap, indentWithTab, defaultKeymap } from '@codemirror/commands';
+import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { foldGutter, indentOnInput, bracketMatching } from '@codemirror/language';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import type { Extension } from '@codemirror/state';
@@ -17,6 +17,14 @@ import type { EditorView } from '@codemirror/view';
 import { useMemo } from 'react';
 
 import { commentTranslationView } from '@/features/editor/comment/commentView';
+import type { IndentUnit } from '@/features/editor/indent/detectIndent';
+import { insertNewlineWithStructuralIndent } from '@/features/editor/indent/enterIndent';
+import {
+  INDENT_COMPARTMENT,
+  indentConfigOf,
+  indentTabKeymap,
+} from '@/features/editor/indent/indentExtension';
+import { multiCursorExtension } from '@/features/editor/multiCursor';
 import { navigateCaretExtension } from '@/features/editor/navigateCaret';
 import { neekoSearchExtension } from '@/features/editor/searchPanel';
 import { lspDiagnosticsProjection } from '@/features/lsp';
@@ -36,6 +44,10 @@ interface UseEditorExtensionsParams {
   cmdClickExt: Extension;
   linkHighlightExt: Extension;
   bpGutterExt: Extension[];
+  /** 非受控文档同步（C2）：按键回写防抖 / 脏翻转 / 外部写入推入。 */
+  docSyncExt: Extension;
+  /** 文件的缩进单位（C3）：只在装配时取值，后续变化走 compartment 局部重配。 */
+  indentUnit: IndentUnit;
   handleLnClick: (view: EditorView, lineFrom: number) => boolean;
   handleLnHover: (view: EditorView, lineFrom: number) => boolean;
   handleLnLeave: (view: EditorView) => boolean;
@@ -64,6 +76,8 @@ export function useEditorExtensions({
   cmdClickExt,
   linkHighlightExt,
   bpGutterExt,
+  docSyncExt,
+  indentUnit,
   handleLnClick,
   handleLnHover,
   handleLnLeave,
@@ -72,6 +86,8 @@ export function useEditorExtensions({
   const cmTheme = useMemo(() => createCmTheme(fontFamily, fontSize), [fontFamily, fontSize]);
 
   // Build CodeMirror extensions
+  // `indentUnit` 刻意不进依赖：单独变化走 compartment 局部重配，不能触发整段重建
+  /* eslint-disable react-hooks/exhaustive-deps */
   const extensions = useMemo<Extension[]>(() => {
     const exts: Extension[] = [];
 
@@ -123,12 +139,20 @@ export function useEditorExtensions({
       highlightActiveLine(),
       navigateCaretExtension,
       keymap.of([
+        // C4：Enter 必须排在 defaultKeymap 之前 —— 语法缩进优先，无规则时结构兜底。
+        { key: 'Enter', run: insertNewlineWithStructuralIndent },
         ...closeBracketsKeymap,
         ...defaultKeymap,
         ...historyKeymap,
         ...completionKeymap,
-        indentWithTab,
       ]),
+      // C3：Tab = 光标处插入（补到 tab stop）/ 选区整块缩进；Shift+Tab 反缩进。
+      indentTabKeymap,
+      // C3：缩进单位与 tabSize（compartment 承载，重配不丢惰性扩展）。
+      // 这里取**当前** prop：本 memo 只在其余配置输入变化时重算，届时用最新单位重建基座，
+      // 避免「重配后又被旧的冻结值覆盖」；单独的单位变化由 `useFileEditorDocument` 的
+      // `INDENT_COMPARTMENT.reconfigure` 处理（不重建扩展世界）。
+      INDENT_COMPARTMENT.of(indentConfigOf(indentUnit)),
       saveKeymap,
       // 页内内容搜索：查找面板 + Ctrl+F / Ctrl+G / Esc + 高亮所有选中匹配
       neekoSearchExtension(),
@@ -136,6 +160,10 @@ export function useEditorExtensions({
       keymap.of(searchKeymap),
       cmTheme,
       viewStateExt,
+      // C3：多光标 / 列选择必须在 mouseClickGuard **之前**注册（同一
+      // `EditorView.mouseSelectionStyle` facet，先注册者优先），且其 eventFilter 只认 Alt，
+      // 普通点击仍由 guard 处理。
+      multiCursorExtension(),
       mouseClickGuard(),
       imeSpaceGuard(),
     );
@@ -161,6 +189,9 @@ export function useEditorExtensions({
     // (Cmd/Ctrl+hover underline)
     exts.push(commentTranslationView());
 
+    // C2：文档同步是编辑器级稳定扩展（身份用 ref 读最新 tab），不进配置抖动依赖。
+    exts.push(docSyncExt);
+
     exts.push(...lspClientExt);
     exts.push(lspKeymap);
     exts.push(quickFixExt);
@@ -179,10 +210,13 @@ export function useEditorExtensions({
     cmdClickExt,
     linkHighlightExt,
     bpGutterExt,
+    docSyncExt,
     handleLnClick,
     handleLnHover,
     handleLnLeave,
+    // 其余依赖变化时本闭包取的是最近一次渲染的 prop（useMemo 只在依赖变化时执行）。
   ]);
+  /* eslint-enable react-hooks/exhaustive-deps */
 
   return { extensions, cmTheme };
 }

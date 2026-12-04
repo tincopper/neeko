@@ -199,8 +199,8 @@ export function selectDockedActiveTab(
  * 顺序固定为「中心前台 → `DOCK_SLOTS` 各宿主前台」（不依赖对象键顺序）；`null` / 未知单元
  * 返回空数组，绝不回退成「所有单元」。
  *
- * 调用方应在 `useMemo` 中按稳定的 `tabs` / `editorLayout` 引用计算，而不是把它直接作为
- * zustand selector 的返回值（后者每次 getSnapshot 都会生成新数组）。
+ * 作为 zustand selector 的返回值必须走 `selectActiveSessionRefsKey`：本函数每次调用都
+ * 新建数组与 ref 对象，直接返回会让 `useSyncExternalStore` 每帧判不等（C1）。
  */
 export function selectActiveSessionRefs(
   state: EditorTabSpaceState,
@@ -227,4 +227,27 @@ export function selectActiveSessionRefs(
     }
   }
   return refs;
+}
+
+/**
+ * `selectActiveSessionRefs` 的**原始值快照**：供 zustand selector 直接消费（C1）。
+ *
+ * 返回的字符串在身份不变时逐字节相等 —— 文件内容回写替换 tab 对象也不会让它变化，
+ * 因此订阅方不会因按键重渲。用 `parseActiveSessionRefsKey` 还原，二者互逆（有测试锁定）。
+ * 用 JSON 而不是自定义分隔符：sessionId / workspaceKey 的字母表未知，拼接键会造出歧义。
+ */
+export function selectActiveSessionRefsKey(
+  state: EditorTabSpaceState,
+  workspaceKey: WorkspaceKey | string | null,
+): string {
+  const refs = selectActiveSessionRefs(state, workspaceKey);
+  if (refs.length === 0) return '';
+  return JSON.stringify(refs.map((ref) => [ref.workspaceKey, ref.kind, ref.sessionId]));
+}
+
+/** `selectActiveSessionRefsKey` 的逆变换；空串 = 无会话（共享空数组由调用方提供）。 */
+export function parseActiveSessionRefsKey(key: string): readonly SessionRef[] {
+  if (!key) return [];
+  const rows = JSON.parse(key) as Array<[string, SessionRef['kind'], string]>;
+  return rows.map(([workspaceKey, kind, sessionId]) => ({ workspaceKey, kind, sessionId }));
 }

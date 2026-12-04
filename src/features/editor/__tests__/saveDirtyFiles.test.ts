@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { FileTabData, Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
+import { registerEditorFlush, unregisterEditorFlush } from '../api/editorFlush';
 import { prepareWorkspaceForRun, saveDirtyFilesForWorkspace } from '../store/saveDirtyFiles';
 
 const { writeFileContentMock } = vi.hoisted(() => ({ writeFileContentMock: vi.fn() }));
@@ -43,6 +44,29 @@ beforeEach(() => {
 });
 
 describe('saveDirtyFilesForWorkspace', () => {
+  it('保存前回写已挂载视图：防抖窗口内的编辑也落盘', async () => {
+    const main = WorkspaceSession.of('p1', null);
+    useEditorStore.getState().addTab(
+      makeFileTab(main, 'a', {
+        content: { path: 'a.ts', content: 'stale', size: 5, is_binary: false },
+      }),
+    );
+    const viewOwner = {};
+    registerEditorFlush(viewOwner, () => {
+      useEditorStore.getState().syncEditorContent(main.key, 'a', 'latest-in-view');
+    });
+
+    try {
+      await expect(saveDirtyFilesForWorkspace(main)).resolves.toEqual({
+        ok: true,
+        savedCount: 1,
+      });
+      expect(writeFileContentMock).toHaveBeenCalledWith(main, 'a.ts', 'latest-in-view');
+    } finally {
+      unregisterEditorFlush(viewOwner);
+    }
+  });
+
   it('saves only dirty named files in the requested workspace and marks them clean', async () => {
     const main = WorkspaceSession.of('p1', null);
     const worktree = WorkspaceSession.of('p1', '/repo/.worktrees/feature');

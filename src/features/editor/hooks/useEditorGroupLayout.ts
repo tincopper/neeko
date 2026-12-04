@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { useShallow } from 'zustand/shallow';
 
 import { closeAllEditorTabs, closeEditorTab } from '@/features/terminal';
 import type { DockSlot } from '@/shared/dock';
@@ -68,10 +69,16 @@ export function useEditorGroupLayout(
   const storeUnpinTab = useEditorStore((s) => s.unpinTab);
   const storeSetPinnedPanelRatio = useEditorStore((s) => s.setPinnedPanelRatio);
 
+  // 布局自愈只依赖 tab **身份集合**（C1）：文件内容回写会替换 tab 对象，若依赖
+  // `allTabs` 数组，每次按键都会重算布局并把新 `layout` 推给 Pane / TabBar。
+  // `useShallow` 逐元素比较字符串，身份不变时返回上一次的数组引用。
+  const tabIds = useEditorStore(
+    useShallow((s) => (s.tabs[tabKey]?.tabs ?? EMPTY_TABS).map((tab) => tab.id)),
+  );
   // 布局自愈（纯函数，见 utils/healEditorLayout）：读侧修正幽灵激活位，不写回 store
   const layout: EditorSplitLayout = useMemo(
-    () => (rawLayout ? healEditorLayout(rawLayout, allTabs) : fallbackEditorLayout(allTabs)),
-    [rawLayout, allTabs],
+    () => (rawLayout ? healEditorLayout(rawLayout, tabIds) : fallbackEditorLayout(tabIds)),
+    [rawLayout, tabIds],
   );
 
   const tabsById = useMemo(() => {

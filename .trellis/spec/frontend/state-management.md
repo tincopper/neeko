@@ -131,6 +131,22 @@ useProjectStore.getState().selectProject(projectId);
 const appView = useAppViewStore((s) => s.appView);
 ```
 
+#### 宽切片订阅的降噪（内容型高频写入）
+
+订阅整个 `s.tabs` 会让「与订阅者无关的字段变化」也触发重算：编辑器内容回写（每 300ms 或每键）
+会替换 tab 对象，侧边栏会话列表与编辑器分组布局随之重渲。
+
+两条判据：
+
+1. **selector 只取身份 / 原始值投影**：`selectActiveSessionRefsKey` 产出字符串键（JSON 编码的
+   `[workspaceKey, kind, sessionId]`），hook 内再 `useMemo` 还原 —— 元素是新建对象时浅比较无效，
+   必须换成原始值（`useActiveSessionRefs.ts`）；
+2. **数组型派生用 `useShallow` 逐元素比较原始值**（`useEditorGroupLayout.ts` 的 `tabIds`），
+   布局自愈函数只接收 id 集合，不接收 tab 对象。
+
+回归：`useActiveSessionRefs.test.ts`（内容变化 ⇒ 同一引用、零重渲）、
+`editorGroupLayoutStability.test.ts`（内容变化 ⇒ layout 引用不变；增删 tab ⇒ 变化）。
+
 ### 5. 基于 Ref 的可变状态
 
 用于计时器、DOM 句柄等无需触发重渲染的数据：
@@ -530,7 +546,6 @@ interface FileActionsContextValue {
   onFileCloseTab(tabId: string): void;
   onFileActivateTab(tabId: string): void;
   onFileSave(content: string): Promise<boolean>;
-  onFileContentChange(tabId: string, content: string): void;
   onLoadFileTree(projectId: string): void;
 }
 ```

@@ -8,6 +8,7 @@ import { FileTabData, Tab } from '@/shared/types';
 import { isFileTab } from '@/shared/utils/fileTree';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
+import { registerEditorFlush, unregisterEditorFlush } from '../../api/editorFlush';
 import { useFileViewTabOps } from '../useFileViewTabOps';
 
 /** 测试身份源：项目 id → WorkspaceSession（主仓形态）。 */
@@ -67,6 +68,38 @@ describe('useFileViewTabOps saveTabById', () => {
     useEditorStore.setState({ tabs: {}, editorLayout: {} });
     requestSaveAsMock.mockReset();
     writeFileContentMock.mockReset();
+  });
+
+  it('关闭确认保存前先回写已挂载视图（读到防抖窗口内的最新内容）', async () => {
+    act(() => {
+      useEditorStore.getState().addTab(
+        makeFileTab('t1', {
+          content: { path: 't1.ts', content: 'stale', size: 5, is_binary: false },
+        }),
+      );
+    });
+    const viewOwner = {};
+    registerEditorFlush(viewOwner, () => {
+      useEditorStore.getState().syncEditorContent(MAIN.key, 't1', 'latest-in-view');
+    });
+    writeFileContentMock.mockResolvedValue(undefined);
+
+    try {
+      const { result } = renderOps();
+      let saved = false;
+      await act(async () => {
+        saved = await result.current.saveTabById('t1');
+      });
+
+      expect(saved).toBe(true);
+      expect(writeFileContentMock).toHaveBeenCalledWith(
+        { projectId: 'p1', worktreePath: null },
+        't1.ts',
+        'latest-in-view',
+      );
+    } finally {
+      unregisterEditorFlush(viewOwner);
+    }
   });
 
   it('命名文件：读取 store 内容保存到指定 tab 并清除 dirty 标记', async () => {

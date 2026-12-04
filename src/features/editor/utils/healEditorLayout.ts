@@ -1,4 +1,4 @@
-import type { EditorGroupState, EditorSplitLayout, Tab } from '@/shared/types';
+import type { EditorGroupState, EditorSplitLayout } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 
 /**
@@ -10,8 +10,12 @@ import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
  *
  * 纯函数、不写回 store：heal 只在读取侧生效，写入仍由各 mutator 负责（否则渲染期产生写入）。
  */
-export function healEditorLayout(rawLayout: EditorSplitLayout, allTabs: Tab[]): EditorSplitLayout {
-  const liveTabIdSet = new Set(allTabs.map((tab) => tab.id));
+export function healEditorLayout(
+  rawLayout: EditorSplitLayout,
+  liveTabIdList: readonly string[],
+): EditorSplitLayout {
+  // 只消费 id 集合：内容（content/isDirty…）变化不得让布局重算（C1）。
+  const liveTabIdSet = new Set(liveTabIdList);
   const heal = (group: EditorGroupState): string | null => {
     const liveTabIds = group.tabIds.filter((id) => liveTabIdSet.has(id));
     if (group.activeTabId && liveTabIds.includes(group.activeTabId)) return group.activeTabId;
@@ -58,9 +62,10 @@ export function healEditorLayout(rawLayout: EditorSplitLayout, allTabs: Tab[]): 
  * 布局缺失时的兜底（不变量 I1 成立后不可达）：把所有 tab 放进 left 组、激活最后一个。
  * 与 heal 同属「读取侧派生」——把 store 缺失形状翻译成可渲染布局。
  */
-export function fallbackEditorLayout(allTabs: Tab[]): EditorSplitLayout {
+export function fallbackEditorLayout(liveTabIdList: readonly string[]): EditorSplitLayout {
   const layout = createDefaultEditorLayout();
-  layout.groups.left.tabIds = allTabs.map((tab) => tab.id);
-  layout.groups.left.activeTabId = allTabs.length > 0 ? allTabs[allTabs.length - 1].id : null;
+  layout.groups.left.tabIds = [...liveTabIdList];
+  layout.groups.left.activeTabId =
+    liveTabIdList.length > 0 ? liveTabIdList[liveTabIdList.length - 1] : null;
   return layout;
 }

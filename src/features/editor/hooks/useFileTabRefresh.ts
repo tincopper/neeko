@@ -49,6 +49,8 @@ export function useFileTabRefresh() {
           useEditorStore.getState().updateTab(workspaceKey, tab.id, {
             kind: 'file',
             content,
+            // 干净 tab 被外部刷新 = 新内容即新基线（否则下次回写会误判为脏）。
+            isDirty: false,
             externallyModified: false,
           });
         } catch (e) {

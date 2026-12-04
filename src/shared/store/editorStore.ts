@@ -24,6 +24,7 @@ import type {
   TabKind,
 } from '@/shared/types/tab';
 import { emitTabActivated } from '@/shared/utils/editorActivity';
+import { savedBaselineOf } from '@/shared/utils/fileTabBaseline';
 import { tabSpaceKeyOf } from '@/shared/utils/tabIdentity';
 import { MAX_TERMINAL_TABS } from '@/shared/utils/terminalTabTitle';
 import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
@@ -141,6 +142,47 @@ function mergeByFields<T extends { kind: string }>(
   return next as T;
 }
 
+/**
+ * 外部写入的 file 内容 = revision + 1（C2）。
+ *
+ * 判定只看 partial 是否携带 `content`：不带 content 的写入（标题、预览模式）不递增。
+ * 同时带 `isDirty: false` 的写入（打开 / 重载）把新内容设为已保存基线；保存成功走
+ * `commitSavedContent`，不经这里。
+ */
+function bumpFileRevision(prev: TabData, next: TabData, partial: Partial<TabData>): TabData {
+  if (prev.kind !== 'file' || next.kind !== 'file') return next;
+  const p = partial as Record<string, unknown>;
+  if (!('content' in p) || p.content === undefined) return next;
+  const nextContent = p.content as FileContent;
+  // 内容未变（只改标记的调用顺带传了同一份内容）不算外部写入：
+  // 否则已挂载编辑器会把自己的内容重复推一遍。
+  if (prev.content.content === nextContent.content && p.isDirty !== false) return next;
+  return {
+    ...next,
+    contentRevision: (prev.contentRevision ?? 0) + 1,
+    savedContent: p.isDirty === false ? nextContent.content : next.savedContent,
+  };
+}
+
+/** 把某个 file tab 的 data 替换掉，保持其它 tab 引用不变。 */
+function replaceFileData(
+  state: { tabs: Record<string, ProjectTabs> },
+  projectId: string,
+  existing: ProjectTabs,
+  tabId: string,
+  data: FileTabData,
+): { tabs: Record<string, ProjectTabs> } {
+  return {
+    tabs: {
+      ...state.tabs,
+      [projectId]: {
+        ...existing,
+        tabs: existing.tabs.map((t) => (t.id === tabId ? { ...t, data } : t)),
+      },
+    },
+  };
+}
+
 function mergeTabData(data: TabData, partial: Partial<TabData>): TabData {
   if (partial.kind !== undefined && partial.kind !== data.kind) {
     return data;
@@ -166,7 +208,9 @@ function mergeTabData(data: TabData, partial: Partial<TabData>): TabData {
         'untitledName' in p ||
         'initialPreviewMode' in p ||
         'readOnly' in p ||
-        'virtualUri' in p;
+        'virtualUri' in p ||
+        'savedContent' in p ||
+        'contentRevision' in p;
       if (!isFilePartial) return data;
       const d = data as FileTabData;
       return {
@@ -187,6 +231,9 @@ function mergeTabData(data: TabData, partial: Partial<TabData>): TabData {
             : d.initialPreviewMode,
         readOnly: 'readOnly' in p ? (p.readOnly as boolean | undefined) : d.readOnly,
         virtualUri: 'virtualUri' in p ? (p.virtualUri as string | undefined) : d.virtualUri,
+        savedContent: p.savedContent !== undefined ? (p.savedContent as string) : d.savedContent,
+        contentRevision:
+          p.contentRevision !== undefined ? (p.contentRevision as number) : d.contentRevision,
       };
     }
     case 'diff': {
@@ -419,11 +466,34 @@ interface EditorStoreState {
   // 注意：此处的 `projectId` 形参实为 **tab 空间键**（`WorkspaceKey | '__app__'`），非项目身份。
   closeTab: (projectId: string, tabId: string) => void;
   activateTab: (projectId: string, tabId: string) => void;
+  /**
+   * 通用 tab 数据写入。**file kind 的 content 写入视为外部写入**（C2）：自动
+   * `contentRevision + 1`；同时带 `isDirty: false` 时（打开 / 重载）顺带把
+   * `savedContent` 设为新内容。编辑器回写走 `syncEditorContent`，保存成功走
+   * `commitSavedContent`（两者都不递增 revision）。
+   */
   updateTab: (
     projectId: string,
     tabId: string,
     partial: Partial<TabData> & { title?: string },
   ) => void;
+  /**
+   * 编辑器回写通道（C2 唯一入口）：写内容快照并按 `savedContent` 重新计算 `isDirty`。
+   * 不递增 `contentRevision`（否则已挂载视图会把自己的回写当成外部写入）。
+   */
+  syncEditorContent: (projectId: string, tabId: string, content: string) => void;
+  /** 干净 → 脏的首次翻转：只置标记，不写内容（编辑器不必每键序列化整文档）。 */
+  markEditorDirty: (projectId: string, tabId: string) => void;
+  /**
+   * 保存成功的提交（C2）：`content` 成为新基线，**不递增 revision**；`isDirty` 按
+   * 「当前快照 !== 新基线」重算。
+   *
+   * 为什么不用 `updateTab`：保存发生在一次异步写盘之后，期间用户可能继续输入。若把保存
+   * 内容当成外部写入（revision+1），已挂载编辑器会把视图回退到保存那一刻的文本，吃掉
+   * 之后的按键。同理，写盘期间已产生更新快照时**保留该快照**（只推进基线并保持脏），
+   * 否则会静默回退用户输入。外部写入（重载 / LSP）仍需 `updateTab`。
+   */
+  commitSavedContent: (projectId: string, tabId: string, content: string) => void;
   /**
    * 重命名 tab 身份（改 id）：Save As 等「身份迁移」场景—— untitled id 迁移到
    * canonical path id。保持布局双组归属 / pinned / 激活（都是布局内的 id）一致；
@@ -922,9 +992,12 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
       if (!target) return state;
 
       const updatedData = mergeTabData(target.data, partial);
+      // C2：file 内容的写入来自外部（打开 / 重载 / LSP / 保存）—— 递增 revision 让已挂载
+      // 编辑器把新文本推入视图。编辑器回写走 syncEditorContent，不经过这里。
+      const withRevision = bumpFileRevision(target.data, updatedData, partial);
       const updatedTab: Tab = {
         ...target,
-        data: updatedData,
+        data: withRevision,
         title: partial.title !== undefined ? partial.title : target.title,
       };
 
@@ -937,6 +1010,57 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
           },
         },
       };
+    }),
+
+  syncEditorContent: (projectId, tabId, content) =>
+    set((state) => {
+      const existing = state.tabs[projectId];
+      const target = existing?.tabs.find((t) => t.id === tabId);
+      if (!existing || !target || target.data.kind !== 'file') return state;
+      const data = target.data;
+      if (data.content.content === content) return state;
+      // 首次回写先把「打开即基线」落成具体值：否则后续每次回写都会把上一次内容当基线，
+      // 撤销回原样永远判脏。
+      const baseline = savedBaselineOf(data);
+      const updated: FileTabData = {
+        ...data,
+        content: { ...data.content, content, size: content.length },
+        isDirty: content !== baseline,
+        savedContent: baseline,
+      };
+      return replaceFileData(state, projectId, existing, tabId, updated);
+    }),
+
+  markEditorDirty: (projectId, tabId) =>
+    set((state) => {
+      const existing = state.tabs[projectId];
+      const target = existing?.tabs.find((t) => t.id === tabId);
+      if (!existing || !target || target.data.kind !== 'file' || target.data.isDirty) return state;
+      return replaceFileData(state, projectId, existing, tabId, {
+        ...target.data,
+        isDirty: true,
+      });
+    }),
+
+  commitSavedContent: (projectId, tabId, content) =>
+    set((state) => {
+      const existing = state.tabs[projectId];
+      const target = existing?.tabs.find((t) => t.id === tabId);
+      if (!existing || !target || target.data.kind !== 'file') return state;
+      const data = target.data;
+      const snapshot = data.content.content;
+      // 写盘是一次异步动作：内容为 `content`，但用户在写盘期间可能又输入（快照更新）。
+      // 此时**不得**把快照回退成 `content` —— 保留更新后的快照，只把基线推进到 `content`，
+      // 脏标记按 R2.3 重新判定。正常路径（快照 == 保存内容）仍然清脏。
+      const nextDirty = snapshot !== content;
+      if (data.savedContent === content && !nextDirty && snapshot === content) return state;
+      return replaceFileData(state, projectId, existing, tabId, {
+        ...data,
+        // 快照比保存内容新时保持原样（含 size），否则接受保存内容。
+        content: nextDirty ? data.content : { ...data.content, content, size: content.length },
+        savedContent: content,
+        isDirty: nextDirty,
+      });
     }),
 
   renameTab: (projectId, oldTabId, newTabId) =>

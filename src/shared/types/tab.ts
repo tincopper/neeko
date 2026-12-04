@@ -112,8 +112,23 @@ export interface FileTabData {
   kind: 'file';
   filePath: string;
   fileName: string;
+  /**
+   * **回写快照**（C2）：非受控编辑器在空闲 / 卸载 / 保存前才把它与视图同步，
+   * 不再是「每键最新」。需要实时文本请读 EditorView（`getEditorView`）。
+   */
   content: FileContent;
   isDirty: boolean;
+  /**
+   * 已保存基线（C2）：打开 / 重载 / 保存成功时的内容。脏标记 = `content !== savedContent`。
+   * 缺省（历史 tab / 未迁移构造点）视为「打开即基线」，读取一律走 `savedBaselineOf`。
+   */
+  savedContent?: string;
+  /**
+   * 外部写入计数（C2）：编辑器回写**不**递增；打开 / 重载 / LSP 写入递增。
+   * 保存成功走 `commitSavedContent`，**同样不递增**（否则会回退写盘期间的新输入）。
+   * 已挂载的编辑器据此把新文本推入视图，避免回写回环。
+   */
+  contentRevision?: number;
   externallyModified?: boolean;
   initialPreviewMode?: 'preview' | 'source';
   isUntitled?: boolean;

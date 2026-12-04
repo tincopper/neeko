@@ -7,7 +7,6 @@ export interface FileActionsContextValue {
   onFileSave: (content: string) => Promise<boolean>;
   /** 保存指定 tab（未保存关闭确认等场景）。返回 true 表示保存成功。 */
   onFileSaveTab: (tabId: string) => Promise<boolean>;
-  onFileContentChange: (tabId: string, content: string) => void;
 }
 
 const FileActionsContext = createContext<FileActionsContextValue | null>(null);

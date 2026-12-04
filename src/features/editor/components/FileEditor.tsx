@@ -1,9 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 import React, { useMemo, useRef, useState } from 'react';
 
-import { useRunActions } from '@/features/runner';
 import ContextMenu from '@/shared/components/ContextMenu';
-import { useRunPreflight } from '@/shared/contexts';
 import type { AppTheme, FileTab } from '@/shared/types';
 import { sourceIdentityOf } from '@/shared/utils/fileRef';
 
@@ -13,8 +11,13 @@ import { useEditorBreakpoints } from '../hooks/useEditorBreakpoints';
 import { useEditorExtensions } from '../hooks/useEditorExtensions';
 import { useEditorSave } from '../hooks/useEditorSave';
 import { useEditorViewSnapshot } from '../hooks/useEditorViewSnapshot';
-import { useFileEditorCallbacks } from '../hooks/useFileEditorCallbacks';
+import {
+  useFileEditorCallbacks,
+  useFileEditorViewCallbacks,
+} from '../hooks/useFileEditorCallbacks';
+import { useFileEditorDocument } from '../hooks/useFileEditorDocument';
 import { useFileEditorLsp } from '../hooks/useFileEditorLsp';
+import { useFileEditorRunActions } from '../hooks/useFileEditorRunActions';
 import { useFileEditorState } from '../hooks/useFileEditorState';
 import { useGitChangeEditor } from '../hooks/useGitChangeEditor';
 import { useNavigateGoal } from '../hooks/useNavigateGoal';
@@ -37,7 +40,6 @@ interface FileEditorProps {
   /** 当前 worktree 路径（非主 worktree 时非空），透传 getFileDiff。 */
   worktreePath?: string | null;
   onSave: (content: string) => Promise<boolean>;
-  onContentChange: (tabId: string, content: string) => void;
 }
 
 /**
@@ -57,20 +59,16 @@ function FileEditor({
   editorGitChangeHighlight = true,
   worktreePath,
   onSave,
-  onContentChange,
 }: FileEditorProps) {
   // CodeMirror EditorView 引用 + 是否已恢复过位置
   const editorViewRef = useRef<EditorView | null>(null);
   /** Bumped when EditorView mounts so debug highlight can re-apply. */
   const [editorViewEpoch, setEditorViewEpoch] = useState(0);
 
-  // DAP 断点 key = **规范源身份**（见 sourceIdentityOf）：同一份源码只有一种身份，
-  // 因此「Cmd+Click 打开的 jdt 虚拟页」与「调试停点打开的 JDK 源码」是同一个 key
-  // ——断点不会因跳转而消失。
-  const absFilePath = useMemo(
-    () => sourceIdentityOf(projectPath ?? '', tab.filePath),
-    [projectPath, tab.filePath],
-  );
+  // DAP 断点 key = **规范源身份**（`sourceIdentityOf`）：jdt 虚拟页与调试停点打开的
+  // JDK 源码是同一个 key —— 断点不会因跳转而消失。
+  // 纯字符串归一、O(path)，不做 useMemo：组件已顶到 300 行护栏，代价可忽略（记录取舍）。
+  const absFilePath = sourceIdentityOf(projectPath ?? '', tab.filePath);
 
   const {
     previewMode,
@@ -146,7 +144,6 @@ function FileEditor({
   });
 
   const {
-    handleEditorChange,
     handleReload,
     handleKeepEdits,
     saveKeymap,
@@ -160,21 +157,15 @@ function FileEditor({
     projectPath,
     setIsSaving,
     onSave,
-    onContentChange,
+    editorViewRef,
     onReloaded: resetEditorRestored,
   });
 
   const canEdit = !tab.readOnly && !tab.content.is_binary && tab.content.size <= 512 * 1024;
 
-  // 可运行动作（TS 点击直跑 → Task Console；Rust/Go/Java 测试用例与 main 入口
-  // 点击弹 Run/Debug 下拉菜单 → Run 走 Task Console / Debug 走 DAP 会话）
-  const saveDirtyFiles = useRunPreflight();
-  const { handleRun, menu, menuItems, openMenu, closeMenu } = useRunActions({
-    projectId: tab.workspace.projectId,
-    filePath: tab.filePath,
+  const { handleRun, menu, menuItems, openMenu, closeMenu } = useFileEditorRunActions({
+    tab,
     projectPath,
-    workspace: tab.workspace,
-    saveDirtyFiles,
   });
   // 统一 gutter 单列：断点红点常驻 + 可运行 play 标记叠加（测试用例与 main 共用）。
   const bpGutterExt = useUnifiedGutterExtension({
@@ -207,6 +198,19 @@ function FileEditor({
     [gitChangeExt, bpGutterExt],
   );
 
+  // C2：非受控文档同步 —— 按键只在首次变脏时翻标记，空闲 / 卸载 / 保存前回写快照。
+  const {
+    initialValue: editorValue,
+    docSyncExt,
+    indentUnit,
+  } = useFileEditorDocument({
+    tab,
+    tabKey,
+    tabId,
+    editorViewRef,
+    viewEpoch: editorViewEpoch,
+  });
+
   const { extensions, cmTheme } = useEditorExtensions({
     fontFamily,
     fontSize,
@@ -219,16 +223,30 @@ function FileEditor({
     cmdClickExt,
     linkHighlightExt,
     bpGutterExt: gutterExtWithChange,
+    docSyncExt,
+    indentUnit,
     handleLnClick,
     handleLnHover,
     handleLnLeave,
   });
 
-  const { handleInternalLinkClick, handleOpenSearch, handleCopySelection } = useFileEditorCallbacks(
-    {
-      editorViewRef,
-    },
-  );
+  // C1：callbacks 必须稳定，否则 FileEditorView 的 memo 永久失效。
+  const {
+    handleInternalLinkClick,
+    handleOpenSearch,
+    handleCopySelection,
+    togglePreview,
+    setViewMode,
+  } = useFileEditorCallbacks({ editorViewRef, setPreviewMode });
+  const viewCallbacks = useFileEditorViewCallbacks({
+    onTogglePreview: togglePreview,
+    onSetViewMode: setViewMode,
+    onOpenInBrowser: handleOpenInBrowser,
+    onOpenInSystemBrowser: handleOpenInSystemBrowser,
+    canOpenInBrowser,
+    onOpenSearch: handleOpenSearch,
+    onInternalLinkClick: handleInternalLinkClick,
+  });
 
   // 二进制（含本地图片预览）/ 超大文件 → 只读兜底视图（分支判定见 fileEditorFallbackKind）。
   const fallbackKind = fileEditorFallbackKind(tab, isBinaryImage);
@@ -251,25 +269,17 @@ function FileEditor({
         isSvg={isSvg}
         isJson={isJson}
         currentContent={currentContent}
+        editorValue={editorValue}
         basePath={basePath}
         canEdit={canEdit}
         editorViewRef={editorViewRef}
         extensions={extensions}
         cmTheme={cmTheme}
         cmClassName={cmClassName}
-        onEditorChange={handleEditorChange}
         onCreateEditor={handleCreateEditor}
         onKeepEdits={handleKeepEdits}
         onReload={handleReload}
-        callbacks={{
-          onTogglePreview: () => setPreviewMode((m) => (m === 'preview' ? 'source' : 'preview')),
-          onSetViewMode: setPreviewMode,
-          onOpenInBrowser: handleOpenInBrowser,
-          onOpenInSystemBrowser: handleOpenInSystemBrowser,
-          canOpenInBrowser,
-          onOpenSearch: handleOpenSearch,
-          onInternalLinkClick: handleInternalLinkClick,
-        }}
+        callbacks={viewCallbacks}
         toolbarPos={toolbarPos}
         onToolbarAction={handleEditorAction}
         onToolbarClose={handleCloseToolbar}
@@ -277,8 +287,7 @@ function FileEditor({
         onCreateAgentTab={handleCreateTab}
         onCopySelection={handleCopySelection}
       />
-
-      {/* Run/Debug 下拉菜单（Rust/Go/Java 用例与 main 入口共用；选择后/Esc/外点关闭） */}
+      {/* Run/Debug 下拉菜单（用例与 main 入口共用；选择后/Esc/外点关闭） */}
       {menu && (
         <ContextMenu position={{ x: menu.x, y: menu.y }} items={menuItems} onClose={closeMenu} />
       )}

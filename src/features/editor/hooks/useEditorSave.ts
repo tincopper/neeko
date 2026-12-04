@@ -1,7 +1,8 @@
-import { keymap } from '@codemirror/view';
-import { useCallback, useMemo } from 'react';
+import { keymap, type EditorView } from '@codemirror/view';
+import { useCallback, useMemo, type RefObject } from 'react';
 
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
+import { flushEditor } from '@/features/editor/api/editorFlush';
 import { readFileContent } from '@/features/file/api/fileApi';
 import { useActiveProject } from '@/features/project';
 import { useAppContext } from '@/shared/contexts';
@@ -19,13 +20,15 @@ interface UseEditorSaveParams {
   projectPath: string | null;
   setIsSaving: (v: boolean) => void;
   onSave: (content: string) => Promise<boolean>;
-  onContentChange: (tabId: string, content: string) => void;
+  /** CodeMirror 视图（C2）：保存前先回写，保证防抖窗口内的编辑也落进 store。 */
+  editorViewRef: RefObject<EditorView | null>;
   onReloaded?: () => void;
 }
 
 /**
- * 文件保存与外部修改处理：Ctrl+S 保存、外部修改 reload/保留编辑、
- * HTML 浏览器打开能力、CodeMirror change 转发。
+ * 文件保存与外部修改处理：Ctrl+S 保存、外部修改 reload/保留编辑、HTML 浏览器打开能力。
+ *
+ * C2：内容不再经本 hook 转发（编辑器非受控）。保存前先 `flushEditor` 把视图内容回写。
  *
  * **配置纯净**：本 hook 产出的 `saveKeymap` 会进入 CodeMirror 的 extensions 数组，
  * 而宿主 `@uiw/react-codemirror` 在 extensions 身份变化时 dispatch
@@ -41,16 +44,9 @@ export function useEditorSave({
   projectPath,
   setIsSaving,
   onSave,
-  onContentChange,
+  editorViewRef,
   onReloaded,
 }: UseEditorSaveParams) {
-  const handleEditorChange = useCallback(
-    (value: string) => {
-      onContentChange(tab.id, value);
-    },
-    [tab.id, onContentChange],
-  );
-
   /** 按键时读取本 tab 的最新内容与脏标记（不进渲染依赖，故 keymap 身份稳定）。 */
   const readFileTabState = useCallback((): { content: string; isDirty: boolean } | null => {
     const found = useEditorStore.getState().tabs[tabKey]?.tabs.find((t) => t.id === tabId);
@@ -59,6 +55,8 @@ export function useEditorSave({
   }, [tabKey, tabId]);
 
   const handleSave = useCallback(async () => {
+    // 非受控编辑器：先回写再读 store —— 否则防抖窗口内（≤300ms）的编辑会被漏掉。
+    if (editorViewRef.current) flushEditor(editorViewRef.current);
     const current = readFileTabState();
     if (!current) return;
     setIsSaving(true);
@@ -67,7 +65,7 @@ export function useEditorSave({
     } finally {
       setIsSaving(false);
     }
-  }, [onSave, readFileTabState, setIsSaving]);
+  }, [onSave, readFileTabState, setIsSaving, editorViewRef]);
 
   // 获取 capabilities（用于判断是否显示 Open in Browser）
   const { project, capabilities } = useActiveProject();
@@ -95,6 +93,7 @@ export function useEditorSave({
   // 身份稳定：只依赖快捷键与稳定的回调；脏检查/内容在按键时从 store 读取。
   const saveCmKey = useCodeMirrorBinding('saveFile');
   const runSave = useCallback((): boolean => {
+    // 脏标记已在首次按键时翻转，无需回写即可判定；内容由 handleSave 保存前回写。
     if (!readFileTabState()?.isDirty) return false;
     void handleSave();
     return true;
@@ -102,6 +101,9 @@ export function useEditorSave({
 
   const saveKeymap = useMemo(() => {
     if (!saveCmKey) return [];
+    // runSave 在按键执行时才读 editorViewRef（保存前回写），渲染期不碰 —— 规则无法区分
+    // 「闭包被创建」与「闭包被执行」（同 `useEditorViewSnapshot` 先例）。
+    // eslint-disable-next-line react-hooks/refs
     return keymap.of([{ key: saveCmKey, run: runSave, preventDefault: true }]);
   }, [saveCmKey, runSave]);
 
@@ -132,7 +134,6 @@ export function useEditorSave({
   }, [tabKey, tabId]);
 
   return {
-    handleEditorChange,
     handleSave,
     handleReload,
     handleKeepEdits,

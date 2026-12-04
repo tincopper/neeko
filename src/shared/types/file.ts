@@ -94,8 +94,13 @@ export interface FileTab {
   workspace: WorkspaceSession;
   filePath: string;
   fileName: string;
+  /** 回写快照（C2）：非受控编辑器空闲 / 卸载 / 保存前才同步。 */
   content: FileContent;
   isDirty: boolean;
+  /** 已保存基线（C2）；缺省走 `savedBaselineOf`。 */
+  savedContent?: string;
+  /** 外部写入计数（C2）：编辑器回写不递增。 */
+  contentRevision?: number;
   initialPreviewMode?: 'preview' | 'source';
   isUntitled?: boolean;
   untitledName?: string;

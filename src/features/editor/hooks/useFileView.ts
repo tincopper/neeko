@@ -40,20 +40,12 @@ export function useFileView() {
     workspaceRef.current = workspace;
   }, [tabKey, workspace]);
 
-  const {
-    openFile,
-    closeTab,
-    activateTab,
-    updateTabContent,
-    saveFile,
-    saveTabById,
-    setTabDirty,
-    clearFileView,
-  } = useFileViewTabOps({
-    tabKeyRef,
-    workspaceRef,
-    setError,
-  });
+  const { openFile, closeTab, activateTab, saveFile, saveTabById, clearFileView } =
+    useFileViewTabOps({
+      tabKeyRef,
+      workspaceRef,
+      setError,
+    });
 
   const saveDirtyFiles = useCallback(
     (workspace: WorkspaceSession) => prepareWorkspaceForRun(workspace),
@@ -66,10 +58,8 @@ export function useFileView() {
     openFile,
     closeTab,
     activateTab,
-    updateTabContent,
     saveFile,
     saveTabById,
-    setTabDirty,
     clearFileView,
   };
 }

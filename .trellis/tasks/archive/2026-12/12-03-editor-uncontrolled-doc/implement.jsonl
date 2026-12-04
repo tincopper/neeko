@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "zustand selector 稳定性与红线 17（不建影子状态）"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "hook 拆分、稳定回调与 effect 依赖约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "CodeMirror extensions 配置纯净（禁止模式 10）与质量门禁"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "renderHook/act、渲染计数与 CodeMirror 测试写法"}
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "注释翻译入口消费 content 的时机约束"}

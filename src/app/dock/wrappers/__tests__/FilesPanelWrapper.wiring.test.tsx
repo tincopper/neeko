@@ -122,7 +122,6 @@ function renderWrapper() {
     onFileActivateTab: vi.fn(),
     onFileSave: vi.fn().mockResolvedValue(true),
     onFileSaveTab: vi.fn().mockResolvedValue(true),
-    onFileContentChange: vi.fn(),
   };
   return renderRTL(
     createElement(FileActionsProvider, { value }, createElement(FilesPanelWrapper)),

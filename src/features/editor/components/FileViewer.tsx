@@ -25,6 +25,8 @@ function tabToFileTab(tab: Tab & { data: FileTabData }): import('@/shared/types'
     fileName: tab.data.fileName,
     content: tab.data.content,
     isDirty: tab.data.isDirty,
+    savedContent: tab.data.savedContent,
+    contentRevision: tab.data.contentRevision,
     initialPreviewMode: tab.data.initialPreviewMode,
     isUntitled: tab.data.isUntitled,
     untitledName: tab.data.untitledName,
@@ -41,7 +43,7 @@ function FileViewer() {
   const activeProjectId = useProjectStore((state) => state.activeProjectId);
   const activeProject = useProjectStore((state) => state.activeProject);
   const effectiveWorktreePath = useActiveCheckoutPath();
-  const { onFileSave: onSave, onFileContentChange: onContentChange } = useFileActionsContext();
+  const { onFileSave: onSave } = useFileActionsContext();
 
   const theme = config.theme;
   const fontFamily = config.monoFontFamily ?? config.fontFamily ?? '';
@@ -103,7 +105,6 @@ function FileViewer() {
               editorGitChangeHighlight={config.editorGitChangeHighlight}
               worktreePath={effectiveWorktreePath}
               onSave={onSave}
-              onContentChange={onContentChange}
             />
           </div>
         );

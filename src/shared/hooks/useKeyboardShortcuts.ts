@@ -13,11 +13,6 @@ import { useQuickOpenStore } from '@/features/quick-open/store/quickOpenStore';
 // eslint-disable-next-line import/no-restricted-paths -- keyboard shortcuts need MRU tab cycle
 import { useTabCycleStore } from '@/features/quick-open/store/tabCycleStore';
 // eslint-disable-next-line import/no-restricted-paths -- keyboard shortcuts need terminal cache for refresh
-import { refreshTerminalForSession } from '@/features/terminal/components/terminalCache';
-// 门面（@/features/terminal）会形成 import/no-cycle：index → SplitLayout → @/shared/hooks。
-// 与上一行同一口径直导（既有先例），前台仲裁只有一处实现（决议 R1/Q2）。
-// eslint-disable-next-line import/no-restricted-paths -- needs the single foreground arbitration
-import { foregroundTerminalTab } from '@/features/terminal/components/terminalRouting';
 // eslint-disable-next-line import/no-restricted-paths
 import { panelView, appViewKey } from '@/shared/dock';
 import {
@@ -26,22 +21,20 @@ import {
   splitActiveTabRight,
   unsplitActiveEditor,
 } from '@/shared/hooks/shortcutTabCommands';
+import { refreshActiveTerminal } from '@/shared/hooks/shortcutTerminalCommands';
 import { useAppViewStore } from '@/shared/store/appViewStore';
 // eslint-disable-next-line import/no-restricted-paths
 import { useDockStore } from '@/shared/store/dockStore';
 import { activeTabIdOf } from '@/shared/store/editorStore';
 import { useNavHistoryStore } from '@/shared/store/navigationHistoryStore';
 import { useProjectStore } from '@/shared/store/projectStore';
-import {
-  activeWorkspaceSession,
-  selectWorkspaceStateOf,
-  useWorkspaceStore,
-} from '@/shared/store/workspaceStore';
+import { selectWorkspaceStateOf, useWorkspaceStore } from '@/shared/store/workspaceStore';
 import {
   resolveBindings,
   matchesBinding,
   SHORTCUT_ACTIONS,
   getShortcutAction,
+  shouldYieldToCodeEditor,
 } from '@/shared/utils/shortcutRegistry';
 
 interface UseKeyboardShortcutsParams {
@@ -120,6 +113,8 @@ export function useKeyboardShortcuts({
         if (inEditable && !def?.allowInEditable) {
           continue;
         }
+        // C3：macOS 编辑器内 Option+←/→ 让位给 CodeMirror 的按词移动。
+        if (shouldYieldToCodeEditor(def, e)) continue;
 
         switch (action.id) {
           case 'cycleWorktree': {
@@ -157,15 +152,7 @@ export function useKeyboardShortcuts({
 
           case 'refreshTerminal': {
             e.preventDefault();
-            const proj = useProjectStore.getState();
-            if (proj.activeProjectId && proj.isTerminalView) {
-              const session = activeWorkspaceSession(proj.activeProjectId);
-              // tabId 必须来自前台仲裁，**不能**用 store 顶层 `activeTabId`：
-              // 那是全仓唯一「跨 tab 空间」的激活态（跨项目/跨单元都会留旧值），
-              // 配 session 内的 tabs 属于同一 defect 家族（10-12 已判死、design §1.3）。
-              const target = foregroundTerminalTab(session);
-              if (target) refreshTerminalForSession(session, target.tab.id);
-            }
+            refreshActiveTerminal();
             break;
           }
 
