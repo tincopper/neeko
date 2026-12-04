@@ -55,6 +55,16 @@ try {
   writeFileSync(cargoPath, cargoUpdated);
   console.log(`✓ Updated src-tauri/Cargo.toml → ${version}`);
 
+  // Cargo.lock 里 workspace 包的版本由 cargo 维护，改 Cargo.toml 不会连带它。
+  // 必须在这里主动刷一次：否则它会等到 pre-commit 的 cargo clippy 才被改写，而那一刻
+  // 已经在 `git add .` 之后 —— 锁文件于是永远落在发布提交之外（1.0.14 实测漏提交）。
+  // `cargo metadata --offline` 只重新解析 manifest：不编译、不联网，约 1s。
+  execSync(
+    "cargo metadata --offline --format-version 1 --manifest-path src-tauri/Cargo.toml",
+    { cwd: ROOT, stdio: "ignore" },
+  );
+  console.log(`✓ Refreshed src-tauri/Cargo.lock → ${version}`);
+
   // Update package.json
   const pkgPath = resolve(ROOT, "package.json");
   const pkg = readFileSync(pkgPath, "utf-8");
@@ -105,6 +115,19 @@ try {
   // Git commit + tag
   run("git add .");
   run(`git commit -m "chore: release ${tag}"`);
+
+  // 提交后工作树必须干净：hook 里的 cargo / fmt 会在 `git add` **之后**改写文件，
+  // 于是有改动没进发布提交（1.0.14 的 Cargo.lock 就是这么漏的）。必须在打 tag 之前拦下
+  // —— tag 一旦推送，CI 就按那个提交出包了。
+  const leftover = execSync("git status --porcelain", { cwd: ROOT, encoding: "utf-8" }).trim();
+  if (leftover) {
+    exit(
+      `发布提交后工作树仍不干净 —— 这些改动没有进入 ${tag}：\n${leftover}\n` +
+        `把它们并入发布提交后重试：\n` +
+        `  git add <file> && git commit --amend --no-edit && git tag -f ${tag}`,
+    );
+  }
+
   run(`git tag ${tag}`);
 
   console.log(`\n✅ Released ${tag}`);
