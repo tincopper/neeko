@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 535
-- **Last Active**: 2026-12-03
+- **Total Sessions**: 536
+- **Last Active**: 2026-12-04
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~863 | Active |
+| `journal-10.md` | ~895 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 536 | 2026-12-04 | 编辑器编码手感优化：非受控文档 + 渲染隔离 + 缩进/多光标 | - | `main` |
 | 535 | 2026-12-03 | 下线 Java 自写调试 host（A 路径） | - | `main` |
 | 534 | 2026-12-03 | 应用内版本更新与版本提示（实现） | - | `main` |
 | 533 | 2026-12-03 | 手工 agent 命令识别（12-03 实施完成，待真机验证） | - | `main` |

@@ -861,3 +861,35 @@ Java 调试只保留 JDTLS java-debug（B'）：删除自写 host 的运行时�
 
 - 真机手测 Java 调试全链路（需 JDK + jdtls）
 - 用户确认后提交
+
+
+## Session 536: 编辑器编码手感优化：非受控文档 + 渲染隔离 + 缩进/多光标
+<!-- trellis-session: v=2 fp=3f33a95a580bdc6d -->
+
+**Date**: 2026-12-04
+**Task**: 编辑器编码手感优化：非受控文档 + 渲染隔离 + 缩进/多光标
+**Branch**: `main`
+
+### Summary
+
+三个子任务（C1 渲染隔离 / C2 非受控编辑器 / C3 编辑手感）全部完成并归档；新增 frontend/editor-document-model.md spec。未提交代码，待用户手测打字延迟。
+
+### Main Changes
+
+- C1: useActiveSessionRefs 改原始值键订阅；useEditorGroupLayout 只依赖 tab id 集合；FileEditorView callbacks memo。C2: 非受控 CodeMirror（无 onChange），300ms 防抖回写 + 卸载/保存前 flush；FileTabData 增加 savedContent/contentRevision；syncEditorContent/markEditorDirty/commitSavedContent 三个写入口；删除 updateTabContent/onFileContentChange 链路。C3: detectIndent + 语言兜底、INDENT_COMPARTMENT、indentTabKeymap（Tab 接受补全/插入缩进）、multiCursor（Alt+点击/列选）、macOS ⌥←→ 让位 CodeMirror；行操作护栏。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 17 护栏通过；编辑器域 1161+ 用例；新增 editorFlush/useEditorDocSync/useEditorIndent/detectIndent/indentExtension/multiCursor/indentOnEnter 集成测试。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户在 dev 模式手测 2000 行文件打字延迟与手感；确认后归档父任务 12-03-editor-typing-feel 并由用户提交。
