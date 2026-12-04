@@ -893,3 +893,35 @@ Java 调试只保留 JDTLS java-debug（B'）：删除自写 host 的运行时�
 ### Next Steps
 
 - 用户在 dev 模式手测 2000 行文件打字延迟与手感；确认后归档父任务 12-03-editor-typing-feel 并由用户提交。
+
+
+## Session 537: 回车缩进：语法优先 + 结构兜底
+<!-- trellis-session: v=2 fp=ee85b87c0853f2a7 -->
+
+**Date**: 2026-12-04
+**Task**: 回车缩进：语法优先 + 结构兜底
+**Branch**: `main`
+
+### Summary
+
+为无语法缩进规则的语言/文件补 VSCode 式结构缩进；语法包有规则时行为不变。
+
+### Main Changes
+
+- 新增 indent/enterIndent.ts：Enter 命令先问 getIndentation，null 时按 {([ 结尾 +1 级、}]) 对齐、否则保持；Enter 绑定排在 defaultKeymap 前。spec 的 editor-document-model 增加「缩进与回车」三层判定。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] enterIndent.test.ts 11 用例（无语法/语法回归/多光标/选区/撤销）；useEditorExtensions 键位顺序护栏；check:quick 17 护栏通过。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户手测回车缩进；确认后归档父任务。
