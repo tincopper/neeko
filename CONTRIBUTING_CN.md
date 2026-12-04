@@ -256,9 +256,14 @@ mock 策略见 `src/AGENTS.md`「测试」。
 发布由 `pnpm release <version>`（`scripts/release.mjs`）驱动，它会：
 
 1. 同步升级 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`
-   三处版本号。
+   三处版本号，并用 `cargo metadata --offline` 刷新 `src-tauri/Cargo.lock` 里
+   的 workspace 包版本（改 `Cargo.toml` 不会连带它）。
 2. 用 `git-cliff`（配置在 `cliff.toml`）生成 `CHANGELOG.md`。
-3. 提交 `release: v<version>` 并打 tag `v<version>`。
+3. 提交 `release: v<version>` 并打 tag `v<version>`；若提交后工作树仍不干净
+   （hook 在 `git add` 之后改写了文件，说明有文件漏进发布提交），**在打 tag 前**报错退出。
+
+`check_version_consistency` 钉住同样这四处：版本字符串必须始终一致，手工改一处
+无法蒙混成一个半同步的发布。
 
 推送 tag 会触发 GitHub Actions 构建 Windows / macOS / Linux 三平台并发布
 GitHub Release（含各平台安装包）。仅拥有推送权限的维护者执行发布。

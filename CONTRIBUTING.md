@@ -333,10 +333,18 @@ This guide keeps only the rule that has no other home:
 
 Releases are driven by `pnpm release <version>` (`scripts/release.mjs`), which:
 
-1. Bumps the version in `package.json`, `src-tauri/Cargo.toml`, and
-   `src-tauri/tauri.conf.json`.
+1. Bumps the version in `package.json`, `src-tauri/Cargo.toml`,
+   `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.lock` (the lock's own
+   version line is refreshed with `cargo metadata --offline` — editing
+   `Cargo.toml` does not update it).
 2. Generates `CHANGELOG.md` via `git-cliff` (config in `cliff.toml`).
-3. Commits `release: v<version>` and tags `v<version>`.
+3. Commits `release: v<version>` and tags `v<version>`, failing before the tag
+   if the working tree is still dirty (a hook rewrite after `git add` means the
+   file missed the release commit).
+
+`check_version_consistency` guards the same four files: their version strings
+must agree at all times, so a hand-edited bump cannot ship a half-synced
+release.
 
 Pushing the tag triggers GitHub Actions to build Windows / macOS / Linux and
 publish a GitHub Release with installers. Only maintainers with push access run
