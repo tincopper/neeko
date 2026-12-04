@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.14] - 2026-12-04
+
+### 🚀 Features
+
+- **editor**: Uncontrolled document, render isolation and typing feel
+
+### 🚜 Refactor
+
+- **dap**: Retire the self-written Java debug host
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive 12-03-retire-java-host-backend
+- **task**: Archive 12-01-lsp-failure-attribution
+- **task**: Archive 12-02-live-session-new-conversation
+- **task**: Archive 12-03-agent-command-detection
+- **task**: Archive 12-03-in-app-updater
+
 ## [1.0.13] - 2026-12-03
 
 ### 🚀 Features
@@ -67,6 +85,8 @@ All notable changes to this project will be documented in this file.
 - **platform**: Keep the pty fd inside the foreground adapter
 - **live-sessions**: Hide the unknown status dot on tabs
 - **editor**: Take the tab icon's agent from the live snapshot
+- **platform**: Mark the linux updater install mode as must use
+- **release**: Build the macOS app bundle so updater artifacts are produced
 
 ### 🚜 Refactor
 
@@ -148,6 +168,7 @@ All notable changes to this project will be documented in this file.
 - **guards**: Raise the frontend lint budget to cover cold caches
 - **task**: Archive 12-02-cli-session-rename-writeback
 - **task**: Record the agent-command-detection task
+- Release v1.0.13
 
 ## [1.0.12] - 2026-11-13
 
