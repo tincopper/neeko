@@ -925,3 +925,31 @@ Java 调试只保留 JDTLS java-debug（B'）：删除自写 host 的运行时�
 ### Next Steps
 
 - 用户手测回车缩进；确认后归档父任务。
+
+
+## Session 538: 编辑器体验治理收尾：规范审查与死代码清理
+<!-- trellis-session: v=2 fp=7eee2da60d06a0f9 -->
+
+**Date**: 2026-12-04
+**Task**: 编辑器体验治理收尾：规范审查与死代码清理
+**Branch**: `main`
+
+### Summary
+
+按 AGENTS.md/spec 审查全部改动：0 Block；删除 setTabDirty 与未使用 store 导出；修正过期注释与 spec。
+
+### Main Changes
+
+- 删除 setTabDirty（无消费）、store 的 savedBaselineOf action；修正 contentRevision 注释、FileActionsContext/hook-guidelines/editor-document-model 的过期描述；multiCursor 用例改名；父任务归档。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 17 护栏通过；editor 域 1191 用例通过。
+
+### Status
+
+[OK] **Completed**

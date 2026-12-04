@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 537
+- **Total Sessions**: 538
 - **Last Active**: 2026-12-04
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~927 | Active |
+| `journal-10.md` | ~955 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 538 | 2026-12-04 | 编辑器体验治理收尾：规范审查与死代码清理 | - | `main` |
 | 537 | 2026-12-04 | 回车缩进：语法优先 + 结构兜底 | - | `main` |
 | 536 | 2026-12-04 | 编辑器编码手感优化：非受控文档 + 渲染隔离 + 缩进/多光标 | - | `main` |
 | 535 | 2026-12-03 | 下线 Java 自写调试 host（A 路径） | - | `main` |
