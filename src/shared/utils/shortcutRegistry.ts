@@ -174,6 +174,23 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     category: 'editor',
     allowInEditable: true,
   },
+  // 接口 ↔ 实现互跳（IDEA 同键）：默认键位与 IDEA 一致，仅编辑器内生效
+  // （由 CodeMirror keymap 承担，不进 GLOBAL_ACTION_IDS）。
+  // 反向策略是插件数据（Go: 反向 implementation；Rust: impl 头 trait 名 + definition）。
+  {
+    id: 'gotoImplementation',
+    label: 'Go to Implementation',
+    defaultBinding: 'Ctrl+Alt+B',
+    category: 'editor',
+    allowInEditable: true,
+  },
+  {
+    id: 'gotoSuperMethod',
+    label: 'Go to Super Method',
+    defaultBinding: 'Ctrl+U',
+    category: 'editor',
+    allowInEditable: true,
+  },
   {
     id: 'splitRight',
     label: 'Split Right',

@@ -1,3 +1,4 @@
+import { Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { useCallback, useMemo } from 'react';
 
@@ -28,6 +29,7 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { applyNavigateCaret } from '../navigateCaret';
 
 import { useCmdClickGoToDefinition } from './useCmdClickGoToDefinition';
+import { useLspHierarchyNavigation } from './useLspHierarchyNavigation';
 
 interface UseLspNavigationParams {
   projectPath: string | null;
@@ -197,16 +199,20 @@ export function useLspNavigation({
     [],
   );
 
-  // LSP keybindings — chords from shortcut registry (F12 / Ctrl+B / Shift+F12 / Alt+F7 / Ctrl+F12).
-  //
-  // 身份稳定（配置纯净不变量）：keymap 进入 CodeMirror extensions 数组，身份一变宿主就
-  // reconfigure 重建整个扩展世界（lint 等经 appendConfig 惰性安装的扩展被丢掉）。
-  // 因此这里只依赖**稳定标量**——`lspDocumentUri` 由不可变字段派生，`tab` 对象本身
-  // （FileViewer 每次渲染新建）不得进入依赖。
-  //
-  // 不 useMemo：结果是字符串，下游依赖按值比较，每次渲染重算不影响身份；
-  // 用 useMemo 反而要面对 exhaustive-deps 对 tab 字段级依赖的告警。
+  // LSP keybindings — chords from shortcut registry（定义/引用/结构/层级）。
+  // 身份稳定（配置纯净不变量）：keymap 进入 CodeMirror extensions，身份一变宿主就 reconfigure
+  // 重建整个扩展世界（lint 等惰性扩展被丢掉）——依赖只能是稳定标量，`tab` 对象不得进入。
+  // `Prec.high`：`Ctrl+U`（跳超方法）必须压过 `defaultKeymap` 的 `Mod-u`（undoSelection）。
   const lspDocumentUri = projectPath ? resolveLspDocumentUri(tab, projectPath) : null;
+  const hierarchyBindings = useLspHierarchyNavigation({
+    projectPath,
+    tabKey,
+    tab,
+    lspDocumentUri,
+    lspLanguageIdRef,
+    editorViewRef,
+    navigateToLocation,
+  });
   const gotoDefCmKey = useCodeMirrorBinding('gotoDefinition');
   const gotoDefAltCmKey = useCodeMirrorBinding('gotoDefinitionAlt');
   const findRefsCmKey = useCodeMirrorBinding('findReferences');
@@ -261,14 +267,6 @@ export function useLspNavigation({
       const symbolHint = word ? view.state.sliceDoc(word.from, word.to) : undefined;
 
       definition.findReferences(lid, uri, line, character).then((results) => {
-        if (results.length === 0) {
-          useSymbolNavStore.getState().openFindUsages({
-            projectId: tab.workspace.projectId,
-            locations: [],
-            symbolHint,
-          });
-          return;
-        }
         useSymbolNavStore.getState().openFindUsages({
           projectId: tab.workspace.projectId,
           locations: results,
@@ -281,9 +279,8 @@ export function useLspNavigation({
 
     const runFileStructure = (): boolean => {
       const lid = lspLanguageIdRef.current;
-      if (!lid || !projectPath) return false;
       const uri = lspDocumentUri;
-      if (!uri) return false;
+      if (!lid || !projectPath || !uri) return false;
       useSymbolNavStore.getState().openStructure({
         projectId: tab.workspace.projectId,
         projectPath,
@@ -303,11 +300,13 @@ export function useLspNavigation({
     if (fileStructureCmKey) {
       bindings.push({ key: fileStructureCmKey, run: runFileStructure });
     }
+    bindings.push(...hierarchyBindings);
 
-    return bindings.length > 0 ? keymap.of(bindings) : [];
+    return bindings.length > 0 ? Prec.high(keymap.of(bindings)) : [];
   }, [
     projectPath,
     lspDocumentUri,
+    hierarchyBindings,
     tab.workspace.projectId,
     tab.filePath,
     tabKey,

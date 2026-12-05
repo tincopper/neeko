@@ -26,6 +26,12 @@ const h = vi.hoisted(() => ({
   // 身份稳定（生产 useLspDefinition 返回 memo 化对象 / ref 由 useRef 恒定）：
   // 身份稳定用例必须同构，否则测的是 mock 抖动而非 hook 契约。
   definition: { goToDefinitionWithContent: vi.fn(), findReferences: vi.fn() },
+  // 层级查询（接口 ↔ 实现）：身份必须稳定 —— 它会进入 keymap 的依赖链，
+  // 每次渲染新建对象会让 lspKeymap 重建（配置纯净不变量）。
+  implementation: {
+    findImplementations: vi.fn(async () => ({ role: 'interface', targets: [], truncated: false })),
+    findSuper: vi.fn(async () => ({ role: 'implementation', targets: [], truncated: false })),
+  },
   lspLanguageIdRef: { current: 'rust' as string | null },
   editorViewRef: { current: null },
 }));
@@ -53,6 +59,7 @@ vi.mock('@/features/lsp/api/languageMap', () => ({
 
 vi.mock('@/features/lsp', () => ({
   useLspDefinition: () => h.definition,
+  useLspImplementation: () => h.implementation,
 }));
 
 vi.mock('@/shared/hooks/useResolvedShortcuts', () => ({

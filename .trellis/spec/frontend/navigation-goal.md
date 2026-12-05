@@ -78,6 +78,36 @@ useEditorStore.getState().setNavigateGoal({ tabKey, tabId, line, col });
   `clearNavigateGoal(goalSeq)` 货币性清除（不误伤并发新目标；useLspNavigation /
   navigationHistoryStore 均如此）。
 
+### 接口 ↔ 实现互跳（P1 命令式导航）
+
+`Ctrl+Alt+B`（Go to Implementation）/ `Ctrl+U`（Go to Super Method）是这条通道的第二个
+真实入口，链路固定为：
+
+```
+useLspHierarchyNavigation（editor 域，键位 + 预览 + 跳转注入）
+  → useLspImplementation（lsp 域，纯数据 HierarchyResult）
+  → dispatchHierarchyResult（0 静默 / 1 直跳 / N 开 SymbolNavPalette）
+  → navigateToLocation →（跨文件）setNavigateGoal /（同文件）applyNavigateCaret
+```
+
+- **反向策略是插件数据**（`LspPlugin::implementation_reverse` → `languageMap.lspImplementationReverse`，
+  取值 `none | implementation | implHeader`）；通用模块**禁止**按 `languageId` 分支（红线 15）。
+  `none` = 返回空结果且**不发请求**，消费侧因此没有可点的假入口。
+- **必须过滤「结果 = 请求位置自身」**：rust-analyzer 的反向 `implementation` 恒返回自身，
+  不过滤就是「点一下原地不动」（判据在 `lsp/hierarchy/relations.ts`，唯一实现）。
+- **预读内容只归属于真正的首目标**：后端预读的是原始响应第一条，首条被自身过滤丢掉时
+  必须丢弃该内容（否则会把当前文件内容塞进目标 tab）。
+- 候选列表的 confirm 由打开时注入的 `navigate` 承担（目标可能是项目外只读文件 /
+  `jdt://`），**不**退回 `openProjectFile` 的读盘路径；`openProjectFile` 仍是
+  findUsages / structure 的通道。
+- `Ctrl+U` 与 CodeMirror `defaultKeymap` 的 `Mod-u`（undoSelection）冲突 ⇒ LSP keymap
+  用 `Prec.high` 注册（编辑器内 LSP 跳转优先于通用编辑命令）。
+- **但高优先级必须能「让位」**：键位 handler 返回 `true` 就吞掉按键、没有第二次机会。
+  反向查询前用 `useLspImplementation.canReverse(line, character)` 做**同步**判据 ——
+  策略 `none`（ts/js/py/java…）或 `implHeader` 但光标不在 `impl` 头 → `return false`，
+  把 `Mod-u` 还给 `undoSelection`；只有 `implementation` 策略（须问服务器）保持占用。
+  护栏：同键哨兵 handler 分别断言「让位」与「优先于先注册的同键绑定」。
+
 ### 就绪屏障：扩展未就绪不建 tab
 
 创建 tab 的生产方在读取内容 / 提交前 `await getLanguageExtension(filePath)`

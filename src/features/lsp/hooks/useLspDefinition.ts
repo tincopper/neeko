@@ -5,6 +5,7 @@ import { useNotificationStore } from '@/shared/store/notificationStore';
 
 import { lspGoToDefinition, lspRequest } from '../api/lspApi';
 import type { LspLocation } from '../types';
+import { firstLspLocation, toLspLocations } from '../utils/location';
 
 import { definitionCacheKey, getOrFetchDefinition } from './lspCache';
 
@@ -14,34 +15,6 @@ import { definitionCacheKey, getOrFetchDefinition } from './lspCache';
  * 不会等到陈旧文档版本上的旧结果。
  */
 const JUMP_PENDING_SHARE_MS = 1000;
-
-function toLspLocation(raw: unknown): LspLocation | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const obj = raw as Record<string, unknown>;
-  // LocationLink (rust-analyzer): { targetUri, targetRange, targetSelectionRange }
-  if (typeof obj.targetUri === 'string') {
-    // Prefer targetSelectionRange (symbol name) over targetRange (full definition)
-    const range = (obj.targetSelectionRange || obj.targetRange) as LspLocation['range'] | undefined;
-    if (!range) return null;
-    return { uri: obj.targetUri, range };
-  }
-  // Location: { uri, range }
-  if (typeof obj.uri === 'string' && obj.range) {
-    return { uri: obj.uri, range: obj.range as LspLocation['range'] };
-  }
-  return null;
-}
-
-function unwrapLocation(raw: unknown): LspLocation | null {
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
-      const loc = toLspLocation(item);
-      if (loc) return loc;
-    }
-    return null;
-  }
-  return toLspLocation(raw);
-}
 
 export interface GoToDefinitionWithContentResult {
   location: LspLocation;
@@ -142,7 +115,7 @@ export function useLspDefinition(projectPath: string | null) {
           await showNoDefinitionHintWithHoverProbe(projectPath, languageId, uri, line, character);
           return null;
         }
-        const location = unwrapLocation(wrapped.lspResult);
+        const location = firstLspLocation(wrapped.lspResult);
         if (!location) {
           await showNoDefinitionHintWithHoverProbe(projectPath, languageId, uri, line, character);
           return null;
@@ -179,9 +152,8 @@ export function useLspDefinition(projectPath: string | null) {
           context: { includeDeclaration: true },
         });
 
-        if (!result) return [];
-        if (!Array.isArray(result)) return [];
-        return result.map((item) => toLspLocation(item)).filter(Boolean) as LspLocation[];
+        // 引用结果与跳转共用同一份归一（单对象 / 数组两种容器形态都接受）。
+        return toLspLocations(result);
       } catch (e) {
         console.error('[LSP] Find references failed:', e);
         useNotificationStore.getState().addNotification({

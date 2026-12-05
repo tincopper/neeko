@@ -1,27 +1,39 @@
 /**
- * Structure popup + Find Usages result list (IDEA-like).
+ * Structure popup + Find Usages result list + Implementations (IDEA-like).
  */
 import { create } from 'zustand';
 
 import { fromFileUri } from '@/features/lsp/api/languageMap';
 import { lspRequest } from '@/features/lsp/api/lspApi';
-import type { LspLocation } from '@/features/lsp/types';
+import type { HierarchyRole, HierarchyTarget, LspLocation } from '@/features/lsp/types';
 import { fuzzyFilter, openProjectFile } from '@/features/quick-open';
+import { isJdtUri, jdtDisplayPath } from '@/shared/utils/jdt';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { flattenDocumentSymbols, symbolKindLabel, type FlatSymbol } from '../documentSymbols';
 
-export type SymbolNavMode = 'structure' | 'findUsages';
+export type SymbolNavMode = 'structure' | 'findUsages' | 'implementations';
 
 export interface SymbolNavItem {
   id: string;
   label: string;
   description: string;
   filePath: string;
+  /** 1-based（展示与 `openProjectFile` 同一坐标）。 */
   line: number;
+  /** 0-based（LSP 坐标）。 */
   column: number;
   depth: number;
+  /**
+   * implementations 模式：原始语义目标（0-based 行号 + uri）。
+   * 由调用方注入的 `navigateTarget` 消费 —— 目标可能是项目外只读文件 / `jdt://` 虚拟文档，
+   * `openProjectFile` 的读盘路径不适用。
+   */
+  target?: HierarchyTarget;
 }
+
+/** implementations 模式的跳转执行器（编辑器域注入：一律走 `NavigateGoal`）。 */
+export type SymbolNavNavigate = (target: HierarchyTarget) => void | Promise<void>;
 
 interface SymbolNavState {
   open: boolean;
@@ -33,6 +45,8 @@ interface SymbolNavState {
   items: SymbolNavItem[];
   selectedIndex: number;
   projectId: ProjectId | null;
+  /** implementations 模式的跳转执行器（打开时注入，关闭即清空）。 */
+  navigateTarget: SymbolNavNavigate | null;
 
   openStructure: (opts: {
     projectId: ProjectId;
@@ -45,6 +59,14 @@ interface SymbolNavState {
     projectId: ProjectId;
     locations: LspLocation[];
     symbolHint?: string;
+  }) => void;
+  openImplementations: (opts: {
+    projectId: ProjectId;
+    targets: HierarchyTarget[];
+    symbolHint?: string;
+    /** `interface` = 当前符号是接口侧（目标为实现），`implementation` = 反向。 */
+    role: HierarchyRole;
+    navigate: SymbolNavNavigate;
   }) => void;
   setQuery: (q: string) => void;
   moveSelection: (delta: number) => void;
@@ -73,7 +95,7 @@ function structureItems(symbols: FlatSymbol[], filePath: string): SymbolNavItem[
 function usagesItems(locations: LspLocation[]): SymbolNavItem[] {
   return locations.map((loc, i) => {
     const filePath = fromFileUri(loc.uri);
-    const base = filePath.replace(/\\/g, '/').split('/').pop() ?? filePath;
+    const base = fileBaseName(filePath);
     const line = loc.range.start.line + 1;
     const col = loc.range.start.character;
     return {
@@ -86,6 +108,43 @@ function usagesItems(locations: LspLocation[]): SymbolNavItem[] {
       depth: 0,
     };
   });
+}
+
+/** 路径末段（展示用）；`\` → `/` 的归一与 `check_path_identity_scope` 台账同源。 */
+function fileBaseName(filePath: string): string {
+  return filePath.replace(/\\/g, '/').split('/').pop() ?? filePath;
+}
+
+/**
+ * implementations 模式列表项：`文件:行` + 目标行文本（取不到则回退完整路径）。
+ *
+ * 预览来自语义层（只读已打开编辑器文档）；本模块**不读盘**。
+ */
+function implementationItems(targets: HierarchyTarget[]): SymbolNavItem[] {
+  return targets.map((target, i) => {
+    const filePath = isJdtUri(target.uri) ? jdtDisplayPath(target.uri) : fromFileUri(target.uri);
+    const line = target.line + 1;
+    return {
+      id: `impl-${i}-${target.uri}-${line}-${target.character}`,
+      label: `${fileBaseName(filePath)}:${line}`,
+      description: target.preview || filePath,
+      filePath,
+      line,
+      column: target.character,
+      depth: 0,
+      target,
+    };
+  });
+}
+
+/** 标题按**关系方向**给语义（不猜语法）：正向目标即实现，反向目标即超方法。 */
+function implementationsTitle(
+  role: HierarchyRole,
+  symbolHint: string | undefined,
+  count: number,
+): string {
+  const base = role === 'interface' ? 'Implementations' : 'Super Method';
+  return symbolHint ? `${base} of ${symbolHint}` : `${base} (${count})`;
 }
 
 function filterItems(all: SymbolNavItem[], query: string): SymbolNavItem[] {
@@ -102,6 +161,7 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
   items: [],
   selectedIndex: 0,
   projectId: null,
+  navigateTarget: null,
 
   openStructure: ({ projectId, projectPath, languageId, uri, filePath }) => {
     set({
@@ -114,6 +174,7 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
       items: [],
       selectedIndex: 0,
       projectId,
+      navigateTarget: null,
     });
 
     void (async () => {
@@ -151,6 +212,23 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
       items: allItems.slice(0, 200),
       selectedIndex: 0,
       projectId,
+      navigateTarget: null,
+    });
+  },
+
+  openImplementations: ({ projectId, targets, symbolHint, role, navigate }) => {
+    const allItems = implementationItems(targets);
+    set({
+      open: true,
+      mode: 'implementations',
+      title: implementationsTitle(role, symbolHint, allItems.length),
+      query: '',
+      loading: false,
+      allItems,
+      items: allItems.slice(0, 200),
+      selectedIndex: 0,
+      projectId,
+      navigateTarget: navigate,
     });
   },
 
@@ -168,7 +246,7 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
   },
 
   confirm: async () => {
-    const { items, selectedIndex, projectId, open } = get();
+    const { items, selectedIndex, projectId, open, navigateTarget } = get();
     if (!open || !projectId || items.length === 0) {
       get().close();
       return;
@@ -176,6 +254,12 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
     const item = items[selectedIndex];
     if (!item) return;
     get().close();
+    // implementations 模式：目标可能是项目外只读文件 / `jdt://` 虚拟文档，
+    // 走注入的 NavigateGoal 通道（不新建导航通道，也不退回读盘式打开）。
+    if (navigateTarget && item.target) {
+      await navigateTarget(item.target);
+      return;
+    }
     await openProjectFile({
       projectId,
       filePath: item.filePath,
@@ -193,6 +277,7 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
       items: [],
       selectedIndex: 0,
       projectId: null,
+      navigateTarget: null,
     });
   },
 }));

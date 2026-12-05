@@ -27,7 +27,8 @@
 
 ## 代码编辑器内（CodeMirror）
 
-> 这些键位由编辑器扩展承担，**不在** `shortcutRegistry` 里（不是应用级动作）。
+> 下表（缩进 / 多光标 / 行操作）由编辑器扩展承担，**不在** `shortcutRegistry` 里（不是应用级动作）。
+> 例外是下一小节的 LSP 跳转键位：它们**在**注册表里，但同样只作用于编辑器内。
 
 | 动作 | 绑定 |
 | --- | --- |
@@ -46,6 +47,17 @@
 
 **macOS 例外**：焦点在代码编辑器内时，`Option+←/→` 是原生「按词移动」而不是切换标签页；
 焦点在终端或其它面板时仍按全局绑定切换标签页。
+
+### 接口 ↔ 实现跳转（LSP，编辑器内，IDEA 同键）
+
+| 动作 | 绑定 | 行为 |
+| --- | --- | --- |
+| Go to Implementation（接口/抽象方法 → 实现） | `⌘⌥B` / `Ctrl+Alt+B`（`gotoImplementation`） | 0 个实现静默；1 个直接跳；多个开候选列表（↑↓ 选择、`↵` 跳转、`⎋` 关闭） |
+| Go to Super Method（实现 → 接口/trait） | `⌘U` / `Ctrl+U`（`gotoSuperMethod`） | 策略来自后端插件数据：Go 走反向 `implementation`，Rust 定位 `impl` 头部的 trait 名再跳定义，其余语言默认无此入口（按键无反应） |
+
+两条键位在 `shortcutRegistry.ts` 里（`category: editor`），由 CodeMirror keymap 承担，不进全局
+handler；反向策略是插件字段（`implementation_reverse`），不在前端按语言分支。跳转一律走
+`NavigateGoal`（项目外 / `jdt://` 目标由后端 preauth 记账保证可读）。
 
 ## Debug 面板快捷键（面板级，非全局）
 

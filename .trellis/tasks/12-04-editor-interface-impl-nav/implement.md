@@ -34,31 +34,41 @@
 
 ## P1 命令式导航（用户立刻可用）
 
-- [ ] **1.1 语义层纯函数**
+- [x] **1.1 语义层纯函数**
   - `src/features/lsp/hierarchy/relations.ts`：`filterSelfTargets` / `dedupeTargets` / `roleOf` /
     `toTargets(locations, docText)`（预览行提取）。
-  - **不要复制 Location/LocationLink 解析**：`toLspLocation` / `unwrapLocation` 现住
-    `useLspDefinition.ts` 且为模块私有 —— 先抽成共用解析器（或从该模块导出），否则这里会是第三份。
+  - **复用共用解析器**（已抽出）：`src/features/lsp/utils/location.ts` 的
+    `toLspLocations`（全部，保序跳过畸形）/ `firstLspLocation`（单个跳转）/
+    `toLspLocation`（单条）。`useLspDefinition` 已改用它；本步骤**不得**再写一份
+    `targetUri` 分支（取舍必须一致：优先 `targetSelectionRange`）。
   - 测试：自身过滤（RA 陷阱）、去重、空结果、超长预览截断。100% 覆盖。
 
-- [ ] **1.2 `useLspImplementation`**
+- [x] **1.2 `useLspImplementation`**
   - 正向：`lspGoToImplementation`；反向：按 `implementationReverse` 分派（`Implementation` / `ImplHeader`）。
   - `ImplHeader`：从 CodeMirror 语法树向上找 `impl` 项 → 取 trait 名 range → `lspGoToDefinition`。
   - 同位置结果缓存（复用 `lspCache` 的 key 形态，避免重复请求）。
   - 测试：策略分派、`None` 策略返回空、缓存命中不二次请求。
 
-- [ ] **1.3 键位 + 命令 + 候选列表**
+- [x] **1.3 键位 + 命令 + 候选列表**
   - `shortcutRegistry`：`gotoImplementation`（`Ctrl+Alt+B`）、`gotoSuperMethod`（`Ctrl+U`）——
     注册表统一写 `Ctrl`，`toCodeMirrorKey` 映射成 `Mod`（macOS `⌘⌥B` / `⌘U`）。
   - `useLspNavigation.ts` 的 `lspKeymap` 增两条 run；0/1/N 目标三态分流（N → `SymbolNavPalette`）。
   - `symbolNavStore` 增 `openImplementations`（复用 `openFindUsages` 的 item 形态与 confirm 逻辑）。
   - 测试：键位注册生效、单目标直跳、多目标开列表、0 目标静默。
+  - **键位必须能「让位」**：`Ctrl+U` 同时是 CM `defaultKeymap` 的 `undoSelection`。
+    反向查询前用 `useLspImplementation.canReverse(line, character)` 做**同步**判据，
+    无入口（策略 `none` / `implHeader` 但光标不在 impl 头）就 `return false` 让键回落；
+    只有 `implementation` 策略（要问服务器）才保持占用。判据与 `Prec.high` 各有护栏测试。
 
-- [ ] **1.4 光标行提示**
+- [ ] **1.4 光标行提示 —— 延后到 P2 同批**
   - 状态栏/悬浮显示 `⤓ N implementations` / `⤒ Greeter`，复用 1.2 的结果（同位置不重复请求）。
-  - 测试：计数与 gutter 一致、无关系时不渲染。
+  - **为什么延后**：R5 的「光标停在声明行时显示」只有做成「光标空闲触发查询」才有意义，
+    那是每停靠一次 1–2 个 LSP 请求的新管线 —— 正是 design §7 点名的请求风暴面（jdtls 冷启动 /
+    RA 首次推断 95–98s），且必须与 P2 lens 共用同一套 `quiescent` 门控与调度器。
+    先做一份窄版等于分叉，且提示只在刚按完键时出现（单目标已跳走、多目标已遮屏）= 假功能。
+  - P2 开工时：复用 `hierarchyCache`（键扩 `uri+version`）+ 会话就绪门控，与 `⤓N` 同源。
 
-- [ ] **1.5 文档**
+- [x] **1.5 文档**
   - `docs/keyboard-shortcuts.md` 增两行；README 不加表（`check_readme_claims` C4）。
 
 ## P2 Gutter lens（可关闭，独立回滚）

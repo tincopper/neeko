@@ -1,12 +1,25 @@
 /**
- * Shared palette for File Structure and Find Usages results.
+ * Shared palette for File Structure / Find Usages / Implementations results.
  */
 import React, { useEffect, useRef } from 'react';
 
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogTitle } from '@/ui/Dialog';
 
-import { useSymbolNavStore } from './store/symbolNavStore';
+import { useSymbolNavStore, type SymbolNavMode } from './store/symbolNavStore';
+
+/** 输入框占位文案按模式给（三种列表的语义不同，共用一句话会误导）。 */
+function placeholderFor(mode: SymbolNavMode): string {
+  if (mode === 'structure') return 'Filter symbols…';
+  if (mode === 'implementations') return 'Filter implementations…';
+  return 'Filter usages…';
+}
+
+function emptyTextFor(mode: SymbolNavMode): string {
+  if (mode === 'structure') return 'No symbols in this file';
+  if (mode === 'implementations') return 'No implementations found';
+  return 'No usages found';
+}
 
 export function SymbolNavPalette() {
   const open = useSymbolNavStore((s) => s.open);
@@ -76,7 +89,7 @@ export function SymbolNavPalette() {
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={mode === 'structure' ? 'Filter symbols…' : 'Filter usages…'}
+            placeholder={placeholderFor(mode)}
             className={cn(
               'w-full px-3 py-2 rounded-md text-[13px]',
               'bg-bg-primary border border-border text-text-primary',
@@ -89,11 +102,7 @@ export function SymbolNavPalette() {
         <div ref={listRef} className="max-h-[min(360px,50vh)] overflow-y-auto py-1" role="listbox">
           {items.length === 0 ? (
             <div className="px-4 py-6 text-center text-[13px] text-text-muted">
-              {loading
-                ? 'Loading symbols…'
-                : mode === 'structure'
-                  ? 'No symbols in this file'
-                  : 'No usages found'}
+              {loading ? 'Loading symbols…' : emptyTextFor(mode)}
             </div>
           ) : (
             items.map((item, idx) => (
