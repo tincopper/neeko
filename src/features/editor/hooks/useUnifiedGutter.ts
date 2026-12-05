@@ -49,6 +49,15 @@ interface UseUnifiedGutterExtensionParams {
   onRun: (target: RunTarget) => void;
   /** Rust/Go/Java（测试与 main 皆然）点击 → 请求打开 Run/Debug 浮层（rect 锚点）。 */
   onMenuRequest: (target: RunTarget, x: number, y: number) => void;
+  /**
+   * 额外贡献（**已 memo 化**的数组；缺省 = 不追加）。
+   *
+   * 本函数对「有哪些贡献」零知识：不认识断点之外的任何语义，也不做门控判断。
+   * 追加序 = 注册序 = 同 priority 的稳定 tiebreak，排在断点 / run / test-status 之后。
+   */
+  extraContributions?: GutterContribution<unknown>[];
+  /** 额外扩展（**已 memo 化**的数组；缺省 = 不追加），与贡献同批装配。 */
+  extraExtensions?: Extension[];
 }
 
 /** 稳定的 Extension[]（无断点上下文返回空数组，不注册多余列）。 */
@@ -60,6 +69,8 @@ export function useUnifiedGutterExtension({
   enabled,
   onRun,
   onMenuRequest,
+  extraContributions,
+  extraExtensions,
 }: UseUnifiedGutterExtensionParams): Extension[] {
   const toggleBreakpoint = useDebugStore((s) => s.toggleBreakpoint);
 
@@ -71,14 +82,17 @@ export function useUnifiedGutterExtension({
     const testStatus = withRuns
       ? createTestStatusContribution({ projectId, filePath: fileName })
       : null;
-    // 注册序 = 同 priority 排序的稳定 tiebreak：断点(10) → play(20) → 状态(30)。
+    // 注册序 = 同 priority 排序的稳定 tiebreak：断点(10) → play(20) → 状态(30) → 额外(≥40)。
     const contributions: GutterContribution<unknown>[] = [breakpointContribution];
     if (testRun) contributions.push(testRun);
     if (testStatus) contributions.push(testStatus);
+    // 额外贡献只**追加**：装配层不认识它们，也不参与 CONFLICT_WINNER/LOSER（OCP，G4）。
+    contributions.push(...(extraContributions ?? []));
     // 单 bundle（嵌套数组 CM 自动展平）：装配语义"有上下文即一列"，调用方按
     // length 0/非 0 判断开关（既有 useUnifiedGutter.test.ts 契约）。
     const assembled: Extension[] = [
       ...breakpointContributionExtensions,
+      ...(extraExtensions ?? []),
       ...(testRun
         ? [
             createRunCodelensCore({
@@ -115,5 +129,7 @@ export function useUnifiedGutterExtension({
     toggleBreakpoint,
     onRun,
     onMenuRequest,
+    extraContributions,
+    extraExtensions,
   ]);
 }

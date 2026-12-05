@@ -43,6 +43,11 @@ exports[`statusBarRegistry > 快照：side/order 保持稳定 1`] = `
     "side": "right",
   },
   {
+    "id": "hierarchy",
+    "order": 38,
+    "side": "right",
+  },
+  {
     "id": "cursor",
     "order": 40,
     "side": "right",

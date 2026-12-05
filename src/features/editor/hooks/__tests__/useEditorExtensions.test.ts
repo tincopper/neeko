@@ -34,6 +34,7 @@ function renderAssembledExtensions() {
       cmdClickExt: [],
       linkHighlightExt: [],
       bpGutterExt: [],
+      gitChangeExt: [],
       docSyncExt: [],
       indentUnit: { kind: 'space', width: 2 },
       handleLnClick: vi.fn(() => false),

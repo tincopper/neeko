@@ -5,6 +5,7 @@ import { ConflictsItem } from './items/ConflictsItem';
 import { ConsoleItem } from './items/ConsoleItem';
 import { CursorItem } from './items/CursorItem';
 import { DebugItem } from './items/DebugItem';
+import { HierarchyCursorItem } from './items/HierarchyCursorItem';
 import { LspSlotItem } from './items/LspSlotItem';
 import { ProblemsItem } from './items/ProblemsItem';
 import { ProjectSwitcherItem } from './items/ProjectSwitcherItem';
@@ -25,6 +26,8 @@ export const STATUS_BAR_ITEMS: StatusBarItemDef[] = [
   { id: 'console', side: 'right', order: 20, component: ConsoleItem },
   { id: 'debug', side: 'right', order: 30, component: DebugItem },
   { id: 'problems', side: 'right', order: 35, component: ProblemsItem },
+  // 光标行的层级关系（1.4）：紧挨光标位置（order 38 < 40），两者同一行语义相邻。
+  { id: 'hierarchy', side: 'right', order: 38, component: HierarchyCursorItem },
   { id: 'cursor', side: 'right', order: 40, component: CursorItem },
   { id: 'notifications', side: 'right', order: 50, component: NotificationButton },
 ];

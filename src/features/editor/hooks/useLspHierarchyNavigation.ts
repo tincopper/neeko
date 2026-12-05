@@ -9,21 +9,21 @@
  * - 跳转：一律走调用方注入的 `navigateToLocation`（`NavigateGoal` 目标状态，
  *   不新建导航通道；项目外 / `jdt://` 目标由它的 preauth 路径负责可读性）。
  *
- * 预览只从**已打开**的编辑器文档取（`resolveEditorViewFromUri`），不为列表去读盘。
+ * 预览只从**已打开**的编辑器文档取（`openDocumentPreview.previewOfOpenDocument`，
+ * 与 gutter lens 共用同一实现），不为列表去读盘。
  */
 import type { EditorView } from '@codemirror/view';
 import { useCallback, useMemo } from 'react';
 
 import { useLspImplementation } from '@/features/lsp';
 import type { HierarchyRole, HierarchyTarget, LspLocation } from '@/features/lsp';
-import { useSymbolNavStore } from '@/features/symbol-nav/store/symbolNavStore';
 import { useCodeMirrorBinding } from '@/shared/hooks/useResolvedShortcuts';
 import type { FileTab } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import { resolveEditorViewFromUri } from '../api/editorViews';
-
 import { dispatchHierarchyResult } from './hierarchyDispatch';
+import { previewOfOpenDocument } from './openDocumentPreview';
+import { useImplementationsOpener } from './useImplementationsOpener';
 
 /**
  * 键位绑定形态（`key` 必填）：与 `useLspNavigation` 内部的 bindings 同形，
@@ -67,16 +67,10 @@ function locationOf(target: HierarchyTarget): LspLocation {
 
 /**
  * 目标行预览：只读**已打开**的编辑器文档（语义层不读盘）。
- * 未打开的 tab 返回 `null` → 候选列表只显示 `file:line`。
+ *
+ * 实现在 `openDocumentPreview.ts`（与 gutter lens 共用）：两处各写一份就是
+ * 「一个入口的候选列表有行文本、另一个没有」的漂移源。
  */
-function previewOfOpenDocument(uri: string, line: number): string | null {
-  const view = resolveEditorViewFromUri(uri);
-  if (!view) return null;
-  const doc = view.state.doc;
-  if (line < 0 || line >= doc.lines) return null;
-  return doc.line(line + 1).text;
-}
-
 export function useLspHierarchyNavigation({
   projectPath,
   tabKey,
@@ -111,17 +105,12 @@ export function useLspHierarchyNavigation({
     [navigateToLocation, projectPath, tabKey, projectId, currentFilePath],
   );
 
+  const openImplementations = useImplementationsOpener(projectId);
   const openList = useCallback(
     (targets: HierarchyTarget[], symbolHint: string | undefined, role: HierarchyRole) => {
-      useSymbolNavStore.getState().openImplementations({
-        projectId,
-        targets,
-        symbolHint,
-        role,
-        navigate: (target) => navigateToTarget(target),
-      });
+      openImplementations(targets, symbolHint, role, navigateToTarget);
     },
-    [projectId, navigateToTarget],
+    [openImplementations, navigateToTarget],
   );
 
   const runQuery = useCallback(

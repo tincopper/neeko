@@ -13,7 +13,7 @@ import type {
   LspConfig,
   LspImportStrategy,
 } from '@/features/settings/types';
-import { Separator, ToggleGroup, ToggleGroupItem } from '@/ui';
+import { Separator, Switch, ToggleGroup, ToggleGroupItem } from '@/ui';
 
 import LspCustomServersSection from './LspCustomServersSection';
 import {
@@ -150,6 +150,16 @@ const LspPanel: React.FC<LspPanelProps> = ({ config, onConfigChange }) => {
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
+      </SettingRow>
+
+      <SettingRow
+        title="Hierarchy icons in gutter"
+        description="Show ⤓N on interface/abstract declarations and ⤒ on implementations. Only for languages whose server reports implementation support, and only while the server is idle."
+      >
+        <Switch
+          checked={lsp.hierarchyGutter}
+          onCheckedChange={(checked) => void patchLsp({ hierarchyGutter: checked })}
+        />
       </SettingRow>
 
       <SettingRow

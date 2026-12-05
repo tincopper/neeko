@@ -12,6 +12,7 @@ export const DEFAULT_LSP: LspConfig = {
   deactivateStopMinutes: 30,
   customServers: [],
   importStrategy: 'auto',
+  hierarchyGutter: true,
 };
 
 export const AUTO_START_OPTIONS: { value: LspAutoStart; label: string }[] = [

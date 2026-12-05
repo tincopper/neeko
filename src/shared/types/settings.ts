@@ -58,6 +58,13 @@ export interface LspConfig {
    * 纯前端策略，后端只做持久化透传（`LspSettings.import_strategy`）。
    */
   importStrategy: LspImportStrategy;
+  /**
+   * gutter 层级标识开关（R6/P2，默认开）。
+   *
+   * 关闭即**不注册** gutter contribution（不是「注册了但画空」）：gutter 与没有该
+   * 功能时逐字一致（design §6 G5）。缺字段回落 `true`（老 config.json 向后兼容）。
+   */
+  hierarchyGutter: boolean;
 }
 
 /**

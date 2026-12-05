@@ -95,5 +95,7 @@ export function useLspClient({
     projectPath ? toFileUri(projectPath, filePath) : '',
   );
 
-  return { fileUri, lspLanguageIdRef, lspClientExt, linkHighlightExt };
+  // `lspLanguageId`（值）与 `lspLanguageIdRef`（ref）都返回：ref 给「晚绑定的回调」
+  // （LspPlugin 握手后才写），值给「渲染期门控」（ref 在渲染期读会违反 react-hooks/refs）。
+  return { fileUri, lspLanguageId, lspLanguageIdRef, lspClientExt, linkHighlightExt };
 }

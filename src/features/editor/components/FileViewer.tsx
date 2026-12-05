@@ -103,6 +103,8 @@ function FileViewer() {
               fontSize={fontSize}
               projectPath={projectPath}
               editorGitChangeHighlight={config.editorGitChangeHighlight}
+              lspHierarchyGutter={config.lsp?.hierarchyGutter !== false}
+              isActive={isActive}
               worktreePath={effectiveWorktreePath}
               onSave={onSave}
             />

@@ -58,6 +58,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     deactivateStopMinutes: 30,
     customServers: [],
     importStrategy: 'auto',
+    hierarchyGutter: true,
   },
   favoriteBranches: {},
 };
@@ -102,6 +103,9 @@ export function mergeLspConfig(raw: unknown): LspConfig {
         : base.deactivateStopMinutes,
     customServers: servers,
     importStrategy: parseImportStrategy(o.importStrategy),
+    // 缺字段 / 非布尔 → 默认开启（老 config.json 向后兼容）。
+    hierarchyGutter:
+      typeof o.hierarchyGutter === 'boolean' ? o.hierarchyGutter : base.hierarchyGutter,
   };
 }
 

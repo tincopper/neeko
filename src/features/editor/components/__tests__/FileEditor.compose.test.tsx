@@ -24,6 +24,10 @@ import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
 import { createProject } from '@/testing/factories';
 
 const mocks = vi.hoisted(() => ({
+  /** 层级激活通道的入参（钉组合根 → 激活 hook 的 `isActive` / `projectionKey` 透传）。 */
+  activationParams: null as null | { isActive?: boolean; projectionKey?: string },
+  /** 统一 gutter 的入参（钉「额外贡献 / 扩展」这条中性装配通道）。 */
+  gutterParams: null as null | Record<string, unknown>,
   useLspClient: vi.fn(),
   useLspNavigation: vi.fn(),
   bind: vi.fn(),
@@ -40,8 +44,22 @@ vi.mock('@/features/lsp', () => ({
   lspDiagnosticsProjection: () => [],
   // 编辑器内 quickfix 同理：本用例只验证"接线是否发生"，扩展本体由 lspQuickFix.test 覆盖
   lspQuickFix: () => [],
+  // 层级 lens 的查询能力：装配冒烟不测其行为（归 hierarchyContribution.test）。
+  useLspImplementation: () => ({
+    findImplementations: async () => ({ role: 'interface', targets: [], truncated: false }),
+    findSuper: async () => ({ role: 'implementation', targets: [], truncated: false }),
+    findBackground: async () => ({ role: 'interface', targets: [], truncated: false }),
+    canReverse: () => false,
+  }),
   fromFileUri: (uri: string) => uri.replace('file://', ''),
   getLspLanguageId: () => 'go',
+}));
+
+// 层级 lens 的能力探测走 IPC（`lsp_server_capabilities`）：装配冒烟里它恒不可用
+// （= 门控关闭），以免把 Tauri invoke 的返回值形态牵进本用例。
+vi.mock('@/features/lsp/api/lspApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/lsp/api/lspApi')>()),
+  lspServerCapabilities: async () => ({ implementation: false, typeHierarchy: false }),
 }));
 
 vi.mock('../../hooks/useLspClient', () => ({ useLspClient: mocks.useLspClient }));
@@ -76,8 +94,24 @@ vi.mock('@/features/agent', async (importOriginal) => ({
 }));
 
 vi.mock('../../hooks/useUnifiedGutter', () => ({
-  useUnifiedGutterExtension: () => [],
+  useUnifiedGutterExtension: (params: Record<string, unknown>) => {
+    mocks.gutterParams = params;
+    return [];
+  },
 }));
+
+// 层级激活通道：真实 hook 照常执行（它只写 store / 派发 effect），只在外面捕获入参。
+vi.mock('../../gutter/hierarchy/useHierarchyActivation', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../gutter/hierarchy/useHierarchyActivation')>();
+  return {
+    ...actual,
+    useHierarchyActivation: (params: { isActive?: boolean; projectionKey?: string }) => {
+      mocks.activationParams = params;
+      return actual.useHierarchyActivation(params as never);
+    },
+  };
+});
 
 // Git 变更高亮装配：组合冒烟不测其行为（归 useGitChangeEditor.test），stub 掉以免牵入 gitApi。
 vi.mock('../../hooks/useGitChangeEditor', () => ({
@@ -105,6 +139,19 @@ vi.mock('@/shared/components/ContextMenu', () => ({
 import { useFileEditorLsp } from '../../hooks/useFileEditorLsp';
 import FileEditor from '../FileEditor';
 
+// 真实 hook 照常执行，只在外面捕获入参 —— 被测的是 `FileEditor` 有没有把 `isActive`
+// 传下去（两段 prop 链之一），不是 hook 内部行为（那段由 useFileEditorLsp.test 钉）。
+vi.mock('../../hooks/useFileEditorLsp', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useFileEditorLsp')>();
+  return {
+    ...actual,
+    useFileEditorLsp: (params: { isActive?: boolean }) => {
+      mocks.lspParams = params;
+      return actual.useFileEditorLsp(params as never);
+    },
+  };
+});
+
 const PROJECT_PATH = '/repo';
 const FILE_PATH = `${PROJECT_PATH}/src/a.ts`;
 const TAB_ID = `p1:${FILE_PATH}`;
@@ -122,7 +169,7 @@ function makeTab(overrides: Partial<FileTab> = {}): FileTab {
   };
 }
 
-function editorElement(tab: FileTab = makeTab()) {
+function editorElement(tab: FileTab = makeTab(), isActive = true) {
   return (
     <FileEditor
       tab={tab}
@@ -135,19 +182,22 @@ function editorElement(tab: FileTab = makeTab()) {
       projectPath={PROJECT_PATH}
       editorGitChangeHighlight={false}
       worktreePath={null}
+      isActive={isActive}
       onSave={vi.fn(async () => true)}
     />
   );
 }
 
 /** 一次组合渲染（组合层需要 AppContext：`useEditorSave` 会读它）。 */
-function renderEditor(tab: FileTab = makeTab()) {
-  return render(editorElement(tab), { wrapper: createAppProviderWrapper() });
+function renderEditor(tab: FileTab = makeTab(), isActive = true) {
+  return render(editorElement(tab, isActive), { wrapper: createAppProviderWrapper() });
 }
 
 beforeEach(() => {
   mocks.cmdHeld = false;
   mocks.runMenu = null;
+  mocks.activationParams = null;
+  mocks.gutterParams = null;
   mocks.bind.mockReset();
   mocks.unbind.mockReset();
   mocks.bind.mockReturnValue(mocks.unbind);
@@ -176,6 +226,30 @@ beforeEach(() => {
 });
 
 describe('FileEditor 组合冒烟（装配接线）', () => {
+  it('非活动 tab：isActive=false 透传给层级激活通道（提示归属靠它，别删）', () => {
+    renderEditor(makeTab(), false);
+    expect(mocks.activationParams?.isActive).toBe(false);
+  });
+
+  it('活动 tab：isActive=true 透传给层级激活通道', () => {
+    renderEditor(makeTab(), true);
+    expect(mocks.activationParams?.isActive).toBe(true);
+  });
+
+  it('投影归属键 = tab 身份（getTabId 已内嵌 tabKey，不再叠前缀）', () => {
+    renderEditor();
+    expect(mocks.activationParams?.projectionKey).toBe(TAB_ID);
+  });
+
+  it('层级 lens 经 extraContributions / extraExtensions 交给统一 gutter（装配函数不认识它）', () => {
+    renderEditor();
+
+    // 装配层只认「额外贡献 / 扩展」两个中性列表；`hierarchyLens` 这种语义字段已删除。
+    expect(mocks.gutterParams).not.toHaveProperty('hierarchyLens');
+    expect(Array.isArray(mocks.gutterParams?.extraContributions)).toBe(true);
+    expect(Array.isArray(mocks.gutterParams?.extraExtensions)).toBe(true);
+  });
+
   it('挂载编辑器并完成 LSP 装配：client 入参 + 两段式晚绑定 + 卸载解绑', () => {
     const { unmount } = renderEditor();
 
@@ -225,6 +299,14 @@ describe('FileEditor 组合冒烟（装配接线）', () => {
     renderEditor();
 
     expect(screen.getByTestId('ctx-menu')).toBeInTheDocument();
+  });
+
+  it('无菜单锚点时**不**渲染 ContextMenu（空壳会吞掉下层点击）', () => {
+    mocks.runMenu = null;
+
+    renderEditor();
+
+    expect(screen.queryByTestId('ctx-menu')).not.toBeInTheDocument();
   });
 });
 

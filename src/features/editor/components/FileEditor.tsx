@@ -1,7 +1,6 @@
 import type { EditorView } from '@codemirror/view';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 
-import ContextMenu from '@/shared/components/ContextMenu';
 import type { AppTheme, FileTab } from '@/shared/types';
 import { sourceIdentityOf } from '@/shared/utils/fileRef';
 
@@ -16,6 +15,7 @@ import {
   useFileEditorViewCallbacks,
 } from '../hooks/useFileEditorCallbacks';
 import { useFileEditorDocument } from '../hooks/useFileEditorDocument';
+import { useFileEditorHierarchy } from '../hooks/useFileEditorHierarchy';
 import { useFileEditorLsp } from '../hooks/useFileEditorLsp';
 import { useFileEditorRunActions } from '../hooks/useFileEditorRunActions';
 import { useFileEditorState } from '../hooks/useFileEditorState';
@@ -24,6 +24,7 @@ import { useNavigateGoal } from '../hooks/useNavigateGoal';
 import { useUnifiedGutterExtension } from '../hooks/useUnifiedGutter';
 
 import FileEditorFallback, { fileEditorFallbackKind } from './FileEditorFallback';
+import FileEditorRunMenu from './FileEditorRunMenu';
 import FileEditorView from './FileEditorView';
 
 interface FileEditorProps {
@@ -35,8 +36,11 @@ interface FileEditorProps {
   fontFamily: string;
   fontSize: number;
   projectPath: string | null;
-  /** 设置：编辑器 Git 变更高亮开关（AppConfig.editorGitChangeHighlight）。 */
+  /** 设置：Git 变更高亮 / gutter 层级标识开关（AppConfig.*，默认开）。 */
   editorGitChangeHighlight?: boolean;
+  lspHierarchyGutter?: boolean;
+  /** 本 tab 是否为活动 tab（`FileViewer` 的 `display:none` 同一判据）。 */
+  isActive?: boolean;
   /** 当前 worktree 路径（非主 worktree 时非空），透传 getFileDiff。 */
   worktreePath?: string | null;
   onSave: (content: string) => Promise<boolean>;
@@ -57,6 +61,8 @@ function FileEditor({
   fontSize,
   projectPath,
   editorGitChangeHighlight = true,
+  lspHierarchyGutter = true,
+  isActive = true,
   worktreePath,
   onSave,
 }: FileEditorProps) {
@@ -66,8 +72,7 @@ function FileEditor({
   const [editorViewEpoch, setEditorViewEpoch] = useState(0);
 
   // DAP 断点 key = **规范源身份**（`sourceIdentityOf`）：jdt 虚拟页与调试停点打开的
-  // JDK 源码是同一个 key —— 断点不会因跳转而消失。
-  // 纯字符串归一、O(path)，不做 useMemo：组件已顶到 300 行护栏，代价可忽略（记录取舍）。
+  // JDK 源码是同一个 key —— 断点不会因跳转而消失。O(path)，不做 useMemo（记录取舍）。
   const absFilePath = sourceIdentityOf(projectPath ?? '', tab.filePath);
 
   const {
@@ -101,15 +106,23 @@ function FileEditor({
       editorViewEpoch,
     });
 
-  // LSP 装配簇（client / 导航 / jdt 链接晚绑定 / 交互态光标样式）收在专用 hook，
-  // 与「文件挂载 + 断点 + 运行入口」的装配互不干扰。
-  const { lspClientExt, lspKeymap, quickFixExt, cmdClickExt, linkHighlightExt, cmClassName } =
-    useFileEditorLsp({
-      tab,
-      tabKey,
-      projectPath,
-      editorViewRef,
-    });
+  // LSP 装配簇（client / 导航 / jdt 链接 / 交互态光标样式）收在专用 hook。
+  const canEdit = !tab.readOnly && !tab.content.is_binary && tab.content.size <= 512 * 1024;
+  const lsp = useFileEditorLsp({ tab, tabKey, projectPath, editorViewRef });
+
+  // 层级 lens（R6/P2）在组合根接线：装配细节在 useFileEditorHierarchy，装配函数
+  // （useUnifiedGutter）只认「额外贡献 / 扩展」，不认识任何具体贡献。
+  const hierarchy = useFileEditorHierarchy({
+    tab,
+    tabId,
+    tabKey,
+    projectPath,
+    isActive,
+    enabled: canEdit,
+    settingOn: lspHierarchyGutter,
+    editorViewRef,
+    lsp,
+  });
 
   // 用户意图导航目标兑现器：与 useDebugStopReveal 相邻装配，共用同一 editorViewRef /
   // editorViewEpoch。挂载消费（consumeOnViewCreate）注入 useEditorViewSnapshot，
@@ -137,11 +150,7 @@ function FileEditor({
 
   // 调试停点跟随：从停点 `location` 派生（幂等重放 + 用户接管 + 结束时释放光标）。
   // 与黄线同一匹配判定，但职责不同 —— 黄线是幂等装饰，光标是带接管语义的动作。
-  useDebugStopReveal({
-    absFilePath,
-    editorViewRef,
-    viewEpoch: editorViewEpoch,
-  });
+  useDebugStopReveal({ absFilePath, editorViewRef, viewEpoch: editorViewEpoch });
 
   const {
     handleReload,
@@ -161,13 +170,11 @@ function FileEditor({
     onReloaded: resetEditorRestored,
   });
 
-  const canEdit = !tab.readOnly && !tab.content.is_binary && tab.content.size <= 512 * 1024;
-
   const { handleRun, menu, menuItems, openMenu, closeMenu } = useFileEditorRunActions({
     tab,
     projectPath,
   });
-  // 统一 gutter 单列：断点红点常驻 + 可运行 play 标记叠加（测试用例与 main 共用）。
+  // 统一 gutter 单列：断点常驻 + 可运行 play 标记 + 额外贡献（层级 lane；门控关闭时为空）。
   const bpGutterExt = useUnifiedGutterExtension({
     projectId: tab.workspace.projectId,
     absFilePath,
@@ -177,6 +184,8 @@ function FileEditor({
     // onRun 仅 TS 用例触发（扩展内 targetLang==='ts' 才直跑），单一 handleRun 直接接管
     onRun: handleRun,
     onMenuRequest: openMenu,
+    extraContributions: hierarchy.extraContributions,
+    extraExtensions: hierarchy.extraExtensions,
   });
 
   // Git 行级变更高亮（旁路扩展）：数据只走 StateField effect；扩展数组仅依赖 enabled。
@@ -190,13 +199,6 @@ function FileEditor({
     editorViewRef,
     editorViewEpoch,
   });
-
-  // 变更条列须位于 unified breakpoint gutter **左侧**（CM 按扩展注册顺序排 gutter）。
-  // 两侧引用均稳定（enabled / canEdit 级变化），合并数组因此也稳定，不触发多余 reconfigure。
-  const gutterExtWithChange = useMemo(
-    () => (gitChangeExt.length === 0 ? bpGutterExt : [...gitChangeExt, ...bpGutterExt]),
-    [gitChangeExt, bpGutterExt],
-  );
 
   // C2：非受控文档同步 —— 按键只在首次变脏时翻标记，空闲 / 卸载 / 保存前回写快照。
   const {
@@ -217,12 +219,13 @@ function FileEditor({
     langExtension,
     saveKeymap,
     viewStateExt,
-    lspClientExt,
-    lspKeymap,
-    quickFixExt,
-    cmdClickExt,
-    linkHighlightExt,
-    bpGutterExt: gutterExtWithChange,
+    lspClientExt: lsp.lspClientExt,
+    lspKeymap: lsp.lspKeymap,
+    quickFixExt: lsp.quickFixExt,
+    cmdClickExt: lsp.cmdClickExt,
+    linkHighlightExt: lsp.linkHighlightExt,
+    bpGutterExt,
+    gitChangeExt,
     docSyncExt,
     indentUnit,
     handleLnClick,
@@ -250,9 +253,8 @@ function FileEditor({
 
   // 二进制（含本地图片预览）/ 超大文件 → 只读兜底视图（分支判定见 fileEditorFallbackKind）。
   const fallbackKind = fileEditorFallbackKind(tab, isBinaryImage);
-  if (fallbackKind) {
+  if (fallbackKind)
     return <FileEditorFallback kind={fallbackKind} tab={tab} projectPath={projectPath} />;
-  }
 
   return (
     <>
@@ -275,7 +277,7 @@ function FileEditor({
         editorViewRef={editorViewRef}
         extensions={extensions}
         cmTheme={cmTheme}
-        cmClassName={cmClassName}
+        cmClassName={lsp.cmClassName}
         onCreateEditor={handleCreateEditor}
         onKeepEdits={handleKeepEdits}
         onReload={handleReload}
@@ -288,9 +290,7 @@ function FileEditor({
         onCopySelection={handleCopySelection}
       />
       {/* Run/Debug 下拉菜单（用例与 main 入口共用；选择后/Esc/外点关闭） */}
-      {menu && (
-        <ContextMenu position={{ x: menu.x, y: menu.y }} items={menuItems} onClose={closeMenu} />
-      )}
+      <FileEditorRunMenu menu={menu} items={menuItems} onClose={closeMenu} />
     </>
   );
 }

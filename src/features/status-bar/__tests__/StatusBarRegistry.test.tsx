@@ -18,7 +18,7 @@ describe('statusBarRegistry', () => {
     expect(meta()).toMatchSnapshot();
   });
 
-  it('左簇：project 切换器、branch、lsp 槽位、conflicts；右簇 6 项', () => {
+  it('左簇：project 切换器、branch、lsp 槽位、conflicts；右簇 7 项', () => {
     const byId: Record<string, StatusBarItemDef | undefined> = Object.fromEntries(
       STATUS_BAR_ITEMS.map((d) => [d.id, d]),
     );
@@ -26,7 +26,15 @@ describe('statusBarRegistry', () => {
     expect(byId['branch']?.side).toBe('left');
     expect(byId['lsp']?.side).toBe('left');
     expect(byId['conflicts']?.side).toBe('left');
-    for (const id of ['console', 'problems', 'debug', 'cursor', 'prompts', 'notifications']) {
+    for (const id of [
+      'console',
+      'problems',
+      'debug',
+      'hierarchy',
+      'cursor',
+      'prompts',
+      'notifications',
+    ]) {
       expect(byId[id]?.side).toBe('right');
     }
     // 用户不变量：项目切换器在分支名左侧（2026-11-08 定案），Problems 计数在 Debug
@@ -34,7 +42,7 @@ describe('statusBarRegistry', () => {
     expect(byId['project']!.order).toBeLessThan(byId['branch']!.order);
     expect(byId['problems']!.order).toBeGreaterThan(byId['debug']!.order);
     expect(byId['problems']!.order).toBeLessThan(byId['cursor']!.order);
-    expect(STATUS_BAR_ITEMS).toHaveLength(10);
+    expect(STATUS_BAR_ITEMS).toHaveLength(11);
   });
   it('order 稀疏递增且同 order 时按 id 确定性兜底', () => {
     for (const side of ['left', 'right'] as const) {

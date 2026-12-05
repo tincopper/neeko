@@ -43,7 +43,13 @@ interface UseEditorExtensionsParams {
   quickFixExt: Extension;
   cmdClickExt: Extension;
   linkHighlightExt: Extension;
+  /** 统一 gutter 列（断点 + 运行 + 额外贡献；门控关闭时为空）。 */
   bpGutterExt: Extension[];
+  /**
+   * Git 行级变更条列（旁路扩展）。**必须排在 `bpGutterExt` 左侧**：CM 按扩展注册顺序
+   * 排 gutter，先注册者靠左。
+   */
+  gitChangeExt: Extension[];
   /** 非受控文档同步（C2）：按键回写防抖 / 脏翻转 / 外部写入推入。 */
   docSyncExt: Extension;
   /** 文件的缩进单位（C3）：只在装配时取值，后续变化走 compartment 局部重配。 */
@@ -76,6 +82,7 @@ export function useEditorExtensions({
   cmdClickExt,
   linkHighlightExt,
   bpGutterExt,
+  gitChangeExt,
   docSyncExt,
   indentUnit,
   handleLnClick,
@@ -104,8 +111,11 @@ export function useEditorExtensions({
     // (facet combine picks the first config with `parent`).
     exts.push(tooltips({ position: 'fixed', parent: document.body }));
 
-    // Order: unified gutter (breakpoint + run single column) → line numbers → rest.
+    // Order: 变更条列（Git）→ unified gutter（断点 + 运行单列）→ line numbers → rest.
     // lineNumbers is ALWAYS registered here so debug sessions never remove it.
+    if (gitChangeExt.length > 0) {
+      exts.push(...gitChangeExt);
+    }
     if (bpGutterExt.length > 0) {
       exts.push(...bpGutterExt);
     }
@@ -210,6 +220,7 @@ export function useEditorExtensions({
     cmdClickExt,
     linkHighlightExt,
     bpGutterExt,
+    gitChangeExt,
     docSyncExt,
     handleLnClick,
     handleLnHover,

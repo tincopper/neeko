@@ -6,6 +6,10 @@
  * `navigateToLocation` 就绪后再 bind），装配顺序与解绑时机属于同一件事；把它与文件挂载、
  * 断点、运行入口混在 `FileEditor` 里，会让「改 LSP 装配」与「改编辑器挂载」互相干扰。
  *
+ * 层级 lens **不在这里装配**：本 hook 只把导航能力（`fileUri` / `languageId` /
+ * `navigateToLocation`）交出去，由组合根（`FileEditor`）决定谁消费 —— 装配函数不认识
+ * 具体贡献（见 `useUnifiedGutter` 的 `extraContributions`）。
+ *
  * 依赖方向：本 hook 只依赖 editor 域的 LSP 装配 hook 与 lsp 域公开面，不反向依赖组件。
  */
 import type { EditorView } from '@codemirror/view';
@@ -20,6 +24,9 @@ import { tabLspDocumentUri } from '@/shared/utils/jdt';
 import { useJdtLinkNavigation } from './useJdtLinkNavigation';
 import { useLspClient } from './useLspClient';
 import { useLspNavigation } from './useLspNavigation';
+
+/** 本 hook 的产物（层级 lane 的装配入口按它取 uri / 语言 id / 跳转执行器）。 */
+export type FileEditorLspApi = ReturnType<typeof useFileEditorLsp>;
 
 interface UseFileEditorLspParams {
   tab: FileTab;
@@ -38,12 +45,14 @@ export function useFileEditorLsp({
   // navigateToLocation 就绪后再 bind（两段式晚绑定，见 useJdtLinkNavigation）。
   const { onOpenJdtLink, bind: bindJdtLinkNav } = useJdtLinkNavigation();
 
-  const { fileUri, lspLanguageIdRef, lspClientExt, linkHighlightExt } = useLspClient({
-    projectPath,
-    filePath: tab.filePath,
-    virtualUri: tab.virtualUri ?? tabLspDocumentUri(tab),
-    onOpenJdtLink,
-  });
+  const { fileUri, lspLanguageId, lspLanguageIdRef, lspClientExt, linkHighlightExt } = useLspClient(
+    {
+      projectPath,
+      filePath: tab.filePath,
+      virtualUri: tab.virtualUri ?? tabLspDocumentUri(tab),
+      onOpenJdtLink,
+    },
+  );
 
   const { lspKeymap, cmdClickExt, navigateToLocation } = useLspNavigation({
     projectPath,
@@ -97,5 +106,23 @@ export function useFileEditorLsp({
     [projectPath, fileUri],
   );
 
-  return { lspClientExt, lspKeymap, quickFixExt, cmdClickExt, linkHighlightExt, cmClassName };
+  // 层级 lens 的装配与投影归属**不在这里**：本 hook 只交出导航能力，由组合根决定
+  // 谁消费（`FileEditor` 把 `fileUri` / `languageId` / `navigateToLocation` 交给 lens
+  // 与激活通道）。装配函数因此对「有哪些贡献」零知识。
+  return {
+    lspClientExt,
+    lspKeymap,
+    quickFixExt,
+    cmdClickExt,
+    linkHighlightExt,
+    cmClassName,
+    /** 本 tab 的 LSP 文档 uri（就是 didOpen 用的那个）；null = 无 LSP 文档。 */
+    fileUri: fileUri || null,
+    /** 语言 id 的渲染期值（会话握手后才就绪）。 */
+    languageId: lspLanguageId,
+    /** 同一语言 id 的 ref（晚绑定回调 / 层级 lens 的查询通道用）。 */
+    lspLanguageIdRef,
+    /** 跳转执行器（走 NavigateGoal；层级 lens / 激活通道共用）。 */
+    navigateToLocation,
+  };
 }

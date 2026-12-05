@@ -123,6 +123,16 @@ describe('appConfigNormalize', () => {
       expect(cfg.customServers[0].languageId).toBe('go');
     });
 
+    it('hierarchyGutter 缺字段 / 非布尔 → 默认开启（向后兼容），显式 false 保留', () => {
+      expect(mergeLspConfig(undefined).hierarchyGutter).toBe(true);
+      expect(mergeLspConfig({}).hierarchyGutter).toBe(true);
+      expect(mergeLspConfig({ hierarchyGutter: 'nope' }).hierarchyGutter).toBe(true);
+      expect(mergeLspConfig({ hierarchyGutter: false }).hierarchyGutter).toBe(false);
+      expect(mergeLspConfig({ hierarchyGutter: true }).hierarchyGutter).toBe(true);
+      // 默认值与 DEFAULT_CONFIG 同源（不是第二份字面量）
+      expect(DEFAULT_CONFIG.lsp.hierarchyGutter).toBe(true);
+    });
+
     it('deactivateStopMinutes 只接受正数', () => {
       expect(mergeLspConfig({ deactivateStopMinutes: 0 }).deactivateStopMinutes).toBe(
         DEFAULT_CONFIG.lsp.deactivateStopMinutes,
