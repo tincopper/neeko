@@ -1,0 +1,1057 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neeko · 接口 ↔ 实现 导航原型</title>
+<style>
+/* ── 令牌：取自 src/styles/themes/dark.css ───────────────────────────── */
+:root {
+  color-scheme: dark;
+  --bg-editor: oklch(0.172 0 0);
+  --bg-primary: oklch(0.19 0 0);
+  --bg-secondary: oklch(0.215 0 0);
+  --bg-tertiary: oklch(0.262 0 0);
+  --bg-hover: oklch(0.295 0 0);
+  --text-primary: oklch(0.975 0 0);
+  --text-secondary: oklch(0.86 0 0);
+  --text-muted: oklch(0.69 0 0);
+  --text-faint: oklch(0.56 0 0);
+  --border-color: oklch(1 0 0 / 9%);
+  --border-strong: oklch(1 0 0 / 16%);
+  --border-subtle: oklch(1 0 0 / 4%);
+  --accent-blue: oklch(0.72 0.11 245);
+  --accent-blue-dim: oklch(0.6 0.09 245);
+  --accent-green: oklch(0.75 0.13 155);
+  --accent-yellow: oklch(0.84 0.12 88);
+  --accent-red: oklch(0.68 0.19 25);
+  --accent-purple: oklch(0.75 0.12 300);
+  --page-bg: oklch(0.145 0 0);
+  --shadow: 0 24px 70px oklch(0 0 0 / 0.55);
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --row-h: 22px;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0; padding: 0;
+  background: var(--page-bg);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page { max-width: 1340px; margin: 0 auto; padding: 30px 24px 64px; }
+
+/* ── 页头 ──────────────────────────────────────────────────────────── */
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 20px; flex-wrap: wrap; }
+.page-head h1 { margin: 0 0 7px; font-size: 17.5px; font-weight: 600; letter-spacing: -0.015em; }
+.page-head p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; max-width: 760px; }
+.page-head code { font-family: var(--font-mono); color: var(--text-secondary); background: var(--bg-secondary); padding: 1px 5px; border-radius: 4px; }
+.controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+.seg { display: inline-flex; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 2px; gap: 2px; }
+.seg button {
+  appearance: none; border: 0; background: transparent; color: var(--text-muted);
+  font-family: var(--font-ui); font-size: 11px; padding: 5px 11px; border-radius: 6px;
+  cursor: pointer; transition: background .14s ease, color .14s ease;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.seg button:hover { color: var(--text-secondary); }
+.seg button[aria-pressed="true"] { background: var(--bg-tertiary); color: var(--text-primary); }
+.seg button .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .45; }
+.seg button[aria-pressed="true"] .dot { opacity: 1; background: var(--accent-green); }
+
+/* ── 舞台 ──────────────────────────────────────────────────────────── */
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) 322px; gap: 22px; align-items: start; }
+@media (max-width: 1100px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+
+.window {
+  position: relative; background: var(--bg-editor);
+  border: 1px solid var(--border-color); border-radius: 13px;
+  box-shadow: var(--shadow); overflow: hidden; isolation: isolate;
+}
+
+/* 标题栏 */
+.titlebar {
+  display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 13px;
+  background: linear-gradient(oklch(0.235 0 0), oklch(0.215 0 0));
+  border-bottom: 1px solid var(--border-color);
+}
+.lights { display: flex; gap: 7px; }
+.lights i { width: 10px; height: 10px; border-radius: 50%; display: block; background: var(--bg-tertiary); }
+.lights i:nth-child(1) { background: oklch(0.64 0.17 25); }
+.lights i:nth-child(2) { background: oklch(0.8 0.13 85); }
+.lights i:nth-child(3) { background: oklch(0.72 0.15 145); }
+
+.tabs { display: flex; gap: 1px; margin-left: 10px; min-width: 0; }
+.tab {
+  appearance: none; border: 0; background: transparent; color: var(--text-muted);
+  font-family: var(--font-mono); font-size: 11.5px; padding: 6px 12px;
+  border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+  position: relative; transition: background .12s ease, color .12s ease;
+}
+.tab:hover { background: var(--border-subtle); color: var(--text-secondary); }
+.tab[aria-selected="true"] { background: var(--bg-editor); color: var(--text-primary); box-shadow: 0 0 0 1px var(--border-color); }
+.tab .lang { font-size: 9px; font-family: var(--font-ui); letter-spacing: .07em; color: var(--text-faint); }
+.tab[aria-selected="true"] .lang { color: var(--accent-blue); }
+.tab .close { color: var(--text-faint); font-size: 12px; line-height: 1; opacity: 0; transition: opacity .12s ease; }
+.tab:hover .close, .tab[aria-selected="true"] .close { opacity: 1; }
+
+.titlebar .spacer { flex: 1; }
+.win-meta { color: var(--text-faint); font-size: 10.5px; font-family: var(--font-mono); letter-spacing: .01em; }
+
+/* 面包屑 */
+.crumbs {
+  display: flex; align-items: center; gap: 7px; padding: 8px 15px;
+  color: var(--text-faint); font-size: 11px; font-family: var(--font-mono);
+  border-bottom: 1px solid var(--border-subtle); min-height: 32px;
+}
+.crumbs .sep { opacity: .35; }
+.crumbs .cur { color: var(--text-secondary); }
+
+/* 编辑器 */
+.editor {
+  position: relative; display: grid; grid-template-columns: 74px minmax(0, 1fr);
+  font-family: var(--font-mono); font-size: 12.5px; line-height: var(--row-h);
+  padding: 12px 0 18px; max-height: 500px; overflow: auto; scrollbar-width: thin;
+}
+.editor::-webkit-scrollbar { width: 10px; }
+.editor::-webkit-scrollbar-thumb { background: var(--bg-tertiary); border-radius: 6px; border: 3px solid var(--bg-editor); }
+
+.gutter { position: relative; user-select: none; }
+
+.ln {
+  display: flex; align-items: center; height: var(--row-h);
+  padding-right: 9px;
+}
+/* 断点槽：保留原语义（点击 toggle），层级图标不占据它的命中区域 */
+.bp-slot {
+  appearance: none; border: 0; background: transparent; padding: 0;
+  width: 18px; height: 18px; flex: none; cursor: pointer;
+  display: grid; place-items: center; border-radius: 4px;
+  position: relative;
+}
+.bp-slot::before {
+  content: ""; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--accent-red); opacity: 0; transition: opacity .12s ease, transform .12s ease;
+  transform: scale(.7);
+}
+.ln:hover .bp-slot:not(.has-bp)::before { opacity: .38; transform: scale(1); }
+.bp-slot.has-bp::before { opacity: 1; transform: scale(1); box-shadow: 0 0 0 2px oklch(0.68 0.19 25 / 22%); }
+.bp-slot:hover { background: oklch(1 0 0 / 5%); }
+
+/* 层级图标槽 */
+.icon-slot { width: 20px; height: 18px; flex: none; display: grid; place-items: center; }
+.icon {
+  appearance: none; border: 0; background: transparent; padding: 0;
+  width: 18px; height: 18px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; color: var(--accent-blue-dim); opacity: .75;
+  transition: opacity .12s ease, background .12s ease, color .12s ease, transform .12s ease;
+}
+.icon svg { display: block; }
+.icon .count {
+  font-family: var(--font-mono); font-size: 8px; font-weight: 600;
+  margin-left: 1px; color: var(--accent-yellow); opacity: .9;
+}
+.icon:hover { opacity: 1; color: var(--accent-blue); background: oklch(0.72 0.11 245 / 14%); transform: translateY(-1px); }
+.icon.super { color: oklch(0.66 0.1 300); }
+.icon.super:hover { color: var(--accent-purple); background: oklch(0.75 0.12 300 / 14%); }
+body.mode-current .icon { display: none; }
+/* 关闭时整列收窄：不给 gutter 留空槽，与今天逐字一致 */
+body.mode-current .icon-slot { width: 0; }
+body.mode-current .editor { grid-template-columns: 54px minmax(0, 1fr); }
+
+.ln .num { width: 26px; text-align: right; color: var(--text-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ln.active .num { color: var(--text-secondary); }
+
+.code { min-width: 0; padding-right: 20px; }
+.cline {
+  display: block; height: var(--row-h); line-height: var(--row-h);
+  white-space: pre; overflow: hidden;
+  padding-left: 10px; border-left: 2px solid transparent; cursor: text;
+}
+.cline:hover { background: oklch(1 0 0 / 2.5%); }
+.cline.active { background: oklch(0.72 0.11 245 / 7%); border-left-color: var(--accent-blue); }
+.cline.flash { animation: flash 1.2s ease-out; }
+@keyframes flash {
+  0% { background: oklch(0.84 0.12 88 / 26%); border-left-color: var(--accent-yellow); }
+  100% { background: transparent; border-left-color: transparent; }
+}
+
+/* 语法着色 */
+.kw { color: var(--accent-purple); }
+.ty { color: oklch(0.83 0.09 205); }
+.fn { color: var(--accent-yellow); }
+.str { color: var(--accent-green); }
+.cm { color: var(--text-faint); font-style: italic; }
+.pn { color: var(--text-muted); }
+.self { color: oklch(0.78 0.09 35); }
+.trait-ref { color: oklch(0.83 0.09 205); text-decoration: underline dotted oklch(0.72 0.11 245 / 55%); text-underline-offset: 3px; }
+
+/* 状态栏 */
+.statusbar {
+  display: flex; align-items: center; gap: 14px; height: 27px; padding: 0 13px;
+  background: linear-gradient(oklch(0.215 0 0), oklch(0.2 0 0));
+  border-top: 1px solid var(--border-color);
+  font-size: 11px; color: var(--text-faint); font-family: var(--font-mono);
+}
+.statusbar .grow { flex: 1; }
+.sb-rel { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.sb-rel svg { color: var(--accent-blue); }
+.sb-rel b { color: var(--text-primary); font-weight: 600; }
+.sb-rel .kbd { color: var(--text-faint); }
+body.mode-current .sb-rel { display: none; }
+
+kbd {
+  font-family: var(--font-ui); font-size: 10px;
+  border: 1px solid var(--border-strong); border-bottom-width: 2px;
+  border-radius: 4px; padding: 1px 5px; color: var(--text-secondary);
+  background: oklch(1 0 0 / 4%);
+}
+
+/* 悬浮提示 */
+.tooltip {
+  position: absolute; z-index: 40; pointer-events: none;
+  background: oklch(0.255 0 0); color: var(--text-primary);
+  border: 1px solid var(--border-strong); border-radius: 8px;
+  padding: 8px 11px; font-size: 11px; line-height: 1.55;
+  box-shadow: 0 14px 34px oklch(0 0 0 / 0.5);
+  opacity: 0; transform: translateY(3px); transition: opacity .12s ease, transform .12s ease;
+  max-width: 270px;
+}
+.tooltip.show { opacity: 1; transform: translateY(0); }
+.tooltip .t-title { font-weight: 600; margin-bottom: 3px; }
+.tooltip .t-sub { color: var(--text-muted); font-family: var(--font-mono); font-size: 10.5px; }
+.tooltip .t-sub + .t-sub { margin-top: 3px; }
+.tooltip .t-key { color: var(--text-faint); }
+
+/* 候选列表 */
+.popup {
+  position: absolute; z-index: 50; width: 424px; max-width: calc(100% - 24px);
+  background: oklch(0.235 0 0);
+  border: 1px solid var(--border-strong); border-radius: 10px;
+  box-shadow: 0 26px 64px oklch(0 0 0 / 0.6);
+  overflow: hidden; opacity: 0; transform: translateY(-4px) scale(.995);
+  pointer-events: none; transition: opacity .12s ease, transform .12s ease;
+}
+.popup.show { opacity: 1; transform: none; pointer-events: auto; }
+.popup-head {
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: 11px;
+}
+.popup-head .badge {
+  font-family: var(--font-mono); font-size: 9px; letter-spacing: .06em;
+  border: 1px solid oklch(0.72 0.11 245 / 35%); border-radius: 4px; padding: 1px 5px; color: var(--accent-blue);
+}
+.popup-head .sym { font-family: var(--font-mono); color: var(--text-primary); }
+.popup-head .grow { flex: 1; }
+.popup-head .src { color: var(--text-faint); font-family: var(--font-mono); font-size: 10px; }
+.popup-list { padding: 4px; max-height: 248px; overflow: auto; }
+.row {
+  display: flex; align-items: center; gap: 10px; padding: 6px 9px;
+  border-radius: 7px; cursor: pointer; border-left: 2px solid transparent;
+}
+.row[aria-selected="true"] { background: oklch(0.72 0.11 245 / 12%); border-left-color: var(--accent-blue); }
+.row .kind {
+  width: 19px; height: 19px; border-radius: 5px; flex: none; display: grid; place-items: center;
+  font-family: var(--font-mono); font-size: 10px;
+  background: oklch(0.75 0.13 155 / 14%); color: var(--accent-green);
+  border: 1px solid oklch(0.75 0.13 155 / 22%);
+}
+.row .body { min-width: 0; flex: 1; overflow: hidden; }
+.row .name {
+  display: block; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row .name .owner { color: var(--text-muted); }
+.row .where {
+  display: block; font-family: var(--font-mono); font-size: 10px; color: var(--text-faint);
+  margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.row .where .line-no { color: var(--accent-yellow); }
+.row .go { color: var(--text-faint); font-size: 11px; opacity: 0; transition: opacity .12s ease; }
+.row[aria-selected="true"] .go { opacity: 1; color: var(--accent-blue); }
+.popup-foot {
+  display: flex; gap: 14px; align-items: center; padding: 7px 12px;
+  border-top: 1px solid var(--border-subtle); color: var(--text-faint); font-size: 10.5px;
+}
+
+/* 现状模式说明条 */
+.banner {
+  display: none; margin: 12px 15px 2px; padding: 10px 13px;
+  border: 1px dashed oklch(0.84 0.12 88 / 35%);
+  background: oklch(0.84 0.12 88 / 7%); border-radius: 9px;
+  color: var(--text-secondary); font-size: 11.5px; line-height: 1.7;
+}
+body.mode-current .banner { display: block; }
+
+/* ── 标注 ──────────────────────────────────────────────────────────── */
+.pin {
+  position: absolute; z-index: 60;
+  width: 17px; height: 17px; border-radius: 50%;
+  background: var(--accent-blue); color: oklch(0.15 0 0);
+  font-size: 10px; font-weight: 700; font-family: var(--font-ui);
+  display: grid; place-items: center;
+  box-shadow: 0 0 0 3px oklch(0.72 0.11 245 / 22%);
+  pointer-events: none; transition: transform .14s ease, box-shadow .14s ease;
+}
+body.no-pins .pin { display: none; }
+.pin.hot { transform: scale(1.3); box-shadow: 0 0 0 5px oklch(0.72 0.11 245 / 30%); }
+
+/* ── 右栏 ──────────────────────────────────────────────────────────── */
+.notes { display: flex; flex-direction: column; gap: 10px; }
+.note {
+  background: var(--bg-secondary); border: 1px solid var(--border-color);
+  border-radius: 10px; padding: 12px 13px;
+  transition: border-color .14s ease, background .14s ease;
+}
+.note:hover { border-color: oklch(0.72 0.11 245 / 42%); background: oklch(0.235 0 0); }
+.note .n-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.note .n-idx {
+  width: 16px; height: 16px; border-radius: 50%; flex: none;
+  background: var(--accent-blue); color: oklch(0.15 0 0);
+  font-size: 9.5px; font-weight: 700; display: grid; place-items: center;
+}
+.note .n-chip {
+  flex: none; font-size: 9px; letter-spacing: .05em;
+  color: var(--accent-yellow); border: 1px solid oklch(0.84 0.12 88 / 32%);
+  border-radius: 4px; padding: 1px 5px;
+}
+.note h3 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--text-primary); }
+.note p { margin: 0; color: var(--text-muted); font-size: 11px; line-height: 1.7; }
+.note p + p { margin-top: 6px; }
+.note code { font-family: var(--font-mono); color: var(--text-secondary); background: oklch(0.165 0 0); padding: 1px 4px; border-radius: 3px; font-size: 10.5px; }
+.note ul { margin: 6px 0 0; padding-left: 15px; color: var(--text-muted); font-size: 11px; line-height: 1.7; }
+.note li + li { margin-top: 3px; }
+.note li b { color: var(--text-secondary); font-weight: 600; }
+.note .tag {
+  display: inline-block; margin-top: 8px; font-family: var(--font-mono); font-size: 9.5px;
+  color: var(--accent-green); border: 1px solid oklch(0.75 0.13 155 / 32%);
+  border-radius: 4px; padding: 1px 5px;
+}
+.note table { width: 100%; border-collapse: collapse; margin-top: 7px; font-size: 10.5px; }
+.note th, .note td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--border-subtle); color: var(--text-muted); }
+.note th { color: var(--text-secondary); font-weight: 600; }
+.note td.yes { color: var(--accent-green); }
+.note td.no { color: var(--accent-red); }
+
+.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--text-faint); font-size: 10.5px; margin-top: 16px; }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.legend i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+.legend i.sq { border-radius: 2px; }
+
+body.no-anim *, body.no-anim *::before, body.no-anim *::after {
+  transition: none !important; animation: none !important;
+}
+</style>
+</head>
+<body class="mode-proposed">
+
+<div class="page">
+  <header class="page-head">
+    <div>
+      <h1>编辑器 · 接口 ↔ 实现 导航原型</h1>
+      <p>
+        任务 <code>12-04-editor-interface-impl-nav</code> · 交互原型（非最终视觉稿）。
+        点层级图标、按 <kbd>⌘⌥B</kbd> / <kbd>⌘U</kbd>（Win/Linux 为 <kbd>Ctrl+Alt+B</kbd> / <kbd>Ctrl+U</kbd>）。
+        <b>断点槽独立</b>：点红点区域切断点，点箭头不碰断点。
+      </p>
+    </div>
+    <div class="controls">
+      <div class="seg" id="mode-switch" role="group" aria-label="模式">
+        <button data-mode="current" aria-pressed="false"><span class="dot"></span>现状</button>
+        <button data-mode="proposed" aria-pressed="true"><span class="dot"></span>提案</button>
+      </div>
+      <div class="seg" id="lang-switch" role="group" aria-label="语言">
+        <button data-lang="rust" aria-pressed="true">lib.rs · Rust</button>
+        <button data-lang="go" aria-pressed="false">store.go · Go</button>
+      </div>
+      <div class="seg" id="pin-switch" role="group" aria-label="标注">
+        <button data-pins="on" aria-pressed="true">标注</button>
+        <button data-pins="off" aria-pressed="false">关</button>
+      </div>
+    </div>
+  </header>
+
+  <div class="stage">
+    <div class="window" id="window">
+      <div class="titlebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="tabs" id="tabs"></div>
+        <div class="spacer"></div>
+        <div class="win-meta" id="win-meta">rust-analyzer 1.99.0 · quiescent</div>
+      </div>
+
+      <div class="crumbs" id="crumbs"></div>
+
+      <div class="banner">
+        当前实现：接口与实现之间<b>没有任何标识</b> —— 想知道 <code>Greeter</code> 有几个实现，只能把光标放上去试
+        <kbd>F12</kbd>，或者全局搜 <code>impl Greeter for</code>。
+      </div>
+
+      <div class="editor" id="editor">
+        <div class="gutter" id="gutter"></div>
+        <div class="code" id="code"></div>
+      </div>
+
+      <div class="statusbar">
+        <span class="sb-rel" id="sb-rel"></span>
+        <span class="grow"></span>
+        <span id="sb-right"></span>
+      </div>
+
+      <div class="tooltip" id="tooltip"></div>
+      <div class="popup" id="popup" role="listbox" aria-label="Implementations"></div>
+    </div>
+
+    <aside class="notes">
+      <div class="note" data-pin="1">
+        <div class="n-head"><span class="n-idx">1</span><h3>接口侧：↓ N 实现数</h3></div>
+        <p>声明行常驻「实现数」徽标，直接回答「这个接口有几个实现」。点击展开候选列表，单实现直接跳。</p>
+        <p>计数与候选列表同源（一次请求），不重复查询。</p>
+        <span class="tag">R3 · R6</span>
+      </div>
+
+      <div class="note" data-pin="2">
+        <div class="n-head"><span class="n-idx">2</span><h3>实现侧：↑ 回到接口</h3></div>
+        <p>实现方法行给出反向入口。策略是<b>插件数据</b>（红线 15）：Rust 走 <code>impl</code> 头 trait 名 + <code>definition</code>，Go 走反向 <code>implementation</code>。</p>
+        <span class="tag">R4</span>
+      </div>
+
+      <div class="note" data-pin="3">
+        <div class="n-head"><span class="n-idx">3</span><h3>多实现：键盘可选</h3></div>
+        <p>复用 <code>SymbolNavPalette</code>：模糊过滤、<kbd>↑</kbd><kbd>↓</kbd> 选择、<kbd>↵</kbd> 跳转、<kbd>esc</kbd> 关闭。</p>
+        <p>跳转走 <code>NavigateGoal</code>，不新建导航通道。</p>
+        <span class="tag">R3</span>
+      </div>
+
+      <div class="note">
+        <div class="n-head"><span class="n-chip">共存</span><h3>与断点/运行图标共存（不抢槽位）</h3></div>
+        <ul>
+          <li>断点槽 <b>18px 独立命中区</b>：点红点/空白 → toggle 断点，语义不变</li>
+          <li>层级图标在<b>独立子槽</b>：点击只触发跳转，不冒泡到断点</li>
+          <li>同行并存：断点红点 + 层级箭头<b>同时可见</b>，互不覆盖</li>
+          <li>run / 测试图标既有优先级不变（<code>CONFLICT_WINNER</code> 未动）</li>
+        </ul>
+        <p>试一下：点第 11 行的红点，再点同一行的箭头 —— 断点状态不变。</p>
+        <span class="tag">R6 · 不回归</span>
+      </div>
+
+      <div class="note" data-pin="4">
+        <div class="n-head"><span class="n-idx">4</span><h3>键位与光标行提示</h3></div>
+        <p><kbd>⌘⌥B</kbd> Go to Implementation、<kbd>⌘U</kbd> Go to Super Method。只在 <code>.cm-editor</code> 内生效。</p>
+        <p>状态栏同步显示当前行的关系与计数。</p>
+        <span class="tag">R5 · R7</span>
+      </div>
+
+      <div class="note">
+        <div class="n-head"><span class="n-chip">实测</span><h3>语言差异</h3></div>
+        <table>
+          <tr><th></th><th>gopls</th><th>r-a 1.99</th></tr>
+          <tr><td>接口→实现</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>实现→接口</td><td class="yes">✓</td><td class="no">✗ 返回自身</td></tr>
+          <tr><td>typeHierarchy</td><td class="yes">✓</td><td class="no">✗ 不支持</td></tr>
+        </table>
+        <p>所以 Rust 反向必须过滤自身并改走 impl 头语法。</p>
+        <span class="tag">红线 14 / 15</span>
+      </div>
+
+      <div class="note">
+        <div class="n-head"><span class="n-chip">门控</span><h3>lens 的性能约束</h3></div>
+        <p>只查<b>视口内</b>声明行，debounce 400ms、按 <code>(uri, version)</code> 缓存、并发 ≤4、服务器 <code>quiescent</code> 才发起 —— RA 冷启动首次推断实测 95–98s。</p>
+        <span class="tag">R6</span>
+      </div>
+
+      <div class="legend">
+        <span><i style="background:var(--accent-red)"></i>断点</span>
+        <span><i class="sq" style="background:var(--accent-blue)"></i>接口侧</span>
+        <span><i class="sq" style="background:var(--accent-purple)"></i>实现侧</span>
+        <span><i style="background:var(--accent-yellow)"></i>目标行</span>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+/* ── 数据 ─────────────────────────────────────────────────────────── */
+const FILES = {
+  rust: {
+    tab: 'lib.rs',
+    lang: 'RUST',
+    defaultLine: 2,
+    meta: 'rust-analyzer 1.99.0 · quiescent',
+    crumbs: ['probe', 'src', 'lib.rs', 'impl Greeter for English', 'greet'],
+    breakpoints: [10, 17],
+    lines: [
+      { code: '<span class="cm">/// A greeter knows how to say hello.</span>' },
+      { code: '<span class="kw">pub</span> <span class="kw">trait</span> <span class="ty">Greeter</span> <span class="pn">{</span>' },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">fn</span> <span class="fn">greet</span><span class="pn">(&amp;</span><span class="self">self</span><span class="pn">)</span> <span class="pn">-&gt;</span> <span class="ty">String</span><span class="pn">;</span>',
+        relation: {
+          role: 'interface', count: 2, label: 'greet',
+          targets: [
+            { owner: 'English', name: 'greet', file: 'lib.rs', line: 11, preview: 'fn greet(&self) -> String {' },
+            { owner: 'Chinese', name: 'greet', file: 'lib.rs', line: 18, preview: 'fn greet(&self) -> String { "你好" }' },
+          ],
+        },
+      },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">fn</span> <span class="fn">name</span><span class="pn">(&amp;</span><span class="self">self</span><span class="pn">)</span> <span class="pn">-&gt;</span> <span class="pn">&amp;</span><span class="pn">\'</span><span class="kw">static</span> <span class="ty">str</span><span class="pn">;</span>',
+        relation: {
+          role: 'interface', count: 2, label: 'name',
+          targets: [
+            { owner: 'English', name: 'name', file: 'lib.rs', line: 14, preview: 'fn name(&self) -> &\'static str { "english" }' },
+            { owner: 'Chinese', name: 'name', file: 'lib.rs', line: 19, preview: 'fn name(&self) -> &\'static str { "chinese" }' },
+          ],
+        },
+      },
+      { code: '<span class="pn">}</span>' },
+      { code: '' },
+      { code: '<span class="kw">pub</span> <span class="kw">struct</span> <span class="ty">English</span><span class="pn">;</span>' },
+      { code: '<span class="kw">pub</span> <span class="kw">struct</span> <span class="ty">Chinese</span><span class="pn">;</span>' },
+      { code: '' },
+      { code: '<span class="kw">impl</span> <span class="trait-ref">Greeter</span> <span class="kw">for</span> <span class="ty">English</span> <span class="pn">{</span>' },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">fn</span> <span class="fn">greet</span><span class="pn">(&amp;</span><span class="self">self</span><span class="pn">)</span> <span class="pn">-&gt;</span> <span class="ty">String</span> <span class="pn">{</span>',
+        relation: {
+          role: 'implementation', label: 'greet',
+          targets: [{ owner: 'Greeter', name: 'greet', file: 'lib.rs', line: 3, preview: 'fn greet(&self) -> String;' }],
+        },
+      },
+      { code: '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="str">"Hello"</span><span class="pn">.</span><span class="fn">to_string</span><span class="pn">()</span>' },
+      { code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="pn">}</span>' },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">fn</span> <span class="fn">name</span><span class="pn">(&amp;</span><span class="self">self</span><span class="pn">)</span> <span class="pn">-&gt;</span> <span class="pn">&amp;</span><span class="pn">\'</span><span class="kw">static</span> <span class="ty">str</span> <span class="pn">{</span> <span class="str">"english"</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'name',
+          targets: [{ owner: 'Greeter', name: 'name', file: 'lib.rs', line: 4, preview: "fn name(&self) -> &'static str;" }],
+        },
+      },
+      { code: '<span class="pn">}</span>' },
+      { code: '' },
+      { code: '<span class="kw">impl</span> <span class="trait-ref">Greeter</span> <span class="kw">for</span> <span class="ty">Chinese</span> <span class="pn">{</span>' },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">fn</span> <span class="fn">greet</span><span class="pn">(&amp;</span><span class="self">self</span><span class="pn">)</span> <span class="pn">-&gt;</span> <span class="ty">String</span> <span class="pn">{</span> <span class="str">"你好"</span><span class="pn">.</span><span class="fn">to_string</span><span class="pn">()</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'greet',
+          targets: [{ owner: 'Greeter', name: 'greet', file: 'lib.rs', line: 3, preview: 'fn greet(&self) -> String;' }],
+        },
+      },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="kw">fn</span> <span class="fn">name</span><span class="pn">(&amp;</span><span class="self">self</span><span class="pn">)</span> <span class="pn">-&gt;</span> <span class="pn">&amp;</span><span class="pn">\'</span><span class="kw">static</span> <span class="ty">str</span> <span class="pn">{</span> <span class="str">"chinese"</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'name',
+          targets: [{ owner: 'Greeter', name: 'name', file: 'lib.rs', line: 4, preview: "fn name(&self) -> &'static str;" }],
+        },
+      },
+      { code: '<span class="pn">}</span>' },
+    ],
+  },
+
+  go: {
+    tab: 'store.go',
+    lang: 'GO',
+    defaultLine: 3,
+    meta: 'gopls v0.23.0 · quiescent',
+    crumbs: ['probe', 'store', 'store.go', 'func (English) Greet', 'Greet'],
+    breakpoints: [9],
+    lines: [
+      { code: '<span class="kw">package</span> store' },
+      { code: '' },
+      { code: '<span class="kw">type</span> <span class="ty">Greeter</span> <span class="kw">interface</span> <span class="pn">{</span>' },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="fn">Greet</span><span class="pn">()</span> <span class="ty">string</span>',
+        relation: {
+          role: 'interface', count: 2, label: 'Greet',
+          targets: [
+            { owner: 'English', name: 'Greet', file: 'store.go', line: 10, preview: 'func (English) Greet() string { return "Hello" }' },
+            { owner: 'Chinese', name: 'Greet', file: 'store.go', line: 15, preview: 'func (Chinese) Greet() string { return "你好" }' },
+          ],
+        },
+      },
+      {
+        code: '&nbsp;&nbsp;&nbsp;&nbsp;<span class="fn">Name</span><span class="pn">()</span> <span class="ty">string</span>',
+        relation: {
+          role: 'interface', count: 2, label: 'Name',
+          targets: [
+            { owner: 'English', name: 'Name', file: 'store.go', line: 11, preview: 'func (English) Name() string { return "english" }' },
+            { owner: 'Chinese', name: 'Name', file: 'store.go', line: 16, preview: 'func (Chinese) Name() string { return "chinese" }' },
+          ],
+        },
+      },
+      { code: '<span class="pn">}</span>' },
+      { code: '' },
+      { code: '<span class="kw">type</span> <span class="ty">English</span> <span class="kw">struct</span><span class="pn">{}</span>' },
+      { code: '' },
+      {
+        code: '<span class="kw">func</span> <span class="pn">(</span><span class="ty">English</span><span class="pn">)</span> <span class="fn">Greet</span><span class="pn">()</span> <span class="ty">string</span> <span class="pn">{</span> <span class="kw">return</span> <span class="str">"Hello"</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'Greet',
+          targets: [{ owner: 'Greeter', name: 'Greet', file: 'store.go', line: 4, preview: 'Greet() string' }],
+        },
+      },
+      {
+        code: '<span class="kw">func</span> <span class="pn">(</span><span class="ty">English</span><span class="pn">)</span> <span class="fn">Name</span><span class="pn">()</span> <span class="ty">string</span> <span class="pn">{</span> <span class="kw">return</span> <span class="str">"english"</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'Name',
+          targets: [{ owner: 'Greeter', name: 'Name', file: 'store.go', line: 5, preview: 'Name() string' }],
+        },
+      },
+      { code: '' },
+      { code: '<span class="kw">type</span> <span class="ty">Chinese</span> <span class="kw">struct</span><span class="pn">{}</span>' },
+      { code: '' },
+      {
+        code: '<span class="kw">func</span> <span class="pn">(</span><span class="ty">Chinese</span><span class="pn">)</span> <span class="fn">Greet</span><span class="pn">()</span> <span class="ty">string</span> <span class="pn">{</span> <span class="kw">return</span> <span class="str">"你好"</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'Greet',
+          targets: [{ owner: 'Greeter', name: 'Greet', file: 'store.go', line: 4, preview: 'Greet() string' }],
+        },
+      },
+      {
+        code: '<span class="kw">func</span> <span class="pn">(</span><span class="ty">Chinese</span><span class="pn">)</span> <span class="fn">Name</span><span class="pn">()</span> <span class="ty">string</span> <span class="pn">{</span> <span class="kw">return</span> <span class="str">"chinese"</span> <span class="pn">}</span>',
+        relation: {
+          role: 'implementation', label: 'Name',
+          targets: [{ owner: 'Greeter', name: 'Name', file: 'store.go', line: 5, preview: 'Name() string' }],
+        },
+      },
+    ],
+  },
+};
+
+/* ── 状态 ─────────────────────────────────────────────────────────── */
+const state = {
+  lang: 'rust',
+  mode: 'proposed',
+  pins: true,
+  activeLine: 2,
+  breakpoints: new Set(FILES.rust.breakpoints),
+  popupOpen: false,
+  popupIndex: 0,
+};
+
+const $ = (id) => document.getElementById(id);
+const editorEl = $('editor');
+const gutterEl = $('gutter');
+const codeEl = $('code');
+const popupEl = $('popup');
+const tooltipEl = $('tooltip');
+const sbRelEl = $('sb-rel');
+const tabsEl = $('tabs');
+
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const K = { impl: IS_MAC ? '⌘⌥B' : 'Ctrl+Alt+B', super: IS_MAC ? '⌘U' : 'Ctrl+U' };
+
+function file() { return FILES[state.lang]; }
+
+/** 层级图标：SVG 而非 ⤓/⤒ —— 后者在等宽字体里缺字。 */
+function iconSvg(role, size = 12) {
+  const down = '<path d="M6 1.8v5.9M3.3 5.2 6 7.9l2.7-2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
+    + '<path d="M2.3 10.2h7.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
+  const up = '<path d="M6 10.2V4.3M3.3 6.8 6 4.1l2.7 2.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'
+    + '<path d="M2.3 1.8h7.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 12 12" fill="none" aria-hidden="true">${role === 'interface' ? down : up}</svg>`;
+}
+
+/* ── 渲染 ─────────────────────────────────────────────────────────── */
+function renderTabs() {
+  tabsEl.innerHTML = Object.entries(FILES).map(([key, f]) => `
+    <button class="tab" data-tab="${key}" aria-selected="${key === state.lang}">
+      <span class="lang">${f.lang}</span>${f.tab}<span class="close">×</span>
+    </button>`).join('');
+}
+
+function renderCrumbs() {
+  $('crumbs').innerHTML = file().crumbs
+    .map((c, i, arr) => `<span class="${i === arr.length - 1 ? 'cur' : ''}">${c}</span>`)
+    .join('<span class="sep">›</span>');
+}
+
+function renderEditor() {
+  const lines = file().lines;
+  gutterEl.innerHTML = '';
+  codeEl.innerHTML = '';
+
+  lines.forEach((line, i) => {
+    const rel = line.relation;
+    const hasBp = state.breakpoints.has(i);
+
+    const ln = document.createElement('div');
+    ln.className = 'ln' + (i === state.activeLine ? ' active' : '');
+
+    // ① 断点槽（独立命中区，语义与现状完全一致）
+    const bp = document.createElement('button');
+    bp.className = 'bp-slot' + (hasBp ? ' has-bp' : '');
+    bp.dataset.bp = String(i);
+    bp.setAttribute('aria-label', hasBp ? 'Remove breakpoint' : 'Add breakpoint');
+    ln.appendChild(bp);
+
+    // ② 层级图标子槽（与断点槽物理隔离，不冒泡）
+    const slot = document.createElement('span');
+    slot.className = 'icon-slot';
+    if (rel) {
+      const icon = document.createElement('button');
+      icon.className = 'icon' + (rel.role === 'implementation' ? ' super' : '');
+      icon.dataset.line = String(i);
+      icon.dataset.role = rel.role;
+      icon.setAttribute('aria-label',
+        rel.role === 'interface' ? `${rel.count} implementations` : 'Go to super method');
+      icon.innerHTML = iconSvg(rel.role) + (rel.role === 'interface' ? `<span class="count">${rel.count}</span>` : '');
+      slot.appendChild(icon);
+    }
+    ln.appendChild(slot);
+
+    // ③ 行号
+    const num = document.createElement('span');
+    num.className = 'num';
+    num.textContent = String(i + 1);
+    ln.appendChild(num);
+    gutterEl.appendChild(ln);
+
+    const cl = document.createElement('div');
+    cl.className = 'cline' + (i === state.activeLine ? ' active' : '');
+    cl.dataset.line = String(i);
+    cl.innerHTML = line.code || '&nbsp;';
+    codeEl.appendChild(cl);
+  });
+
+  $('win-meta').textContent = file().meta;
+  $('sb-right').textContent = `Ln ${state.activeLine + 1}, Col 8 · ${file().lang}`;
+  renderCrumbs();
+  renderStatus();
+  requestAnimationFrame(positionPins);
+}
+
+function renderStatus() {
+  const rel = file().lines[state.activeLine]?.relation;
+  if (!rel) {
+    sbRelEl.className = 'sb-rel';
+    sbRelEl.innerHTML = '<span style="opacity:.55">无接口/实现关系</span>';
+    return;
+  }
+  if (rel.role === 'interface') {
+    sbRelEl.innerHTML = `${iconSvg('interface')} <b>${rel.count}</b> implementations of <b>${rel.label}</b>
+      <span class="kbd">${K.impl}</span>`;
+  } else {
+    sbRelEl.innerHTML = `${iconSvg('implementation')} super method <b>${rel.targets[0].owner}::${rel.label}</b>
+      <span class="kbd">${K.super}</span>`;
+  }
+}
+
+/* ── 标注 ─────────────────────────────────────────────────────────── */
+function positionPins() {
+  document.querySelectorAll('.pin').forEach((p) => p.remove());
+  if (!state.pins || state.mode === 'current') return;
+
+  const windowRect = $('window').getBoundingClientRect();
+  const place = (n, el, dx, dy) => {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const pin = document.createElement('div');
+    pin.className = 'pin';
+    pin.dataset.pin = String(n);
+    pin.textContent = String(n);
+    pin.style.left = `${r.left - windowRect.left + (dx ?? 0)}px`;
+    pin.style.top = `${r.top - windowRect.top + (dy ?? 0)}px`;
+    $('window').appendChild(pin);
+  };
+
+  const firstIcon = document.querySelector('.icon[data-role="interface"]');
+  // 标注避开断点槽：实现侧钉最后一个（末行），断点钉最后一个（末行）
+  const supers = [...document.querySelectorAll('.icon.super')];
+  const superIcon = supers[supers.length - 1];
+  place(1, firstIcon, -13, -5);
+  place(2, superIcon, -13, -5);
+  if (state.popupOpen) place(3, popupEl, 410, -10);
+  place(4, sbRelEl, -2, -25);
+}
+
+/* ── 交互 ─────────────────────────────────────────────────────────── */
+function setActiveLine(i) {
+  state.activeLine = i;
+  document.querySelectorAll('.ln').forEach((el, idx) => el.classList.toggle('active', idx === i));
+  document.querySelectorAll('.cline').forEach((el, idx) => el.classList.toggle('active', idx === i));
+  $('sb-right').textContent = `Ln ${i + 1}, Col 8 · ${file().lang}`;
+  renderStatus();
+  closePopup();
+  requestAnimationFrame(positionPins);
+}
+
+function toggleBreakpoint(i) {
+  if (state.breakpoints.has(i)) state.breakpoints.delete(i);
+  else state.breakpoints.add(i);
+  const slot = document.querySelector(`.bp-slot[data-bp="${i}"]`);
+  if (slot) {
+    const has = state.breakpoints.has(i);
+    slot.classList.toggle('has-bp', has);
+    slot.setAttribute('aria-label', has ? 'Remove breakpoint' : 'Add breakpoint');
+  }
+  requestAnimationFrame(positionPins);
+}
+
+function flashLine(i) {
+  const el = document.querySelector(`.cline[data-line="${i}"]`);
+  if (!el) return;
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
+  el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function openPopup(lineIndex) {
+  const rel = file().lines[lineIndex]?.relation;
+  if (!rel || rel.role !== 'interface') return;
+
+  state.popupOpen = true;
+  state.popupIndex = 0;
+
+  popupEl.innerHTML = `
+    <div class="popup-head">
+      <span class="badge">IMPLEMENTATIONS</span>
+      <span class="sym">${rel.label}</span>
+      <span class="grow"></span>
+      <span class="src">${rel.count} results</span>
+    </div>
+    <div class="popup-list" role="presentation">
+      ${rel.targets.map((t, i) => `
+        <div class="row" role="option" data-idx="${i}" aria-selected="${i === 0}">
+          <span class="kind">ƒ</span>
+          <span class="body">
+            <span class="name"><span class="owner">${t.owner}::</span>${t.name}</span>
+            <span class="where">${t.file}:<span class="line-no">${t.line}</span> · ${escapeHtml(t.preview)}</span>
+          </span>
+          <span class="go">↵</span>
+        </div>`).join('')}
+    </div>
+    <div class="popup-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+      <span><kbd>↵</kbd> 跳转</span>
+      <span><kbd>esc</kbd> 关闭</span>
+    </div>`;
+
+  popupEl.classList.add('show');
+
+  const icon = document.querySelector(`.icon[data-line="${lineIndex}"]`);
+  const windowRect = $('window').getBoundingClientRect();
+  const anchor = icon ? icon.getBoundingClientRect() : editorEl.getBoundingClientRect();
+  const top = anchor.bottom - windowRect.top + 6;
+  let left = anchor.right - windowRect.left + 8;
+  left = Math.max(12, Math.min(left, windowRect.width - 424 - 14));
+  popupEl.style.top = `${Math.min(top, windowRect.height - 250)}px`;
+  popupEl.style.left = `${left}px`;
+
+  popupEl.querySelectorAll('.row').forEach((row) => {
+    row.addEventListener('click', () => {
+      jumpTo(lineIndex, rel.targets[Number(row.dataset.idx)]);
+    });
+  });
+
+  requestAnimationFrame(positionPins);
+}
+
+function closePopup() {
+  state.popupOpen = false;
+  popupEl.classList.remove('show');
+  requestAnimationFrame(positionPins);
+}
+
+function jumpTo(fromLine, target) {
+  closePopup();
+  const targetIndex = target.line - 1;
+  setActiveLine(targetIndex);
+  flashLine(targetIndex);
+  file().crumbs = file().crumbs.slice(0, 3).concat([`${target.owner}::${target.name}`]);
+  renderCrumbs();
+  requestAnimationFrame(positionPins);
+}
+
+function jumpSuper(fromLine) {
+  const rel = file().lines[fromLine]?.relation;
+  if (!rel || rel.role !== 'implementation') return;
+  jumpTo(fromLine, rel.targets[0]);
+}
+
+function showTooltip(iconEl) {
+  const rel = file().lines[Number(iconEl.dataset.line)]?.relation;
+  if (!rel) return;
+
+  tooltipEl.innerHTML = rel.role === 'interface'
+    ? `<div class="t-title">${rel.count} implementations</div>
+       <div class="t-sub">${rel.targets.map((t) => `${t.owner}::${t.name}`).join(' · ')}</div>
+       <div class="t-sub t-key">点击展开 · ${K.impl}</div>`
+    : `<div class="t-title">Super method</div>
+       <div class="t-sub">${rel.targets[0].owner}::${rel.label}</div>
+       <div class="t-sub t-key">点击跳转 · ${K.super}</div>`;
+
+  tooltipEl.classList.add('show');
+
+  const windowRect = $('window').getBoundingClientRect();
+  const r = iconEl.getBoundingClientRect();
+  tooltipEl.style.top = `${r.bottom - windowRect.top + 8}px`;
+  tooltipEl.style.left = `${Math.max(8, Math.min(r.left - windowRect.left + 22, windowRect.width - 280))}px`;
+}
+
+function hideTooltip() { tooltipEl.classList.remove('show'); }
+
+function escapeHtml(s) {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/* ── 事件 ─────────────────────────────────────────────────────────── */
+editorEl.addEventListener('click', (e) => {
+  const bp = e.target.closest('.bp-slot');
+  if (bp) {
+    e.stopPropagation();
+    toggleBreakpoint(Number(bp.dataset.bp));
+    return;
+  }
+
+  const icon = e.target.closest('.icon');
+  if (icon) {
+    e.stopPropagation();
+    const lineIndex = Number(icon.dataset.line);
+    const rel = file().lines[lineIndex]?.relation;
+    if (!rel) return;
+    setActiveLine(lineIndex);
+    if (rel.role === 'interface') {
+      if (rel.count === 1) jumpTo(lineIndex, rel.targets[0]);
+      else openPopup(lineIndex);
+    } else {
+      jumpSuper(lineIndex);
+    }
+    return;
+  }
+
+  const cline = e.target.closest('.cline');
+  if (cline) setActiveLine(Number(cline.dataset.line));
+});
+
+editorEl.addEventListener('mousemove', (e) => {
+  const icon = e.target.closest('.icon');
+  if (icon) showTooltip(icon);
+  else hideTooltip();
+});
+editorEl.addEventListener('mouseleave', hideTooltip);
+
+popupEl.addEventListener('mousemove', (e) => {
+  const row = e.target.closest('.row');
+  if (!row) return;
+  state.popupIndex = Number(row.dataset.idx);
+  popupEl.querySelectorAll('.row').forEach((r) => {
+    r.setAttribute('aria-selected', String(Number(r.dataset.idx) === state.popupIndex));
+  });
+});
+
+document.addEventListener('keydown', (e) => {
+  const isImpl = (IS_MAC ? e.metaKey && e.altKey : e.ctrlKey && e.altKey) && e.key.toLowerCase() === 'b';
+  const isSuper = (IS_MAC ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u';
+
+  if (isImpl) {
+    e.preventDefault();
+    const rel = file().lines[state.activeLine]?.relation;
+    if (!rel) return;
+    if (rel.role === 'interface') openPopup(state.activeLine);
+    else jumpSuper(state.activeLine);
+    return;
+  }
+  if (isSuper) {
+    e.preventDefault();
+    jumpSuper(state.activeLine);
+    return;
+  }
+  if (!state.popupOpen) return;
+
+  const targets = file().lines[state.activeLine]?.relation?.targets || [];
+  if (e.key === 'Escape') { e.preventDefault(); closePopup(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const delta = e.key === 'ArrowDown' ? 1 : -1;
+    state.popupIndex = (state.popupIndex + delta + targets.length) % targets.length;
+    popupEl.querySelectorAll('.row').forEach((r) => {
+      r.setAttribute('aria-selected', String(Number(r.dataset.idx) === state.popupIndex));
+    });
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const target = targets[state.popupIndex];
+    if (target) jumpTo(state.activeLine, target);
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (!popupEl.contains(e.target) && !e.target.closest('.icon')) closePopup();
+});
+
+tabsEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab');
+  if (btn) switchLang(btn.dataset.tab);
+});
+$('lang-switch').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-lang]');
+  if (btn) switchLang(btn.dataset.lang);
+});
+
+$('mode-switch').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-mode]');
+  if (!btn) return;
+  state.mode = btn.dataset.mode;
+  document.body.classList.toggle('mode-current', state.mode === 'current');
+  document.body.classList.toggle('mode-proposed', state.mode === 'proposed');
+  [...$('mode-switch').querySelectorAll('button')].forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode));
+  });
+  if (state.mode === 'current') closePopup();
+  requestAnimationFrame(positionPins);
+});
+
+$('pin-switch').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-pins]');
+  if (!btn) return;
+  state.pins = btn.dataset.pins === 'on';
+  document.body.classList.toggle('no-pins', !state.pins);
+  [...$('pin-switch').querySelectorAll('button')].forEach((b) => {
+    b.setAttribute('aria-pressed', String((b.dataset.pins === 'on') === state.pins));
+  });
+  requestAnimationFrame(positionPins);
+});
+
+document.querySelectorAll('.note').forEach((note) => {
+  note.addEventListener('mouseenter', () => {
+    const pin = document.querySelector(`.pin[data-pin="${note.dataset.pin}"]`);
+    if (pin) pin.classList.add('hot');
+  });
+  note.addEventListener('mouseleave', () => {
+    document.querySelectorAll('.pin.hot').forEach((p) => p.classList.remove('hot'));
+  });
+});
+
+function switchLang(lang) {
+  state.lang = lang;
+  state.activeLine = FILES[lang].defaultLine;
+  state.breakpoints = new Set(FILES[lang].breakpoints);
+  closePopup();
+  renderTabs();
+  [...$('lang-switch').querySelectorAll('button')].forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.lang === lang));
+  });
+  renderEditor();
+}
+
+window.addEventListener('resize', () => requestAnimationFrame(positionPins));
+
+/* ── 启动 ─────────────────────────────────────────────────────────── */
+document.body.classList.add('mode-proposed');
+renderTabs();
+renderEditor();
+
+// 设计评审用：`?popup` 展开候选列表；`?lang=go` 切语言；`?current` 现状模式
+if (location.search.includes('popup')) document.body.classList.add('no-anim');
+if (location.search.includes('lang=go')) switchLang('go');
+if (location.search.includes('popup')) requestAnimationFrame(() => openPopup(state.activeLine));
+if (location.search.includes('current')) $('mode-switch').querySelector('button[data-mode="current"]').click();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-use super::super::types::{InstallOp, LspInstallMethod, LspPlugin};
+use super::super::types::{ImplementationReverse, InstallOp, LspInstallMethod, LspPlugin};
 
 /// rust-analyzer 的扩展能力声明：
 ///
@@ -34,6 +34,9 @@ pub fn plugins() -> Vec<LspPlugin> {
         )),
     )
     .with_root_markers(&["Cargo.toml"])
+    // 反向定位走 `impl X for Y` 头部的 trait 名 + `definition`：rust-analyzer 1.99.0 的
+    // 反向 `textDocument/implementation` **返回自身**（实测），直接用它就是假功能。
+    .with_implementation_reverse(ImplementationReverse::ImplHeader)
     .with_detect_priority(10)
     // 冷启动慢（cargo metadata + proc-macro 编译 + 首轮 cargo check + 标准库按需加载）：
     // 实测单请求 18–19s；同仓库存在第二个 rust-analyzer（VS Code）时实测首跳 89s

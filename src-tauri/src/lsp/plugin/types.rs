@@ -230,6 +230,25 @@ impl RootScope {
     }
 }
 
+/// 实现 → 接口/trait 的**反向定位策略**（红线 15：语言差异落在插件数据）。
+///
+/// 为什么需要按语言区分：反向 `textDocument/implementation` 不是双向能力 ——
+/// gopls 从实现方法能回到接口方法，而 rust-analyzer 实测**返回自身**（不过滤就是
+/// 假功能）。Rust 的可行路径是「`impl X for Y` 头部的 trait 名 + `definition`」。
+/// 两者形状不同，写成前端 `languageId === 'rust'` 分支会让第二个同形态服务器必须
+/// 改前端代码；声明为插件字段后，新增语言只加数据。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ImplementationReverse {
+    /// 不提供反向入口（不显示一个点了没反应的按钮）。
+    #[default]
+    None,
+    /// 反向 `textDocument/implementation`（gopls 双向可用）。
+    Implementation,
+    /// `impl X for Y` 头部的 trait 名 + `textDocument/definition`（rust-analyzer）。
+    ImplHeader,
+}
+
 /// Descriptor for a language server plugin (built-in or custom).
 ///
 /// Built-ins are produced by modules under [`super::builtins`]; customs via
@@ -296,6 +315,11 @@ pub struct LspPlugin {
     /// 工程是 TS。**不含 `jsconfig.json`**：它是 JS 工程配置，压制 javascript 是
     /// 语义错误（单测 `jsconfig_does_not_suppress_javascript` 钉住）。
     pub detect_suppressed_by: Vec<String>,
+    /// 实现 → 接口/trait 的反向定位策略（见 [`ImplementationReverse`]）。
+    ///
+    /// `None`（默认）= 不提供反向入口。经 extension map 下发前端，消费侧按数据
+    /// 分派而**不得**按语言名分支（红线 15）。
+    pub implementation_reverse: ImplementationReverse,
 }
 
 impl LspPlugin {
@@ -326,6 +350,7 @@ impl LspPlugin {
             root_scope: RootScope::default(),
             request_timeout_ms: None,
             detect_suppressed_by: Vec::new(),
+            implementation_reverse: ImplementationReverse::None,
         }
     }
 
@@ -340,6 +365,13 @@ impl LspPlugin {
     #[must_use]
     pub fn with_detect_suppressed_by(mut self, markers: &[&str]) -> Self {
         self.detect_suppressed_by = markers.iter().map(|s| (*s).to_string()).collect();
+        self
+    }
+
+    /// 声明实现 → 接口/trait 的反向定位策略（见 [`ImplementationReverse`]）。
+    #[must_use]
+    pub const fn with_implementation_reverse(mut self, reverse: ImplementationReverse) -> Self {
+        self.implementation_reverse = reverse;
         self
     }
 
@@ -459,6 +491,7 @@ impl LspPlugin {
             root_scope: RootScope::default(),
             request_timeout_ms: None,
             detect_suppressed_by: Vec::new(),
+            implementation_reverse: ImplementationReverse::None,
         }
     }
 }
@@ -561,6 +594,11 @@ pub struct LspExtensionMapEntry {
     /// [`LspPlugin::request_timeout_ms`]）；缺省即走客户端通用默认。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_timeout_ms: Option<u32>,
+    /// 实现 → 接口/trait 的反向定位策略（见 [`LspPlugin::implementation_reverse`]）。
+    ///
+    /// 总是序列化（含 `none`）：它是**每个语言都有**的语义字段，不是可选调优 ——
+    /// 缺字段与 `none` 同义会让消费侧多一条回落分支。老前端载荷多一个字段无害。
+    pub implementation_reverse: ImplementationReverse,
 }
 
 #[cfg(test)]
@@ -666,6 +704,7 @@ echo two"
             server_name: "mls".into(),
             is_custom: false,
             request_timeout_ms: None,
+            implementation_reverse: ImplementationReverse::None,
         };
 
         let undeclared = serde_json::to_value(base()).expect("serialize");
@@ -673,15 +712,56 @@ echo two"
             undeclared.get("requestTimeoutMs").is_none(),
             "未声明时不出字段"
         );
+        assert_eq!(
+            undeclared.get("implementationReverse"),
+            Some(&serde_json::json!("none")),
+            "反向策略总是下发（每个语言都有语义，不是可选调优）"
+        );
 
         let declared = serde_json::to_value(LspExtensionMapEntry {
             request_timeout_ms: Some(42_000),
+            implementation_reverse: ImplementationReverse::ImplHeader,
             ..base()
         })
         .expect("serialize");
         assert_eq!(
             declared.get("requestTimeoutMs").and_then(|v| v.as_u64()),
             Some(42_000)
+        );
+        assert_eq!(
+            declared.get("implementationReverse"),
+            Some(&serde_json::json!("implHeader"))
+        );
+    }
+
+    /// 反向策略是插件数据（红线 15）：未声明的插件不提供反向入口（默认 `none`），
+    /// 声明了则原样保留 —— 两种情形都不得被注册表或通用模块改写。
+    #[test]
+    fn plugin_declares_no_implementation_reverse_by_default() {
+        let p = LspPlugin::builtin("go", &["go"], "gopls", &["gopls"], None);
+        assert_eq!(p.implementation_reverse, ImplementationReverse::None);
+
+        let declared = p.with_implementation_reverse(ImplementationReverse::Implementation);
+        assert_eq!(
+            declared.implementation_reverse,
+            ImplementationReverse::Implementation
+        );
+    }
+
+    /// 线格式：camelCase 变体名（前端 `LspImplementationReverse` 逐字对应）。
+    #[test]
+    fn implementation_reverse_serializes_as_camel_case() {
+        assert_eq!(
+            serde_json::to_value(ImplementationReverse::None).unwrap(),
+            serde_json::json!("none")
+        );
+        assert_eq!(
+            serde_json::to_value(ImplementationReverse::Implementation).unwrap(),
+            serde_json::json!("implementation")
+        );
+        assert_eq!(
+            serde_json::to_value(ImplementationReverse::ImplHeader).unwrap(),
+            serde_json::json!("implHeader")
         );
     }
 

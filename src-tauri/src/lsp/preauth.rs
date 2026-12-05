@@ -1,9 +1,12 @@
-//! Pre-authorized external file reads for go-to-definition targets.
+//! Pre-authorized external file reads for navigation targets (definition / implementation).
 //!
 //! 跳转目标可能位于项目根之外（monorepo 依赖、系统安装的源码等），`read_file_content`
-//! 的路径安全校验会拒绝项目外路径——跳转因此静默失败。definition 响应中的 uri 是
-//! LSP server 实际解析出的目标文件，以此作为读取授权凭据：后端在 definition 响应
-//! 返回前记录目标 uri，前端凭 uri 调用 `lsp_read_preauthorized_file` 读取。
+//! 的路径安全校验会拒绝项目外路径——跳转因此静默失败。跳转响应中的 uri 是
+//! LSP server 实际解析出的目标文件，以此作为读取授权凭据：后端在响应返回前记录目标 uri，
+//! 前端凭 uri 调用 `lsp_read_preauthorized_file` 读取。
+//!
+//! 授权的是「响应中出现过的 uri」，与产出它的**方法**无关：`definition` 与
+//! `implementation` 共用同一张表（实现目标同样可能位于项目外，含 `jdt://` 虚拟 uri）。
 //!
 //! 安全模型（路径安全红线的白名单式扩展）：
 //! - 授权表按 (project, language) 分桶，前端无法跨会话伪造；
@@ -15,7 +18,7 @@ use std::collections::{HashMap, VecDeque};
 /// Per-session授权 uri 容量上限。
 pub const MAX_URIS_PER_SESSION: usize = 64;
 
-/// Pre-authorized definition-target uris, bucketed per (project, language).
+/// Pre-authorized navigation-target uris, bucketed per (project, language).
 #[derive(Debug, Default)]
 pub struct PreauthorizedTargets {
     by_session: HashMap<(String, String), VecDeque<String>>,
@@ -28,7 +31,7 @@ impl PreauthorizedTargets {
         Self::default()
     }
 
-    /// Record definition-target URIs for a (project, language) session.
+    /// Record navigation-target URIs for a (project, language) session.
     /// Empty input is a no-op; duplicates are refreshed to the queue tail.
     pub fn record(&mut self, project: &str, language: &str, uris: &[String]) {
         if uris.is_empty() {
@@ -47,7 +50,7 @@ impl PreauthorizedTargets {
         }
     }
 
-    /// Whether `uri` was returned as a definition target for this session.
+    /// Whether `uri` was returned as a navigation target for this session.
     #[must_use]
     pub fn is_authorized(&self, project: &str, language: &str, uri: &str) -> bool {
         self.by_session

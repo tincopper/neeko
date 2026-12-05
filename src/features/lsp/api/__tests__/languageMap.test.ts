@@ -10,6 +10,7 @@ import {
   getLspLanguageId,
   resolveLspLanguageId,
   applyBackendExtensionMap,
+  lspImplementationReverse,
   lspRequestTimeoutMs,
   toExtensionMapEntry,
   toFileUri,
@@ -31,6 +32,7 @@ describe('languageMap', () => {
       serverName: 'foo-ls',
       isCustom: true,
       requestTimeoutMs: 120_000,
+      implementationReverse: 'implHeader' as const,
     };
 
     const entry = toExtensionMapEntry(dto);
@@ -97,6 +99,39 @@ describe('languageMap', () => {
     // 重新应用（项目切换 / 注册表刷新）必须整体替换，不留旧值。
     applyBackendExtensionMap([]);
     expect(lspRequestTimeoutMs('rust')).toBeUndefined();
+  });
+
+  /**
+   * 反向定位策略必须经插件数据到达消费侧（红线 15）：声明 `implHeader` 的语言能读到
+   * 该值，未声明的语言回落 `none`（不渲染反向入口），重新应用时整体替换。
+   */
+  it('should_carry_backend_declared_implementation_reverse_and_clear_on_reapply', () => {
+    applyBackendExtensionMap([
+      {
+        extension: 'rs',
+        languageId: 'rust',
+        serverName: 'rust-analyzer',
+        isCustom: false,
+        implementationReverse: 'implHeader',
+      },
+      {
+        extension: 'go',
+        languageId: 'go',
+        serverName: 'gopls',
+        isCustom: false,
+        implementationReverse: 'implementation',
+      },
+      { extension: 'py', languageId: 'python', serverName: 'pyright', isCustom: false },
+    ]);
+
+    expect(lspImplementationReverse('rust')).toBe('implHeader');
+    expect(lspImplementationReverse('go')).toBe('implementation');
+    expect(lspImplementationReverse('python')).toBe('none');
+    // 未知语言（无插件数据）同样回落 none，而不是猜一个策略。
+    expect(lspImplementationReverse('unknown-lang')).toBe('none');
+
+    applyBackendExtensionMap([]);
+    expect(lspImplementationReverse('rust')).toBe('none');
   });
 
   it('should_apply_custom_servers_from_config', () => {

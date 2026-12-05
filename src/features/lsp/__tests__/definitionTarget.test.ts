@@ -67,7 +67,7 @@ describe('loadDefinitionTargetContent — 跳转目标内容加载策略', () =>
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === 'read_file_content') throw new Error('Path is outside root directory');
       if (cmd === 'lsp_read_preauthorized_file')
-        throw new Error('uri is not a pre-authorized definition target');
+        throw new Error('uri is not a pre-authorized navigation target');
       throw new Error(`unexpected: ${cmd}`);
     });
 

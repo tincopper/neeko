@@ -1,0 +1,12 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "后端规范索引"}
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "能力声明契约 / 红线 14 实测结论 / 冷启动就绪语义"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增 lsp_go_to_implementation 命令的极薄命令层约定"}
+{"file": ".trellis/spec/backend/type-safety.md", "reason": "插件字段枚举与 serde 形态"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "并发查询调度与 spawn_blocking 边界"}
+{"file": ".trellis/spec/frontend/navigation-goal.md", "reason": "跳转必须走 NavigateGoal 目标状态，不新建通道"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "编辑器文档模型与 gutter 扩展装配"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "候选列表 / 键位分层交互约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "质量门禁与最小回归集"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "纯函数与 hook 测试形态"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust manager/命令层测试形态"}
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "新增护栏与不变量的落点判据"}

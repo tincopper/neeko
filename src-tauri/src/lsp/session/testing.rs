@@ -113,6 +113,23 @@ pub(crate) fn stub_session_with_writer(
     (session, writer_rx)
 }
 
+/// [`stub_session`] + 自定义 `initialize` 缓存能力。
+///
+/// 存在的理由：能力门控（`LspManager::navigation_capabilities`）读的是会话缓存的
+/// `server_capabilities`，而固定夹具给的是 `{}` —— 没有这条入口时「读对键」与
+/// 「根本没读」在测试里长得一样。
+pub(crate) fn stub_session_with_capabilities(
+    transport: Arc<dyn LspTransport>,
+    project_path: &str,
+    language_id: &str,
+    server_name: &str,
+    server_capabilities: serde_json::Value,
+) -> LspSession {
+    let mut session = stub_session(transport, project_path, language_id, server_name);
+    session.server_capabilities = server_capabilities;
+    session
+}
+
 /// reader 线程存活的桩会话（[`LspSession::is_alive`] 为真）。
 ///
 /// 存在的理由：`is_alive` 的语义是「reader 存活」，`stub_session` 的 `reader: None`

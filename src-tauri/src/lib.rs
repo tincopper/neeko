@@ -475,6 +475,8 @@ macro_rules! neeko_invoke_handler {
             $crate::lsp::commands::java_debug_ensure_bundle,
             $crate::lsp::commands::lsp_stop_all_sessions,
             $crate::lsp::commands::lsp_go_to_definition,
+            $crate::lsp::commands::lsp_go_to_implementation,
+            $crate::lsp::commands::lsp_server_capabilities,
             $crate::lsp::commands::lsp_transport,
             $crate::lsp::commands::lsp_detect_project_profile,
             $crate::lsp::commands::lsp_check_server_installed,

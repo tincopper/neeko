@@ -140,6 +140,7 @@ impl LspPluginRegistry {
                     server_name: plugin.server_binary.clone(),
                     is_custom: plugin.is_custom,
                     request_timeout_ms: plugin.request_timeout_ms,
+                    implementation_reverse: plugin.implementation_reverse,
                 });
             }
         }
@@ -209,7 +210,7 @@ impl Default for LspPluginRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lsp::plugin::types::CustomLspServerConfig;
+    use crate::lsp::plugin::types::{CustomLspServerConfig, ImplementationReverse};
 
     #[test]
     fn should_resolve_builtin_by_extension() {
@@ -249,6 +250,57 @@ mod tests {
             .find(|e| e.extension == "go")
             .expect("go entry");
         assert_eq!(go.request_timeout_ms, None, "未声明的插件不带该字段");
+    }
+
+    /// 红线 15 的消费侧护栏：反向定位策略经 extension map 下发 —— **自定义插件**声明
+    /// `ImplHeader` 即生效。若策略写成前端/通用模块里的语言分支，这条不可能通过
+    /// （与 `profile::tests::custom_plugin_suppression_is_data_not_code` 同构）。
+    #[test]
+    fn custom_plugin_implementation_reverse_is_data_not_code() {
+        let mut registry = LspPluginRegistry::with_defaults();
+        registry.register(
+            LspPlugin::builtin("mylang", &["ml"], "mls", &["mls"], None)
+                .with_implementation_reverse(ImplementationReverse::ImplHeader),
+        );
+
+        let entry = registry
+            .extension_map()
+            .into_iter()
+            .find(|e| e.extension == "ml")
+            .expect("mylang entry");
+        assert_eq!(
+            entry.implementation_reverse,
+            ImplementationReverse::ImplHeader,
+            "自定义插件声明的反向策略必须原样下发（不得被注册表改写）"
+        );
+    }
+
+    /// 内置插件各自声明自己的反向策略；未声明者一律 `none`（不提供反向入口）。
+    #[test]
+    fn builtin_reverse_strategies_come_from_plugin_data() {
+        let registry = LspPluginRegistry::with_defaults();
+        let reverse = |language_id: &str| {
+            registry
+                .resolve_by_language(language_id)
+                .unwrap_or_else(|| panic!("{language_id} plugin missing"))
+                .implementation_reverse
+        };
+
+        assert_eq!(
+            reverse("go"),
+            ImplementationReverse::Implementation,
+            "gopls 反向 implementation 可用"
+        );
+        assert_eq!(
+            reverse("rust"),
+            ImplementationReverse::ImplHeader,
+            "rust-analyzer 反向 implementation 返回自身 ⇒ 走 impl 头部语法"
+        );
+        assert_eq!(
+            reverse("python"),
+            ImplementationReverse::None,
+            "未声明的语言不得凭空获得反向入口"
+        );
     }
 
     #[test]

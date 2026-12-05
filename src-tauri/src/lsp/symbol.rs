@@ -56,6 +56,8 @@ impl UnifiedLocation {
     /// Parse a textDocument/definition response.
     ///
     /// The response may be a single Location/LocationLink or an array of them.
+    /// `textDocument/implementation` 的响应形态与此完全一致（同属「位置集合」），
+    /// 因此实现跳转复用本解析器（见 `commands::navigation_target_uris`），不另写一份。
     pub fn from_definition_response(value: &Value) -> Vec<Self> {
         if let Some(arr) = value.as_array() {
             arr.iter().filter_map(Self::from_item).collect()

@@ -399,8 +399,12 @@ impl LspManager {
         );
     }
 
-    /// Record definition-target uris as pre-authorized for out-of-root reads.
-    pub fn record_definition_targets(
+    /// Record navigation-target uris as pre-authorized for out-of-root reads.
+    ///
+    /// 记账的是「跳转响应中出现过的 uri」，与**哪个方法**产出无关：definition /
+    /// implementation 共用同一张表（`textDocument/implementation` 的目标同样可能位于
+    /// 项目外 —— 依赖源码 / `jdt://` 虚拟 uri）。命名因此是 navigation 而不是 definition。
+    pub fn record_navigation_targets(
         &self,
         project_path: &str,
         language_id: &str,
@@ -414,7 +418,7 @@ impl LspManager {
         }
     }
 
-    /// Whether the uri is a pre-authorized definition target for this session.
+    /// Whether the uri is a pre-authorized navigation target for this session.
     #[must_use]
     pub fn is_preauthorized(&self, project_path: &str, language_id: &str, uri: &str) -> bool {
         self.preauth
@@ -1436,6 +1440,23 @@ impl LspManager {
             .with_session(&key, |s| s.server_capabilities.clone())
     }
 
+    /// 服务器自述的导航能力（布尔投影）。
+    ///
+    /// 无会话 / 缺字段 → 全 `false` 而**不报错**：消费侧语义是「该能力不可用」（gutter
+    /// 不注册、层次视图入口不显示），不是一次失败。读的是会话缓存的 `initialize` 结果，
+    /// 不发起任何请求（不唤醒 / 不重启服务器）。
+    #[must_use]
+    pub fn navigation_capabilities(
+        &self,
+        project_path: &str,
+        language_id: &str,
+    ) -> crate::lsp::types::LspServerNavigationCapabilities {
+        self.get_capabilities(project_path, language_id)
+            .map_or_else(Default::default, |caps| {
+                crate::lsp::types::LspServerNavigationCapabilities::from_server_capabilities(&caps)
+            })
+    }
+
     /// Resolve a file path to an LSP language id via extension lookup.
     #[must_use]
     pub fn language_for_path(path: &str) -> Option<String> {
@@ -1490,6 +1511,68 @@ mod tests {
     fn has_inflight_progress_is_false_without_session() {
         let manager = LspManager::new_default();
         assert!(!manager.has_inflight_progress("/no/such/project", "java"));
+    }
+
+    // ── 服务器导航能力出口（12-04 P0.2）────────────────────────────────
+
+    /// 无会话 → 全 `false`，**不报错**（消费侧语义是「该能力不可用」，不是失败）。
+    #[test]
+    fn navigation_capabilities_without_session_are_all_false() {
+        let manager = LspManager::new_default();
+        assert_eq!(
+            manager.navigation_capabilities("/no/such/project", "go"),
+            crate::lsp::types::LspServerNavigationCapabilities::default()
+        );
+    }
+
+    /// 接线钉：出口读的是**该会话缓存的 `initialize` 结果**（而不是另一个键 / 恒 false）。
+    #[test]
+    fn navigation_capabilities_read_the_cached_initialize_result() {
+        let manager = LspManager::new_default();
+        let session = crate::lsp::session::testing::stub_session_with_capabilities(
+            Arc::new(RecordingTransport::default()),
+            TEST_PROJECT,
+            TEST_LANG,
+            TEST_SERVER,
+            serde_json::json!({ "implementationProvider": { "workDoneProgress": true } }),
+        );
+        manager
+            .session_store
+            .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+
+        let caps = manager.navigation_capabilities(TEST_PROJECT, TEST_LANG);
+        assert!(
+            caps.implementation,
+            "对象形态的 implementationProvider 算支持"
+        );
+        assert!(
+            !caps.type_hierarchy,
+            "未声明的 typeHierarchy 不得被猜成支持"
+        );
+    }
+
+    /// 实现目标与定义目标共用同一张 preauth 表（跳转授权 = 红线 8）。
+    #[test]
+    fn navigation_targets_are_preauthorized_per_session() {
+        let manager = LspManager::new_default();
+        manager.record_navigation_targets(
+            TEST_PROJECT,
+            TEST_LANG,
+            &["file:///deps/greet.go".to_string()],
+        );
+
+        assert!(
+            manager.is_preauthorized(TEST_PROJECT, TEST_LANG, "file:///deps/greet.go"),
+            "实现目标（项目外）必须可读"
+        );
+        assert!(
+            !manager.is_preauthorized(TEST_PROJECT, TEST_LANG, "file:///deps/other.go"),
+            "未记账的 uri 必须被拒（授权表不能被猜穿）"
+        );
+        assert!(
+            !manager.is_preauthorized(TEST_PROJECT, "rust", "file:///deps/greet.go"),
+            "授权按 (project, language) 分桶，不跳桶"
+        );
     }
 
     /// **观察请求的护栏**：不得重启、不得新建会话、不得消耗重启预算。

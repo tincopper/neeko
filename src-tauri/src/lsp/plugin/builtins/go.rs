@@ -1,4 +1,4 @@
-use super::super::types::{InstallOp, LspInstallMethod, LspPlugin};
+use super::super::types::{ImplementationReverse, InstallOp, LspInstallMethod, LspPlugin};
 
 pub fn plugins() -> Vec<LspPlugin> {
     vec![LspPlugin::builtin(
@@ -18,6 +18,9 @@ pub fn plugins() -> Vec<LspPlugin> {
     // - gopls 的行为由 **Go 工具链版本**约束（最低 Go 版本、语言特性支持），
     //   子菜单里显示 `go1.2x.y` 比服务器自身版本更有诊断价值。
     .with_version_probe(Some("go"), &["version"])
+    // 反向定位：gopls 的 `textDocument/implementation` 双向可用（接口方法 → 实现、
+    // 实现 → 接口，实测 v0.23.0），无需语法兜底。
+    .with_implementation_reverse(ImplementationReverse::Implementation)
     .with_detect_priority(5)]
 }
 

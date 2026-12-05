@@ -775,3 +775,47 @@ org.eclipse.core.internal.dtree.ObjectNotFoundException:
 
 **可改进方向（未实现）**：会话创建失败时把数据目录 `.metadata/.log` 的尾部并入错误证据；
 检测到 `SaveManager.restore` 失败时提示（或经用户确认后）重置 workspace。
+
+## 接口 ↔ 实现导航（12-04，实测口径）
+
+> 代码：`lsp/commands.rs`（`lsp_go_to_implementation` / `lsp_server_capabilities`）、
+> `lsp/plugin/types.rs`（`ImplementationReverse`）、`src/features/lsp/api/lspApi.ts`。
+
+### 实测（gopls v0.23.0 / rust-analyzer 1.99.0，微型 fixture）
+
+| 探针 | gopls | rust-analyzer |
+| --- | --- | --- |
+| `implementation` @ 接口/trait 方法 | ✅ 实现方法 | ✅ impl 方法 |
+| `implementation` @ 实现方法（反向） | ✅ 接口方法 | ❌ **返回自身** |
+| `typeHierarchy` prepare / supertypes / subtypes | ✅ 完整 | ❌ `unknown request` |
+| 声明 vs 不声明 client capability | 答案不变 | 答案不变 |
+| 暖态单次 `implementation` | — | ~25ms（12 次 296ms） |
+
+结论：**反向不能假设双向**。RA 的反向返回自身，不过滤就是「点一下原地不动」的假功能；
+Rust 的可行路径是把 `definition` 打在 `impl X for Y` 的 trait 名上（实测命中 trait 声明），
+而 `hover` 不含 trait 名，不能当兜底。
+
+### 契约
+
+1. **能力声明**：`build_client_capabilities()` 声明 `implementation.linkSupport`，消费者是
+   `lsp_go_to_implementation` 的 `UnifiedLocation` 归一（`targetUri` 分支）。**不声明
+   `typeHierarchy`** —— RA 不支持，全局声明即假声明（红线 14 两面同罪）。
+2. **跳转授权**：preauth 表按「跳转响应中出现过的 uri」记账
+   （`record_navigation_targets`，definition / implementation 共用；分桶与容量不变）。
+   通用 `lsp_request` **仍不记账** —— 否则任意方法都能授权任意 uri（红线 8）。
+3. **字节预算**：`navigation_response(method, …)` 是两条跳转命令的唯一出口，红线 4 的
+   2 MiB 判定挂在出口上，新增跳转方法不可能绕开（与 `transport_response` 同构）。
+4. **语言差异**：反向策略是 `LspPlugin::implementation_reverse`
+   （`none` / `implementation` / `implHeader`），经 extension map 下发；通用模块零语言名（红线 15）。
+5. **门控语义**：`lsp_server_capabilities` 只回布尔投影；无会话 → 全 `false` 而**不报错**
+   （「能力不可用」不是失败），也不唤醒服务器。
+
+### 护栏
+
+`client_capabilities_advertise_implementation_links_without_type_hierarchy`、
+`navigation_capabilities_project_true_and_object_forms_to_true` /
+`…_default_to_false_and_ignore_unknown_keys`、
+`navigation_targets_are_preauthorized_per_session`（未记账 / 跨桶拒绝）、
+`preauthorized_target_is_readable_only_after_recording`（命中 → 可读）、
+`navigation_response_rejects_payloads_over_the_ipc_budget`、
+`custom_plugin_implementation_reverse_is_data_not_code`。

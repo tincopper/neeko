@@ -12,7 +12,7 @@ import type {
   ProjectLanguageProfile,
 } from '../types';
 
-import type { LspExtensionMapEntryDto } from './lspApiTypes';
+import type { LspExtensionMapEntryDto, LspServerNavigationCapabilitiesDto } from './lspApiTypes';
 
 export type { LspAttemptOutcome, LspServerInfo, LspServerLogEntry };
 
@@ -151,6 +151,48 @@ export function lspGoToDefinition(
     line,
     character,
     probe,
+  });
+}
+
+/**
+ * Go to the implementations of the symbol at a position (`textDocument/implementation`).
+ *
+ * 返回形态与 {@link lspGoToDefinition} 相同（`lspResult` + 预读 `fileContent`）：两者在
+ * 后端走同一条「归一 → preauth 记账 → 首目标预读」路径。因此项目外的实现目标（依赖源码 /
+ * `jdt://` 虚拟 uri）同样可读（红线 8）。
+ *
+ * **不得**用通用 `lspRequest` 代替：那条通道不记账，项目外目标会被路径校验静默拒绝。
+ */
+export function lspGoToImplementation(
+  projectPath: string,
+  languageId: string,
+  uri: string,
+  line: number,
+  character: number,
+): Promise<LspGoToDefinitionResult | null> {
+  return lspInvoke<LspGoToDefinitionResult | null>('lsp_go_to_implementation', {
+    projectPath,
+    languageId,
+    uri,
+    line,
+    character,
+  });
+}
+
+/**
+ * 服务器自述的导航能力（布尔投影）。
+ *
+ * 无会话 / 缺字段时后端返回 `{ implementation: false, typeHierarchy: false }` 而**不抛错**：
+ * 消费侧语义是「该能力不可用」（门控），不是一次失败。读会话缓存的 `initialize` 结果，
+ * 不唤醒服务器。
+ */
+export function lspServerCapabilities(
+  projectPath: string,
+  languageId: string,
+): Promise<LspServerNavigationCapabilitiesDto> {
+  return lspInvoke<LspServerNavigationCapabilitiesDto>('lsp_server_capabilities', {
+    projectPath,
+    languageId,
   });
 }
 

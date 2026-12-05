@@ -151,6 +151,43 @@ impl LspServerInfo {
     }
 }
 
+/// 服务器自述的导航相关能力（**布尔投影**，不是原始 capabilities）。
+///
+/// 为什么只回布尔：UI 只需要门控（gutter 图标 / 层次视图可用性），而 LSP 能力字段是
+/// 未归一的 `boolean | { … }` 联合形态 —— 把原始 JSON 交给 UI 层等于让每个消费侧各自
+/// 再写一遍「true 或对象都算支持」。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LspServerNavigationCapabilities {
+    /// `implementationProvider` 支持（`textDocument/implementation`）。
+    pub implementation: bool,
+    /// `typeHierarchyProvider` 支持（层次视图，本期只做门控）。
+    pub type_hierarchy: bool,
+}
+
+impl LspServerNavigationCapabilities {
+    /// 从 `initialize` 结果的 `capabilities` 做布尔投影。
+    ///
+    /// 判据：`true` 或对象形态（服务器可附带 `workDoneProgress` 等选项）都算支持；
+    /// 缺失 / `false` / 其它形态一律不支持。键名按规范逐字取，**不认别名** —— 把
+    /// 发明出来的键名写进判据，等于给自己造一份没有来源的契约。
+    #[must_use]
+    pub fn from_server_capabilities(caps: &serde_json::Value) -> Self {
+        Self {
+            implementation: is_supported(caps, "implementationProvider"),
+            type_hierarchy: is_supported(caps, "typeHierarchyProvider"),
+        }
+    }
+}
+
+/// 该键的形态为 `true` 或对象即视为支持（见 [`LspServerNavigationCapabilities`]）。
+fn is_supported(caps: &serde_json::Value, key: &str) -> bool {
+    matches!(
+        caps.get(key),
+        Some(serde_json::Value::Bool(true)) | Some(serde_json::Value::Object(_))
+    )
+}
+
 /// Split `"name (commit date)"` → `("commit date", "name")`.
 ///
 /// Returns `None` when there is no well-formed trailing/parenthetical group, so the
@@ -274,6 +311,58 @@ mod tests {
         assert_eq!(LSP_APPLY_EDIT_EVENT, "lsp-apply-edit");
         assert_eq!(LSP_INSTALL_PROGRESS_EVENT, "lsp-install-progress");
         assert_eq!(LSP_PROFILE_EVENT, "lsp-project-profile");
+    }
+
+    /// 服务器能力只做**布尔投影**（design §3.2）：`true` 与对象形态都算支持，缺失/`false`
+    /// 算不支持。两种形态都要钉，因为消费侧（gutter / 层次视图门控）只认布尔。
+    #[test]
+    fn navigation_capabilities_project_true_and_object_forms_to_true() {
+        let caps = serde_json::json!({
+            "implementationProvider": true,
+            "typeHierarchyProvider": { "workDoneProgress": false },
+        });
+        let projected = LspServerNavigationCapabilities::from_server_capabilities(&caps);
+        assert!(projected.implementation, "true 形态算支持");
+        assert!(
+            projected.type_hierarchy,
+            "对象形态（服务器附带 options）也算支持"
+        );
+    }
+
+    /// 非规范键名不参与判定（缺失 / `false` / 未知键一律不支持）。
+    #[test]
+    fn navigation_capabilities_default_to_false_and_ignore_unknown_keys() {
+        // 复数形态不是规范字段，也不是任何实测来源 —— 不得凭它点亮门控。
+        let unknown = serde_json::json!({ "implementationsProvider": true });
+        assert_eq!(
+            LspServerNavigationCapabilities::from_server_capabilities(&unknown),
+            LspServerNavigationCapabilities::default()
+        );
+
+        let disabled = serde_json::json!({
+            "implementationProvider": false,
+            "typeHierarchyProvider": null,
+        });
+        let projected = LspServerNavigationCapabilities::from_server_capabilities(&disabled);
+        assert_eq!(projected, LspServerNavigationCapabilities::default());
+        assert_eq!(
+            LspServerNavigationCapabilities::from_server_capabilities(&serde_json::json!({})),
+            LspServerNavigationCapabilities::default()
+        );
+    }
+
+    /// 线格式（前端 `LspServerNavigationCapabilitiesDto` 逐字对应）：camelCase 键名。
+    #[test]
+    fn navigation_capabilities_serialize_as_camel_case_booleans() {
+        let value = serde_json::to_value(LspServerNavigationCapabilities {
+            implementation: true,
+            type_hierarchy: false,
+        })
+        .expect("serialize");
+        assert_eq!(
+            value,
+            serde_json::json!({ "implementation": true, "typeHierarchy": false })
+        );
     }
 
     #[test]

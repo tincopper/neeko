@@ -1035,6 +1035,12 @@ pub(crate) fn build_client_capabilities() -> Value {
         "textDocument": {
             "hover": { "contentFormat": ["markdown", "plaintext"] },
             "definition": { "linkSupport": true },
+            // `implementation`：接口 ↔ 实现跳转（`lsp_go_to_implementation`）。
+            // `linkSupport` 声明我们消费 `LocationLink` 形态（`targetUri` /
+            // `targetRange` / `targetSelectionRange`，由 `UnifiedLocation` 归一）。
+            // 红线 14：声明与消费者同 diff；**不**声明 `typeHierarchy` ——
+            // rust-analyzer 不支持（实测 `unknown request`），全局声明就是假声明。
+            "implementation": { "linkSupport": true },
             "references": {},
             "completion": { "completionItem": { "snippetSupport": true, "documentation": true, "documentationFormat": ["markdown", "plaintext"], "resolveSupport": { "properties": ["additionalTextEdits"] } } },
             "codeAction": {
@@ -1266,6 +1272,27 @@ mod tests {
             !props.iter().any(|p| p == "documentation" || p == "detail"),
             "do not defer documentation/detail — the info panel would render empty until \
              completionItem/resolve returns"
+        );
+    }
+
+    /// 红线 14（声明 = 行为契约）：`textDocument.implementation.linkSupport` 声明我们
+    /// 消费 `LocationLink` 形态的实现位置。消费者（同一 diff）：后端
+    /// `lsp_go_to_implementation`（`UnifiedLocation` 归一）+ 前端 `lspGoToImplementation`。
+    /// 缺声明是「该声明却没声明」方向的违约（红线 14 两面同罪）。
+    ///
+    /// 同时**不得**全局声明 `typeHierarchy`：rust-analyzer 不支持（实测 `unknown
+    /// request`），层次视图可用性一律以服务器自述为准（`lsp_server_capabilities`）。
+    #[test]
+    fn client_capabilities_advertise_implementation_links_without_type_hierarchy() {
+        let caps = build_client_capabilities();
+        assert_eq!(
+            caps["textDocument"]["implementation"]["linkSupport"],
+            json!(true),
+            "implementation 的消费者是 lsp_go_to_implementation（LocationLink 归一），必须声明"
+        );
+        assert!(
+            caps["textDocument"].get("typeHierarchy").is_none(),
+            "typeHierarchy 不得全局声明：rust-analyzer 不支持（假声明，红线 14）"
         );
     }
 

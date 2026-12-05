@@ -42,8 +42,8 @@ pub use java_debug_probe::LspJavaDebugCapability;
 pub use java_source_materializer::LspJavaSourcePath;
 pub use manager::LspManager;
 pub use plugin::{
-    CustomLspServerConfig, LspAutoStart, LspExtensionConflict, LspExtensionMapEntry, LspPlugin,
-    LspPluginRegistry, LspSettings,
+    CustomLspServerConfig, ImplementationReverse, LspAutoStart, LspExtensionConflict,
+    LspExtensionMapEntry, LspPlugin, LspPluginRegistry, LspSettings,
 };
 pub use plugin_manager::LspPluginManager;
 pub use profile::{detect_project_profile, ProjectLanguageProfile};

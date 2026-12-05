@@ -13,6 +13,7 @@ import { canonicalFsPath, fileUriOfPath } from '@/shared/utils/fileRef';
 import { LANGUAGE_BY_EXTENSION, extensionOf } from '@/shared/utils/languageRegistry';
 
 import * as lspApi from './lspApi';
+import type { LspImplementationReverse } from './lspApiTypes';
 
 /**
  * LSP 同步缓存覆盖的扩展名（**不带点**）。
@@ -66,6 +67,8 @@ export interface LspExtensionMapEntry {
   isCustom: boolean;
   /** 客户端单请求超时（ms）——冷启动慢的服务器自行声明；缺省走通用默认。 */
   requestTimeoutMs?: number;
+  /** 实现 → 接口/trait 的反向定位策略（插件数据，红线 15）；缺省视为 `none`。 */
+  implementationReverse?: LspImplementationReverse;
 }
 
 /**
@@ -86,6 +89,7 @@ export function toExtensionMapEntry(dto: LspExtensionMapEntry): LspExtensionMapE
     serverName: dto.serverName,
     isCustom: dto.isCustom,
     requestTimeoutMs: dto.requestTimeoutMs,
+    implementationReverse: dto.implementationReverse,
   };
 }
 
@@ -98,10 +102,28 @@ export function toExtensionMapEntry(dto: LspExtensionMapEntry): LspExtensionMapE
 const requestTimeoutMsByLanguage = new Map<string, number>();
 
 /**
+ * 实现 → 接口/trait 的反向定位策略（每语言）。
+ *
+ * 与超时预算同构：策略来自后端插件数据，**不是本文件硬编码的语言知识**。
+ * 新增同形态服务器只需在 `LspPlugin` 上声明，不得回到「按 languageId 判断」的老路（红线 15）。
+ */
+const implementationReverseByLanguage = new Map<string, LspImplementationReverse>();
+
+/**
  * 后端声明的请求超时；未声明返回 `undefined`（调用方回落到通用默认）。
  */
 export function lspRequestTimeoutMs(languageId: string): number | undefined {
   return requestTimeoutMsByLanguage.get(languageId);
+}
+
+/**
+ * 实现 → 接口/trait 的反向定位策略；未声明（含老后端载荷缺字段）回落 `none`。
+ *
+ * `none` 的语义是「不提供反向入口」——消费侧据此**不渲染**入口，而不是渲染一个点了
+ * 没反应的按钮。
+ */
+export function lspImplementationReverse(languageId: string): LspImplementationReverse {
+  return implementationReverseByLanguage.get(languageId) ?? 'none';
 }
 
 /**
@@ -111,10 +133,14 @@ export function lspRequestTimeoutMs(languageId: string): number | undefined {
 export function applyBackendExtensionMap(entries: LspExtensionMapEntry[]): void {
   const next: Record<string, string> = {};
   requestTimeoutMsByLanguage.clear();
+  implementationReverseByLanguage.clear();
   for (const e of entries) {
     const languageId = e.languageId;
     if (typeof e.requestTimeoutMs === 'number' && e.requestTimeoutMs > 0) {
       requestTimeoutMsByLanguage.set(languageId, e.requestTimeoutMs);
+    }
+    if (e.implementationReverse) {
+      implementationReverseByLanguage.set(languageId, e.implementationReverse);
     }
     if (!e.isCustom) continue;
     const ext = e.extension.replace(/^\./, '').toLowerCase();

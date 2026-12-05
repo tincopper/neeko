@@ -601,39 +601,14 @@ pub async fn lsp_go_to_definition(
         t2 - t1,
     );
 
-    // 记录全部目标 uri 为预授权（供 lsp_read_preauthorized_file 读取项目外定义）
-    let target_uris: Vec<String> = UnifiedLocation::from_definition_response(&lsp_result)
-        .into_iter()
-        .map(|loc| loc.uri)
-        .collect();
-    state
-        .lsp_manager
-        .record_definition_targets(&project_path, &language_id, &target_uris);
+    // 记录全部目标 uri 为预授权（供 lsp_read_preauthorized_file 读取项目外目标）
+    state.lsp_manager.record_navigation_targets(
+        &project_path,
+        &language_id,
+        &navigation_target_uris(&lsp_result),
+    );
 
-    // Preload target file content using UnifiedLocation
-    let file_content = match UnifiedLocation::first_target_uri(&lsp_result) {
-        // jdt:// 是 jdtls 的类文件虚拟 uri（JDK/依赖符号），不是文件路径——
-        // 预读短路，避免把 uri 当路径读盘产生无谓错误日志；内容改由
-        // `lsp_read_class_file_contents`（java/classFileContents）按需获取。
-        Some(target_uri) if is_jdt_class_uri(&target_uri) => None,
-        Some(target_uri) => {
-            crate::common::file::reader::read_file(
-                crate::common::file::reader::FileAccessScope::Trusted,
-                crate::common::file::reader::FileReadRequest {
-                    address: crate::common::file::reader::FileAddress::absolute(
-                        crate::common::executor::factory::ExecTarget::Local,
-                        target_uri.strip_prefix("file://").unwrap_or(&target_uri),
-                    ),
-                    // 预读内容随响应返回，512KB 对齐前端只读查看上限
-                    max_bytes: Some(512 * 1024),
-                    detect_binary: false,
-                },
-            )
-            .await
-            .ok()
-        }
-        None => None,
-    };
+    let file_content = preload_navigation_target(&lsp_result).await;
     let t3 = t0.elapsed();
     log::info!(
         "[perf] lsp_go_to_definition: total {:?} (file read {:?})",
@@ -642,40 +617,146 @@ pub async fn lsp_go_to_definition(
     );
 
     // fileContent 契约为纯文本（string | null）：组装逻辑抽为纯函数，契约由单元测试锁定
-    Ok(definition_response(lsp_result, file_content))
+    navigation_response("textDocument/definition", lsp_result, file_content)
 }
 
-/// Assemble the go-to-definition IPC response (pure, unit-testable).
+/// Go to the implementations of the symbol at a position
+/// (`textDocument/implementation`) — the forward half of interface ↔ implementation.
+///
+/// 与 [`lsp_go_to_definition`] 共用同一条收尾路径（`UnifiedLocation` 归一 → preauth 记账 →
+/// 首个目标内容预读），但**没有** `probe` 分支与「无结果时 hover 兜底」：本命令只由用户的
+/// 显式跳转触发（键位 / 命令面板），一次查询就是一次用户意图。
+///
+/// 为什么必须是独立命令而不是前端直接 `lsp_request`：通用请求通道**不记账** preauth，
+/// 项目外的实现目标（依赖源码 / `jdt://` 虚拟 uri）会被路径校验静默拒绝（红线 8）。
+#[tauri::command]
+pub async fn lsp_go_to_implementation(
+    project_path: String,
+    language_id: String,
+    uri: String,
+    line: u32,
+    character: u32,
+    state: State<'_, AppStateWrapper>,
+) -> Result<serde_json::Value, AppError> {
+    ensure_session_async(&state, &project_path, &language_id, Some(&uri)).await?;
+
+    // 代开统一走唯一入口（见 `document_open`）：jdt:// 虚拟文档自动跳过，已登记则 no-op。
+    crate::lsp::document_open::ensure_document_open(&state, &project_path, &language_id, &uri)
+        .await;
+
+    let params = serde_json::json!({
+        "textDocument": { "uri": &uri },
+        "position": { "line": line, "character": character },
+    });
+    let lsp_result = state
+        .lsp_manager
+        .send_request_async(
+            &project_path,
+            &language_id,
+            "textDocument/implementation",
+            params,
+            false,
+        )
+        .await?;
+
+    state.lsp_manager.record_navigation_targets(
+        &project_path,
+        &language_id,
+        &navigation_target_uris(&lsp_result),
+    );
+
+    let file_content = preload_navigation_target(&lsp_result).await;
+    navigation_response("textDocument/implementation", lsp_result, file_content)
+}
+
+/// 服务器自述的导航能力（布尔投影，供前端门控 gutter / 层次视图）。
+///
+/// 无会话 / 缺字段 → `{ implementation: false, typeHierarchy: false }`，**不报错**：
+/// 「不可用」是门控语义，不是失败。只读会话缓存，不唤醒 / 不重启服务器。
+#[tauri::command]
+pub fn lsp_server_capabilities(
+    project_path: String,
+    language_id: String,
+    state: State<AppStateWrapper>,
+) -> Result<crate::lsp::types::LspServerNavigationCapabilities, AppError> {
+    Ok(state
+        .lsp_manager
+        .navigation_capabilities(&project_path, &language_id))
+}
+
+/// 跳转类响应（definition / implementation）的目标 uri 列表 —— preauth 记账的输入。
+///
+/// 两种跳转共用 `UnifiedLocation` 归一（`Location` / `LocationLink` 两种形态），因此
+/// 新增跳转方法时不需要再写一份解析。去重 / 自身过滤是**前端语义层**的事（"接口"与
+/// "实现"的关系判定），这里只报事实。
+fn navigation_target_uris(lsp_result: &Value) -> Vec<String> {
+    UnifiedLocation::from_definition_response(lsp_result)
+        .into_iter()
+        .map(|loc| loc.uri)
+        .collect()
+}
+
+/// 预读首个跳转目标的文件内容（definition / implementation 共用）。
+async fn preload_navigation_target(
+    lsp_result: &Value,
+) -> Option<crate::common::types::FileContent> {
+    let target_uri = UnifiedLocation::first_target_uri(lsp_result)?;
+    // jdt:// 是 jdtls 的类文件虚拟 uri（JDK/依赖符号），不是文件路径——
+    // 预读短路，避免把 uri 当路径读盘产生无谓错误日志；内容改由
+    // `lsp_read_class_file_contents`（java/classFileContents）按需获取。
+    if is_jdt_class_uri(&target_uri) {
+        return None;
+    }
+    crate::common::file::reader::read_file(
+        crate::common::file::reader::FileAccessScope::Trusted,
+        crate::common::file::reader::FileReadRequest {
+            address: crate::common::file::reader::FileAddress::absolute(
+                crate::common::executor::factory::ExecTarget::Local,
+                target_uri.strip_prefix("file://").unwrap_or(&target_uri),
+            ),
+            // 预读内容随响应返回，512KB 对齐前端只读查看上限
+            max_bytes: Some(512 * 1024),
+            detect_binary: false,
+        },
+    )
+    .await
+    .ok()
+}
+
+/// Assemble a navigation (definition / implementation) IPC response (pure, unit-testable).
 ///
 /// `fileContent` 契约必须为纯文本（`string | null`）：前端 `lspApi.ts` 按此声明
 /// 类型并直供 CodeMirror doc —— 整个 `FileContent` 对象误传会令 react-codemirror
 /// 渲染崩溃。该契约由文件底部单元测试锁定。
-fn definition_response(
+///
+/// 两种跳转共用**唯一出口**，红线 4 的字节预算也挂在这里：新增跳转方法时不可能
+/// 绕开它（与 `lsp_transport` 的 `transport_response` 同构）。
+fn navigation_response(
+    method: &str,
     lsp_result: Value,
     file_content: Option<crate::common::types::FileContent>,
-) -> Value {
-    serde_json::json!({
+) -> Result<Value, AppError> {
+    let response = serde_json::json!({
         "lspResult": lsp_result,
         "fileContent": file_content.map(|f| f.content),
-    })
+    });
+    // `Value` 的序列化不会失败；万一失败按超限处理（fail closed），绝不静默放行。
+    let bytes = serde_json::to_vec(&response).map_or(usize::MAX, |encoded| encoded.len());
+    enforce_response_bytes(method, bytes)?;
+    Ok(response)
 }
 
-/// Read a file that was returned as a go-to-definition target, even when it
-/// lives outside the project root (monorepo deps, installed sources).
+/// 预授权跳转目标的读取（授权判定 + 寻址 + 读取）—— 命令体的可测部分。
 ///
-/// 授权模型：uri 必须出现在该会话最近一次 definition 响应中（`preauth` 表），
-/// 前端无法伪造任意路径；读取前仍做 canonicalize + 大小上限防御。
-#[tauri::command]
-pub async fn lsp_read_preauthorized_file(
-    project_path: String,
-    language_id: String,
-    uri: String,
-    state: State<'_, AppStateWrapper>,
+/// 授权模型：uri 必须出现在该会话最近一次跳转响应中（`preauth` 表，definition 与
+/// implementation 共用），前端无法伪造任意路径；读取前仍做 canonicalize + 大小上限防御。
+async fn read_preauthorized_target(
+    manager: &crate::lsp::manager::LspManager,
+    project_path: &str,
+    language_id: &str,
+    uri: &str,
 ) -> Result<crate::common::types::FileContent, AppError> {
-    if !state
-        .lsp_manager
-        .is_preauthorized(&project_path, &language_id, &uri)
-    {
+    if !manager.is_preauthorized(project_path, language_id, uri) {
         log::debug!(
             "[preauth] deny project={} language={} uri={}",
             project_path,
@@ -683,16 +764,15 @@ pub async fn lsp_read_preauthorized_file(
             uri
         );
         return Err(AppError::InvalidInput(
-            "uri is not a pre-authorized definition target".to_string(),
+            "uri is not a pre-authorized navigation target".to_string(),
         ));
     }
 
-    let raw_path = uri.strip_prefix("file://").unwrap_or(&uri).to_string();
+    let raw_path = uri.strip_prefix("file://").unwrap_or(uri).to_string();
     // 通道按项目执行环境分发（Local fs / WSL+Remote shell）——与文件读取
     // 统一核心一致，不再有本地-only 特例
-    let target = state
-        .lsp_manager
-        .project_exec_target(&project_path)
+    let target = manager
+        .project_exec_target(project_path)
         .unwrap_or(crate::common::executor::factory::ExecTarget::Local);
 
     crate::common::file::reader::read_file(
@@ -704,6 +784,21 @@ pub async fn lsp_read_preauthorized_file(
         },
     )
     .await
+}
+
+/// Read a file that was returned as a navigation target (definition /
+/// implementation), even when it lives outside the project root (monorepo deps,
+/// installed sources).
+///
+/// 授权与寻址在 [`read_preauthorized_target`]（可单测），本命令只做参数转发。
+#[tauri::command]
+pub async fn lsp_read_preauthorized_file(
+    project_path: String,
+    language_id: String,
+    uri: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<crate::common::types::FileContent, AppError> {
+    read_preauthorized_target(&state.lsp_manager, &project_path, &language_id, &uri).await
 }
 
 /// Whether a definition-target uri is a jdtls class-file uri (`jdt://…`).
@@ -722,7 +817,7 @@ fn is_jdt_class_uri(uri: &str) -> bool {
 /// `jdt://` go-to-definition target.
 ///
 /// 授权模型与 [`lsp_read_preauthorized_file`] 一致：uri 必须是 `jdt://` 类文件
-/// uri，且出现在该会话最近一次 definition 响应中（preauth 表），前端无法伪造
+/// uri，且出现在该会话最近一次跳转响应中（preauth 表），前端无法伪造
 /// 任意 jdt uri。实现转发 jdtls 非标准请求 `java/classFileContents`
 /// （`ClassfileContentHandler` 返回文件内容字符串）；命令体保持极薄——门控 +
 /// 转发，协议细节归 manager/session。返回 `{"content": <string>}`；类文件是
@@ -776,8 +871,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn definition_response_file_content_is_plain_text() {
-        let resp = definition_response(
+    fn navigation_response_file_content_is_plain_text() {
+        let resp = navigation_response(
+            "textDocument/definition",
             serde_json::json!([{ "uri": "file:///repo/src/lib.rs" }]),
             Some(crate::common::types::FileContent {
                 path: "/repo/src/lib.rs".into(),
@@ -785,7 +881,8 @@ mod tests {
                 size: 19,
                 is_binary: false,
             }),
-        );
+        )
+        .expect("encode");
         assert_eq!(
             resp["fileContent"],
             serde_json::Value::String("pub fn target() {}\n".into()),
@@ -798,13 +895,104 @@ mod tests {
     }
 
     #[test]
-    fn definition_response_without_target_is_null() {
-        let resp = definition_response(serde_json::json!([]), None);
+    fn navigation_response_without_target_is_null() {
+        let resp = navigation_response("textDocument/definition", serde_json::json!([]), None)
+            .expect("encode");
         assert!(
             resp["fileContent"].is_null(),
             "无预读目标时 fileContent 必须为 null 而非缺失或对象"
         );
         assert_eq!(resp["lspResult"], serde_json::json!([]));
+    }
+
+    /// 跳转目标 uri 的归一：`Location` / `LocationLink` 两种形态都要记账（否则项目外
+    /// 实现目标读不到 = 静默失败），单对象 / 数组 / `null` 三种容器形态都要收。
+    #[test]
+    fn navigation_target_uris_cover_location_and_location_link_shapes() {
+        let range = serde_json::json!({
+            "start": { "line": 0, "character": 0 },
+            "end": { "line": 0, "character": 6 },
+        });
+        let locations = serde_json::json!([
+            { "uri": "file:///deps/a.go", "range": range },
+            {
+                "targetUri": "file:///deps/b.go",
+                "targetRange": range,
+                "targetSelectionRange": range,
+            }
+        ]);
+        assert_eq!(
+            navigation_target_uris(&locations),
+            vec!["file:///deps/a.go", "file:///deps/b.go"]
+        );
+
+        // 单个 Location（规范允许非数组）与空结果。
+        assert_eq!(
+            navigation_target_uris(&serde_json::json!({
+                "uri": "file:///deps/one.go",
+                "range": range,
+            })),
+            vec!["file:///deps/one.go"]
+        );
+        assert!(navigation_target_uris(&serde_json::json!(null)).is_empty());
+        assert!(navigation_target_uris(&serde_json::json!([])).is_empty());
+    }
+
+    /// jdt:// 虚拟目标不得被当成路径读盘（无谓错误日志），且无目标时直接 `None`。
+    #[tokio::test]
+    async fn preload_navigation_target_skips_jdt_and_empty_results() {
+        let jdt = serde_json::json!([{
+            "uri": "jdt://contents/java.base/java.lang/String.class?=p1/=src/Main.java",
+            "range": {
+                "start": { "line": 0, "character": 0 },
+                "end": { "line": 0, "character": 6 },
+            }
+        }]);
+        assert!(preload_navigation_target(&jdt).await.is_none());
+        assert!(preload_navigation_target(&serde_json::json!([]))
+            .await
+            .is_none());
+    }
+
+    /// 红线 4：跳转响应经**共享出口**过字节预算 —— definition 与 implementation 同一道门，
+    /// 新增跳转方法不可能绕开（与 `lsp_transport` 的 `transport_response` 同构）。
+    #[test]
+    fn navigation_response_rejects_payloads_over_the_ipc_budget() {
+        let huge = serde_json::json!([{
+            "uri": format!("file:///{}", "x".repeat(2 * 1024 * 1024)),
+        }]);
+        let err = navigation_response("textDocument/implementation", huge, None)
+            .expect_err("超过 2 MiB 必须明确失败，而不是截断后返回半个结果");
+        assert!(
+            err.to_string().contains("IPC budget"),
+            "错误文案必须点明预算（实际：{err}）"
+        );
+    }
+
+    /// 授权命中 → 可读（PRD AC 的另一侧；只钉「未命中被拒」等于只验了一半）。
+    /// 同一用例里先拒后放，顺序本身就是语义：记账是唯一的放行凭据。
+    #[tokio::test]
+    async fn preauthorized_target_is_readable_only_after_recording() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("impl.rs");
+        std::fs::write(&path, "fn greet() {}\n").expect("write fixture");
+        let uri = format!("file://{}", path.display());
+
+        let manager = crate::lsp::manager::LspManager::new_default();
+
+        match read_preauthorized_target(&manager, "/p", "rust", &uri).await {
+            Ok(_) => panic!("未记账的 uri 必须被拒"),
+            Err(err) => assert!(
+                err.to_string().contains("pre-authorized"),
+                "拒绝文案必须说明授权语义（实际：{err}）"
+            ),
+        }
+
+        manager.record_navigation_targets("/p", "rust", std::slice::from_ref(&uri));
+        let content = read_preauthorized_target(&manager, "/p", "rust", &uri)
+            .await
+            .expect("记账后项目外目标必须可读");
+        assert_eq!(content.content, "fn greet() {}\n");
     }
 
     #[test]

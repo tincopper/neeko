@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "核对能力声明与实现一致性（红线 14）"}
+{"file": "AGENTS.md", "reason": "红线 4 / 8 / 14 / 15 的判据与例外"}
+{"file": "src-tauri/AGENTS.md", "reason": "命令层极薄 / 路径安全 / 平台适配红线"}
+{"file": "src/AGENTS.md", "reason": "前端导入防火墙 / React 性能 / 状态管理红线"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "验收只跑一次 check:quick"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "纯函数 100% / hook 关键行为覆盖要求"}
