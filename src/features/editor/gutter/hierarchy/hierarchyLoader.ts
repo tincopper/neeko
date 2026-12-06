@@ -42,6 +42,7 @@ import {
   planSignature,
   type DeclarationLine,
 } from './hierarchyPlan';
+import { queryDeclaration } from './hierarchyQuery';
 
 /** debounce（ms）：滚动/编辑停止后才发起（design §7 的请求风暴缓解）。 */
 export const HIERARCHY_LENS_DEBOUNCE_MS = 400;
@@ -216,22 +217,12 @@ class HierarchyLensScheduler {
   }
 
   private async queryLineUncached(decl: DeclarationLine): Promise<HierarchyResult | null> {
-    const forward = await this.config.findBackground(
-      'forward',
+    return queryDeclaration(
+      this.config.findBackground,
       this.config.uri,
-      decl.line,
-      decl.character,
+      decl,
+      this.config.canReverse(decl.line, decl.character),
     );
-    if (forward.targets.length > 0) return forward;
-    // 无反向入口的语言（策略 none）/ 不在 impl 头部的行：到此为止，零额外请求。
-    if (!this.config.canReverse(decl.line, decl.character)) return null;
-    const reverse = await this.config.findBackground(
-      'reverse',
-      this.config.uri,
-      decl.line,
-      decl.character,
-    );
-    return reverse.targets.length > 0 ? reverse : null;
   }
 
   /** 视口内的候选声明行（同一份符号表 + 当前视口，是签名校验的共用判据）。 */
@@ -239,7 +230,10 @@ class HierarchyLensScheduler {
     const state = this.view.state;
     const viewport = this.view.viewport;
     return linesInViewport(
-      declarationLines(flattenDocumentSymbols(symbols)),
+      declarationLines(flattenDocumentSymbols(symbols), (line) => {
+        if (line < 1 || line > state.doc.lines) return null;
+        return state.doc.line(line).text;
+      }),
       state.doc.lineAt(viewport.from).number,
       state.doc.lineAt(viewport.to).number,
     );
