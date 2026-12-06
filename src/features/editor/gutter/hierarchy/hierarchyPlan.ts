@@ -22,6 +22,35 @@ export const MAX_HIERARCHY_LENS_LINES = 40;
 export interface DeclarationLine {
   line: number;
   character: number;
+  /** LSP `SymbolKind`（角色判据：Interface 才是「接口侧」，其余先试反向）。 */
+  kind: number;
+}
+
+/** LSP `SymbolKind.Interface`：唯一的「天然接口侧」种类。 */
+export const SYMBOL_KIND_INTERFACE = 11;
+
+/**
+ * 声明行的**名字列**：优先在行文本里找符号名，找不到才回退到符号自带的位置。
+ *
+ * 为什么必须重算：Go（gopls）返回的是 `SymbolInformation`，其 `location.range.start`
+ * 是**声明关键字**而不是名字 —— `func (f *file) WriterData` 的 start 是 `func`（char 0），
+ * 拿它去问 `textDocument/implementation` 会得到 `pos 0 is not in range`（实测 gopls 0.23）。
+ * Rust（rust-analyzer）返回 `DocumentSymbol` 且带 `selectionRange`，本来就是名字，
+ * 这里 indexOf 命中的仍是同一列 —— 对两种形态都成立。
+ *
+ * 名字取**最后一段**：`(*file).WriterData` → `WriterData`，`Foo.bar` → `bar`；
+ * 泛型尾部（`Box<T>`）剥掉再找。找不到（mangled / 跨行签名）回退原位置，绝不猜。
+ */
+export function declarationNameColumn(
+  lineText: string,
+  symbolName: string,
+  fallback: number,
+): number {
+  const lastSegment = symbolName.slice(symbolName.lastIndexOf('.') + 1);
+  const name = lastSegment.replace(/<.*$/, '');
+  if (!name) return fallback;
+  const at = lineText.indexOf(name, Math.max(0, fallback));
+  return at >= 0 ? at : fallback;
 }
 
 /**
@@ -30,13 +59,22 @@ export interface DeclarationLine {
  * 同行去重是必须的：`flattenDocumentSymbols` 会展开嵌套符号，同一行可能出现
  * 多个（如 `class A { m() {} }` 单行写法）；同一位置问两次等于请求翻倍。
  */
-export function declarationLines(symbols: readonly FlatSymbol[]): DeclarationLine[] {
+export function declarationLines(
+  symbols: readonly FlatSymbol[],
+  /** 行文本读取器（1-based）；缺省 = 不做名字校正，直接用符号位置。 */
+  lineTextOf?: (line: number) => string | null,
+): DeclarationLine[] {
   const byLine = new Map<number, DeclarationLine>();
   for (const symbol of symbols) {
     if (!HIERARCHY_DECLARATION_KINDS.includes(symbol.kind)) continue;
     if (symbol.line < 0) continue;
-    if (!byLine.has(symbol.line))
-      byLine.set(symbol.line, { line: symbol.line, character: symbol.character });
+    if (byLine.has(symbol.line)) continue;
+    const lineText = lineTextOf?.(symbol.line + 1) ?? null;
+    const character =
+      lineText === null
+        ? symbol.character
+        : declarationNameColumn(lineText, symbol.name, symbol.character);
+    byLine.set(symbol.line, { line: symbol.line, character, kind: symbol.kind });
   }
   return [...byLine.values()].sort((a, b) => a.line - b.line);
 }

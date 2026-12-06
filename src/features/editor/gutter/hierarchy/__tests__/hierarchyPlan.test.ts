@@ -6,6 +6,7 @@ import {
   HIERARCHY_DECLARATION_KINDS,
   MAX_HIERARCHY_LENS_LINES,
   declarationLines,
+  declarationNameColumn,
   linesInViewport,
   mapWithConcurrency,
   planSignature,
@@ -37,13 +38,51 @@ describe('declarationLines — 声明行枚举', () => {
   it('同一行多个符号只查一次（取首个，保序）', () => {
     const symbols = [sym(4, 6, 2), sym(4, 12, 9), sym(2, 11)];
     expect(declarationLines(symbols)).toEqual([
-      { line: 2, character: 0 },
-      { line: 4, character: 2 },
+      { line: 2, character: 0, kind: 11 },
+      { line: 4, character: 2, kind: 6 },
     ]);
   });
 
   it('空输入 → 空结果（不抛）', () => {
     expect(declarationLines([])).toEqual([]);
+  });
+});
+
+describe('declarationNameColumn — Go 的 range.start 是关键字，不是名字', () => {
+  it('Go 方法：func 关键字起始 → 校正到方法名', () => {
+    const line = 'func (f *file) WriterData(data interface{}) error {';
+    expect(declarationNameColumn(line, '(*file).WriterData', 0)).toBe(15);
+  });
+
+  it('Go 类型：type 后已经是名字 → 保持不变', () => {
+    expect(declarationNameColumn('type DataWriter interface {', 'DataWriter', 5)).toBe(5);
+  });
+
+  it('Rust：selectionRange 已是名字 → 命中同一列', () => {
+    expect(declarationNameColumn('    fn greet(&self) -> String {', 'greet', 7)).toBe(7);
+  });
+
+  it('泛型尾部与限定名取最后一段', () => {
+    expect(declarationNameColumn('func Box<T>(v T) T {', 'Box<T>', 0)).toBe(5);
+    expect(declarationNameColumn('func (s *Svc) Do() {}', 'Svc.Do', 0)).toBe(14);
+  });
+
+  it('找不到名字时回退原位置（不猜）', () => {
+    expect(declarationNameColumn('var _ = 1', 'Missing', 4)).toBe(4);
+  });
+});
+
+describe('declarationLines — 用行文本校正名字列', () => {
+  it('Go 方法行被校正到方法名（否则 gopls 报 pos 0 is not in range）', () => {
+    const symbols = [{ name: '(*file).WriterData', kind: 6, line: 2, character: 0, depth: 0 }];
+    expect(
+      declarationLines(symbols, () => 'func (f *file) WriterData(d interface{}) error {'),
+    ).toEqual([{ line: 2, character: 15, kind: 6 }]);
+  });
+
+  it('没有行文本读取器时保持符号位置（旧行为）', () => {
+    const symbols = [{ name: '(*file).WriterData', kind: 6, line: 2, character: 0, depth: 0 }];
+    expect(declarationLines(symbols)).toEqual([{ line: 2, character: 0, kind: 6 }]);
   });
 });
 
