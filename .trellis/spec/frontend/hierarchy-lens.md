@@ -147,6 +147,36 @@ lens 用 `useLspImplementation.findBackground`（通用 `lspRequest`），**不�
   候选列表经 `useImplementationsOpener` 装配（与键位同一个注入点，避免「只有一个入口注入
   navigate」）。
 
+## 列的装配位置（行号右侧，2026-12-05 定案）
+
+层级 lane 是**独立 gutter 列**，装配位置在**行号右侧**（`useEditorExtensions.postLineNumberExt`），
+不是断点列那一侧：断点/运行图标在行号左，层级标记在行号右 —— 两者既不同列，也不会在
+同一行争横向空间。IDEA 的 Implementations 列也在行号右侧。
+
+顺序契约（`useEditorExtensions` 硬编码）：`Git 变更条 → 统一 gutter（断点/运行）→ 行号 →
+层级列 → 折叠列 → 其余`。要换位置只能改这一处，不要在 gutter 扩展里自己决定出现在哪一侧。
+
+## 已知局限：无反向策略的语言只有「接口侧」语义
+
+角色判据是「`SymbolKind.Interface` → 接口侧（↓），其余先问反向」。对**没有反向通道**的
+语言（`implementationReverse = none`：TS / Java / Python…）退化为「只看正向」：
+若某个 class 行的正向查询命中（子类 / 实现者），它会被标成接口侧（↓），而它其实是实现方。
+
+这不是缺陷：没有反向通道时客户端拿不到「它实现了谁」，任何箭头都只是猜测。
+将来若要修，唯一正确方向是给该语言的插件补 `implementation_reverse` 策略，
+而不是在前端按语言名加分支（红线 15）。
+
+## 能力投影的入参形状（2026-12-05 事故）
+
+`LspSession.server_capabilities` 存的是 **完整 initialize 结果**
+（`parse_initialize_response` 返回 `resp.result`，形如 `{ capabilities: {…}, serverInfo }`），
+不是它的 `capabilities` 字段。投影必须**下钻一层**再找 `implementationProvider` ——
+只在顶层找会恒判 `false`，lens 因此永远不注册，而日志里连 `documentSymbol` 都不会出现
+（与「查询没命中」在 UI 上不可区分）。
+
+**桩 session 必须用真实形态**：单测若直接塞 `{ implementationProvider: true }`，
+正好绕开这一层，测试全绿但线上全黑。
+
 ## 6. 常见坑
 
 1. **装配 hook 的返回值必须 memo 化**：`useHierarchyLens` 的 `extraContributions` /
