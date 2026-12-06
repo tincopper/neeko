@@ -953,3 +953,102 @@ Java 调试只保留 JDTLS java-debug（B'）：删除自写 host 的运行时�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 539: editor interface↔implementation navigation (P0-P2)
+<!-- trellis-session: v=2 fp=0b7cf65e69fbd4b9 -->
+
+**Date**: 2026-12-06
+**Task**: editor interface↔implementation navigation (P0-P2)
+**Branch**: `main`
+
+### Summary
+
+IDEA 级接口↔实现导航与 gutter 分层；设备实测推翻 4 个假设（能力投影形状 / Go 声明列 / 角色判据 / 断点落点）
+
+### Main Changes
+
+## 目标
+
+让编辑器具备 IDEA 级的「接口 ↔ 实现」可发现性与跳转（Go / Rust），并顺带把 gutter 的
+职责边界理顺：断点、层级标记、运行标注各有落点，互不挤占。
+
+## 交付（P0 → P2，7 个功能提交 + 1 个 spec + 1 个任务文档）
+
+| 阶段 | 提交 | 内容 |
+| --- | --- | --- |
+| P0 | `1a39e82b` | 契约层：`implementation` 能力声明、`lsp_server_capabilities`、`lsp_go_to_implementation`（复用 preauth 记账）、`ImplementationReverse` 插件字段 |
+| P1 | `751028ec` | 命令式导航：`⌘⌥B` / `⌘U`、0/1/N 三态分流、候选列表复用 `SymbolNavPalette`、键位「让位」 |
+| P2 | `7a7aab2e` | gutter lens + 状态栏提示：视口调度、文档代缓存、三重门控、无副作用后台查询 |
+| 设备修复 | `c7791597` `487190d0` `66390e28` `451cf740` | 能力投影形状 / Go 声明列 / 角色判据 / 断点搬进行号槽 |
+| 结构 | `91cfd170` `66f829c0` | 层级列放行号右侧、行尾 inlay |
+
+## 设备实测推翻的四个假设（本次最大收获）
+
+计划假设「契约通了 UI 就能用」。真机 gopls 0.23 / rust-analyzer 1.99 暴露：
+
+1. **会话缓存的是完整 initialize 结果**（`{capabilities, serverInfo}`），投影在顶层找
+   `implementationProvider` ⇒ 恒 false ⇒ lens 永不注册。**测试夹具喂了内层形状**，正好
+   掩盖它 —— 桩数据必须用真实形状。
+2. **gopls 的 `SymbolInformation.range.start` 对方法是 `func` 关键字**，查询报
+   `pos 0 is not in range`；按名字在行文本里重定位才成立。
+3. **gopls 的 `implementation` 是双向的**：在实现方法上返回接口方法。所以「正向命中 =
+   接口侧」会把实现方法画成向下箭头。判据改成 `SymbolKind`（只有 `Interface` 是天然
+   接口侧，其余先问反向）。
+4. **断点挂在标注列上 ⇒ 非 runnable 文件断点消失**（列不建 → fields/主题也不装配）。
+   断点属于行号槽，必须与 `lineNumbers()` 同批装配。
+
+## 反复出现的一类缺陷：接线无测试
+
+三轮 review 各自抓到同一形态 —— **实现正确但没有任何测试能钉住接线**：
+
+- lens 是否只走 `findBackground`（改成 `findImplementations` 全绿）
+- `previewOf` 是否与键位同一份实现（换成 stub 全绿）
+- `isActive` 是否从 `FileViewer` 透传到 lens（删任一段全绿）
+- `postLineNumberExt` 是否真的把层级列放在行号右侧（删掉那行全绿）
+
+统一处理：捕获 hook/函数的入参做**身份相等**断言，并逐条做变异验证（改坏即红、恢复即绿）。
+
+## 视觉迭代（三轮，均由用户反馈驱动）
+
+1. 有胶囊底色的 inlay + 实心圆图标 → 「丑」（每行都是按钮块、两个彩色圆点并排）
+2. 细描边圆 + 单箭头 + 外置角标 → 仍与断点挤在同一侧
+3. 最终：层级列移到**行号右侧**、图标改回原型图的「箭头 + 基线」字形、去掉角标
+   （计数已在 inlay 与 title 里，第三份表示是噪音）、inlay 去底色成裸文字
+
+## 结构收敛
+
+- 装配顺序只在 `useEditorExtensions` 一处表达（`Git 变更条 → 统一 gutter → 行号 →
+  层级列 → 折叠`），gutter 扩展不再自己决定出现在哪一侧。
+- 统一列改名 `cm-annotations-gutter` 并改门控为「有标注要画」，非 runnable 零列。
+- `hierarchyLoader` 349 → 287 行（拆出 `hierarchyCaches` / `hierarchyQuery`）。
+
+## 验证
+
+- `pnpm test`：前端 870+ 例、Rust 全量，全绿
+- `pnpm check:quick`：15–29 条护栏全绿
+- 行数：`FileEditor` 298、`hierarchyLoader` 287、`useHierarchyLens` 263
+
+## 遗留
+
+- `check_workspace_identity` 的 10s 预算在同机跑 dev（`syspolicyd` 抢 CPU）时会被击穿
+  （实测 5.1s 正常 / 15.0s 超时）。是否调预算属护栏调参，未混入本次改动。
+- 真实浏览器下「断点红点与层级图标不重叠」仍需一次人工点击回归（jsdom 只能验结构）。
+- R8（typeHierarchy 层次视图）按 PRD 属 Out of Scope，只留契约。
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1a39e82b` | feat(lsp): add interface ↔ implementation navigation contract |
+| `751028ec` | feat(editor): jump between interface and implementation (P1) |
+| `7a7aab2e` | feat(editor): add gutter hierarchy lens and cursor hint (P2) |
+| `c7791597` | fix(lsp): project navigation capabilities from the initialize result |
+| `487190d0` | fix(editor): locate a declaration by its name, not its keyword |
+| `66390e28` | fix(editor): decide the hierarchy role from the symbol kind |
+| `451cf740` | fix(editor): draw breakpoints in the line-number slot, not a column |
+
+### Status
+
+[OK] **Completed**
