@@ -18,6 +18,17 @@ export function hierarchyGlyph(role: HierarchyRole, count: number): string {
 }
 
 /** tooltip 文案（`title`）：计数与目标语义，供悬停确认。 */
+/**
+ * 行内 inlay 文案（IDEA 形态）；实现侧返回 `null` = 不画。
+ *
+ * 与 `hierarchyGlyph` 同属「计数 → 文案」的单一实现：状态栏、gutter、inlay 三处
+ * 共用同一份语义，任何一处改文案都不会分叉。
+ */
+export function hierarchyInlayText(role: HierarchyRole, count: number): string | null {
+  if (role !== 'interface' || count < 1) return null;
+  return count === 1 ? '1 implementation' : `${count} implementations`;
+}
+
 export function hierarchyTitle(role: HierarchyRole, count: number): string {
   if (role === 'interface') return `${count} implementation${count === 1 ? '' : 's'}`;
   return count === 1 ? 'Super method' : `${count} super methods`;

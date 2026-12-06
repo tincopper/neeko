@@ -17,7 +17,6 @@ import type React from 'react';
 
 import type { FileTab } from '@/shared/types';
 
-import type { GutterContribution } from '../gutter/contribution';
 import { useHierarchyActivation } from '../gutter/hierarchy/useHierarchyActivation';
 import { useHierarchyLens } from '../gutter/hierarchy/useHierarchyLens';
 
@@ -52,7 +51,9 @@ export function useFileEditorHierarchy({
   editorViewRef,
   lsp,
 }: UseFileEditorHierarchyParams): {
-  extraContributions: GutterContribution<unknown>[];
+  /** 行号右侧的独立列（IDEA 的 Implementations 列位置）。 */
+  gutterColumn: Extension[];
+  /** 调度器 / 行内 inlay / 光标投影。 */
   extraExtensions: Extension[];
 } {
   const activate = useHierarchyActivation({

@@ -184,7 +184,6 @@ function FileEditor({
     // onRun 仅 TS 用例触发（扩展内 targetLang==='ts' 才直跑），单一 handleRun 直接接管
     onRun: handleRun,
     onMenuRequest: openMenu,
-    extraContributions: hierarchy.extraContributions,
     extraExtensions: hierarchy.extraExtensions,
   });
 
@@ -214,6 +213,7 @@ function FileEditor({
   });
 
   const { extensions, cmTheme } = useEditorExtensions({
+    postLineNumberExt: hierarchy.gutterColumn,
     fontFamily,
     fontSize,
     langExtension,

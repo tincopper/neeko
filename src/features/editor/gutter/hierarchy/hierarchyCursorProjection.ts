@@ -25,6 +25,12 @@ export interface HierarchyCursorProjectionOptions {
   projectionKey: string;
   /** 本 tab 是否为活动 tab（ref 读：**非活动 tab 不得发布**）。 */
   isActive: () => boolean;
+  /**
+   * 本 tab 是否可编辑（只读 tab 不给跳转入口 —— 点了也开不出目标）。
+   *
+   * 与 run 贡献的 `when(ctx.editable)` 同源：装配层传同一个 `canEdit`，不在这里重算。
+   */
+  editable: boolean;
 }
 
 /**

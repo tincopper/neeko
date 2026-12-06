@@ -24,6 +24,8 @@ import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
 import { createProject } from '@/testing/factories';
 
 const mocks = vi.hoisted(() => ({
+  /** `useEditorExtensions` 的入参（钉「层级列在行号右侧」的唯一接线）。 */
+  extensionParams: null as null | { postLineNumberExt?: unknown[] },
   /** 层级激活通道的入参（钉组合根 → 激活 hook 的 `isActive` / `projectionKey` 透传）。 */
   activationParams: null as null | { isActive?: boolean; projectionKey?: string },
   /** 统一 gutter 的入参（钉「额外贡献 / 扩展」这条中性装配通道）。 */
@@ -139,6 +141,17 @@ vi.mock('@/shared/components/ContextMenu', () => ({
 import { useFileEditorLsp } from '../../hooks/useFileEditorLsp';
 import FileEditor from '../FileEditor';
 
+vi.mock('../../hooks/useEditorExtensions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../hooks/useEditorExtensions')>();
+  return {
+    ...actual,
+    useEditorExtensions: (params: { postLineNumberExt?: unknown[] }) => {
+      mocks.extensionParams = params;
+      return actual.useEditorExtensions(params as never);
+    },
+  };
+});
+
 // 真实 hook 照常执行，只在外面捕获入参 —— 被测的是 `FileEditor` 有没有把 `isActive`
 // 传下去（两段 prop 链之一），不是 hook 内部行为（那段由 useFileEditorLsp.test 钉）。
 vi.mock('../../hooks/useFileEditorLsp', async (importOriginal) => {
@@ -241,12 +254,21 @@ describe('FileEditor 组合冒烟（装配接线）', () => {
     expect(mocks.activationParams?.projectionKey).toBe(TAB_ID);
   });
 
-  it('层级 lens 经 extraContributions / extraExtensions 交给统一 gutter（装配函数不认识它）', () => {
+  it('层级列插在**行号右侧**（postLineNumberExt 是唯一接线，别删）', () => {
+    renderEditor();
+    // 放错侧（统一 gutter 那一侧）会与断点/运行图标挤在一起 —— 这正是它单独一个槽位的原因。
+    // 本夹具把能力探测桩成「不支持」，门控关闭 → 数组为空是**正确**的；这里钉的是
+    // 「槽位被传下去了」（删掉那一行装配，本用例会红）。
+    expect(Array.isArray(mocks.extensionParams?.postLineNumberExt)).toBe(true);
+  });
+
+  it('层级 lens 经 extraExtensions 交给统一 gutter（装配函数不认识它）', () => {
     renderEditor();
 
-    // 装配层只认「额外贡献 / 扩展」两个中性列表；`hierarchyLens` 这种语义字段已删除。
+    // 装配层只认中性扩展列表；`hierarchyLens` 这类语义字段已删除。
+    // 层级 lane 是**独立列**，因此不占用统一列的贡献表。
     expect(mocks.gutterParams).not.toHaveProperty('hierarchyLens');
-    expect(Array.isArray(mocks.gutterParams?.extraContributions)).toBe(true);
+    expect(mocks.gutterParams).not.toHaveProperty('extraContributions');
     expect(Array.isArray(mocks.gutterParams?.extraExtensions)).toBe(true);
   });
 

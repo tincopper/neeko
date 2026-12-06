@@ -148,18 +148,17 @@ describe('useHierarchyLens 装配门控', () => {
 
   it('全部门控成立 → 注册贡献并给出扩展', async () => {
     const { result } = render();
-    await waitFor(() => expect(result.current.extraContributions).toHaveLength(1));
+    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
     expect(result.current.extraExtensions).toHaveLength(1);
   });
 
   it('重复渲染返回同一个装配对象（扩展世界不得因渲染而 reconfigure）', async () => {
     const { result, rerender } = render();
-    await waitFor(() => expect(result.current.extraContributions).toHaveLength(1));
+    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
     const first = result.current;
     rerender({});
     expect(result.current).toBe(first);
     expect(result.current.extraExtensions).toBe(first.extraExtensions);
-    expect(result.current.extraContributions).toBe(first.extraContributions);
   });
 
   it('服务器自述不支持 → 不注册贡献（G5：gutter 与今天逐字一致）', async () => {
@@ -171,51 +170,44 @@ describe('useHierarchyLens 装配门控', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(result.current.extraContributions).toEqual([]);
     expect(result.current.extraExtensions).toEqual([]);
   });
 
   it('切换 projectPath / languageId → 能力判定立即回到未知（不沿用上一会话的 true）', async () => {
     const { result, rerender } = render();
-    await waitFor(() => expect(result.current.extraContributions).toHaveLength(1));
+    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
 
     // 新会话 key 的探测悬空（永不 resolve）：若沿用旧会话的 `true`，贡献会一直挂着，
     // 即「不支持的语言上装配了一整套会发请求的 lens」。
     mocks.probe.mockReturnValue(new Promise<boolean>(() => {}));
     rerender({ projectPath: '/other', languageId: 'rust' });
-
-    expect(result.current.extraContributions).toEqual([]);
     expect(result.current.extraExtensions).toEqual([]);
   });
 
   it('设置项关闭 → 不注册贡献，也不去探测能力', async () => {
     const { result } = render({ settingOn: false });
-    expect(result.current.extraContributions).toEqual([]);
     expect(result.current.extraExtensions).toEqual([]);
     expect(mocks.probe).not.toHaveBeenCalled();
   });
 
   it('不可编辑 tab（只读 / 超大）→ 不注册贡献', async () => {
     const { result } = render({ enabled: false });
-    expect(result.current.extraContributions).toEqual([]);
     expect(result.current.extraExtensions).toEqual([]);
   });
 
   it('语言 id 未落定（会话未握手）→ 不注册贡献', async () => {
     const { result } = render({ languageId: null });
-    expect(result.current.extraContributions).toEqual([]);
     expect(result.current.extraExtensions).toEqual([]);
   });
 
   it('无 LSP 文档 uri（jdt 展示页 / 未挂载）→ 不注册贡献', async () => {
     const { result } = render({ lspDocumentUri: null });
-    expect(result.current.extraContributions).toEqual([]);
     expect(result.current.extraExtensions).toEqual([]);
   });
 
   it('lens 只装配无副作用的 findBackground（不得走带 preauth/预读的跳转通道）', async () => {
     const { result } = render();
-    await waitFor(() => expect(result.current.extraContributions).toHaveLength(1));
+    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
     // Fix 1 的核心契约：调度器拿到的是后台查询，不是 findImplementations / findSuper
     //（后两者走 lsp_go_to_*，每次都会记账 preauth 并预读目标文件）。
     expect(captured.config?.findBackground).toBe(IMPLEMENTATION_API.findBackground);
@@ -234,7 +226,7 @@ describe('useHierarchyLens 装配门控', () => {
 
   it('lens 注入与键位共用的 previewOf（Fix 3：候选列表在两个入口都有行文本）', async () => {
     const { result } = render();
-    await waitFor(() => expect(result.current.extraContributions).toHaveLength(1));
+    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
     // 同一份实现（身份相等），不是「另一个长得像的函数」—— 两处各写一份就会飘。
     expect(mocks.implementationParams?.previewOf).toBe(previewSentinel.fn);
   });

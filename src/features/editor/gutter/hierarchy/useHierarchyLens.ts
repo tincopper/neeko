@@ -25,13 +25,9 @@ import { useLspStore } from '@/features/lsp/store/lspStore';
 
 import { previewOfOpenDocument } from '../../hooks/openDocumentPreview';
 import type { HierarchyCursorActivate } from '../../store/hierarchyCursorStore';
-import type { GutterContribution } from '../contribution';
 
-import {
-  createHierarchyContribution,
-  createHierarchyLens,
-  type HierarchyLensConfig,
-} from './hierarchyContribution';
+import { createHierarchyLens, type HierarchyLensConfig } from './hierarchyContribution';
+import { hierarchyGutterColumn } from './hierarchyGutterColumn';
 import {
   probeImplementationSupport,
   readLspQuiescent,
@@ -148,7 +144,9 @@ export function useHierarchyLens({
   settingOn,
   activate,
 }: UseHierarchyLensParams): {
-  extraContributions: GutterContribution<unknown>[];
+  /** 行号右侧的独立 gutter 列（IDEA 的 Implementations 列位置）。 */
+  gutterColumn: Extension[];
+  /** 其余扩展（调度器 / 行内 inlay / 光标投影）。 */
   extraExtensions: Extension[];
 } {
   const sessionStatus = useSessionStatus(projectPath, languageId);
@@ -187,6 +185,26 @@ export function useHierarchyLens({
     enabled && settingOn && projectPath && lspDocumentUri && languageId && supported,
   );
 
+  /**
+   * 门控关闭时留一条**可归因**的痕迹。
+   *
+   * 为什么需要：lens 的五道门（可编辑 / 设置 / uri / 语言 / 自述能力）全部 fail-closed，
+   * 任何一道关掉，用户看到的都是「没有图标」—— 与「查询没命中」在 UI 上不可区分，
+   * 排查只能靠日志（2026-12-05 实测：日志里连 documentSymbol 都没有，无法判断卡在哪）。
+   * `console.debug` 只在门控**变化**时打一次，不进生产告警通道。
+   */
+  useEffect(() => {
+    if (gate) return;
+    console.debug('[hierarchy-lens] gate closed', {
+      editable: enabled,
+      settingOn,
+      hasProject: Boolean(projectPath),
+      hasDocumentUri: Boolean(lspDocumentUri),
+      hasLanguageId: Boolean(languageId),
+      serverAdvertisesImplementation: supported,
+    });
+  }, [gate, enabled, settingOn, projectPath, lspDocumentUri, languageId, supported]);
+
   const extensions = useMemo<Extension[]>(() => {
     if (!gate || !projectPath || !lspDocumentUri || !languageId) return [];
     const config: HierarchyLensConfig = {
@@ -212,7 +230,9 @@ export function useHierarchyLens({
     // `getIsActive` 是 ref 读取器，只被投影 / 调度器在**视图更新时**调用（不是渲染期求值）
     // —— 规则无法区分，与 `useLspNavigation` / `useLspHierarchyNavigation` 同款豁免。
     /* eslint-disable react-hooks/refs */
-    return [createHierarchyLens(config, { projectionKey, isActive: getIsActive })];
+    return [
+      createHierarchyLens(config, { projectionKey, isActive: getIsActive, editable: enabled }),
+    ];
     /* eslint-enable react-hooks/refs */
   }, [
     gate,
@@ -223,20 +243,21 @@ export function useHierarchyLens({
     activate,
     projectionKey,
     getIsActive,
+    enabled,
   ]);
 
-  const contribution = useMemo(
-    () => (gate ? createHierarchyContribution({ onActivate: activate }) : null),
-    [gate, activate],
+  /**
+   * 行号**右侧**的独立列（IDEA 的 Implementations 列位置）。
+   *
+   * 与断点列物理分开：断点/运行图标在行号左侧，层级标记在右侧 —— 两者既不同列，
+   * 也不会在「同一行」上争横向空间（2026-12-05 用户反馈：放同一侧会挤）。
+   */
+  const gutterColumn = useMemo<Extension[]>(
+    () => (gate ? [hierarchyGutterColumn({ onActivate: activate, editable: enabled })] : []),
+    [gate, activate, enabled],
   );
 
-  // **身份稳定是配置纯净的前提**：这两个数组进入 `useUnifiedGutterExtension` 的 memo
-  // 依赖（→ CodeMirror extensions），每次渲染都新建就会让整个扩展世界 reconfigure。
-  return useMemo(
-    () => ({
-      extraContributions: contribution ? [contribution] : [],
-      extraExtensions: extensions,
-    }),
-    [contribution, extensions],
-  );
+  // **身份稳定是配置纯净的前提**：两个数组都进 CodeMirror 扩展世界，每次渲染新建
+  // 就会触发 reconfigure（丢 lint 等惰性扩展）。
+  return useMemo(() => ({ gutterColumn, extraExtensions: extensions }), [gutterColumn, extensions]);
 }

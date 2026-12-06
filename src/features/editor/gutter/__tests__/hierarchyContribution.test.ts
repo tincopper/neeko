@@ -16,13 +16,14 @@ import {
   breakpointContributionExtensions,
 } from '../breakpointContribution';
 import type { GutterContribution } from '../contribution';
-import { createHierarchyContribution } from '../hierarchy/hierarchyContribution';
+import { hierarchyGutterColumn } from '../hierarchy/hierarchyGutterColumn';
 import { hierarchyGlyph, hierarchyTitle } from '../hierarchy/hierarchyLabels';
 import {
   HIERARCHY_LENS_CONCURRENCY,
   createHierarchyLensLoader,
   type HierarchyLensConfig,
 } from '../hierarchy/hierarchyLoader';
+import { buildHierarchyElement } from '../hierarchy/hierarchyMarkers';
 import {
   hierarchyOverlayField,
   setHierarchyOverlayEffect,
@@ -104,9 +105,6 @@ function makeView(overrides: MakeOptions = {}) {
   if (overrides.includeRun) {
     contributions.push(createRunContribution({ onRun: vi.fn(), onMenuRequest: vi.fn() }));
   }
-  if (overrides.includeHierarchy !== false) {
-    contributions.push(createHierarchyContribution({ onActivate }));
-  }
   const view = new EditorView({
     state: EditorState.create({
       doc,
@@ -129,8 +127,10 @@ function makeView(overrides: MakeOptions = {}) {
           onColumnHover: (v, lineFrom) => setBreakpointHoverLine(v, lineFrom),
           onColumnLeave: (v) => clearBreakpointHoverLine(v),
         }),
-        // 覆盖 field 必须随列装配（生产由 createHierarchyLensCore 一并挂载）：
-        // 贡献只读 field，field 缺席时视为「无关系」。
+        // 层级 lane 是**独立列**（与断点列并列），不参与统一列的贡献表。
+        ...(overrides.includeHierarchy === false
+          ? []
+          : [hierarchyGutterColumn({ onActivate, editable: overrides.editable ?? true })]),
         hierarchyOverlayField,
         lineNumbers(),
       ],
@@ -154,27 +154,47 @@ function cellOf(view: EditorView): HTMLElement {
   return view.dom.querySelector<HTMLElement>('.cm-breakpoint-gutter .cm-unified-gutter-cell')!;
 }
 
-describe('G1 — 断点与层级图标同行并存', () => {
-  it('should_keep_both_fragments_on_the_same_line', () => {
+/** 层级列的 marker（独立列，与断点列物理分开）。 */
+function hierarchyMarkers(view: EditorView): HTMLElement[] {
+  return [...view.dom.querySelectorAll<HTMLElement>('.cm-hierarchy-gutter .cm-hierarchy-marker')];
+}
+
+describe('G1 — 断点列与层级列物理分列（互不挤占）', () => {
+  it('should_keep_both_columns_on_the_same_line', () => {
     const { view } = makeView();
     view.dispatch({ effects: setBreakpointsEffect.of([{ line: 1, enabled: true }]) });
     drawGutter(view);
     // 覆盖结果在「编辑之后」写入（docChanged 会清空它，见 hierarchyOverlay 的失效语义）。
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
 
-    const cell = cellOf(view);
-    const ids = Array.from(cell.children).map((el) => el.getAttribute('data-gutter-contribution'));
-    // 断点(10) → 层级(40)：两个片段都在，互不覆盖、互不丢弃。
-    expect(ids).toEqual(['breakpoint', 'lsp-hierarchy']);
-    expect(cell.querySelector('.cm-breakpoint-marker')).not.toBeNull();
-    expect(cell.querySelector('.cm-hierarchy-marker')?.textContent).toBe('⤓2');
-    // 片段数 = 2（合并器 parts 数一致，不是「一个元素包另一个」）。
-    expect(cell.children).toHaveLength(2);
+    // 断点仍在**自己的列**里，层级图标在**另一列**：两者不是同一 cell 的兄弟节点，
+    // 因此不存在「谁覆盖谁 / 谁挤压谁」的问题（IDEA 也是两列）。
+    expect(cellOf(view).querySelector('.cm-breakpoint-marker')).not.toBeNull();
+    expect(hierarchyMarkers(view)).toHaveLength(1);
+    // 断点列里不得出现层级片段（旧同列方案的回退哨兵）。
+    expect(cellOf(view).querySelector('.cm-hierarchy-marker')).toBeNull();
+    // 层级列里也不得出现断点片段。
+    expect(view.dom.querySelector('.cm-hierarchy-gutter .cm-breakpoint-marker')).toBeNull();
+    view.destroy();
+  });
+
+  it('should_render_idea_style_icon_with_count_badge', () => {
+    const { view } = makeView();
+    drawGutter(view);
+    view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
+
+    const marker = hierarchyMarkers(view)[0];
+    // 圆圈图标（SVG）+ 右下角数字角标，而不是文本字形 `⤓2`。
+    expect(marker.querySelector('svg')).not.toBeNull();
+    // 图标上**不画**计数（计数在行尾 inlay 与 title 里，不重复表示）。
+    expect(marker.querySelector('.cm-hierarchy-marker__count')).toBeNull();
+    expect(marker.textContent).toBe('');
+    expect(marker.title).toBe(hierarchyTitle('interface', 2));
     view.destroy();
   });
 });
 
-describe('G2 — 点图标不切断点', () => {
+describe('G2 — 点层级图标不切断点', () => {
   it('should_activate_hierarchy_and_keep_breakpoints_unchanged', () => {
     const onToggleBreakpoint = vi.fn();
     const onActivate = vi.fn();
@@ -184,16 +204,13 @@ describe('G2 — 点图标不切断点', () => {
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
     stubLine(view, 1);
 
-    // 断点集合以 field 为准（贡献读它）：点击前后必须逐字相等。
     const before = view.state.field(breakpointField);
-    const icon = view.dom.querySelector<HTMLElement>('.cm-hierarchy-marker')!;
-    icon.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    hierarchyMarkers(view)[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
 
     expect(onActivate).toHaveBeenCalledTimes(1);
     expect(onActivate.mock.calls[0][0]).toMatchObject({ role: 'interface', count: 2 });
     expect(onToggleBreakpoint).not.toHaveBeenCalled();
-    const after = view.state.field(breakpointField);
-    expect(after).toEqual(before);
+    expect(view.state.field(breakpointField)).toEqual(before);
     view.destroy();
   });
 });
@@ -208,7 +225,7 @@ describe('G3 — 点断点不触发层级动作', () => {
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
     stubLine(view, 1);
 
-    const dot = view.dom.querySelector<HTMLElement>('.cm-breakpoint-marker')!;
+    const dot = cellOf(view).querySelector<HTMLElement>('.cm-breakpoint-marker')!;
     dot.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
 
     expect(onToggleBreakpoint).toHaveBeenCalledWith(1);
@@ -220,9 +237,9 @@ describe('G3 — 点断点不触发层级动作', () => {
 /** 可运行文件名：`isRunnableFile` 按文件名门控，`a.test.ts` 才参与 run 贡献。 */
 const TS_TEST_DOC = ["describe('math', () => {", "  it('adds', () => {});", '});'].join('\n');
 
-describe('G4 — 既有 CONFLICT_WINNER 规则不变', () => {
-  it('should_keep_run_over_breakpoint_and_append_hierarchy', () => {
-    // 真 run 图标（TS 用例行 = 1-based 行 2）+ 断点 + 层级片段。
+describe('G4 — 既有 CONFLICT_WINNER 规则不变（层级不再参与互斥）', () => {
+  it('should_keep_run_over_breakpoint_and_keep_hierarchy_separate', () => {
+    // 真 run 图标（TS 用例行 = 1-based 行 2）+ 断点 + 层级图标。
     const { view } = makeView({ includeRun: true, doc: TS_TEST_DOC, fileName: 'a.test.ts' });
     view.dispatch({ effects: setBreakpointsEffect.of([{ line: 2, enabled: true }]) });
     drawGutter(view);
@@ -231,22 +248,12 @@ describe('G4 — 既有 CONFLICT_WINNER 规则不变', () => {
     const ids = Array.from(cellOf(view).children).map((el) =>
       el.getAttribute('data-gutter-contribution'),
     );
-    // run 赢 → 断点片段被丢弃（既有规则）；层级片段**追加**，不参与互斥。
-    expect(ids).toEqual(['run', 'lsp-hierarchy']);
+    // run 赢 → 断点片段被丢弃（既有规则，未改）；层级根本不在这一列。
+    expect(ids).toEqual(['run']);
     expect(cellOf(view).querySelector('.cm-breakpoint-marker')).toBeNull();
-    expect(cellOf(view).querySelector('.cm-hierarchy-marker')).not.toBeNull();
-    view.destroy();
-  });
-
-  it('should_not_participate_in_conflict_winner_loser', () => {
-    // 合并器只在 id 为 'run' / 'breakpoint' 时互斥；层级 id 既不赢也不输。
-    const { view } = makeView();
-    drawGutter(view);
-    view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[2, entry()]])) });
-    const ids = Array.from(cellOf(view).children).map((el) =>
-      el.getAttribute('data-gutter-contribution'),
-    );
-    expect(ids).toEqual(['lsp-hierarchy']);
+    expect(cellOf(view).querySelector('.cm-hierarchy-marker')).toBeNull();
+    // 层级图标在自己的列里照常出现。
+    expect(hierarchyMarkers(view)).toHaveLength(1);
     view.destroy();
   });
 });
@@ -259,7 +266,7 @@ describe('G5 — 未注册贡献时 gutter 与今天逐字一致', () => {
     // 即使有人往 state 里塞了覆盖结果，没有贡献就不会有图标。
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
 
-    expect(view.dom.querySelector('.cm-hierarchy-marker')).toBeNull();
+    expect(hierarchyMarkers(view)).toHaveLength(0);
     const ids = Array.from(cellOf(view).children).map((el) =>
       el.getAttribute('data-gutter-contribution'),
     );
@@ -272,31 +279,22 @@ describe('G5 — 未注册贡献时 gutter 与今天逐字一致', () => {
     drawGutter(view);
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
 
-    expect(view.dom.querySelector('.cm-hierarchy-marker')).toBeNull();
+    // 只读 tab 不给跳转入口：列仍在（保持横向布局稳定），但不出图标。
+    expect(hierarchyMarkers(view)).toHaveLength(0);
     view.destroy();
   });
 });
 
 describe('marker 渲染 / 稳定序 / payload 值比较', () => {
-  it('should_render_glyph_and_title_from_payload', () => {
-    const contribution = createHierarchyContribution({ onActivate: vi.fn() });
-    const el = contribution.render({
-      contributionId: 'lsp-hierarchy',
-      line: 1,
-      payload: entry({ role: 'interface', count: 3 }),
-      anchorRect: new DOMRect(),
-    })!;
-    expect(el.textContent).toBe('⤓3');
+  it('should_render_idea_icon_and_title_from_payload', () => {
+    const el = buildHierarchyElement(entry({ role: 'interface', count: 3 }));
+    // 圆圈 SVG + 角标数字（IDEA 形态），不是文本字形。
+    expect(el.querySelector('svg')).not.toBeNull();
+    expect(el.querySelector('.cm-hierarchy-marker__count')).toBeNull();
     expect(el.title).toBe('3 implementations');
-    expect(el.getAttribute('data-gutter-contribution')).toBe('lsp-hierarchy');
 
-    const reverse = contribution.render({
-      contributionId: 'lsp-hierarchy',
-      line: 1,
-      payload: entry({ role: 'implementation', count: 1 }),
-      anchorRect: new DOMRect(),
-    })!;
-    expect(reverse.textContent).toBe('⤒');
+    const reverse = buildHierarchyElement(entry({ role: 'implementation', count: 1 }));
+    expect(reverse.querySelector('svg')).not.toBeNull();
     expect(reverse.title).toBe('Super method');
   });
 
@@ -595,7 +593,9 @@ describe('调度与门控（2.2）', () => {
 
     const overlay = view.state.field(hierarchyOverlayField);
     expect(overlay.get(1)).toMatchObject({ role: 'implementation', count: 1 });
-    expect(reverseRequests.map((r) => r.line)).toEqual([0, 3]);
+    // 顺序契约（2026-12-05）：非接口种类（English, kind 5）**先**反向；
+    // 接口种类（Greeter, kind 11）先正向，为空后才补一次反向。
+    expect(reverseRequests.map((r) => r.line)).toEqual([3, 0]);
     view.destroy();
   });
 
@@ -619,11 +619,16 @@ describe('调度与门控（2.2）', () => {
     view.destroy();
   });
 
-  it('正向命中即不查反向（即使该语言有反向策略）', async () => {
+  it('角色判据：接口种类只走正向，实现侧种类先走反向', async () => {
+    // gopls 的 `textDocument/implementation` 是**双向**的：在实现方法上返回接口方法。
+    // 所以「哪次命中」不能推角色，只能按声明种类决定先问哪一侧。
     const view = makeLensView({ canReverse: () => true });
     await vi.advanceTimersByTimeAsync(600);
 
-    expect(reverseRequests).toEqual([]);
+    // Greeter（kind 11，接口）→ 只正向，不发反向请求。
+    // English（kind 5，类）→ 先反向（默认反向返回空），再落回正向。
+    expect(reverseRequests.map((r) => r.line)).toEqual([3]);
+    expect(requests.map((r) => r.line)).toEqual([0, 3]);
     expect([...view.state.field(hierarchyOverlayField).keys()]).toEqual([1, 4]);
     view.destroy();
   });
@@ -682,10 +687,9 @@ describe('调度与门控（2.2）', () => {
           createUnifiedGutterExtension({
             fileName: 'Greeter.ts',
             editable: true,
-            contributions: [
-              breakpointContribution,
-              createHierarchyContribution({ onActivate: vi.fn() }),
-            ],
+            // 层级在独立列：本用例只验「点断点不触发层级查询」，
+            // 因此只装断点贡献 + 层级列（列不参与统一列的点击路由）。
+            contributions: [breakpointContribution],
             onColumnClick: (v, lineFrom) => toggleBreakpointAt(v, lineFrom, vi.fn()),
             onColumnHover: (v, lineFrom) => setBreakpointHoverLine(v, lineFrom),
             onColumnLeave: (v) => clearBreakpointHoverLine(v),

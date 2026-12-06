@@ -50,6 +50,14 @@ interface UseEditorExtensionsParams {
    * 排 gutter，先注册者靠左。
    */
   gitChangeExt: Extension[];
+  /**
+   * **行号右侧**的扩展（如层级 lane 的独立 gutter 列）。
+   *
+   * 为什么单独一个槽位：IDEA 把实现标记放在行号与代码之间；放进 `bpGutterExt`
+   * （断点列一侧）会与断点/运行图标挤在同一侧。装配顺序是硬契约，必须由组合根
+   * 显式表达，不能让某个 gutter 扩展自己决定出现在哪一侧。
+   */
+  postLineNumberExt?: Extension[];
   /** 非受控文档同步（C2）：按键回写防抖 / 脏翻转 / 外部写入推入。 */
   docSyncExt: Extension;
   /** 文件的缩进单位（C3）：只在装配时取值，后续变化走 compartment 局部重配。 */
@@ -83,6 +91,7 @@ export function useEditorExtensions({
   linkHighlightExt,
   bpGutterExt,
   gitChangeExt,
+  postLineNumberExt,
   docSyncExt,
   indentUnit,
   handleLnClick,
@@ -135,6 +144,11 @@ export function useEditorExtensions({
         },
       }),
     );
+
+    // 行号右侧（IDEA 的 Implementations 列位置）：层级 lane 等只读提示。
+    if (postLineNumberExt && postLineNumberExt.length > 0) {
+      exts.push(...postLineNumberExt);
+    }
 
     exts.push(
       highlightActiveLineGutter(),
