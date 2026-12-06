@@ -60,7 +60,7 @@
     无入口（策略 `none` / `implHeader` 但光标不在 impl 头）就 `return false` 让键回落；
     只有 `implementation` 策略（要问服务器）才保持占用。判据与 `Prec.high` 各有护栏测试。
 
-- [ ] **1.4 光标行提示 —— 延后到 P2 同批**
+- [x] **1.4 光标行提示（随 P2 交付）**
   - 状态栏/悬浮显示 `⤓ N implementations` / `⤒ Greeter`，复用 1.2 的结果（同位置不重复请求）。
   - **为什么延后**：R5 的「光标停在声明行时显示」只有做成「光标空闲触发查询」才有意义，
     那是每停靠一次 1–2 个 LSP 请求的新管线 —— 正是 design §7 点名的请求风暴面（jdtls 冷启动 /
@@ -73,7 +73,7 @@
 
 ## P2 Gutter lens（可关闭，独立回滚）
 
-- [ ] **2.1 覆盖状态 + 贡献（含共存约束）**
+- [x] **2.1 覆盖状态 + 贡献（含共存约束）**
   - `src/features/editor/gutter/hierarchy/`：`hierarchyOverlay.ts`（StateEffect/StateField）、
     `hierarchyMarkers.ts`（图标）、`hierarchyContribution.ts`（注册 + 异步 loader）。
   - **不改** `gutter/registry.ts` 的合并器与 `contribution.ts` 接口（OCP）：层级图标是新增
@@ -82,18 +82,34 @@
   - 测试（design.md §6 G1–G5）：同行 breakpoint + hierarchy 都在；点图标断点集合不变；
     点断点零 LSP 请求；既有 `CONFLICT_WINNER` 用例保持绿；marker 渲染/稳定序/payload 值比较。
 
-- [ ] **2.2 查询调度**
+- [x] **2.2 查询调度**
   - 视口内声明行：`flattenDocumentSymbols`（按 `(uri, version)` 缓存）过滤 method/function/trait/interface/struct。
   - 调度：debounce 400ms、并发 ≤4、latest-wins、目标集合签名校验、`quiescent` 门控。
   - 测试：同 version 一轮、滚动不重复、未就绪零请求、并发不超限（计数断言）。
 
-- [ ] **2.3 设置项**
+- [x] **2.3 设置项**
   - 编辑器设置新增 `lspHierarchyGutter`（默认 `true`），关闭即不注册 contribution。
 
 ## P3 层次视图（本期不做，仅记录契约）
 
 - 侧栏 Supertypes/Subtypes 树，仅当 `typeHierarchy: true` 时可用；`textDocument/prepareTypeHierarchy` +
   `typeHierarchy/supertypes|subtypes`。
+
+## 设备实测追加项（2026-12-05，超出原计划但必需）
+
+原计划假设「契约通了 UI 就能用」，真机验证暴露了 4 个计划外缺陷，各自独立提交：
+
+1. **能力投影形状错**（`fix(lsp): project navigation capabilities…`）：会话缓存的是完整
+   initialize 结果，投影在顶层找 `implementationProvider` ⇒ 恒 false ⇒ lens 永不注册。
+   测试夹具喂了内层形状，掩盖了它。
+2. **Go 声明列是关键字**（`fix(editor): locate a declaration by its name…`）：gopls 的
+   `SymbolInformation.range.start` 对方法是 `func` 关键字，查询报 `pos 0 is not in range`。
+3. **角色判据错**（`fix(editor): decide the hierarchy role from the symbol kind`）：
+   gopls 的 `implementation` 是双向的，「正向命中 = 接口侧」把实现方法画成向下箭头。
+4. **断点搬进行号槽**（`fix(editor): draw breakpoints in the line-number slot`）：
+   IDEA 形态；顺带发现「断点挂在标注列上 ⇒ 非 runnable 文件断点消失」。
+
+教训：**桩数据必须用真实形状**（1 与 3 都是夹具/假设撒谎），**LSP 的对称性不可假设**（3）。
 
 ## P0 完成记录（2026-12-04）
 
@@ -106,9 +122,9 @@
 
 ## 验收清单（收尾一次跑完）
 
-- [ ] `pnpm check:quick` 绿（含新增护栏/单测）
-- [ ] `cargo test --manifest-path src-tauri/Cargo.toml` 相关模块绿
-- [ ] `docs/keyboard-shortcuts.md` 与 `shortcutRegistry` 一致
-- [ ] `.trellis/spec/backend/lsp-domain.md` 补一节「接口↔实现语义（实测）」；
-      `.trellis/spec/frontend/` 补「层级标识的调度契约」
-- [ ] 回滚点确认：P0 纯增量；P1 键位可删；P2 contribution 可摘除
+- [x] `pnpm check:quick` 绿（含新增护栏/单测）
+- [x] `cargo test --manifest-path src-tauri/Cargo.toml` 相关模块绿
+- [x] `docs/keyboard-shortcuts.md` 与 `shortcutRegistry` 一致
+- [x] `.trellis/spec/backend/lsp-domain.md` 补「接口↔实现导航（实测口径）」；
+      `.trellis/spec/frontend/hierarchy-lens.md` 记录调度/共存/列的装配位置与已知局限
+- [x] 回滚点确认：P0 纯增量；P1 键位可删；P2 列可摘除（`breakpointLineNumberMarkers` 独立装配）
