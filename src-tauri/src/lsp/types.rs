@@ -166,13 +166,22 @@ pub struct LspServerNavigationCapabilities {
 }
 
 impl LspServerNavigationCapabilities {
-    /// 从 `initialize` 结果的 `capabilities` 做布尔投影。
+    /// 从 `initialize` 响应做布尔投影。
+    ///
+    /// **入参是完整的 initialize 结果，不是它的 `capabilities` 字段**：
+    /// `parse_initialize_response` 存的就是 `resp.result`（形如
+    /// `{ "capabilities": { … }, "serverInfo": { … } }`）。这里显式下钻一层，
+    /// 同时接受已经展开的形态 —— 2026-12-05 实测：只在顶层找 `implementationProvider`
+    /// 恒为 `false`（gopls 明明自述 true），lens 因此永远不注册。
     ///
     /// 判据：`true` 或对象形态（服务器可附带 `workDoneProgress` 等选项）都算支持；
-    /// 缺失 / `false` / 其它形态一律不支持。键名按规范逐字取，**不认别名** —— 把
-    /// 发明出来的键名写进判据，等于给自己造一份没有来源的契约。
+    /// 缺失 / `false` / 其它形态一律不支持。键名按规范逐字取，**不认别名**。
     #[must_use]
-    pub fn from_server_capabilities(caps: &serde_json::Value) -> Self {
+    pub fn from_server_capabilities(initialize_result: &serde_json::Value) -> Self {
+        let caps = initialize_result
+            .get("capabilities")
+            .filter(|value| value.is_object())
+            .unwrap_or(initialize_result);
         Self {
             implementation: is_supported(caps, "implementationProvider"),
             type_hierarchy: is_supported(caps, "typeHierarchyProvider"),
@@ -327,6 +336,26 @@ mod tests {
             projected.type_hierarchy,
             "对象形态（服务器附带 options）也算支持"
         );
+    }
+
+    /// **真实形态**：`initialize` 结果是 `{ capabilities: {…}, serverInfo }` ——
+    /// 必须在 `capabilities` 下找键（2026-12-05 事故：只在顶层找，gopls 恒判不支持）。
+    #[test]
+    fn navigation_capabilities_unwrap_the_initialize_result() {
+        let initialize_result = serde_json::json!({
+            "capabilities": {
+                "implementationProvider": true,
+                "typeHierarchyProvider": { "workDoneProgress": true },
+            },
+            "serverInfo": { "name": "gopls", "version": "v0.23.0" },
+        });
+        let projected =
+            LspServerNavigationCapabilities::from_server_capabilities(&initialize_result);
+        assert!(
+            projected.implementation,
+            "initialize 结果必须下钻 capabilities"
+        );
+        assert!(projected.type_hierarchy);
     }
 
     /// 非规范键名不参与判定（缺失 / `false` / 未知键一律不支持）。

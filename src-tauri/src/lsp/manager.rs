@@ -1534,7 +1534,11 @@ mod tests {
             TEST_PROJECT,
             TEST_LANG,
             TEST_SERVER,
-            serde_json::json!({ "implementationProvider": { "workDoneProgress": true } }),
+            // 真实形态：会话缓存的是完整 initialize 结果（`capabilities` 在其下）。
+            serde_json::json!({
+                "capabilities": { "implementationProvider": { "workDoneProgress": true } },
+                "serverInfo": { "name": "gopls" },
+            }),
         );
         manager
             .session_store
