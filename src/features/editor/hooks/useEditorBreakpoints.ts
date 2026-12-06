@@ -45,7 +45,7 @@ export function useEditorBreakpoints({
     onLineNumberHover,
     onLineNumberLeave,
   } = useBreakpointGutter(projectId, absFilePath);
-  // Current-line highlight field lives inside breakpointContributionExtensions
+  // Current-line highlight field lives inside breakpointLineNumberMarkers' extension set
   // (assembled by the unified gutter); this only re-applies on stop.
   // 黄线只负责标记：光标跟随 / 接管 / 释放归 `useDebugStopReveal`。
   useCurrentLineHighlight(absFilePath, editorViewRef, editorViewEpoch);

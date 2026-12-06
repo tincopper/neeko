@@ -27,10 +27,8 @@ export {
   clearBreakpointHoverLine,
   useBreakpointGutter,
 } from './hooks/useBreakpointGutter';
-export {
-  breakpointContribution,
-  breakpointContributionExtensions,
-} from './gutter/breakpointContribution';
+// 断点已画在行号槽内（`gutter/breakpointLineNumberMarkers`）；旧的「统一列贡献」
+// 形态不再装配，故不从门面导出 —— 门面导出的含义是「公开能力」，而它已不是。
 export { resolveDebugHighlightLine } from './stopMatch';
 export { applyDebugCurrentLine } from './hooks/useBreakpointGutter';
 export { useCurrentLineHighlight } from './hooks/useCurrentLineHighlight';

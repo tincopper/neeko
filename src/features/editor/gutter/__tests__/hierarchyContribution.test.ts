@@ -151,7 +151,7 @@ function stubLine(view: EditorView, lineNo: number) {
 }
 
 function cellOf(view: EditorView): HTMLElement {
-  return view.dom.querySelector<HTMLElement>('.cm-breakpoint-gutter .cm-unified-gutter-cell')!;
+  return view.dom.querySelector<HTMLElement>('.cm-annotations-gutter .cm-unified-gutter-cell')!;
 }
 
 /** 层级列的 marker（独立列，与断点列物理分开）。 */

@@ -1,6 +1,11 @@
 /**
  * 断点 gutter 贡献（debug 域自备，P1 外壳）。
  *
+ * ⚠️ **生产已不装配**（2026-12-05）：断点改画在**行号槽内**
+ * （`breakpointLineNumberMarkers`，IDEA 的做法），不再占独立列。本文件保留为
+ * 「统一列贡献接口」的参考实现 + G1–G5 共存契约的测试载体；**不要**再接回
+ * `useUnifiedGutter` —— 那会让断点重新变成单独一列（用户明确否决的形态）。
+ *
  * 防火墙说明：本文件不得 import editor 域任何符号（含 `import type`——
  * eslint no-restricted-paths 不区分类型/值导入）。与注册表接口的 conformance
  * 由装配侧（editor）在 `gutterContributions.of(...)` 调用点做结构检查，

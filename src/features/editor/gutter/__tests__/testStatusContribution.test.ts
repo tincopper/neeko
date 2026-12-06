@@ -167,7 +167,7 @@ describe('testStatusContribution', () => {
 
     useTestResultsStore.getState().beginRun('p1', 'src/lib.rs');
     await flushRefresh();
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     // 文件级进行中：所有用例行均给半透明占位（doc 内 2 个用例）
     expect(
       gutter.querySelectorAll(
@@ -198,7 +198,7 @@ describe('testStatusContribution', () => {
       .applyResults('p1', 'src/lib.rs', [{ caseName: 'parse_simple', status: 'passed' }]);
     await flushRefresh();
 
-    const cell = view.dom.querySelector('.cm-breakpoint-gutter .cm-unified-gutter-cell')!;
+    const cell = view.dom.querySelector('.cm-annotations-gutter .cm-unified-gutter-cell')!;
     expect(cell.querySelector("[data-gutter-contribution='run']")).not.toBeNull();
     expect(cell.querySelector("[data-gutter-contribution='test-status']")).not.toBeNull();
     view.destroy();

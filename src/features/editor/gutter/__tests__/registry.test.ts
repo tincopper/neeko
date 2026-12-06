@@ -104,8 +104,8 @@ describe('registry single column', () => {
     expect(view.dom.querySelector('.cm-run-gutter')).toBeNull();
     const gutters = view.dom.querySelectorAll('.cm-gutters > .cm-gutter');
     const names = Array.from(gutters).map((g) => g.className);
-    expect(names.filter((c) => c.includes('cm-breakpoint-gutter'))).toHaveLength(1);
-    expect(names[0]).toContain('cm-breakpoint-gutter');
+    expect(names.filter((c) => c.includes('cm-annotations-gutter'))).toHaveLength(1);
+    expect(names[0]).toContain('cm-annotations-gutter');
     expect(names[1]).toContain('cm-lineNumbers');
     view.destroy();
   });
@@ -115,7 +115,7 @@ describe('registry single column', () => {
     view.dispatch({ effects: setBreakpointsEffect.of([{ line: 1, enabled: true }]) });
     drawGutter(view);
 
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     const dots = gutter.querySelectorAll('.cm-breakpoint-marker:not(.cm-breakpoint-marker--hover)');
     expect(dots).toHaveLength(1);
     expect(gutter.querySelectorAll('.cm-run-marker')).toHaveLength(1);
@@ -143,7 +143,7 @@ describe('registry single column', () => {
     });
     drawGutter(view);
 
-    const cell = view.dom.querySelector('.cm-breakpoint-gutter .cm-unified-gutter-cell')!;
+    const cell = view.dom.querySelector('.cm-annotations-gutter .cm-unified-gutter-cell')!;
     const order = Array.from(cell.children).map((el) =>
       el.getAttribute('data-gutter-contribution'),
     );
@@ -170,7 +170,7 @@ describe('registry single column', () => {
     drawGutter(view);
 
     // OCP 回归：同行冲突下断点片段被丢弃，新贡献只追加在 play 之后。
-    const cell = view.dom.querySelector('.cm-breakpoint-gutter .cm-unified-gutter-cell')!;
+    const cell = view.dom.querySelector('.cm-annotations-gutter .cm-unified-gutter-cell')!;
     const order = Array.from(cell.children).map((el) =>
       el.getAttribute('data-gutter-contribution'),
     );
@@ -266,7 +266,7 @@ describe('registry single column', () => {
 
     // 空白区（gutterElement 本体，无 data-gutter-contribution）→ 列级 toggle。
     // 非用例行（行 1）语义不变；用例行空白区吞掉见 should_swallow_blank_clicks_on_test_lines。
-    const cell = view.dom.querySelector<HTMLElement>('.cm-breakpoint-gutter .cm-gutterElement')!;
+    const cell = view.dom.querySelector<HTMLElement>('.cm-annotations-gutter .cm-gutterElement')!;
     cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(onToggleBreakpoint).toHaveBeenCalledWith(1);
     expect(onRun).not.toHaveBeenCalled();
@@ -322,7 +322,7 @@ describe('registry single column', () => {
     view.dispatch({ effects: setBreakpointsEffect.of([{ line: 2, enabled: true }]) });
     drawGutter(view);
 
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     expect(gutter.querySelectorAll('.cm-gutterElement')).toHaveLength(1);
     const cell = gutter.querySelector('.cm-gutterElement')!;
     expect(cell.querySelector('.cm-run-marker')).not.toBeNull();
@@ -336,7 +336,7 @@ describe('registry single column', () => {
     view.dispatch({ effects: setHoverLineEffect.of(2) });
     drawGutter(view);
 
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     const cell = gutter.querySelector('.cm-gutterElement')!;
     expect(cell.querySelector('.cm-run-marker')).not.toBeNull();
     expect(cell.querySelector('.cm-breakpoint-marker--hover')).toBeNull();
@@ -350,7 +350,7 @@ describe('registry single column', () => {
     drawGutter(view);
     stubLine(view, 2);
 
-    const cell = view.dom.querySelector<HTMLElement>('.cm-breakpoint-gutter .cm-gutterElement')!;
+    const cell = view.dom.querySelector<HTMLElement>('.cm-annotations-gutter .cm-gutterElement')!;
     cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(onToggleBreakpoint).not.toHaveBeenCalled();
     view.destroy();
@@ -364,7 +364,7 @@ describe('registry single column', () => {
     view.dispatch({ effects: setHoverLineEffect.of(3) });
     drawGutter(view);
 
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     expect(
       gutter.querySelectorAll('.cm-breakpoint-marker:not(.cm-breakpoint-marker--hover)'),
     ).toHaveLength(1);
@@ -384,7 +384,7 @@ describe('registry single column', () => {
     view.dispatch({ effects: setBreakpointsEffect.of([{ line: 2, enabled: true }]) });
     drawGutter(view);
 
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     expect(gutter.querySelectorAll('.cm-run-marker')).toHaveLength(2);
     expect(
       gutter.querySelectorAll('.cm-breakpoint-marker:not(.cm-breakpoint-marker--hover)'),
@@ -427,7 +427,7 @@ describe('registry single column', () => {
     drawGutter(view);
 
     expect(view.dom.querySelector('.cm-run-gutter')).toBeNull();
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     expect(gutter.querySelectorAll('.cm-breakpoint-marker')).toHaveLength(1);
     expect(gutter.querySelectorAll('.cm-run-marker')).toHaveLength(0);
     view.destroy();
@@ -439,7 +439,7 @@ describe('registry single column', () => {
 
     expect(view.dom.querySelector('.cm-run-gutter')).toBeNull();
     expect(view.dom.querySelectorAll('.cm-run-marker')).toHaveLength(0);
-    expect(view.dom.querySelector('.cm-breakpoint-gutter')).not.toBeNull();
+    expect(view.dom.querySelector('.cm-annotations-gutter')).not.toBeNull();
     view.destroy();
   });
 
@@ -466,7 +466,7 @@ describe('registry single column', () => {
     view.dispatch({ effects: setBreakpointsEffect.of([{ line: 1, enabled: true }]) });
     drawGutter(view);
 
-    const gutter = view.dom.querySelector('.cm-breakpoint-gutter')!;
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
     expect(gutter.querySelectorAll('.cm-run-marker')).toHaveLength(0);
     expect(
       gutter.querySelectorAll('.cm-breakpoint-marker:not(.cm-breakpoint-marker--hover)'),

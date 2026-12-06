@@ -3,7 +3,7 @@
  *
  * 行号旁 Run/Debug 图标（JetBrains/RustRover 原型风格）：测试用例行与 **main 入口行共用同一套
  * 显示/点击机制**（同一 play 图标、同一 field、同一主题、同一浮层路由）。每个可运行行在统一
- * gutter 列（`cm-breakpoint-gutter`，断点列复用）显示绿色 play 图标，点击按语言能力分流：
+ * gutter 列（`cm-annotations-gutter`）显示绿色 play 图标，点击按语言能力分流：
  * - `directRun` 语言（TS/JS）：直接 `onRun(target)`（无 Debug 能力，单项菜单无意义）；
  * - 其余（Rust/Go/Java，测试与 main 皆然）：`onMenuRequest(target, x, y)` → React 层在图标 rect
  *   旁弹 Run/Debug 浮层（Java Debug 连 JDTLS 的 DAP 端点，Go 走 dlv mode:exec）。
@@ -98,7 +98,8 @@ const DEFAULT_DEBOUNCE_MS = 300;
 
 /**
  * 可运行检测核心扩展：仅装配 facet + field + 防抖重解析监听，
- * 不注册独立 gutter 列（图标列由统一 gutter `cm-breakpoint-gutter` 提供）。
+ * 不注册独立 gutter 列（图标列由统一 gutter `cm-annotations-gutter` 提供）。
+ * 断点不在这条列里 —— 它画在行号槽内（`breakpointLineNumberMarkers`）。
  */
 export function createRunCodelensCore(
   options: RunCodelensConfig & { debounceMs?: number },

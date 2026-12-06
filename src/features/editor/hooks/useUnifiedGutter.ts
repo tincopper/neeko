@@ -1,7 +1,10 @@
 /**
- * 统一 gutter 列装配：有断点上下文（projectId + 文件路径）即启用单列，
- * 断点红点常驻；可运行标记（单测用例 + main 入口，同一 run 贡献）+ 用例状态
- * 回显仅可编辑的测试/main 语言文件叠加，非 file tab / 无上下文返回空数组（零列零开销）。
+ * 统一 gutter 列装配：承载**与行号无关的标注**（run / 用例状态）。
+ *
+ * 断点不在本列（画在行号槽内，随 `lineNumbers` 装配），层级 lane 也不在（行号右侧
+ * 独立列）。因此本列的启用条件是「**真有标注要画**」—— 可编辑的可运行文件
+ * （测试用例 / main 入口），而不是「有断点上下文」。非 runnable 返回空数组：
+ * 零列、零 DOM、零开销。
  *
  * 装配点职责（registry 架构的值层）：把各域贡献拼进注册表——
  * debug 的 breakpointContribution（经 `@/features/runner` 门面，只读消费其
@@ -15,13 +18,8 @@ import type { Extension } from '@codemirror/state';
 import { useMemo } from 'react';
 
 import { isRunnableFile, type RunTarget } from '@/features/runner';
-import { useDebugStore } from '@/features/runner/store/debugStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import {
-  breakpointContribution,
-  breakpointContributionExtensions,
-} from '../gutter/breakpointContribution';
 import type { GutterContribution } from '../gutter/contribution';
 import { createUnifiedGutterExtension } from '../gutter/registry';
 import { createRunCodelensCore, createRunContribution } from '../gutter/runContribution';
@@ -29,12 +27,6 @@ import {
   createTestStatusContribution,
   createTestStatusCore,
 } from '../gutter/testStatusContribution';
-
-import {
-  clearBreakpointHoverLine,
-  setBreakpointHoverLine,
-  toggleBreakpointAt,
-} from './useBreakpointGutter';
 
 interface UseUnifiedGutterExtensionParams {
   projectId: ProjectId | null;
@@ -72,51 +64,46 @@ export function useUnifiedGutterExtension({
   extraContributions,
   extraExtensions,
 }: UseUnifiedGutterExtensionParams): Extension[] {
-  const toggleBreakpoint = useDebugStore((s) => s.toggleBreakpoint);
-
   return useMemo(() => {
-    if (!projectId || !absFilePath) return [];
     // 进列门控：可运行语言注册表（唯一事实源；markers 再按 docText 判定是否真有目标）。
-    const withRuns = enabled && isRunnableFile(fileName);
-    const testRun = withRuns ? createRunContribution({ onRun, onMenuRequest }) : null;
-    const testStatus = withRuns
-      ? createTestStatusContribution({ projectId, filePath: fileName })
-      : null;
-    // 注册序 = 同 priority 排序的稳定 tiebreak：断点(10) → play(20) → 状态(30) → 额外(≥40)。
-    const contributions: GutterContribution<unknown>[] = [breakpointContribution];
-    if (testRun) contributions.push(testRun);
-    if (testStatus) contributions.push(testStatus);
+    // `absFilePath` 已不是本列的前提（它曾服务于断点同步）—— 本列只画 run / 状态。
+    const withRuns = Boolean(projectId) && enabled && isRunnableFile(fileName);
+    if (!withRuns || !projectId) return [];
+    // 窄化后的 id：下面的 core / 贡献都在门控内使用，避免到处 `!`。
+    const runProjectId: ProjectId = projectId;
+    const testRun = createRunContribution({ onRun, onMenuRequest });
+    const testStatus = createTestStatusContribution({
+      projectId: runProjectId,
+      filePath: fileName,
+    });
+    // 注册序 = 同 priority 排序的稳定 tiebreak：play(20) → 状态(30) → 额外(≥40)。
+    const contributions: GutterContribution<unknown>[] = [testRun, testStatus];
     // 额外贡献只**追加**：装配层不认识它们，也不参与 CONFLICT_WINNER/LOSER（OCP，G4）。
     contributions.push(...(extraContributions ?? []));
     // 单 bundle（嵌套数组 CM 自动展平）：装配语义"有上下文即一列"，调用方按
     // length 0/非 0 判断开关（既有 useUnifiedGutter.test.ts 契约）。
     const assembled: Extension[] = [
-      ...breakpointContributionExtensions,
       ...(extraExtensions ?? []),
-      ...(testRun
-        ? [
-            createRunCodelensCore({
-              fileName,
-              onRun,
-              onMenuRequest,
-              ...(projectId ? { projectId } : {}),
-              ...(absFilePath ? { absFilePath } : {}),
-              ...(projectPath ? { projectPath } : {}),
-            }),
-            // P1：store 状态变更 → CM 刷新订阅 + 文件编辑失效（与检测 core 同生命周期）
-            createTestStatusCore({ projectId, filePath: fileName }),
-          ]
-        : []),
+      createRunCodelensCore({
+        fileName,
+        onRun,
+        onMenuRequest,
+        projectId: runProjectId,
+        ...(absFilePath ? { absFilePath } : {}),
+        ...(projectPath ? { projectPath } : {}),
+      }),
+      // P1：store 状态变更 → CM 刷新订阅 + 文件编辑失效（与检测 core 同生命周期）
+      createTestStatusCore({ projectId: runProjectId, filePath: fileName }),
       createUnifiedGutterExtension({
         fileName,
         editable: enabled,
         contributions,
-        onColumnClick: (view, lineFrom) =>
-          toggleBreakpointAt(view, lineFrom, (line) => {
-            void toggleBreakpoint(projectId, absFilePath, line);
-          }),
-        onColumnHover: (view, lineFrom) => setBreakpointHoverLine(view, lineFrom),
-        onColumnLeave: (view) => clearBreakpointHoverLine(view),
+        // 列级 fallback 只保留「不拦截」：本列没有断点语义（断点在行号槽，见
+        // `useEditorExtensions` 的 lineNumbers handlers）。返回 false = 让事件继续
+        // 冒泡给编辑器，不吞掉任何手势。
+        onColumnClick: () => false,
+        onColumnHover: () => false,
+        onColumnLeave: () => false,
       }),
     ];
     return [assembled];
@@ -126,7 +113,6 @@ export function useUnifiedGutterExtension({
     fileName,
     projectPath,
     enabled,
-    toggleBreakpoint,
     onRun,
     onMenuRequest,
     extraContributions,

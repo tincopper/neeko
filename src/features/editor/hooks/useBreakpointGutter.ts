@@ -137,18 +137,13 @@ export function applyDebugCurrentLine(view: EditorView, line: number | null): vo
  * 统一 gutter 复用本主题（列宽由其覆盖为自适应），避免两处定义红点样式分叉。
  */
 export const breakpointGutterTheme = EditorView.theme({
-  '.cm-breakpoint-gutter': {
-    width: '16px',
-    minWidth: '16px',
-    cursor: 'pointer',
-  },
-  '.cm-breakpoint-gutter .cm-gutterElement': {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer',
-  },
   '.cm-breakpoint-marker': {
+    // 与数字**垂直居中对齐**（2026-12-05 实测：之前比数字高半行）。
+    //
+    // 原因：`cm-lineNumbers .cm-gutterElement` 默认是 `text-align: right` 的块级容器，
+    // 数字靠 `line-height` 自然垂直居中，而红点是块级元素 —— 没有行盒参与，就贴顶。
+    // 解法是把格改成 flex（见下一条规则），红点靠 `align-items: center` 对齐中线。
+    flex: '0 0 auto',
     width: '9px',
     height: '9px',
     borderRadius: '50%',
@@ -165,7 +160,9 @@ export const breakpointGutterTheme = EditorView.theme({
     boxShadow: 'inset 0 0 0 1.5px var(--text-muted, #7f848e)',
     opacity: '0.55',
   },
-  // Line-number affordance only (numbers themselves come from FileViewer)
+  // 断点画在**行号槽内**（IDEA 的做法）：红点占据数字的位置，两者不并排。
+  // 整格可点 —— `lineNumbers` 的 `domEventHandlers.mousedown` 已接 toggle
+  // （装配点：`useEditorExtensions`，本文件只负责样式与 fields）。
   '.cm-lineNumbers': {
     cursor: 'pointer',
     minWidth: '2.5em',
@@ -174,6 +171,10 @@ export const breakpointGutterTheme = EditorView.theme({
     cursor: 'pointer',
     paddingRight: '8px',
     color: 'var(--text-muted, #7f848e)',
+    // 断点行没有数字，格内只剩红点：用 flex 居中，避免「块级红点贴顶」的半行偏移。
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
   },
   '.cm-lineNumbers .cm-gutterElement:hover': {
     color: 'var(--text-primary, #abb2bf)',

@@ -32,6 +32,8 @@ import { createCmTheme } from '@/shared/utils/codemirror';
 import { imeSpaceGuard } from '@/shared/utils/codemirrorIme';
 import { mouseClickGuard } from '@/shared/utils/codemirrorMouseClickGuard';
 
+import { breakpointLineNumberMarkers } from '../gutter/breakpointLineNumberMarkers';
+
 interface UseEditorExtensionsParams {
   fontFamily: string;
   fontSize: number;
@@ -128,6 +130,11 @@ export function useEditorExtensions({
     if (bpGutterExt.length > 0) {
       exts.push(...bpGutterExt);
     }
+    // 断点画在行号槽内（IDEA 的做法）：必须与 `lineNumbers()` 同批装配 ——
+    // 若挂在统一 gutter 列上，非 runnable 文件（列不建）连断点都会消失。
+    // `breakpointLineNumberMarkers()` 返回**一个数组**（Extension[]），不是单个 Extension ——
+    // 直接 `push(...)` 会把数组元素摊平成一堆 Extension，而不是保持「一包」的语义。
+    exts.push(breakpointLineNumberMarkers());
     exts.push(
       lineNumbers({
         formatNumber: (n) => String(n),
@@ -135,6 +142,7 @@ export function useEditorExtensions({
           mousedown(view, line) {
             return handleLnClick(view, line.from);
           },
+          // hover ghost 与断点同属行号槽（`breakpointLineNumberMarkers` 读 hoverLineField）。
           mouseover(view, line) {
             return handleLnHover(view, line.from);
           },

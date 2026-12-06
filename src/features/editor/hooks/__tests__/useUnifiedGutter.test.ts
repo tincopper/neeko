@@ -36,7 +36,7 @@ describe('useUnifiedGutterExtension', () => {
     expect(result.current).toHaveLength(1);
   });
 
-  it('should_enable_breakpoint_column_for_non_test_files_with_context', () => {
+  it('should_skip_column_for_files_without_annotations (breakpoints moved to the line-number slot)', () => {
     const { result } = renderHook(() =>
       useUnifiedGutterExtension({
         projectId: 'p1',
@@ -47,8 +47,9 @@ describe('useUnifiedGutterExtension', () => {
         onMenuRequest,
       }),
     );
-    // 非测试文件同样保留单列（断点红点），只是无 play 标记——绝不出现第二列。
-    expect(result.current).toHaveLength(1);
+    // 断点已搬进行号槽（`breakpointLineNumberMarkers`，随 lineNumbers 装配），
+    // 因此「非可运行文件」不再需要一条空列 —— 零列 = 零 DOM、零开销。
+    expect(result.current).toHaveLength(0);
   });
 
   it('should_disable_without_breakpoint_context', () => {
@@ -65,7 +66,7 @@ describe('useUnifiedGutterExtension', () => {
     expect(result.current).toHaveLength(0);
   });
 
-  it('should_keep_column_without_test_markers_when_tab_not_editable', () => {
+  it('should_skip_column_when_tab_not_editable (no run annotations to draw)', () => {
     const { result } = renderHook(() =>
       useUnifiedGutterExtension({
         projectId: 'p1',
@@ -76,8 +77,8 @@ describe('useUnifiedGutterExtension', () => {
         onMenuRequest,
       }),
     );
-    // readOnly 等不可编辑 tab：断点列仍在（不断点语义），仅测试标记关闭。
-    expect(result.current).toHaveLength(1);
+    // 只读 tab：本列只画 run / 状态（都需要可编辑），断点在行号槽不受影响。
+    expect(result.current).toHaveLength(0);
   });
 
   it('should_keep_extension_stable_across_rerenders_with_same_inputs', () => {

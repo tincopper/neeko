@@ -168,7 +168,7 @@ describe('change gutter', () => {
     const parent = document.createElement('div');
     document.body.appendChild(parent);
     // 镜像 FileEditor 装配序：change gutter → unified breakpoint gutter → line numbers
-    const dummyGutter = gutter({ class: 'cm-breakpoint-gutter', markers: () => RangeSet.empty });
+    const dummyGutter = gutter({ class: 'cm-annotations-gutter', markers: () => RangeSet.empty });
     const view = new EditorView({
       state: EditorState.create({
         doc: DOC,
@@ -182,7 +182,7 @@ describe('change gutter', () => {
       String(g.className),
     );
     expect(names[0]).toContain('cm-change-gutter');
-    expect(names[1]).toContain('cm-breakpoint-gutter');
+    expect(names[1]).toContain('cm-annotations-gutter');
     expect(names[2]).toContain('cm-lineNumbers');
     view.destroy();
   });

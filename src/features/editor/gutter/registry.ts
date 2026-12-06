@@ -6,7 +6,9 @@
  * LSP Lens……）只需注册新 contribution，不改本文件（OCP）。
  *
  * 行为契约（与旧 unifiedGutter.ts 逐条一致，纯重构）：
- * - 单列复用 `cm-breakpoint-gutter`；无图标行不产生 marker（零开销），无第二列。
+ * - 单列（`cm-annotations-gutter`，承载 run / 状态等标注）；无图标行不产生 marker
+ *   （零开销），无第二列。断点不在此列 —— 它画在行号槽内（`lineNumbers` 的
+ *   `lineNumberMarkers`），见 `gutter/breakpointLineNumberMarkers.ts`。
  * - 同行多贡献按 `priority` 排序渲染（小在先/左），同 priority 按注册序（稳定）。
  * - 事件路由：`[data-gutter-contribution]` 显式命中 → 对应 `onClick`（返回 true
  *   吞掉）；未命中（空白区）/ 无 onClick / onClick 返回 false → 冒泡给列级
@@ -141,13 +143,16 @@ function hasWinnerMarker(
   }
 }
 
-/** 列宽自适应覆盖（断点红点/ghost/play 样式复用各自模块主题，不在此重定义）。 */
+/** 统一 gutter 列 class（协议常量：测试与主题共用的唯一名字）。 */
+export const ANNOTATIONS_GUTTER_CLASS = 'cm-annotations-gutter';
+
+/** 列宽自适应覆盖（各贡献的图标样式复用各自模块主题，不在此重定义）。 */
 const unifiedGutterTheme = EditorView.theme({
-  '.cm-breakpoint-gutter': {
+  [`.${ANNOTATIONS_GUTTER_CLASS}`]: {
     width: 'auto',
     minWidth: '16px',
   },
-  '.cm-breakpoint-gutter .cm-gutterElement': {
+  [`.${ANNOTATIONS_GUTTER_CLASS} .cm-gutterElement`]: {
     padding: '0 2px',
   },
   '.cm-unified-gutter-cell': {
@@ -160,7 +165,10 @@ const unifiedGutterTheme = EditorView.theme({
 
 /**
  * 统一 gutter 扩展：贡献表注册 + 单 gutter 列。
- * 贡献缺席 / 门控关闭时退化为纯断点列（不断点行无 marker）。
+ *
+ * 列里只剩「与行号无关的标注」（run / 状态）；断点与层级各有自己的落点
+ * （行号槽内 / 行号右侧）。贡献缺席时退化为空列 —— 因此调用方应只在
+ * **确有贡献**时装配（门控在 `useUnifiedGutter`）。
  */
 export function createUnifiedGutterExtension(options: UnifiedGutterOptions): Extension {
   const { fileName, editable, contributions, onColumnClick, onColumnHover, onColumnLeave } =
@@ -171,7 +179,7 @@ export function createUnifiedGutterExtension(options: UnifiedGutterOptions): Ext
     // combine=flat 按扩展顺序拼接 → 注册序稳定。
     contributions.map((c) => gutterContributions.of(c)),
     gutter({
-      class: 'cm-breakpoint-gutter',
+      class: ANNOTATIONS_GUTTER_CLASS,
       markers(view) {
         try {
           // Array.sort 稳定 → 同 priority 按注册序。
