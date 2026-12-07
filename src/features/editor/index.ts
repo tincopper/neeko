@@ -18,19 +18,10 @@ export { useEditorGroupLayout } from './hooks/useEditorGroupLayout';
 export type { EditorGroupLayoutResult } from './hooks/useEditorGroupLayout';
 export { useSplitLayout, clampRatio, countPanes, updateSplitRatio } from '@/shared/hooks';
 
-// 运行渲染能力（断点 gutter / 当前行高亮）—— CodeMirror 渲染扩展，属 editor 概念（§10.2）
-export {
-  setBreakpointsEffect,
-  setHoverLineEffect,
-  toggleBreakpointAt,
-  setBreakpointHoverLine,
-  clearBreakpointHoverLine,
-  useBreakpointGutter,
-} from './hooks/useBreakpointGutter';
-// 断点已画在行号槽内（`gutter/breakpointLineNumberMarkers`）；旧的「统一列贡献」
-// 形态不再装配，故不从门面导出 —— 门面导出的含义是「公开能力」，而它已不是。
+// 断点的 CM 层（fields / effects / 行号点击）**不是公开能力**：全仓无 feature 外消费者，
+// 且门面规范（`src/AGENTS.md` 第 4 条）明确禁止把内部工具函数纳入 re-export。
+// 需要时按路径直导（`hooks/useBreakpointGutter`）。
 export { resolveDebugHighlightLine } from './stopMatch';
-export { applyDebugCurrentLine } from './hooks/useBreakpointGutter';
 export { useCurrentLineHighlight } from './hooks/useCurrentLineHighlight';
 export { useDebugStopReveal } from './hooks/useDebugStopReveal';
 
