@@ -39,12 +39,10 @@ export function useEditorBreakpoints({
     (s) => s.breakpoints[projectId]?.[absFilePath] ?? EMPTY_BP_ENTRIES,
   );
   const muted = useDebugStore((s) => (projectId ? !!s.breakpointsMuted[projectId] : false));
-  const {
-    syncEffect: bpSyncEffect,
-    onLineNumberClick,
-    onLineNumberHover,
-    onLineNumberLeave,
-  } = useBreakpointGutter(projectId, absFilePath);
+  const { syncEffect: bpSyncEffect, onLineNumberClick } = useBreakpointGutter(
+    projectId,
+    absFilePath,
+  );
   // Current-line highlight field lives inside breakpointLineNumberMarkers' extension set
   // (assembled by the unified gutter); this only re-applies on stop.
   // 黄线只负责标记：光标跟随 / 接管 / 释放归 `useDebugStopReveal`。
@@ -58,14 +56,6 @@ export function useEditorBreakpoints({
   const handleLnClick = useCallback(
     (view: EditorView, lineFrom: number) => onLineNumberClick(view, lineFrom),
     [onLineNumberClick],
-  );
-  const handleLnHover = useCallback(
-    (view: EditorView, lineFrom: number) => onLineNumberHover(view, lineFrom),
-    [onLineNumberHover],
-  );
-  const handleLnLeave = useCallback(
-    (view: EditorView) => onLineNumberLeave(view),
-    [onLineNumberLeave],
   );
   const lastSyncedBpKeyRef = useRef<string>('');
 
@@ -88,7 +78,5 @@ export function useEditorBreakpoints({
     bpSyncEffect,
     lastSyncedBpKeyRef,
     handleLnClick,
-    handleLnHover,
-    handleLnLeave,
   };
 }

@@ -98,13 +98,12 @@ function FileEditor({
   // 二进制图片仅本地项目可预览（asset 协议无法访问 SSH/WSL 远程文件）——环境查询收在 hook 内
   const isBinaryImage = useBinaryImagePreview(tab);
 
-  const { bpSyncEffect, lastSyncedBpKeyRef, handleLnClick, handleLnHover, handleLnLeave } =
-    useEditorBreakpoints({
-      projectId: tab.workspace.projectId,
-      absFilePath,
-      editorViewRef,
-      editorViewEpoch,
-    });
+  const { bpSyncEffect, lastSyncedBpKeyRef, handleLnClick } = useEditorBreakpoints({
+    projectId: tab.workspace.projectId,
+    absFilePath,
+    editorViewRef,
+    editorViewEpoch,
+  });
 
   // LSP 装配簇（client / 导航 / jdt 链接 / 交互态光标样式）收在专用 hook。
   const canEdit = !tab.readOnly && !tab.content.is_binary && tab.content.size <= 512 * 1024;
@@ -228,9 +227,8 @@ function FileEditor({
     gitChangeExt,
     docSyncExt,
     indentUnit,
+    fileName: tab.filePath,
     handleLnClick,
-    handleLnHover,
-    handleLnLeave,
   });
 
   // C1：callbacks 必须稳定，否则 FileEditorView 的 memo 永久失效。

@@ -37,9 +37,8 @@ function renderAssembledExtensions() {
       gitChangeExt: [],
       docSyncExt: [],
       indentUnit: { kind: 'space', width: 2 },
+      fileName: 'a.ts',
       handleLnClick: vi.fn(() => false),
-      handleLnHover: vi.fn(() => false),
-      handleLnLeave: vi.fn(() => false),
     }),
   );
 }

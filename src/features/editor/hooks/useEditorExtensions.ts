@@ -33,6 +33,7 @@ import { imeSpaceGuard } from '@/shared/utils/codemirrorIme';
 import { mouseClickGuard } from '@/shared/utils/codemirrorMouseClickGuard';
 
 import { breakpointLineNumberMarkers } from '../gutter/breakpointLineNumberMarkers';
+import { documentFileName } from '../language/documentFile';
 
 interface UseEditorExtensionsParams {
   fontFamily: string;
@@ -65,8 +66,11 @@ interface UseEditorExtensionsParams {
   /** 文件的缩进单位（C3）：只在装配时取值，后续变化走 compartment 局部重配。 */
   indentUnit: IndentUnit;
   handleLnClick: (view: EditorView, lineFrom: number) => boolean;
-  handleLnHover: (view: EditorView, lineFrom: number) => boolean;
-  handleLnLeave: (view: EditorView) => boolean;
+  /**
+   * 文件名（项目内相对路径）：断点位置判据按它取注释语法家族
+   * （`gutter/runnableLine.ts` → `commentSyntax` 数据表）。
+   */
+  fileName: string;
 }
 
 /**
@@ -96,9 +100,8 @@ export function useEditorExtensions({
   postLineNumberExt,
   docSyncExt,
   indentUnit,
+  fileName,
   handleLnClick,
-  handleLnHover,
-  handleLnLeave,
 }: UseEditorExtensionsParams) {
   // Create theme object (new reference triggers CodeMirror reconfigure)
   const cmTheme = useMemo(() => createCmTheme(fontFamily, fontSize), [fontFamily, fontSize]);
@@ -132,22 +135,16 @@ export function useEditorExtensions({
     }
     // 断点画在行号槽内（IDEA 的做法）：必须与 `lineNumbers()` 同批装配 ——
     // 若挂在统一 gutter 列上，非 runnable 文件（列不建）连断点都会消失。
-    // `breakpointLineNumberMarkers()` 返回**一个数组**（Extension[]），不是单个 Extension ——
-    // 直接 `push(...)` 会把数组元素摊平成一堆 Extension，而不是保持「一包」的语义。
+    exts.push(documentFileName.of(fileName));
     exts.push(breakpointLineNumberMarkers());
     exts.push(
       lineNumbers({
         formatNumber: (n) => String(n),
+        // 只挂点击：hover 的可点击性提示是纯 CSS（`:hover` 变亮），不写状态 ——
+        // 写状态会在鼠标移动时重建 marker，进而重排格子节点（抖动之源）。
         domEventHandlers: {
           mousedown(view, line) {
             return handleLnClick(view, line.from);
-          },
-          // hover ghost 与断点同属行号槽（`breakpointLineNumberMarkers` 读 hoverLineField）。
-          mouseover(view, line) {
-            return handleLnHover(view, line.from);
-          },
-          mouseout(view) {
-            return handleLnLeave(view);
           },
         },
       }),
@@ -244,9 +241,8 @@ export function useEditorExtensions({
     bpGutterExt,
     gitChangeExt,
     docSyncExt,
+    fileName,
     handleLnClick,
-    handleLnHover,
-    handleLnLeave,
     // 其余依赖变化时本闭包取的是最近一次渲染的 prop（useMemo 只在依赖变化时执行）。
   ]);
   /* eslint-enable react-hooks/exhaustive-deps */

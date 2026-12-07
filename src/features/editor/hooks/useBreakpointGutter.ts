@@ -6,6 +6,8 @@ import { useDebugStore } from '@/features/runner/store/debugStore';
 import type { BreakpointEntry } from '@/features/runner/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import { isRunnableLine } from '../language/runnableLine';
+
 // ── Effects / fields (exported so FileViewer lineNumbers can drive hover) ─
 
 /** 断点条目（含 enabled 的视觉态：`useEditorBreakpoints` 已把 mute 折叠进来）。 */
@@ -66,7 +68,13 @@ export const currentLineDecoField = StateField.define<DecorationSet>({
 
 // ── Helpers used by FileViewer lineNumbers handlers ───────────────────────
 
-/** Toggle breakpoint at a document position (line.from). */
+/**
+ * Toggle breakpoint at a document position (line.from).
+ *
+ * **只拦「添加」**：注释行 / 空行没有可执行代码，打上断点也永远不会命中，所以在产生断点
+ * 之前就拒掉（判据见 `language/runnableLine.ts`）。但**已有**的断点必须始终可以点掉 —— 那行
+ * 后来被注释掉了也一样，否则用户无法删除它。
+ */
 export function toggleBreakpointAt(
   view: EditorView,
   lineFrom: number,
@@ -82,6 +90,7 @@ export function toggleBreakpointAt(
       return false;
     }
     const has = current.some((e) => e.line === lineNo);
+    if (!has && !isRunnableLine(view.state, lineFrom)) return false;
     const next = has
       ? current.filter((e) => e.line !== lineNo)
       : [...current, { line: lineNo, enabled: true }].sort((a, b) => a.line - b.line);
@@ -137,12 +146,16 @@ export function applyDebugCurrentLine(view: EditorView, line: number | null): vo
  * 统一 gutter 复用本主题（列宽由其覆盖为自适应），避免两处定义红点样式分叉。
  */
 export const breakpointGutterTheme = EditorView.theme({
+  // ── 行号槽（IDEA 形态：红点**顶替**数字）───────────────────────────────
+  //
+  // 顶替由 CodeMirror 完成：`lineNumberMarkers` 的 marker 若带 `toDOM`，
+  // `lineMarker()` 就返回 null、不画数字（见 `gutter/breakpointLineNumberMarkers.ts`）。
+  // 这里只负责让红点与数字走同一条中线。
+  //
+  // **没有 hover ghost**：可点击性提示走下面的 `:hover` 变亮，不进文档状态 ——
+  // 靠增删节点实现的 ghost 会触发 `mouseout` → 清 hover → 数字回来 → `mouseover`
+  // 的抖动循环（2026-12-05 用户反馈「有时不能一下子打上断点」）。
   '.cm-breakpoint-marker': {
-    // 与数字**垂直居中对齐**（2026-12-05 实测：之前比数字高半行）。
-    //
-    // 原因：`cm-lineNumbers .cm-gutterElement` 默认是 `text-align: right` 的块级容器，
-    // 数字靠 `line-height` 自然垂直居中，而红点是块级元素 —— 没有行盒参与，就贴顶。
-    // 解法是把格改成 flex（见下一条规则），红点靠 `align-items: center` 对齐中线。
     flex: '0 0 auto',
     width: '9px',
     height: '9px',
@@ -150,6 +163,8 @@ export const breakpointGutterTheme = EditorView.theme({
     backgroundColor: 'var(--accent-red, #e06c75)',
     boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.25)',
   },
+  // 参考实现（`gutter/breakpointContribution.ts`，生产不装配）的 hover 态：它仍产出
+  // `cm-breakpoint-marker--hover`，样式留在这里以免「参考实现」指向不存在的规则。
   '.cm-breakpoint-marker--hover': {
     backgroundColor: 'color-mix(in srgb, var(--accent-red, #e06c75) 30%, transparent)',
     boxShadow: '0 0 0 1px color-mix(in srgb, var(--accent-red, #e06c75) 45%, transparent)',
@@ -160,7 +175,6 @@ export const breakpointGutterTheme = EditorView.theme({
     boxShadow: 'inset 0 0 0 1.5px var(--text-muted, #7f848e)',
     opacity: '0.55',
   },
-  // 断点画在**行号槽内**（IDEA 的做法）：红点占据数字的位置，两者不并排。
   // 整格可点 —— `lineNumbers` 的 `domEventHandlers.mousedown` 已接 toggle
   // （装配点：`useEditorExtensions`，本文件只负责样式与 fields）。
   '.cm-lineNumbers': {
@@ -171,13 +185,30 @@ export const breakpointGutterTheme = EditorView.theme({
     cursor: 'pointer',
     paddingRight: '8px',
     color: 'var(--text-muted, #7f848e)',
-    // 断点行没有数字，格内只剩红点：用 flex 居中，避免「块级红点贴顶」的半行偏移。
+    // 红点是块级元素，默认会贴顶（数字靠 line-height 自然居中）—— flex 让两者同中线。
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
   },
+  // 可点击性提示：数字变亮（纯 CSS，零状态）。
   '.cm-lineNumbers .cm-gutterElement:hover': {
     color: 'var(--text-primary, #abb2bf)',
+  },
+  // 整行是注释 ⇒ 不可落断点。**只用光标区分**（default vs pointer）：
+  // 行号必须只有**一个颜色** —— 曾经用 `opacity: 0.55` 压暗，看起来像两种颜色的行号
+  // （2026-12-05 用户反馈）。
+  //
+  // 这里显式重申 `color` 是为了压住上面的 `:hover` 变亮：注释行不该被点亮成
+  // 「可以点」的样子（同等特异性下后写者胜）。
+  '.cm-lineNumbers .cm-gutterElement.cm-bp-blocked': {
+    color: 'var(--text-muted, #7f848e)',
+    cursor: 'default',
+  },
+  // 注释行上的**历史断点**（先打在代码行、后来那行被注释掉）必须仍可点掉 ——
+  // 所以「有断点」在光标上压过「不可落断点」。这是两个字段互不查询的代价与解法：
+  // 优先级写在 CSS 里，不写在字段之间的依赖里。
+  '.cm-lineNumbers .cm-gutterElement.cm-bp-line': {
+    cursor: 'pointer',
   },
   '.cm-debug-current-line': {
     // 背景已迁往 editor.css（layered !important 胜 unlayered —— 见该文件「调试停点行」段）。
@@ -193,10 +224,13 @@ export type BreakpointSyncEffect = (
 const syncEffectOf: BreakpointSyncEffect = (entries) => setBreakpointsEffect.of(entries);
 
 /**
- * 断点 gutter 的行号交互与同步。断点列渲染已由统一 gutter 的
- * `breakpointContribution`（debug/gutter/breakpointContribution.ts）承担，
- * 本函数不再装配任何 CM 扩展 —— 只提供 store → field 同步的 effect 构造器
- * 与 FileViewer 行号列的点击/悬停处理器。
+ * 断点 gutter 的行号交互与同步。渲染在 `gutter/breakpointLineNumberMarkers.ts`，
+ * 本函数只提供 store → field 同步的 effect 构造器与行号列的点击处理器。
+ *
+ * **没有 hover 处理器**：行号槽的可点击性提示是纯 CSS（`:hover` 变亮），不写状态 ——
+ * 写状态就会在鼠标移动时改 marker，进而重排格子里的节点（抖动之源）。
+ * `setBreakpointHoverLine` / `clearBreakpointHoverLine` 仍保留给旧的
+ * `breakpointContribution`（贡献接口的参考实现 + 共存测试载体，生产不装配）。
  */
 export function useBreakpointGutter(
   projectId: ProjectId | null,
@@ -205,8 +239,6 @@ export function useBreakpointGutter(
   syncEffect: BreakpointSyncEffect;
   /** Toggle BP at line.from — wire into FileViewer lineNumbers mousedown. */
   onLineNumberClick: (view: EditorView, lineFrom: number) => boolean;
-  onLineNumberHover: (view: EditorView, lineFrom: number) => boolean;
-  onLineNumberLeave: (view: EditorView) => boolean;
 } {
   const toggleBreakpoint = useDebugStore((s) => s.toggleBreakpoint);
 
@@ -222,9 +254,6 @@ export function useBreakpointGutter(
     const handlers = {
       onLineNumberClick: (view: EditorView, lineFrom: number) =>
         toggleBreakpointAt(view, lineFrom, (line) => onToggle(line)),
-      onLineNumberHover: (view: EditorView, lineFrom: number) =>
-        setBreakpointHoverLine(view, lineFrom),
-      onLineNumberLeave: (view: EditorView) => clearBreakpointHoverLine(view),
     };
 
     return {
