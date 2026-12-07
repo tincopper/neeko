@@ -33,6 +33,8 @@ import {
   type RunTarget,
 } from '@/features/runner';
 
+import { DEFAULT_REFRESH_DEBOUNCE_MS, debouncedRefresh } from '../utils/debouncedRefresh';
+
 import type { GutterContribution, GutterHit, GutterLineContext } from './contribution';
 import { runCodelensConfig, type RunCodelensConfig } from './runCodelensConfig';
 import {
@@ -93,9 +95,6 @@ const lspRunnablesLoader = ViewPlugin.fromClass(
   },
 );
 
-/** 防抖重解析间隔（ms）—— 装配层关注点，不进公开面。 */
-const DEFAULT_DEBOUNCE_MS = 300;
-
 /**
  * 可运行检测核心扩展：仅装配 facet + field + 防抖重解析监听，
  * 不注册独立 gutter 列（图标列由统一 gutter `cm-annotations-gutter` 提供）。
@@ -104,28 +103,22 @@ const DEFAULT_DEBOUNCE_MS = 300;
 export function createRunCodelensCore(
   options: RunCodelensConfig & { debounceMs?: number },
 ): Extension {
-  const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS;
-  let timer: number | undefined;
+  const debounceMs = options.debounceMs ?? DEFAULT_REFRESH_DEBOUNCE_MS;
   return [
     runCodelensConfig.of(options),
     runCodelensField,
     lspRunnablesField,
     runCodelensCoreTheme,
     lspRunnablesLoader,
-    EditorView.updateListener.of((update) => {
-      if (!update.docChanged) return;
-      clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        try {
-          update.view.dispatch({ effects: refreshRunCodelensEffect.of(null) });
-          // 快路径重建后再补一次 tier ①（异步，不阻塞 markers）。
-          void loadLspRunnables(update.view);
-        } catch {
-          // View destroyed between debounce scheduling and firing.
-        }
-      }, debounceMs);
-    }),
+    debouncedRefresh(
+      (update) => update.docChanged,
+      (view) => {
+        view.dispatch({ effects: refreshRunCodelensEffect.of(null) });
+        // 快路径重建后再补一次 tier ①（异步，不阻塞 markers）。
+        void loadLspRunnables(view);
+      },
+      debounceMs,
+    ),
   ];
 }
 
