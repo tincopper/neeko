@@ -44,6 +44,37 @@ export interface AgentModelsResult {
   reload: () => void;
 }
 
+/**
+ * 进程内请求缓存：**同一 agent 的模型目录是一条事实**。
+ *
+ * 聊天页、翻译工具栏、设置页、编辑器选区面板会各自挂载 `useAgentModels`；
+ * 无缓存时每个消费者各发一次 `list_agent_models` IPC（同一 tab 内甚至两次：
+ * `useModelSelection` 与 `usePendingPromptConsumer`）。去重属于获取层 ——
+ * 让每层把 catalog 往下传会把耦合扩散到所有中间组件，扩展性最差。
+ *
+ * 只缓存**成功**结果：失败从缓存移除，下一次挂载/重试会重新请求（失败不该粘住）。
+ */
+const catalogRequests = new Map<string, Promise<ModelCatalogResult>>();
+
+export function fetchAgentModels(agentId: string): Promise<ModelCatalogResult> {
+  const cached = catalogRequests.get(agentId);
+  if (cached) return cached;
+
+  const request = listAgentModels(agentId);
+  catalogRequests.set(agentId, request);
+  // 失败不缓存：以「仍是本次请求」为判据，避免删掉期间新发起的请求。
+  request.catch(() => {
+    if (catalogRequests.get(agentId) === request) catalogRequests.delete(agentId);
+  });
+  return request;
+}
+
+/** 失效缓存：带 `agentId` 只失效该 agent；省略则清空（测试专用/全局重发现）。 */
+export function invalidateAgentModels(agentId?: string): void {
+  if (agentId === undefined) catalogRequests.clear();
+  else catalogRequests.delete(agentId);
+}
+
 export function useAgentModels(agentId: string | null | undefined): AgentModelsResult {
   /**
    * 一次拉取结果 + 它属于哪个 agent。
@@ -62,7 +93,7 @@ export function useAgentModels(agentId: string | null | undefined): AgentModelsR
     if (!agentId) return;
 
     let cancelled = false;
-    listAgentModels(agentId)
+    fetchAgentModels(agentId)
       .then((result) => {
         // 关键：切 agent 后旧请求可能晚到。不判 cancelled 会把旧列表盖在新选择上，
         // 表现为「换了 agent，模型下拉里还是上一个 agent 的模型」。
@@ -97,6 +128,10 @@ export function useAgentModels(agentId: string | null | undefined): AgentModelsR
     state,
     models: state.kind === 'available' ? state.models : [],
     loading: state.kind === 'loading',
-    reload: () => setAttempt((n) => n + 1),
+    reload: () => {
+      // 必须先失效：否则 effect 重跑只会命中缓存，重试按钮变成 no-op。
+      if (agentId) invalidateAgentModels(agentId);
+      setAttempt((n) => n + 1);
+    },
   };
 }

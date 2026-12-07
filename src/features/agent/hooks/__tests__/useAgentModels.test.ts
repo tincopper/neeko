@@ -16,7 +16,7 @@ vi.mock('@/features/agent/api/agentApi', () => ({
   listAgentModels: (...args: unknown[]) => listAgentModels(...args),
 }));
 
-const { useAgentModels } = await import('../useAgentModels');
+const { useAgentModels, invalidateAgentModels } = await import('../useAgentModels');
 
 const model = (id: string) => ({ id, name: id });
 const available = (ids: string[]) => ({
@@ -26,6 +26,8 @@ const available = (ids: string[]) => ({
 
 beforeEach(() => {
   listAgentModels.mockReset();
+  // 模块级请求缓存跨用例共享 —— 每个用例从干净状态开始。
+  invalidateAgentModels();
 });
 
 describe('useAgentModels', () => {
@@ -112,5 +114,51 @@ describe('useAgentModels', () => {
     resolveA(available(['a-only']));
     await new Promise((r) => setTimeout(r, 0));
     expect(result.current.models.map((m) => m.id)).toEqual(['b-only']);
+  });
+});
+
+describe('useAgentModels — 请求共享（同一 agent 只有一条事实）', () => {
+  it('should request the catalog once for concurrent consumers', async () => {
+    listAgentModels.mockResolvedValue(available(['a']));
+    const first = renderHook(() => useAgentModels('claude-code'));
+    const second = renderHook(() => useAgentModels('claude-code'));
+
+    await waitFor(() => expect(first.result.current.models).toHaveLength(1));
+    await waitFor(() => expect(second.result.current.models).toHaveLength(1));
+    expect(listAgentModels).toHaveBeenCalledTimes(1);
+  });
+
+  it('should let a later mount reuse the cached catalog', async () => {
+    listAgentModels.mockResolvedValue(available(['a']));
+    const first = renderHook(() => useAgentModels('claude-code'));
+    await waitFor(() => expect(first.result.current.models).toHaveLength(1));
+    first.unmount();
+
+    const second = renderHook(() => useAgentModels('claude-code'));
+    await waitFor(() => expect(second.result.current.models).toHaveLength(1));
+    expect(listAgentModels).toHaveBeenCalledTimes(1);
+  });
+
+  it('should refetch after reload (reload invalidates the cache)', async () => {
+    listAgentModels.mockResolvedValue(available(['a']));
+    const { result } = renderHook(() => useAgentModels('claude-code'));
+    await waitFor(() => expect(result.current.models).toHaveLength(1));
+
+    listAgentModels.mockResolvedValue(available(['a', 'b']));
+    result.current.reload();
+    await waitFor(() => expect(result.current.models).toHaveLength(2));
+    expect(listAgentModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('should not cache failures (a later mount retries)', async () => {
+    listAgentModels.mockRejectedValueOnce(new Error('ipc broke'));
+    const first = renderHook(() => useAgentModels('claude-code'));
+    await waitFor(() => expect(first.result.current.state.kind).toBe('error'));
+    first.unmount();
+
+    listAgentModels.mockResolvedValueOnce(available(['a']));
+    const second = renderHook(() => useAgentModels('claude-code'));
+    await waitFor(() => expect(second.result.current.models).toHaveLength(1));
+    expect(listAgentModels).toHaveBeenCalledTimes(2);
   });
 });
