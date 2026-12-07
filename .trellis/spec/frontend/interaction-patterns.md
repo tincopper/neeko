@@ -1033,3 +1033,24 @@ shared/inputs/insertPorts.ts   ←── ① 指针所在端口（dragover 记�
 **外部文件拖入**（Finder / 资源管理器 → 窗口）全仓零 `onDragDropEvent` 监听，
 `dragDropEnabled` 默认 true 由 Tauri 在 WKWebView 层接管 ⇒ 静默无反应。
 要支持需窗口级事件接线，并与内部 HTML5 拖拽的互斥策略一起定。
+
+## 编辑器选中 AI：胶囊 ⇄ 面板（两级 Esc，2026-12-07）
+
+选中代码后的 AI 入口是**两态单事实源**：`useSelectionAiController` 的 `aiPanelOpen`（经
+`useFileEditorState.selectionAi.panelOpen` 暴露）同时由点击胶囊与 `⌘K` / `Ctrl+K` 写入，
+容器 `SelectionToolbar` 只按它切换「胶囊 / 面板」。
+
+- **`⌘K` 只在选区非空时拦截**：keymap 处理器经稳定 ref（`askSelectionRef`）注入
+  `useEditorExtensions`，空选区返回 `false` —— 处理器若直接进 memo 依赖，会按选区变化反复
+  `reconfigure` 整个扩展世界。
+- **Esc 两级**：面板开 → 收起回胶囊（选区保留）；胶囊态 → 关闭（清选区）。面板内 Esc 自己
+  `preventDefault()`，容器挂在 `document` 的监听据 `defaultPrevented` 让路，避免一次按键降两级。
+  收起后焦点回到编辑器，第二级 Esc 不经过面板 DOM，所以必须有文档级监听。
+  反过来，**所有 document 级 Esc 消费者都有让路义务**：监听首行 `if (e.defaultPrevented) return;`
+  （先例 `ProjectSwitcherItem`）。否则一次 Esc 会同时关掉弹出层与其下的面板。
+- **Esc 的归属按焦点上下文判定，不按「工具条是否可见」**：焦点在工具条内或代码编辑器里
+  （`.cm-editor`）才由选区工具条处理；焦点在其它文本控件（Chat composer、搜索框、终端）必须
+  让路。判据复用 `isEditableKeyboardTarget`（它已把 CodeMirror 排除在「可编辑控件」之外），
+  不另写第三份。否则用户在 Chat 输入框按 Esc 会顺带关掉选区工具条并抢走焦点。
+- **面板内失败不静默**：派发返回 `{ ok: false, error }` 时面板保留并内联展示；成功由宿主
+  写回偏好、关闭面板并清选区。

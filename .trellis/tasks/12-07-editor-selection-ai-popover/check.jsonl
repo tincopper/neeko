@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "质量门禁与 check:quick 覆盖面"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件体积与结构审查"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "持久化与影子副本审查"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "测试覆盖与独立性审查"}

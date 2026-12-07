@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件拆分、300 行 ratchet、阈值常量导出"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "Store 快照模式、render 期状态重置、effect 规则"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "zustand persist + partialize 偏好、Workspace 单源、红线 17"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "弹层/快捷键/焦点交互约定"}
+{"file": ".trellis/spec/frontend/design-tokens.md", "reason": "面板配色与 token 使用"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Vitest + RTL 测试层级与 mock 策略"}

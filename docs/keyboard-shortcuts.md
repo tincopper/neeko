@@ -42,6 +42,20 @@
 | 删除行 | `⌘⇧K` / `Ctrl+Shift+K` |
 | 跳定义 | `⌘/Ctrl + 点击`（保留；⌘ 不再加光标） |
 
+### 选中代码 → Ask AI（编辑器内）
+
+选中非空文本后出现紧凑胶囊（`✦ Ask AI │ 复制 │ 关闭`）；键盘入口与展开/发送键位：
+
+| 动作 | 绑定 |
+| --- | --- |
+| 展开 Ask AI 面板（选中代码后） | `⌘K` / `Ctrl+K`（**仅选区非空时**拦截，空选区保留默认行为） |
+| 发送输入的问题 | `⌘↵` / `Ctrl+↵` |
+| 收起面板回到胶囊 → 再按一次关闭工具栏 | `Esc`（两级；第一级保留选区） |
+
+> 实现落点：`src/features/editor/selection-ai/askSelectionKeymap.ts`（`Mod-k`，经
+> `useEditorExtensions` 的 keymap 装配，处理器走稳定 ref）+ `SelectionToolbar` 的两态容器。
+> 面板内目标 / Agent / 模型选择与「自动发送」开关见 `components/selection-ai/`。
+
 **缩进宽度**：打开文件时检测现有缩进（Tab / 2 / 4 / 8 空格）；检测不出时按语言惯例兜底
 （Java/Rust/Python 等 4 空格，Go/Makefile 用 Tab，其余 2 空格）。不做 `.editorconfig`。
 

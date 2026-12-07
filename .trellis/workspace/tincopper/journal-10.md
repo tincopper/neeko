@@ -1052,3 +1052,104 @@ IDEA 级接口↔实现导航与 gutter 分层；设备实测推翻 4 个假设�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 540: 编辑器选中 AI 弹窗重设计（Agent/模型选择）
+<!-- trellis-session: v=2 fp=72d9799114505f80 -->
+
+**Date**: 2026-12-07
+**Task**: 编辑器选中 AI 弹窗重设计（Agent/模型选择）
+**Branch**: `main`
+
+### Summary
+
+选中代码改为胶囊⇄面板：支持派发到已有 CLI 终端/已有 Chat/新建 Chat(Agent+模型)/新建终端，偏好按项目持久化
+
+### Main Changes
+
+- 新增 selection-ai 派发层（目标 union、默认目标回落、dispatchSelectionAi）、selectionAiPrefs 持久化、Agent Chat pendingPrompt 投递与消费 hook、SelectionAiTrigger/Panel/DispatchTargetPicker 组件
+- terminalRouting 新增 agentCliTabs；insertToTerminalTarget 支持 submit（复用 pasteIntoAgent 两笔协议）；ProjectSwitcherItem 的 Esc 增加 defaultPrevented 让路
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 18/18 护栏通过，0 违规 / 0 失效；新增 31+ 条单测（目标回落、投递幂等、面板键盘、模型四态、偏好 rehydrate）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 手动 pnpm tauri dev 验证 4 种目标 + 自动发送开关 + 重启偏好恢复；后台 streaming tab 的自动发送边界另开任务
+
+
+## Session 541: 选中 AI 弹窗：审查问题清单优化
+<!-- trellis-session: v=2 fp=78bad9ba6db63852 -->
+
+**Date**: 2026-12-07
+**Task**: 选中 AI 弹窗：审查问题清单优化
+**Branch**: `main`
+
+### Summary
+
+按第一性原理修复审查遗留：模型目录请求共享、Esc 按焦点归属、终端 tab 单快照分类、重复计算与卸载守卫
+
+### Main Changes
+
+- useAgentModels 增加进程内请求缓存与失效口（invalidateAgentModels / fetchAgentModels），消除同一 agent 的重复 IPC；缓存失败不粘住，reload 先失效
+- terminalRouting 新增 categorizeSessionTabs（一次快照派生全序/agentCli/agentChat），谓词与 isFallback 单源；候选改纯视觉序，仲裁保持激活优先
+- SelectionToolbar 的 Esc 改按焦点上下文判定（复用 isEditableKeyboardTarget），焦点在 Chat/搜索框/终端时让路；收起/关闭后焦点回编辑器
+- useSelectionAiController 合并 onAsk/onQuickAction 为 runDispatch；DispatchTargetPicker 分组选项只算一次、模型 key 用 modelKeyOf；SelectionAiPanel 增加卸载守卫
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 新增 8 条测试（请求共享 4、Esc 焦点 2、候选顺序 1、面板守卫覆盖既有）；pnpm check:quick 18/18 护栏通过，0 违规
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 手动 pnpm tauri dev 验证四种目标 / 自动发送 / 偏好恢复；后台 streaming tab 边界另开任务
+
+
+## Session 542: 选中 AI 投递时机修复：等 agent TUI 就绪再发送
+<!-- trellis-session: v=2 fp=be4bda0c0d2bb0f8 -->
+
+**Date**: 2026-12-07
+**Task**: 选中 AI 投递时机修复：等 agent TUI 就绪再发送
+**Branch**: `main`
+
+### Summary
+
+修复 initialPrompt 在 pi/claude 等 TUI 启动完成前投递、消息被 shell 吃掉的问题；统一消息发送协议
+
+### Main Changes
+
+- 新增 waitForAgentReady（启动命令后出现新 PTY 输出且静默 500ms 视为就绪，20s 超时兜底）；TerminalViewBase 的 writeChunk 维护输出探针并传给自动拉起
+- new-cli 启动形态改用 planAgentSessionLaunch（prefill / typed），headless CLI 不再拼一次性 -p 命令；useEditorAgentActions.sendToAgent 改走 insertToTerminalTarget({submit:true})
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 新增 agentAutoLaunch 就绪判定 4 例、useEditorAgentActions 3 例；更新 TerminalViewBase.initialPrompt（模拟启动输出）、DiffViewReview（新协议断言）；check:quick 18/18 通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用真实 pi 验证：new-cli 打开后消息在 TUI 就绪后进入输入框并可继续对话

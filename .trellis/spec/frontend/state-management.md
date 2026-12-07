@@ -3269,6 +3269,29 @@ TerminalTabData.initialPrompt?: string
    下一次挂载重试一次，比静默丢掉一条指令好。
 6. **`taskCommand` 与 `initialPrompt` 互斥**：有 `taskCommand` 时 PTY 直接跑命令、没有可打字的
    TUI，端口把 `initialPrompt` 丢掉（不是"两个都发"）。
+7. **投递正文必须等 TUI 就绪，不能用固定延时**：启动命令 `pi\r` 发出 ≠ TUI 可接收输入
+   （`pi` 启动要加载插件，输出持续数秒；此前写完命令 150ms 就投递，bracketed paste 落进
+   shell，用户看到裸 `^[[200~…` 且消息丢失）。就绪的判据是**启动命令之后出现过新 PTY 输出，
+   且随后静默满 `AGENT_READY_QUIET_MS`（500ms）**；`AGENT_READY_TIMEOUT_MS`（20s）兜底，
+   超时仍投递一次，绝不让指令永久悬挂。探针由 `TerminalViewBase` 的 `writeChunk`
+   （输出唯一入口）维护（零长度 chunk 不算输出）。实现与判据：
+   `terminal/utils/agentAutoLaunch.ts` 的 `waitForAgentReady` +
+   `utils/__tests__/agentAutoLaunch.test.ts`（持续输出不判就绪、静默窗口、超时）。
+8. **「提交已运行 CLI 的输入」也必须两笔**：`insertToTerminalTarget(..., { submit: true })`
+   （编辑器选中 AI 动作的终端目标）复用 `pasteIntoAgent` —— bracketed 正文 → 150ms → 单独 `\r`。
+   禁止一次写 `text + '\r'`：正文含换行时 TUI 会在第一个换行处提交，多行问题只剩第一行；
+   也禁止把 `\r` 塞进 bracketed 包裹（包裹内回车只是粘贴正文，不会提交）。
+   判据：`features/terminal/components/__tests__/terminalRouting.test.ts` 的
+   `submit: true → bracketed 正文一笔，150ms 后回车单独一笔`。
+   **所有「发消息给已运行 agent」的入口都走它**：选区 AI 的 `cli-terminal` 目标、
+   诊断 AI 动作、diff 评审（`useEditorAgentActions.sendToAgent`）。历史上那三处各写
+   一次 `` `${message}\r` ``，多行 diff 正文会被 TUI 在第一个换行处提前提交。
+9. **新开终端必须选启动形态**：编辑器 AI 的 `new-cli` 与诊断路径复用
+   `planAgentSessionLaunch`（`editor/selection-ai/agentTerminalLaunch.ts`），不直接
+   `buildAgentPromptCommand` —— 后者对 headless CLI（`pi -p` / `claude --bare -p`）会拼出
+   「跑完即退、无法继续对话」的命令。`prefill` → `taskCommand`；`typed` → `initialPrompt`
+   （终端域挂载后投递）。判据：`agentTerminalLaunch.test.ts` 的 headless 用例断言
+   `initialPrompt: 'fix it'` 且**没有** `taskCommand`。
 
 ### 4. Validation & Error Matrix
 
@@ -3291,3 +3314,98 @@ TerminalTabData.initialPrompt?: string
   两个都给时 `taskCommand` 赢。
 - `features/terminal/components/__tests__/TerminalViewBase.initialPrompt.test.tsx`：
   `pi\r` → bracketed paste 正文 → 单独 `\r` → 回调一次；有 `taskCommand` / 无 `tabAgentId` 时零写入。
+
+## 场景：编辑器 AI 动作投递到 Agent Chat（2026-12-07）
+
+### 1. Scope / Trigger
+
+- Trigger：编辑器选区面板要让用户把 AI 动作发到「已打开的 Chat」「新建 Chat（指定 Agent+模型）」。
+  既有投递 `insertAgentInput` 经 **composer 注册表**，只对**已挂载**的 composer 有效；而
+  `PaneContent` 只渲染每组激活 tab ⇒ 后台 tab 的 composer 根本不在注册表里，投递返回 false。
+  新建 tab 更不存在「挂载后再投递」的入口。
+- Scope：`src/shared/types/tab.ts`（`AgentChatTabData.pendingPrompt`）、
+  `src/features/agent-chat/api/deliverChatPrompt.ts`、
+  `src/features/agent-chat/hooks/usePendingPromptConsumer.ts`、
+  `src/features/editor/selection-ai/dispatchSelectionAi.ts`。
+
+### 2. Signatures
+
+```ts
+// tab data（一次性；`AGENT_CHAT_DATA_FIELDS` 的 `clear` 规则）
+AgentChatTabData.pendingPrompt?: { text: string; autoSend: boolean; nonce: string }
+
+deliverChatPrompt(session, tabId, { text, autoSend }): boolean   // mergeTabData + activateTab
+mintPendingPrompt(text, autoSend): AgentChatPendingPrompt        // nonce 的唯一铸造点
+```
+
+### 3. Contracts
+
+1. **投递写在 tab data 上，不写注册表**：注册表只回答「现在有没有人接住」，而 Chat 的输入框
+   随激活状态挂载/卸载 —— 用它做投递会把「tab 存在但未激活」误判为失败。`pendingPrompt` 是
+   持久在 tab 上的一次性指令，激活后由消费方取走。
+2. **单一消费点**：`usePendingPromptConsumer` 在 `AgentChatTabView` 挂载期间消费；条件同时满足才动手
+   —— pending 存在、composer 编辑器已登记（`getComposerEditor`）、模型已落定（无 `modelId` /
+   已选中目标 / 目录非 loading）、store 里的 `nonce` 仍匹配。
+3. **nonce 幂等**：消费前按 nonce 校验、消费后清空；StrictMode 双挂载与快速激活切换都不会重复发送。
+4. **`autoSend: false` 只预填**；`streaming` 中即使 `autoSend` 也只预填（不丢弃、不排队）。
+5. **模型目录用「落定 agent」询问**：`useAgentModels(selectedAgent.id)`，不是 tab data 里可能为空的
+   `agentId` —— 用意图值会把新建 tab 判成 `unsupported`，模型落定条件失真（quality §14）。
+   多个消费者（聊天、翻译、选区面板）共享同一目录：请求级缓存在 `useAgentModels`
+   （`fetchAgentModels`，同一 agent 只发一次 IPC，失败不缓存；`invalidateAgentModels`
+   是唯一失效口，`reload()` 先失效再重取）。**不要**让上层把 catalog 逐层下传。
+   单测共享模块缓存 → 每个用例前 `invalidateAgentModels()`。
+6. **未指定 Agent 的 new-chat 不透传 `modelId`**：否则会把上一个 agent 的模型 id 写进新会话。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 风险 |
+| --- | --- | --- |
+| 目标 tab 未激活 | 投递成功，激活后消费 | 用注册表投递 ⇒ 静默 false |
+| Chat 正在输出 + autoSend | 只预填 | 丢弃 = 用户消息消失 |
+| 模型目录 loading → available | 等到落定再消费 | 抢跑 = 用默认模型发送 |
+| 模型目录 error | 视为已落定，用 agent 默认模型发送 | 永远不消费 = 面板看似无效 |
+| StrictMode 双挂载 | nonce 只消费一次 | 重复发送两条一样的消息 |
+
+### 5. Tests Required
+
+- `features/agent-chat/api/__tests__/deliverChatPrompt.test.ts`：写入 + 激活；目标不存在 / 非 chat 返回 false。
+- `features/agent-chat/hooks/__tests__/usePendingPromptConsumer.test.ts`：插入、autoSend 提交、
+  streaming 只预填、nonce 幂等、模型未落定不消费、目录 agent 用落定值。
+- `features/editor/selection-ai/__tests__/dispatchSelectionAi.test.ts`：四种目标各自调对端口；
+  new-chat 的 `agentId` 为空时不透传 `modelId`。
+- `shared/store/__tests__/editorStore.test.ts`：`pendingPrompt` 写入可读回、显式 `undefined` 清除
+  （变异验证：删 `clear` 规则 ⇒ 红）。
+
+## 场景：终端 tab 空间的单快照分类（2026-12-07）
+
+### 1. Scope / Trigger
+
+- Trigger：编辑器选区 AI 的目标候选需要「全部 tab 的视觉序 + Agent CLI 终端 + agent-chat」三份视图。
+  初版分别调 `agentCliTabs`、`foregroundAgentChatTabs`、`selectOrderedTabs` → 三次 store 读、
+  两次排序，且「前台置顶」混进了应当纯视觉序的候选列表。
+
+### 2. Signatures
+
+```ts
+// src/features/terminal/components/terminalRouting.ts（经 `@/features/terminal` 门面）
+categorizeSessionTabs(session): {
+  ordered: ForegroundTarget[];   // 全部 tab，纯视觉序（布局 tabIds）
+  agentCli: ForegroundTarget[];  // 同序 filter
+  agentChat: ForegroundTarget[]; // 同序 filter
+}
+```
+
+### 3. Contracts
+
+1. **一次 store 读取、一次排序**：`sessionTabSpace` 是唯一快照；三类视图都是它的派生，
+   调用方不再自读 store、不自带 `sort`。
+2. **两种顺序语义不可混用**：候选列表用**纯视觉序**（下拉里不能因「当前激活」跳序）；
+   「消息该落到哪个」用 `foregroundAgentCliTab`（**激活优先**，内部 `pickFirst`）。
+3. **谓词单源**：`isAgentCliTab`（terminal + `agentId !== null`）与 `isAgentChatTab`
+   只在本文件定义，其他入口从 `categorizeSessionTabs` 派生。
+4. **`isFallback` 只此一处计算**（`foregroundTargetOf`）；派发器不得自己比较 activeTabId。
+
+### 4. Tests Required
+
+- `terminalRouting.test.ts`：候选按纯视觉序 + `foregroundAgentCliTab` 激活优先；跨 session 隔离；
+  `categorizeSessionTabs` 三类视图同序。

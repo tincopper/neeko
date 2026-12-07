@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 539
-- **Last Active**: 2026-12-06
+- **Total Sessions**: 542
+- **Last Active**: 2026-12-07
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1054 | Active |
+| `journal-10.md` | ~1155 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,9 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 542 | 2026-12-07 | 选中 AI 投递时机修复：等 agent TUI 就绪再发送 | - | `main` |
+| 541 | 2026-12-07 | 选中 AI 弹窗：审查问题清单优化 | - | `main` |
+| 540 | 2026-12-07 | 编辑器选中 AI 弹窗重设计（Agent/模型选择） | - | `main` |
 | 539 | 2026-12-06 | editor interface↔implementation navigation (P0-P2) | `1a39e82b`, `751028ec`, `7a7aab2e`, `c7791597`, `487190d0`, `66390e28`, `451cf740` | `main` |
 | 538 | 2026-12-04 | 编辑器体验治理收尾：规范审查与死代码清理 | - | `main` |
 | 537 | 2026-12-04 | 回车缩进：语法优先 + 结构兜底 | - | `main` |
