@@ -1,0 +1,238 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import { CloseIcon } from '@/shared/components/icons';
+import { Switch, Textarea } from '@/ui';
+
+import type {
+  DispatchSelectionAiResult,
+  SelectionAiQuickAction,
+} from '../../selection-ai/dispatchSelectionAi';
+import type { AiDispatchTarget } from '../../selection-ai/dispatchTarget';
+
+import CopyActionButton from './CopyActionButton';
+import DispatchTargetPicker from './DispatchTargetPicker';
+
+/** 派发结果 = 宿主端口的结果类型，**不另立同形接口**（两份必然漂移）。 */
+export type SelectionAiResult = DispatchSelectionAiResult;
+
+export type { SelectionAiQuickAction };
+
+/** textarea 自动增高的上限（约 6 行）。 */
+const MAX_TEXTAREA_HEIGHT = 144;
+
+export interface SelectionAiPanelProps {
+  top: number;
+  left: number;
+  /** 选区位置标签（`path:start-end`，由调用方派生）。 */
+  selectionLabel: string;
+  targets: AiDispatchTarget[];
+  defaultTarget: AiDispatchTarget;
+  defaultAutoSend: boolean;
+  labelOf: (target: AiDispatchTarget) => string;
+  onAsk: (
+    target: AiDispatchTarget,
+    question: string,
+    autoSend: boolean,
+  ) => Promise<SelectionAiResult>;
+  onQuickAction: (
+    action: SelectionAiQuickAction,
+    target: AiDispatchTarget,
+    autoSend: boolean,
+  ) => Promise<SelectionAiResult>;
+  /** Esc 第一级：收起回胶囊（保留选区）。 */
+  onCollapse: () => void;
+  /** ✕ / 关闭：清掉选区。 */
+  onClose: () => void;
+  onCopySelection: () => void;
+}
+
+function isChatTarget(target: AiDispatchTarget): boolean {
+  return target.kind === 'chat-tab' || target.kind === 'new-chat';
+}
+
+const QUICK_ACTION_LABELS: Record<SelectionAiQuickAction, string> = {
+  explain: 'Explain',
+  review: 'Review',
+  fix: 'Fix',
+};
+
+/**
+ * 选中 AI 的展开面板（设计 §6）。
+ *
+ * 只做交互与本地草稿状态：目标/Agent/模型草稿在这里，**消息构造与派发归宿主**；
+ * 失败时宿主返回 `{ ok: false, error }`，面板保留并把错误内联展示（R9）。
+ */
+const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
+  top,
+  left,
+  selectionLabel,
+  targets,
+  defaultTarget,
+  defaultAutoSend,
+  labelOf,
+  onAsk,
+  onQuickAction,
+  onCollapse,
+  onClose,
+  onCopySelection,
+}) => {
+  const [question, setQuestion] = useState('');
+  const [target, setTarget] = useState<AiDispatchTarget>(defaultTarget);
+  const [autoSend, setAutoSend] = useState(defaultAutoSend);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  /** 成功派发后宿主会卸载面板；异步回来时不再触碰已卸载组件。 */
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    // 打开即聚焦输入框（R2）。
+    textareaRef.current?.focus();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // 自动增高：先复位再按 scrollHeight 撑开，最多 6 行。
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
+  }, [question]);
+
+  const handleTargetChange = useCallback((next: AiDispatchTarget) => {
+    setTarget(next);
+    setError(null);
+  }, []);
+
+  const submitQuestion = useCallback(async () => {
+    const text = question.trim();
+    if (!text || busy) return;
+    setBusy(true);
+    const result = await onAsk(target, text, autoSend);
+    if (!mountedRef.current) return;
+    setBusy(false);
+    if (!result.ok) setError(result.error ?? '发送失败');
+  }, [question, busy, onAsk, target, autoSend]);
+
+  const runQuickAction = useCallback(
+    async (action: SelectionAiQuickAction) => {
+      if (busy) return;
+      setBusy(true);
+      const result = await onQuickAction(action, target, autoSend);
+      if (!mountedRef.current) return;
+      setBusy(false);
+      if (!result.ok) setError(result.error ?? '发送失败');
+    },
+    [busy, onQuickAction, target, autoSend],
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onCollapse();
+      return;
+    }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void submitQuestion();
+    }
+  };
+
+  const canSend = question.trim().length > 0 && !busy;
+
+  return (
+    <div
+      className="fixed z-[9999] w-[420px] rounded-lg bg-bg-tertiary border border-border shadow-xl"
+      style={{ top, left }}
+      role="dialog"
+      aria-label="Ask AI"
+    >
+      <div className="flex items-center justify-between px-3 pt-2 pb-1">
+        <span className="text-[0.72em] text-text-muted font-mono truncate" title={selectionLabel}>
+          {selectionLabel}
+        </span>
+        <button
+          className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover transition"
+          onClick={onClose}
+          title="Close"
+          aria-label="Close"
+        >
+          <CloseIcon size={14} />
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1 px-2 pb-1.5">
+        {(['explain', 'review', 'fix'] as const).map((action) => (
+          <button
+            key={action}
+            className="px-2 py-1 rounded text-xs text-text-primary hover:bg-bg-hover font-medium transition disabled:opacity-50"
+            onClick={() => void runQuickAction(action)}
+            disabled={busy}
+          >
+            {QUICK_ACTION_LABELS[action]}
+          </button>
+        ))}
+        <span className="w-px h-4 bg-border mx-1" />
+        <CopyActionButton onCopySelection={onCopySelection} />
+      </div>
+
+      <div className="px-2 pb-2">
+        <Textarea
+          ref={textareaRef}
+          aria-label="Question"
+          placeholder="Ask about the selected code…"
+          className="min-h-[56px] max-h-[144px] resize-none text-xs py-1.5"
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+      </div>
+
+      {error !== null && (
+        <div
+          className="mx-2 mb-2 px-2 py-1 rounded bg-accent-red/10 border border-accent-red/30 text-[0.72em] text-accent-red"
+          role="alert"
+        >
+          {error}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 px-2 pb-2 border-t border-border pt-2">
+        <DispatchTargetPicker
+          targets={targets}
+          value={target}
+          onChange={handleTargetChange}
+          labelOf={labelOf}
+        />
+        <div className="flex items-center justify-between gap-2">
+          {isChatTarget(target) ? (
+            <div className="flex items-center gap-1.5 text-[0.72em] text-text-muted">
+              <Switch
+                aria-label="Auto send"
+                checked={autoSend}
+                onCheckedChange={setAutoSend}
+                className="scale-75 origin-left"
+              />
+              <span>Auto send</span>
+            </div>
+          ) : (
+            <span />
+          )}
+          <button
+            className="px-2.5 py-1 rounded bg-accent-blue text-text-on-accent text-xs font-medium hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed"
+            onClick={() => void submitQuestion()}
+            disabled={!canSend}
+            aria-label="Send"
+          >
+            Send
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default React.memo(SelectionAiPanel);

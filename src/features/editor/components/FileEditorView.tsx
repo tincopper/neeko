@@ -1,11 +1,11 @@
 import type { EditorView } from '@codemirror/view';
 import CodeMirror from '@uiw/react-codemirror';
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 
 import type { AppTheme, FileTab } from '@/shared/types';
-import type { EditorAction } from '@/shared/utils/agentPrompt';
 import { MarkdownPreview } from '@/ui';
 
+import type { SelectionAiPanelBinding } from '../hooks/useSelectionAiController';
 import { isTranslatableFile } from '../translation/useDocumentTranslation';
 import type { PreviewMode } from '../types';
 
@@ -62,12 +62,9 @@ interface FileEditorViewProps {
   onKeepEdits: () => void;
   onReload: () => void;
   callbacks: FileEditorViewCallbacks;
-  /** SelectionToolbar */
+  /** SelectionToolbar：胶囊 ⇄ 面板。几何 + 复制回调由视图追加，其余由控制器绑定。 */
   toolbarPos: { top: number; left: number } | null;
-  onToolbarAction: (action: EditorAction, question?: string) => void;
-  onToolbarClose: () => void;
-  pendingAgentName: string | null;
-  onCreateAgentTab: () => void;
+  selectionAi: SelectionAiPanelBinding;
   /** 复制选中文本（SelectionToolbar 的剪贴板动作，宿主注入）。 */
   onCopySelection: () => void;
 }
@@ -102,10 +99,7 @@ function FileEditorView({
   onReload,
   callbacks,
   toolbarPos,
-  onToolbarAction,
-  onToolbarClose,
-  pendingAgentName,
-  onCreateAgentTab,
+  selectionAi,
   onCopySelection,
 }: FileEditorViewProps) {
   const showPreview = (isMd || isHtml || isSvg || isJson) && previewMode === 'preview';
@@ -132,6 +126,15 @@ function FileEditorView({
           }
         : null,
     [canEdit, showPreview, tab.workspace.projectId, editorViewRef, currentContent],
+  );
+
+  /**
+   * 收起 / 关闭选区 AI 后把焦点还给编辑器（设计 §6）—— 面板卸载时浏览器会把焦点丢到
+   * body，用户下一键就落空。视图层持有 EditorView，所以这条接线归这里。
+   */
+  const handleRequestEditorFocus = useCallback(
+    () => editorViewRef.current?.focus(),
+    [editorViewRef],
   );
 
   return (
@@ -226,12 +229,9 @@ function FileEditorView({
         visible={toolbarPos !== null && !showPreview && !externallyModified}
         top={toolbarPos?.top ?? 0}
         left={toolbarPos?.left ?? 0}
-        onAction={onToolbarAction}
-        onClose={onToolbarClose}
-        needsAgentTab={pendingAgentName !== null}
-        agentName="Agent"
-        onCreateTab={onCreateAgentTab}
         onCopySelection={onCopySelection}
+        {...selectionAi}
+        onRequestEditorFocus={handleRequestEditorFocus}
       />
     </div>
   );

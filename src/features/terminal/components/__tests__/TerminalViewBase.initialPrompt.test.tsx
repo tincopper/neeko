@@ -97,14 +97,27 @@ function makeStrategy(cache: Map<string, CacheEntry>): TerminalStrategy {
   };
 }
 
-/** drain long-poll 永久挂起（等价后端「暂无数据」）。 */
+/**
+ * 后端替身：**首笔 drain 返回一段启动输出（banner），之后长轮询永久挂起**。
+ *
+ * 自动拉起在「启动命令之后出现新输出、再静默 `AGENT_READY_QUIET_MS`」才投递正文
+ * （TUI 就绪的可观测近似）。没有这段 banner 就等于 TUI 从未启动 —— 投递只会发生在
+ * 20s 超时兜底之后，本文件的 2s 断言会失败。
+ */
 function mockBackend(): void {
+  let sentBanner = false;
+  const banner = new TextEncoder().encode('pi banner').buffer;
   invokeMock.mockImplementation((cmd: string) => {
     switch (cmd) {
       case 'terminal_drain_wait':
-        return new Promise<ArrayBuffer>(() => {});
       case 'terminal_drain':
-        return Promise.resolve(new ArrayBuffer(0));
+        if (!sentBanner) {
+          sentBanner = true;
+          return new Promise<ArrayBuffer>((resolve) => setTimeout(() => resolve(banner), 20));
+        }
+        return cmd === 'terminal_drain'
+          ? Promise.resolve(new ArrayBuffer(0))
+          : new Promise<ArrayBuffer>(() => {});
       default:
         return Promise.resolve(undefined);
     }

@@ -243,6 +243,23 @@ export interface AgentChatTabData {
    * design §4）。显式写 `undefined` = 清空草稿。
    */
   composerDoc?: ComposerDocJson;
+  /**
+   * 外部投递的一次性 prompt（编辑器选中 AI 动作）。被 composer 消费后清空。
+   *
+   * `nonce` 让消费幂等：StrictMode 双挂载 / 并发消费者读到同一条时，只有与当前
+   * store 值 `nonce` 相同的那次才执行，执行后清空。可选的字段，旧持久化 tab data
+   * 没有它 → 无影响。
+   */
+  pendingPrompt?: AgentChatPendingPrompt;
+}
+
+/** 投递给 agent-chat composer 的一次性 prompt。 */
+export interface AgentChatPendingPrompt {
+  text: string;
+  /** true = 消费时立即提交；false = 只预填。 */
+  autoSend: boolean;
+  /** 投递身份（幂等判据，每次投递唯一）。 */
+  nonce: string;
 }
 
 export type TabData =

@@ -308,16 +308,16 @@ export default React.memo(function TerminalViewBase({
           onSessionReadyVal?.();
           onSessionCreated?.(sessionId);
 
-          // taskCommand 已设置（如 resume）/ 接回既有会话时，跳过 auto-launch。
-          // 动作本体在 `utils/agentAutoLaunch`（三笔写入的顺序是契约，见那个文件）。
+          // taskCommand / 接回既有会话时跳过 auto-launch；动作本体见 `utils/agentAutoLaunch`。
+          const outputActivity = { last: 0 };
           if (tabAgentId && !taskCommand && !attached) {
-            const sessionId = () => entry.sessionId;
             scheduleAgentAutoLaunch({
               agentId: tabAgentId,
-              sessionId,
+              sessionId: () => entry.sessionId,
               initialPrompt,
               onInitialPromptConsumed,
               delayMs: agentDelayMsVal,
+              outputActivity,
             });
           }
 
@@ -371,6 +371,7 @@ export default React.memo(function TerminalViewBase({
           const writeChunk = (chunk: ArrayBuffer) => {
             const raw = new Uint8Array(chunk);
             const bytes = outputFilterVal ? (outputFilterVal(raw) as Uint8Array) : raw;
+            if (bytes.length > 0) outputActivity.last = Date.now();
             pendingWrites.current += 1;
             try {
               term.write(bytes, () => {

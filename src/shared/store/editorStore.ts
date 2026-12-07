@@ -118,6 +118,7 @@ const AGENT_CHAT_DATA_FIELDS: Record<Exclude<keyof AgentChatTabData, 'kind'>, Me
   resumeConversationId: 'clear',
   resumeNativeSessionId: 'clear',
   composerDoc: 'clear',
+  pendingPrompt: 'clear',
 };
 
 /**

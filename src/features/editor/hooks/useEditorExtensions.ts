@@ -34,6 +34,11 @@ import { mouseClickGuard } from '@/shared/utils/codemirrorMouseClickGuard';
 
 import { breakpointLineNumberMarkers } from '../gutter/breakpointLineNumberMarkers';
 import { documentFileName } from '../language/documentFile';
+import {
+  askSelectionKeyBinding,
+  NO_ASK_SELECTION,
+  type AskSelectionHandlerRef,
+} from '../selection-ai/askSelectionKeymap';
 
 interface UseEditorExtensionsParams {
   fontFamily: string;
@@ -71,6 +76,12 @@ interface UseEditorExtensionsParams {
    * （`gutter/runnableLine.ts` → `commentSyntax` 数据表）。
    */
   fileName: string;
+  /**
+   * ⌘K / Ctrl+K 的处理器（ref 形态）。**必须**是稳定引用：本 memo 的依赖即
+   * CodeMirror 的扩展世界生命周期，把每次渲染新建的函数接进来会反复 reconfigure。
+   * 处理器在读到时返回 `false`（空选区）即让默认行为继续。
+   */
+  askSelectionRef?: AskSelectionHandlerRef;
 }
 
 /**
@@ -102,6 +113,7 @@ export function useEditorExtensions({
   indentUnit,
   fileName,
   handleLnClick,
+  askSelectionRef,
 }: UseEditorExtensionsParams) {
   // Create theme object (new reference triggers CodeMirror reconfigure)
   const cmTheme = useMemo(() => createCmTheme(fontFamily, fontSize), [fontFamily, fontSize]);
@@ -170,6 +182,8 @@ export function useEditorExtensions({
       keymap.of([
         // C4：Enter 必须排在 defaultKeymap 之前 —— 语法缩进优先，无规则时结构兜底。
         { key: 'Enter', run: insertNewlineWithStructuralIndent },
+        // 选中 AI：⌘K / Ctrl+K。处理器在空选区返回 false，让默认行为继续。
+        askSelectionKeyBinding(askSelectionRef ?? NO_ASK_SELECTION),
         ...closeBracketsKeymap,
         ...defaultKeymap,
         ...historyKeymap,
@@ -243,6 +257,7 @@ export function useEditorExtensions({
     docSyncExt,
     fileName,
     handleLnClick,
+    askSelectionRef,
     // 其余依赖变化时本闭包取的是最近一次渲染的 prop（useMemo 只在依赖变化时执行）。
   ]);
   /* eslint-enable react-hooks/exhaustive-deps */

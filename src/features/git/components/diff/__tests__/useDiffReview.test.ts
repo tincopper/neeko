@@ -6,10 +6,9 @@ import { useDiffReview } from '../useDiffReview';
 
 // ── 外部依赖 mock ──────────────────────────────────────────────────────────
 const sendToAgent = vi.hoisted(() => vi.fn());
-const clearPending = vi.hoisted(() => vi.fn());
 
 vi.mock('@/shared/hooks/useEditorAgentActions', () => ({
-  useEditorAgentActions: () => ({ sendToAgent, clearPending, pending: null }),
+  useEditorAgentActions: () => ({ sendToAgent }),
 }));
 
 // getProjectIdFromTab 读取 editorStore.getState().tabs；传 projectId 时不会触达
@@ -184,7 +183,7 @@ describe('useDiffReview', () => {
     expect(result.current.reviewPopover).toBe(false);
   });
 
-  // ── 无 agent 终端 → 通知 + 保留 pending ─────────────────────────────────
+  // ── 无 agent 终端 → 通知，且不清选区（选区由用户决定）─────────────────
   it('should_notify_and_keep_selection_when_no_agent_terminal', () => {
     sendToAgent.mockReturnValue(false);
     const clearSelection = vi.fn();
@@ -198,7 +197,6 @@ describe('useDiffReview', () => {
     expect(addNotification).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'warning', title: 'No agent terminal open' }),
     );
-    expect(clearPending).toHaveBeenCalledTimes(1);
     expect(clearSelection).not.toHaveBeenCalled();
   });
 

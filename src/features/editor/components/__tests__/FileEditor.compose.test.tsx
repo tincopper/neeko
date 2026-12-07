@@ -86,6 +86,12 @@ vi.mock('@/features/runner', async (importOriginal) => ({
 
 vi.mock('@/features/terminal', () => ({
   useTerminalTabs: () => ({ addTab: vi.fn(() => false) }),
+  // 选中 AI 派发目标枚举 / 派发的端口（本测试不触发，但模块级 import 需要符号存在）
+  agentCliTabs: () => [],
+  foregroundAgentChatTabs: () => [],
+  foregroundAgentCliTab: () => null,
+  categorizeSessionTabs: () => ({ ordered: [], agentCli: [], agentChat: [] }),
+  insertToTerminalTarget: () => ({ ok: false }),
 }));
 
 // 编辑器头的注释翻译按钮会拉取所选 agent 的模型列表；本测试是装配冒烟，

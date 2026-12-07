@@ -46,7 +46,7 @@ export function useDiffReview({
   selectedLines,
   clearSelection,
 }: UseDiffReviewParams) {
-  const { sendToAgent, clearPending } = useEditorAgentActions();
+  const { sendToAgent } = useEditorAgentActions();
   const currentProjectId = projectId || getProjectIdFromTab() || '';
 
   // AI review 自定义指令弹层（全文 review，右上角浮层）。
@@ -124,9 +124,8 @@ export function useDiffReview({
         return;
       }
       notifyNoAgentTerminal();
-      clearPending();
     },
-    [currentProjectId, sendToAgent, clearSelection, notifyNoAgentTerminal, clearPending],
+    [currentProjectId, sendToAgent, clearSelection, notifyNoAgentTerminal],
   );
 
   const handleReviewFull = useCallback(() => {

@@ -15,11 +15,13 @@ function mkSession(projectId: string) {
   return WorkspaceSession.of(projectId, null);
 }
 
-// 捕获 sendToTerminal 调用（agent 终端写入）
-const sendToTerminal = vi.hoisted(() => vi.fn());
+// 捕获 agent 终端写入 —— 唯一协议入口是 `insertToTerminalTarget({ submit: true })`
+// （bracketed 正文 + 独立回车），裸写 `message\r` 已废弃。
+const insertToTerminalTarget = vi.hoisted(() => vi.fn());
 
-vi.mock('@/features/terminal/components/terminalCommands', () => ({
-  sendToTerminal,
+vi.mock('@/features/terminal/components/terminalRouting', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/terminal/components/terminalRouting')>()),
+  insertToTerminalTarget,
 }));
 
 // useDiffData 在无 commands 时动态 import gitApi.getFileDiff
@@ -79,7 +81,8 @@ function seedAgentTab() {
 
 describe('DiffView AI review (sendToAgent path)', () => {
   beforeEach(() => {
-    sendToTerminal.mockReset();
+    insertToTerminalTarget.mockReset();
+    insertToTerminalTarget.mockReturnValue({ ok: true });
     getFileDiff.mockReset();
     getFileDiff.mockResolvedValue(diffResult);
     seedAgentTab();
@@ -102,10 +105,11 @@ describe('DiffView AI review (sendToAgent path)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Submit review' }));
 
-    expect(sendToTerminal).toHaveBeenCalledTimes(1);
-    const [session, message, tabId] = sendToTerminal.mock.calls[0];
+    expect(insertToTerminalTarget).toHaveBeenCalledTimes(1);
+    const [session, target, message, opts] = insertToTerminalTarget.mock.calls[0];
     expect(session).toEqual(expect.objectContaining({ projectId: 'p1', worktreePath: null }));
-    expect(tabId).toBe('agent-tab');
+    expect(target.tab.id).toBe('agent-tab');
+    expect(opts).toEqual({ submit: true });
     expect(message).toContain('review the changes in src/a.ts');
     expect(message).toContain('Custom instruction (highest priority):\nfocus on edge cases');
     expect(message).toContain('Diff:\n@@ -1,2 +1,2 @@');
@@ -134,10 +138,11 @@ describe('DiffView AI review (sendToAgent path)', () => {
     // 不输入指令，直接提交（点提交按钮）
     fireEvent.click(screen.getByRole('button', { name: 'Submit review' }));
 
-    expect(sendToTerminal).toHaveBeenCalledTimes(1);
-    const [session, message, tabId] = sendToTerminal.mock.calls[0];
+    expect(insertToTerminalTarget).toHaveBeenCalledTimes(1);
+    const [session, target, message, opts] = insertToTerminalTarget.mock.calls[0];
     expect(session).toEqual(expect.objectContaining({ projectId: 'p1', worktreePath: null }));
-    expect(tabId).toBe('agent-tab');
+    expect(target.tab.id).toBe('agent-tab');
+    expect(opts).toEqual({ submit: true });
     expect(message).toContain('review the selected changes in src/a.ts');
     expect(message).not.toContain('Custom instruction');
     // 选区模式只发选中行（Added 行 new-side 行号为 2），不带 hunk header 与未选中行
@@ -160,7 +165,7 @@ describe('DiffView AI review (sendToAgent path)', () => {
     fireEvent.click(screen.getByLabelText('Review this change'));
     fireEvent.click(screen.getByRole('button', { name: 'Submit review' }));
 
-    expect(sendToTerminal).not.toHaveBeenCalled();
+    expect(insertToTerminalTarget).not.toHaveBeenCalled();
     await waitFor(() => {
       const notifications = useNotificationStore.getState().notifications;
       expect(notifications.some((n) => n.title === 'No agent terminal open')).toBe(true);

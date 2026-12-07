@@ -3,6 +3,8 @@ import { selectActiveTabId, selectOrderedTabs } from '@/shared/store/editorTabSe
 import type { Tab } from '@/shared/types';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
+import { pasteIntoAgent } from '../utils/agentAutoLaunch';
+
 import { resolveTerminalEntryOfTab } from './terminalCache';
 import { pasteToTerminalSession } from './terminalCommands';
 
@@ -37,7 +39,7 @@ export interface ForegroundTarget {
 
 /** 本 session 的 tab 空间快照：**一次** store 读取同时给出有序序列与激活 tab。 */
 interface SessionTabSpace {
-  /** 视觉顺序（布局 left → right → pinned），且前台 tab 置顶。 */
+  /** 纯视觉顺序（布局 left → right → pinned）；「前台优先」只在 `pickFirst` 内判定。 */
   ordered: Tab[];
   activeTabId: string | null;
 }
@@ -55,21 +57,59 @@ function sessionTabSpace(session: WorkspaceSession): SessionTabSpace {
   const state = useEditorStore.getState();
   const ordered = selectOrderedTabs(state, session.key);
   const activeTabId = selectActiveTabId(state, session.key);
-  const active = ordered.find((t) => t.id === activeTabId);
-  return {
-    ordered: active ? [active, ...ordered.filter((t) => t.id !== active.id)] : ordered,
-    activeTabId,
-  };
+  return { ordered, activeTabId };
 }
 
-/** 在有序序列上取首个命中者，并算出它是不是前台（`isFallback` 只此一处算法）。 */
+/** 前台判定只此一处：`isFallback` 不是调用方各自算的。 */
+function foregroundTargetOf(space: SessionTabSpace, tab: Tab): ForegroundTarget {
+  return { tab, isFallback: tab.id !== space.activeTabId };
+}
+
+/**
+ * 在有序序列上取首个命中者：**当前激活 tab 优先**，否则纯视觉序首个。
+ *
+ * 等价于此前的「把激活 tab 置顶后 find」，但不改写 `space.ordered` ——
+ * 候选枚举需要的是**纯视觉序**（tab 栏顺序），两者不能混用一份数组。
+ */
 function pickFirst(
   space: SessionTabSpace,
   predicate: (tab: Tab) => boolean,
 ): ForegroundTarget | null {
-  const picked = space.ordered.find(predicate);
-  if (!picked) return null;
-  return { tab: picked, isFallback: picked.id !== space.activeTabId };
+  const active = space.ordered.find((t) => t.id === space.activeTabId);
+  const picked = active && predicate(active) ? active : space.ordered.find(predicate);
+  return picked ? foregroundTargetOf(space, picked) : null;
+}
+
+/** agent 目标的谓词只此一处（前台仲裁与候选枚举共用）。 */
+const isAgentCliTab = (tab: Tab): boolean =>
+  tab.data.kind === 'terminal' && tab.data.agentId !== null;
+
+const isAgentChatTab = (tab: Tab): boolean => tab.data.kind === 'agent-chat';
+
+/**
+ * 本 session tab 空间的**一次快照、三类视图**。
+ *
+ * 派发目标枚举（`editor/selection-ai/dispatchTarget`）同时需要「全部 tab 的视觉序」
+ * 与「两类候选」—— 此前三次读 store、两次排序，且各自复制谓词。这里一次读出、
+ * 一次排序、谓词复用，其余入口全部从本函数派生。
+ */
+export interface SessionTabCategories {
+  /** 全部 tab（**纯视觉序**，不置顶）。 */
+  ordered: ForegroundTarget[];
+  /** Agent CLI 终端（同序 filter）。 */
+  agentCli: ForegroundTarget[];
+  /** agent-chat tab（同序 filter）。 */
+  agentChat: ForegroundTarget[];
+}
+
+export function categorizeSessionTabs(session: WorkspaceSession): SessionTabCategories {
+  const space = sessionTabSpace(session);
+  const ordered = space.ordered.map((tab) => foregroundTargetOf(space, tab));
+  return {
+    ordered,
+    agentCli: ordered.filter(({ tab }) => isAgentCliTab(tab)),
+    agentChat: ordered.filter(({ tab }) => isAgentChatTab(tab)),
+  };
 }
 
 /**
@@ -88,10 +128,19 @@ export function foregroundTerminalTab(session: WorkspaceSession): ForegroundTarg
  * 「最近新增优先」）与 `useEditorAgentActions.findAgentTab`（数组顺序，不排序）。
  */
 export function foregroundAgentCliTab(session: WorkspaceSession): ForegroundTarget | null {
-  return pickFirst(
-    sessionTabSpace(session),
-    (t) => t.data.kind === 'terminal' && t.data.agentId !== null,
-  );
+  return pickFirst(sessionTabSpace(session), isAgentCliTab);
+}
+
+/**
+ * 该 session 内的**全部 Agent CLI 终端**（terminal kind + `agentId !== null`）——
+ * 纯视觉序（tab 栏顺序），**不自带 sort**（决议 Q2），返回全量候选而非首个。
+ *
+ * 与 `foregroundAgentCliTab` 的分工：那个回答「消息该落到哪一个」（激活优先），
+ * 本函数回答「有哪些可选」（视觉序，供下拉列表）。两者共用同一谓词与同一快照派生，
+ * 不存在两套「谁是 agent 终端」的口径。
+ */
+export function agentCliTabs(session: WorkspaceSession): ForegroundTarget[] {
+  return categorizeSessionTabs(session).agentCli;
 }
 
 /**
@@ -105,10 +154,7 @@ export function foregroundAgentCliTab(session: WorkspaceSession): ForegroundTarg
  * **不**在此探测「已挂载集合」：那会把同一事实抄第二份，必然与 registry 漂移。
  */
 export function foregroundAgentChatTabs(session: WorkspaceSession): ForegroundTarget[] {
-  const space = sessionTabSpace(session);
-  return space.ordered
-    .filter((t) => t.data.kind === 'agent-chat')
-    .map((tab) => ({ tab, isFallback: tab.id !== space.activeTabId }));
+  return categorizeSessionTabs(session).agentChat;
 }
 
 export interface InsertToSessionTerminalResult {
@@ -119,17 +165,31 @@ export interface InsertToSessionTerminalResult {
   isFallback?: boolean;
 }
 
+export interface InsertToTerminalTargetOptions {
+  /**
+   * true = 把文本作为**已提交消息**写入：bracketed 正文一笔 → 150ms → 回车单独一笔
+   * （`pasteIntoAgent` 的既有协议）。
+   *
+   * 不能一次写 `text + '\r'`：正文里的换行会让 TUI 在第一个换行处提前提交，多行
+   * 问题只剩第一行；也不能只把 `\r` 塞进 bracketed 包裹 —— 包裹内的回车只是粘贴正文。
+   */
+  submit?: boolean;
+}
+
 /**
- * 把文本写进**指定的**终端目标（精确 tabId → resolve PTY → bracketed-paste）。
+ * 把文本写进**指定的**终端目标（精确 tabId → resolve PTY → 写入）。
  *
  * 「该选哪个 tab」是调用方的事（`foregroundTerminalTab` / `foregroundAgentCliTab`）；
  * 本函数只回答「把这个目标写进去，成不成」。agent 目标编排（已迁至 agent-chat）
  * 的 Agent CLI 降级分支即消费它。
+ *
+ * 默认是 bracketed-paste（只进缓冲、不执行）；`{ submit: true }` 才是「发送并提交」。
  */
 export function insertToTerminalTarget(
   session: WorkspaceSession,
   target: ForegroundTarget,
   text: string,
+  opts: InsertToTerminalTargetOptions = {},
 ): InsertToSessionTerminalResult {
   // **pane 无关** resolve：本函数只知道前台 tab，不知道它被拆成几个 pane。
   // 旧实现走 `terminalCache.resolveTerminalEntry` 的两参形态（`paneId` 默认 `'p1'`）——
@@ -138,7 +198,12 @@ export function insertToTerminalTarget(
   const entry = resolveTerminalEntryOfTab(session, target.tab.id);
   if (!entry?.sessionId) return { ok: false };
 
-  pasteToTerminalSession(entry.sessionId, text);
+  if (opts.submit) {
+    // 正文与提交分两笔，间隔复用 agent 首条消息的同一常量（150ms）。
+    void pasteIntoAgent(entry.sessionId, text);
+  } else {
+    pasteToTerminalSession(entry.sessionId, text);
+  }
   return {
     ok: true,
     landedTabTitle: target.tab.title,

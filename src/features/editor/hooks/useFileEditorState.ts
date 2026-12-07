@@ -1,19 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getAgent } from '@/features/agent/api/agentApi';
-import { createTaskTerminal } from '@/features/terminal/api/taskTerminal';
-import { AGENT_IDS } from '@/shared/constants/agentIds';
-import { useProjectStore } from '@/shared/store/projectStore';
 import type { FileTab } from '@/shared/types';
 import type { EditorAction } from '@/shared/utils/agentPrompt';
-import { buildCodeMessage } from '@/shared/utils/agentPrompt';
-import { buildAgentPromptCommand } from '@/shared/utils/agentPromptCommand';
 import {
   getCachedLanguageExtension,
   getLanguageExtension,
   isMarkdownFile,
 } from '@/shared/utils/codemirror';
-import { canonicalFsPath, relativeToRoot } from '@/shared/utils/fileRef';
+import { canonicalFsPath } from '@/shared/utils/fileRef';
 import { isHtmlFile, isJsonFile, isSvgFile } from '@/shared/utils/fileTree';
 import { workspaceRootOf } from '@/shared/utils/workspaceRef';
 
@@ -23,9 +17,12 @@ import {
   type AiActionRequest,
 } from '../api/aiActionRegistry';
 import { editorIdentityOfTab } from '../api/editorViews';
+import { launchAgentTerminalWithPrompt } from '../selection-ai/agentTerminalLaunch';
+import { buildEditorActionMessage } from '../selection-ai/editorActionMessage';
 import type { PreviewMode } from '../types';
 
 import { useEditorAgentActions } from './useEditorAgentActions';
+import { useSelectionAiController } from './useSelectionAiController';
 
 /**
  * Markdown / HTML 预览的 `basePath`（文件所在目录）。
@@ -66,11 +63,16 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
   const [langExtension, setLangExtension] = useState<import('@codemirror/state').Extension | null>(
     () => getCachedLanguageExtension(tab.filePath),
   );
-  const [selectionLines, setSelectionLines] = useState<{
-    startLine: number;
-    endLine: number;
-  } | null>(null);
-  const [toolbarPos, setToolbarPos] = useState<{ top: number; left: number } | null>(null);
+
+  // 选区 / 工具栏 / 面板 / 派发目标偏好全部收在专用控制器（单一职责）。
+  const {
+    selectionLines,
+    setSelectionLines,
+    toolbarPos,
+    setToolbarPos,
+    askSelectionRef,
+    selectionAi,
+  } = useSelectionAiController({ tab, projectPath });
 
   const isMd = isMarkdownFile(tab.filePath);
   const isHtml = isHtmlFile(tab.filePath);
@@ -101,13 +103,12 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
   }, [tab.filePath]);
 
   // ── Selection → AI toolbar actions ──
-  const { sendToAgent, pending, clearPending } = useEditorAgentActions();
+  const { sendToAgent } = useEditorAgentActions();
   const currentProjectIdForToolbar = tab.workspace.projectId;
 
   /**
-   * 代码动作消息的构造（唯一实现）：选区工具栏与诊断 AI 动作共用。
-   * 发给 agent 的路径保持项目相对（可读性，与 tab 相对存储时代一致）；
-   * tab.filePath 已 canonical 绝对，剥根转换仅用于消息文本。
+   * 代码动作消息的构造（唯一实现）：选区控制器与诊断 AI 动作共用。
+   * 发给 agent 的路径保持项目相对；剥根转换在 helper 内完成。
    */
   const buildActionMessage = useCallback(
     (
@@ -116,14 +117,11 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
       diagnostic?: string,
       question?: string,
     ) =>
-      buildCodeMessage(
+      buildEditorActionMessage(
         action,
-        {
-          filePath: relativeToRoot(projectPath ?? '', tab.filePath),
-          startLine: range.startLine,
-          endLine: range.endLine,
-          diagnostic,
-        },
+        range,
+        { filePath: tab.filePath, projectPath },
+        diagnostic,
         question,
       ),
     [tab.filePath, projectPath],
@@ -139,56 +137,15 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
    */
   const sendAfterBoot = useCallback(
     async (message: string): Promise<boolean> => {
-      const agentId =
-        useProjectStore.getState().activeProject?.selected_agents?.[0] ?? AGENT_IDS.opencode;
-      const agent = await getAgent(agentId).catch(() => null);
-      if (!agent?.command) {
-        console.warn('[AgentChat] AI 动作：无法解析 agent 命令，未打开终端');
-        return false;
-      }
-      const taskCommand = buildAgentPromptCommand(agent, message);
-      // 本动作只关心「开没开出来」：端口返回的 tab id 在编辑器域没有用处
-      // （唯一出口只有一个，`!== null` 就是判据 —— 见 `taskTerminal` 的注释）。
-      return (
-        createTaskTerminal(currentProjectIdForToolbar, {
-          agentId,
-          agentName: agent.name,
-          taskCommand,
-        }) !== null
-      );
+      // 共用启动端口（与选中 AI 的 `new-cli` 目标同一条路径）：agent 解析 + 命令构造 +
+      // taskCommand 终端创建。本动作只关心「开没开出来」。
+      const result = await launchAgentTerminalWithPrompt({
+        projectId: currentProjectIdForToolbar,
+        message,
+      });
+      return result.ok;
     },
     [currentProjectIdForToolbar],
-  );
-
-  const dispatchCodeAction = useCallback(
-    (
-      action: EditorAction,
-      range: { startLine: number; endLine: number },
-      question?: string,
-      diagnostic?: string,
-    ) =>
-      sendToAgent(
-        currentProjectIdForToolbar,
-        buildActionMessage(action, range, diagnostic, question),
-      ),
-    [currentProjectIdForToolbar, buildActionMessage, sendToAgent],
-  );
-
-  const handleCloseToolbar = useCallback(() => {
-    setSelectionLines(null);
-    setToolbarPos(null);
-  }, []);
-
-  const handleEditorAction = useCallback(
-    (action: EditorAction, question?: string) => {
-      if (!selectionLines) return;
-      const sent = dispatchCodeAction(action, selectionLines, question);
-      if (sent) {
-        setSelectionLines(null);
-        setToolbarPos(null);
-      }
-    },
-    [selectionLines, dispatchCodeAction],
   );
 
   // ── 诊断 UI 的 AI 动作登记（M3）：Problems 面板 / 编辑器 hover popup 经
@@ -209,13 +166,12 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
         req.diagnosticMessage,
       );
       if (sendToAgent(currentProjectIdForToolbar, message)) return true;
-      // 没有 agent 终端：清掉 sendToAgent 留下的 pending（诊断路径无工具栏承接），
-      // 打开 agent 终端执行一次性 prompt 命令（taskCommand，PTY 直接跑，无需等就绪）
-      clearPending();
+      // 没有 agent 终端：打开 agent 终端执行一次性 prompt 命令
+      // （taskCommand，PTY 直接跑，无需等就绪）
       void sendAfterBoot(message);
       return true; // 已接管：终端打开后由 taskCommand 执行命令
     };
-  }, [buildActionMessage, currentProjectIdForToolbar, sendToAgent, clearPending, sendAfterBoot]);
+  }, [buildActionMessage, currentProjectIdForToolbar, sendToAgent, sendAfterBoot]);
   useEffect(() => {
     if (!aiActionIdentity) return;
     const handler = (req: AiActionRequest): boolean => runDiagnosticActionRef.current(req);
@@ -225,17 +181,6 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
       unregisterAiActionHandler(aiActionIdentity);
     };
   }, [aiActionIdentity]);
-
-  const handleCreateTab = useCallback(() => {
-    if (!pending) return;
-    void sendAfterBoot(pending.message).then((sent) => {
-      if (sent) {
-        clearPending();
-        setSelectionLines(null);
-        setToolbarPos(null);
-      }
-    });
-  }, [pending, sendAfterBoot, clearPending]);
 
   return {
     previewMode,
@@ -253,9 +198,7 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
     isJson,
     currentContent,
     basePath,
-    pending,
-    handleCloseToolbar,
-    handleEditorAction,
-    handleCreateTab,
+    askSelectionRef,
+    selectionAi,
   };
 }

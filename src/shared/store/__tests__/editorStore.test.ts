@@ -488,6 +488,26 @@ describe('editorStore.updateTab — agent-chat 字段落盘（mergeTabData 穷�
     expect(data.kind === 'agent-chat' && data.composerDoc).toEqual(doc);
   });
 
+  it('pendingPrompt 写入后必须能读回（编辑器 AI 的一次性投递）', () => {
+    seedChatTab();
+    const pending = { text: 'explain this', autoSend: true, nonce: 'n1' };
+    useEditorStore.getState().updateTab(SPACE, 'tc1', { pendingPrompt: pending });
+
+    const data = chatData();
+    expect(data.kind === 'agent-chat' && data.pendingPrompt).toEqual(pending);
+  });
+
+  it('显式写 undefined 必须能清除 pendingPrompt（消费后的一次性语义）', () => {
+    seedChatTab();
+    useEditorStore.getState().updateTab(SPACE, 'tc1', {
+      pendingPrompt: { text: 'once', autoSend: false, nonce: 'n1' },
+    });
+    useEditorStore.getState().updateTab(SPACE, 'tc1', { pendingPrompt: undefined });
+
+    const data = chatData();
+    expect(data.kind === 'agent-chat' && data.pendingPrompt).toBeUndefined();
+  });
+
   it('显式写 undefined 必须能清除 composerDoc（清空草稿语义）', () => {
     seedChatTab();
     useEditorStore.getState().updateTab(SPACE, 'tc1', {

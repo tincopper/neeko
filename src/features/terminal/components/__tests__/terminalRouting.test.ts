@@ -28,12 +28,15 @@ import type { Project, Tab, TabScope } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
+import { INITIAL_PROMPT_SUBMIT_GAP_MS } from '../../utils/agentAutoLaunch';
 import { terminalAddress } from '../terminalAddress';
 import { terminalCache } from '../terminalCache';
 import {
+  agentCliTabs,
   foregroundAgentCliTab,
   foregroundTerminalTab,
   insertToSessionTerminal,
+  insertToTerminalTarget,
 } from '../terminalRouting';
 
 const mockEmit = vi.mocked(emit);
@@ -351,6 +354,80 @@ describe('insertToSessionTerminal', () => {
 });
 
 /**
+ * `insertToTerminalTarget` 的两种写入语义：默认 bracketed paste（不执行），
+ * `{ submit: true }` 才是「正文 + 回车」。后者不能复用 paste 包裹 —— 包裹内的 `\r`
+ * 在启用 bracketed paste 的 TUI 里只是粘贴正文，不会提交。
+ */
+describe('insertToTerminalTarget — paste vs submit', () => {
+  const session = WorkspaceSession.of('proj1', null);
+
+  function givenTarget(): { tab: Tab } {
+    useProjectStore.setState({
+      projects: [{ id: 'proj1', environment: { type: 'Local' } } as unknown as Project],
+      activeProject: null,
+    });
+    setTabs(session.key, [tab('t1', 0, 'terminal', session, 'claude')], 't1');
+    terminalCache.set(terminalAddress(session, 't1'), makeEntry('s1'));
+    return { tab: useEditorStore.getState().tabs[session.key].tabs[0] };
+  }
+
+  it('默认只进缓冲：bracketed 包裹、零执行', () => {
+    const { tab: targetTab } = givenTarget();
+
+    const result = insertToTerminalTarget(session, { tab: targetTab, isFallback: false }, 'hello');
+
+    expect(result).toEqual({ ok: true, landedTabTitle: 'terminal-t1', isFallback: false });
+    const bytes = mockEmit.mock.calls[0][1] as number[];
+    expect(new TextDecoder().decode(new Uint8Array(bytes))).toBe('\x1b[200~hello\x1b[201~');
+  });
+
+  it('submit: true → bracketed 正文一笔，150ms 后回车单独一笔（多行不会在第一个换行处提交）', async () => {
+    vi.useFakeTimers();
+    try {
+      const { tab: targetTab } = givenTarget();
+
+      const result = insertToTerminalTarget(
+        session,
+        { tab: targetTab, isFallback: true },
+        'line1\nline2',
+        { submit: true },
+      );
+
+      expect(result).toEqual({ ok: true, landedTabTitle: 'terminal-t1', isFallback: true });
+      // 第一笔：整段正文进缓冲（bracketed），零行执行。
+      expect(mockEmit).toHaveBeenCalledTimes(1);
+      expect(mockEmit.mock.calls[0][0]).toBe('terminal-input-s1');
+      expect(new TextDecoder().decode(new Uint8Array(mockEmit.mock.calls[0][1] as number[]))).toBe(
+        '\x1b[200~line1\nline2\x1b[201~',
+      );
+
+      // 第二笔：间隔之后单独回车才是「提交」。
+      await vi.advanceTimersByTimeAsync(INITIAL_PROMPT_SUBMIT_GAP_MS);
+      expect(mockEmit).toHaveBeenCalledTimes(2);
+      expect(mockEmit.mock.calls[1][0]).toBe('terminal-input-s1');
+      expect(mockEmit.mock.calls[1][1]).toEqual([0x0d]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('submit 模式下 PTY 未就绪 → 返回 ok:false 且不 emit', () => {
+    useProjectStore.setState({
+      projects: [{ id: 'proj1', environment: { type: 'Local' } } as unknown as Project],
+      activeProject: null,
+    });
+    setTabs(session.key, [tab('t1', 0, 'terminal', session, 'claude')], 't1');
+    terminalCache.set(terminalAddress(session, 't1'), makeEntry(null));
+    const targetTab = useEditorStore.getState().tabs[session.key].tabs[0];
+
+    expect(
+      insertToTerminalTarget(session, { tab: targetTab, isFallback: false }, 'x', { submit: true }),
+    ).toEqual({ ok: false });
+    expect(mockEmit).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * insertToSessionAgent 的夹具：Q1 的优先链 + Q5 的显式成败。
  */
 describe('insertToSessionAgent（Q1 composer 优先 → Agent CLI 降级 → 显式 false）', () => {
@@ -459,5 +536,63 @@ describe('insertToSessionAgent（Q1 composer 优先 → Agent CLI 降级 → 显
   it('insertAgentInput 就是路由用的同一个 registry（接线未断）', () => {
     mountComposer(session, 'c1');
     expect(insertAgentInput(session, 'c1', 'x')).toBe(true);
+  });
+});
+
+/**
+ * `agentCliTabs`：在**同一个有序序列**上 filter 出全部 Agent CLI 终端（不全量 sort），
+ * 供「派发目标候选」枚举使用；其首项必须与 `foregroundAgentCliTab` 完全一致。
+ */
+describe('agentCliTabs（全量候选，与 foregroundAgentCliTab 首项一致）', () => {
+  const session = WorkspaceSession.of('proj1', null);
+
+  it('返回全部 Agent CLI 终端：排除普通终端与 chat tab', () => {
+    setTabs(
+      session.key,
+      [
+        tab('t-plain', 0, 'terminal', session, null),
+        tab('t-agent1', 1, 'terminal', session, 'claude'),
+        chatTab('c1', 2, session),
+        tab('t-agent2', 3, 'terminal', session, 'codex'),
+      ],
+      't-plain',
+    );
+
+    expect(agentCliTabs(session).map((t) => t.tab.id)).toEqual(['t-agent1', 't-agent2']);
+  });
+
+  it('候选按纯视觉序；前台仲裁另用「激活优先」（共用谓词，不共用顺序口径）', () => {
+    setTabs(
+      session.key,
+      [
+        tab('t-agent1', 0, 'terminal', session, 'claude'),
+        tab('t-agent2', 1, 'terminal', session, 'codex'),
+      ],
+      't-agent2',
+    );
+
+    const all = agentCliTabs(session);
+    // 候选列表 = tab 栏顺序（不置顶），下拉里不能因为「当前激活」而跳序。
+    expect(all.map((t) => t.tab.id)).toEqual(['t-agent1', 't-agent2']);
+    // isFallback 仍由唯一仲裁口径给出。
+    expect(all[0].isFallback).toBe(true);
+    expect(all[1].isFallback).toBe(false);
+    // 「消息该落到哪个」仍是激活的那个。
+    expect(foregroundAgentCliTab(session)?.tab.id).toBe('t-agent2');
+  });
+
+  it('无 Agent CLI 终端 → 空数组（与 foregroundAgentCliTab 的 null 等价）', () => {
+    setTabs(session.key, [tab('t-plain', 0, 'terminal', session, null)], 't-plain');
+    expect(agentCliTabs(session)).toEqual([]);
+    expect(foregroundAgentCliTab(session)).toBeNull();
+  });
+
+  it('跨 session 不串：只列本 workspace 空间的 Agent CLI 终端', () => {
+    const wt = WorkspaceSession.of('proj1', '/wt/a');
+    setTabs(session.key, [tab('main-agent', 0, 'terminal', session, 'claude')], null);
+    setTabs(wt.key, [tab('wt-agent', 0, 'terminal', wt, 'claude')], null);
+
+    expect(agentCliTabs(session).map((t) => t.tab.id)).toEqual(['main-agent']);
+    expect(agentCliTabs(wt).map((t) => t.tab.id)).toEqual(['wt-agent']);
   });
 });

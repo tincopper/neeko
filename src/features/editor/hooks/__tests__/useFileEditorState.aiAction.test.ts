@@ -26,6 +26,16 @@ vi.mock('@/shared/store/editorStore', () => ({
   useEditorStore: { getState: () => editorStateMock },
 }));
 
+// 选中 AI 的派发链在诊断测试里不参与：mock 掉，避免拖入 terminal 门面的重依赖。
+// （行为契约由 useSelectionAiController.test.ts 覆盖。）
+vi.mock('@/features/editor/selection-ai/dispatchTarget', () => ({
+  listDispatchTargets: () => [],
+  resolveDefaultTarget: () => ({ kind: 'new-chat', agentId: '', modelId: null }),
+}));
+vi.mock('@/features/editor/selection-ai/dispatchSelectionAi', () => ({
+  dispatchSelectionAi: vi.fn(),
+}));
+
 const getAgent = vi.hoisted(() => vi.fn());
 vi.mock('@/features/agent/api/agentApi', () => ({ getAgent }));
 
@@ -35,9 +45,8 @@ const createTaskTerminal = vi.hoisted(() => vi.fn(() => 'tab_1'));
 vi.mock('@/features/terminal/api/taskTerminal', () => ({ createTaskTerminal }));
 
 const sendToAgent = vi.fn(() => true);
-const clearPending = vi.fn();
 vi.mock('@/shared/hooks/useEditorAgentActions', () => ({
-  useEditorAgentActions: () => ({ sendToAgent, pending: null, clearPending }),
+  useEditorAgentActions: () => ({ sendToAgent }),
 }));
 
 vi.mock('@/shared/utils/codemirror', () => ({
@@ -62,7 +71,6 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
   beforeEach(() => {
     sendToAgent.mockClear();
     sendToAgent.mockReturnValue(true);
-    clearPending.mockClear();
     useProjectStore.setState({ projects: [{ id: 'p1', path: '/proj' }] });
   });
 
@@ -126,7 +134,6 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
     });
 
     expect(sent).toBe(true);
-    expect(clearPending).toHaveBeenCalled();
     // terminal 端口唯一入口：taskCommand 与 buildAgentPromptCommand 输出一致
     //（PTY 直接执行 taskCommand，打开 opencode CLI 并预填 prompt，交互 TUI 形态）
     await waitFor(() => expect(createTaskTerminal).toHaveBeenCalledTimes(1));

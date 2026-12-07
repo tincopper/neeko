@@ -89,10 +89,8 @@ function FileEditor({
     isJson,
     currentContent,
     basePath,
-    pending,
-    handleCloseToolbar,
-    handleEditorAction,
-    handleCreateTab,
+    askSelectionRef,
+    selectionAi,
   } = useFileEditorState({ tab, projectPath });
 
   // 二进制图片仅本地项目可预览（asset 协议无法访问 SSH/WSL 远程文件）——环境查询收在 hook 内
@@ -229,6 +227,7 @@ function FileEditor({
     indentUnit,
     fileName: tab.filePath,
     handleLnClick,
+    askSelectionRef,
   });
 
   // C1：callbacks 必须稳定，否则 FileEditorView 的 memo 永久失效。
@@ -281,10 +280,7 @@ function FileEditor({
         onReload={handleReload}
         callbacks={viewCallbacks}
         toolbarPos={toolbarPos}
-        onToolbarAction={handleEditorAction}
-        onToolbarClose={handleCloseToolbar}
-        pendingAgentName={pending !== null ? 'Agent' : null}
-        onCreateAgentTab={handleCreateTab}
+        selectionAi={selectionAi}
         onCopySelection={handleCopySelection}
       />
       {/* Run/Debug 下拉菜单（用例与 main 入口共用；选择后/Esc/外点关闭） */}

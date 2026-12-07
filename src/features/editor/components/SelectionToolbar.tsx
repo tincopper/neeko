@@ -1,174 +1,150 @@
-import { Check, Copy } from 'lucide-react';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 
-import { CloseIcon } from '@/shared/components/icons';
-import { useTransientFlag } from '@/shared/hooks/useTransientFlag';
-import type { EditorAction } from '@/shared/utils/agentPrompt';
+import { isEditableKeyboardTarget } from '@/shared/hooks/useKeyboardShortcuts';
 
-/**
- * ✓ 反馈持续时长（ms）。
- *
- * 抽成导出常量而非本地字面量：该时长同时约束着实现与测试断言 —— 散成字面量时
- * 改时长必然漏改一处，而漏改不会被任何测试抓到（这正是仓库
- * `component-guidelines.md`「阈值导出为模块级常量，测试按常量断言」要求的形态）。
- */
-export const COPIED_FEEDBACK_MS = 1500;
+import type { AiDispatchTarget } from '../selection-ai/dispatchTarget';
 
-interface SelectionToolbarProps {
+import { COPIED_FEEDBACK_MS } from './selection-ai/CopyActionButton';
+import SelectionAiPanel, {
+  type SelectionAiQuickAction,
+  type SelectionAiResult,
+} from './selection-ai/SelectionAiPanel';
+import SelectionAiTrigger from './selection-ai/SelectionAiTrigger';
+
+export { COPIED_FEEDBACK_MS };
+
+export interface SelectionToolbarProps {
   visible: boolean;
   top: number;
   left: number;
-  onAction: (action: EditorAction, question?: string) => void;
-  /** 复制选中文本（剪贴板写入由宿主注入，组件零业务逻辑）。 */
-  onCopySelection: () => void;
+  /** 选区位置标签（`path:start-end`）。 */
+  selectionLabel: string;
+  /** 展开态由宿主持有（点击胶囊与 ⌘K 是同一状态的两个入口）。 */
+  panelOpen: boolean;
+  targets: AiDispatchTarget[];
+  defaultTarget: AiDispatchTarget;
+  defaultAutoSend: boolean;
+  labelOf: (target: AiDispatchTarget) => string;
+  onOpenPanel: () => void;
+  /** Esc 第一级：收起回胶囊（选区保留）。 */
+  onCollapsePanel: () => void;
   onClose: () => void;
-  needsAgentTab: boolean;
-  agentName?: string;
-  onCreateTab: () => void;
+  /** 收起 / 关闭后把焦点还给编辑器（设计 §6；视图层注入，宿主不持有 EditorView）。 */
+  onRequestEditorFocus?: () => void;
+  onCopySelection: () => void;
+  onAsk: (
+    target: AiDispatchTarget,
+    question: string,
+    autoSend: boolean,
+  ) => Promise<SelectionAiResult>;
+  onQuickAction: (
+    action: SelectionAiQuickAction,
+    target: AiDispatchTarget,
+    autoSend: boolean,
+  ) => Promise<SelectionAiResult>;
 }
 
+/**
+ * 选区 AI 的容器：**胶囊 ⇄ 面板**。
+ *
+ * 两态共用宿主持有的 `panelOpen`（⌘K 与点击是同一事实）。Esc 的两级语义也在这里
+ * 统一：面板开 → 收起回胶囊；胶囊态 → 关闭（清选区）。
+ *
+ * 文档级 Esc 监听是必要的 —— 收起后焦点回到编辑器，第二级 Esc 不再经过面板 DOM。
+ * 面板自己的 `onKeyDown` 会先 `preventDefault()`，本监听据 `defaultPrevented` 让路，
+ * 不会一次按键降两级。
+ */
 const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
   visible,
   top,
   left,
-  onAction,
-  onCopySelection,
+  selectionLabel,
+  panelOpen,
+  targets,
+  defaultTarget,
+  defaultAutoSend,
+  labelOf,
+  onOpenPanel,
+  onCollapsePanel,
   onClose,
-  needsAgentTab,
-  agentName,
-  onCreateTab,
+  onRequestEditorFocus,
+  onCopySelection,
+  onAsk,
+  onQuickAction,
 }) => {
-  const [showAskInput, setShowAskInput] = useState(false);
-  const [askText, setAskText] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
+  /** 当前渲染的根（胶囊或面板）：Esc 判据用它区分「焦点在工具条内」。 */
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  // Ask 输入态绑定「一次可见周期」：`visible` 翻 false 时组件只 return null（并未卸载），
-  // state 原样保留 —— 不在这里复位，重新选中就会直接看到上一轮的 Ask 输入框
-  // （违背「重新选中 = 回到动作按钮行」的操作习惯）。
-  // 用 render 期重置（React 官方 "adjusting state when props change"）：同一渲染帧内同步
-  // 清空并立刻用新 state 重渲染，不产生中间闪烁帧；故此处不写 effect ——
-  // `react-hooks/set-state-in-effect` 是 error 级红线。
-  const [wasVisible, setWasVisible] = useState(visible);
-  if (visible !== wasVisible) {
-    setWasVisible(visible);
-    setShowAskInput(false);
-    setAskText('');
-  }
+  const collapse = useCallback(() => {
+    onCollapsePanel();
+    onRequestEditorFocus?.();
+  }, [onCollapsePanel, onRequestEditorFocus]);
+
+  const close = useCallback(() => {
+    onClose();
+    onRequestEditorFocus?.();
+  }, [onClose, onRequestEditorFocus]);
+
+  /**
+   * Esc 是否属于本工具条 —— 判据是**焦点上下文**，不是「工具条是否可见」。
+   *
+   * 用户按 Esc 是在关闭「当前所处的层」：焦点在编辑器里（收起后第二级）或工具条内
+   * （胶囊按钮 / 面板）时归我们；焦点在其它文本控件（Chat composer、搜索框、终端）
+   * 时必须让路，否则一次 Esc 会顺带关掉选区工具条并抢走焦点。
+   *
+   * 复用 `isEditableKeyboardTarget`：它已把 CodeMirror 排除在「可编辑控件」之外，
+   * 正好表达「编辑器 → 处理，其它输入 → 让路」，不另造第三份判据。
+   */
+  const shouldHandleEscape = useCallback((target: EventTarget | null): boolean => {
+    if (rootRef.current && target instanceof Node && rootRef.current.contains(target)) {
+      return true;
+    }
+    if (!(target instanceof HTMLElement)) return true; // document / body / 无焦点
+    return !isEditableKeyboardTarget(target);
+  }, []);
 
   useEffect(() => {
-    if (showAskInput && inputRef.current) {
-      inputRef.current.focus();
-    }
-  }, [showAskInput]);
+    if (!visible) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (!shouldHandleEscape(e.target)) return;
+      e.preventDefault();
+      if (panelOpen) collapse();
+      else close();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [visible, panelOpen, collapse, close, shouldHandleEscape]);
 
   if (!visible) return null;
 
-  const handleAskSend = () => {
-    if (askText.trim()) {
-      onAction('ask', askText.trim());
-      setAskText('');
-      setShowAskInput(false);
-    }
-  };
+  if (panelOpen) {
+    return (
+      // `contents`：只提供「工具条内」的 DOM 边界，不参与布局（面板仍是 fixed）。
+      <div ref={rootRef} className="contents">
+        <SelectionAiPanel
+          top={top}
+          left={left}
+          selectionLabel={selectionLabel}
+          targets={targets}
+          defaultTarget={defaultTarget}
+          defaultAutoSend={defaultAutoSend}
+          labelOf={labelOf}
+          onAsk={onAsk}
+          onQuickAction={onQuickAction}
+          onCollapse={collapse}
+          onClose={close}
+          onCopySelection={onCopySelection}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="fixed z-[9999]" style={{ top, left }}>
-      {needsAgentTab ? (
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-bg-tertiary border border-border shadow-lg text-sm whitespace-nowrap">
-          <span className="text-text-muted">No agent terminal open</span>
-          <button
-            className="px-2 py-0.5 rounded bg-accent-blue text-text-on-accent text-xs font-medium hover:opacity-90 transition"
-            onClick={onCreateTab}
-          >
-            Open {agentName || 'Agent'} Terminal
-          </button>
-          <CloseButton onClick={onClose} />
-        </div>
-      ) : showAskInput ? (
-        <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-bg-tertiary border border-border shadow-lg">
-          <input
-            ref={inputRef}
-            className="w-56 px-2 py-1 rounded bg-bg-secondary text-text-primary text-xs outline-none border border-border"
-            placeholder="Ask about the selected code..."
-            value={askText}
-            onChange={(e) => setAskText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleAskSend();
-              if (e.key === 'Escape') setShowAskInput(false);
-            }}
-          />
-          <button
-            className="px-2 py-1 rounded bg-accent-blue text-text-on-accent text-xs font-medium hover:opacity-90 transition"
-            onClick={handleAskSend}
-          >
-            Send
-          </button>
-          <CloseButton onClick={onClose} />
-        </div>
-      ) : (
-        <div className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-bg-tertiary border border-border shadow-lg">
-          <ToolbarButton onClick={() => setShowAskInput(true)}>Ask</ToolbarButton>
-          <ToolbarButton onClick={() => onAction('explain')}>Explain</ToolbarButton>
-          <ToolbarButton onClick={() => onAction('review')}>Review</ToolbarButton>
-          <ToolbarButton onClick={() => onAction('fix')}>Fix</ToolbarButton>
-          <span className="w-px h-4 bg-border mx-1" />
-          <CopyActionButton onCopySelection={onCopySelection} />
-          <span className="w-px h-4 bg-border mx-1" />
-          <CloseButton onClick={onClose} />
-        </div>
-      )}
+    <div ref={rootRef} className="fixed z-[9999]" style={{ top, left }}>
+      <SelectionAiTrigger onAsk={onOpenPanel} onCopySelection={onCopySelection} onClose={close} />
     </div>
   );
 };
-
-const ToolbarButton: React.FC<{ onClick: () => void; children: React.ReactNode }> = ({
-  onClick,
-  children,
-}) => (
-  <button
-    className="px-2 py-1 rounded text-xs text-text-primary hover:bg-bg-hover font-medium transition whitespace-nowrap"
-    onClick={onClick}
-  >
-    {children}
-  </button>
-);
-
-/**
- * 复制动作按钮 —— 与 AI 派发按钮同组但语义不同（剪贴板 vs terminal），故用分隔线分组。
- * ✓ 反馈是组件本地瞬时态，成败判定权在宿主的复制入口（失败走 toast）。
- *
- * 计时器与自动回落复用 `useTransientFlag`（复制 ✓ 反馈的唯一实现，同时被
- * agent-chat / conversation / notification 三域的复制按钮共用）—— 不在本地重写
- * state+setTimeout：那正是过去 4 份实现里 3 份漏掉卸载清理的成因。
- */
-const CopyActionButton: React.FC<{ onCopySelection: () => void }> = ({ onCopySelection }) => {
-  const { flag: copied, flash } = useTransientFlag(COPIED_FEEDBACK_MS);
-
-  const handleClick = () => {
-    onCopySelection();
-    flash();
-  };
-
-  return (
-    <button
-      className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover transition"
-      onClick={handleClick}
-      title={copied ? 'Copied' : 'Copy selection'}
-      aria-label={copied ? 'Copied' : 'Copy'}
-    >
-      {copied ? <Check size={14} /> : <Copy size={14} />}
-    </button>
-  );
-};
-
-const CloseButton: React.FC<{ onClick: () => void }> = ({ onClick }) => (
-  <button
-    className="p-1 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover transition"
-    onClick={onClick}
-    title="Close"
-  >
-    <CloseIcon size={14} />
-  </button>
-);
 
 export default React.memo(SelectionToolbar);

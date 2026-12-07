@@ -33,11 +33,15 @@ export {
 export {
   foregroundTerminalTab,
   foregroundAgentCliTab,
+  agentCliTabs,
   foregroundAgentChatTabs,
+  categorizeSessionTabs,
   insertToTerminalTarget,
   insertToSessionTerminal,
   type ForegroundTarget,
+  type SessionTabCategories,
   type InsertToSessionTerminalResult,
+  type InsertToTerminalTargetOptions,
 } from './components/terminalRouting';
 
 export { default as SplitLayout, type SplitStateInfo } from './components/SplitLayout';

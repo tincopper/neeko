@@ -45,6 +45,47 @@ import { wrapBracketedPaste } from '../components/terminalCommands';
  */
 export const INITIAL_PROMPT_SUBMIT_GAP_MS = 150;
 
+/**
+ * 「TUI 就绪」的静默窗口：启动命令发出后，最后一次 PTY 输出距今 ≥ 该值才投递正文。
+ *
+ * 事故形态（2026-12）：`pi\r` 发出后立即投递，而 pi 启动要加载大量 skills/extensions
+ * （输出持续数秒），bracketed paste 落进 shell —— 用户看到裸的 `^[[200~…` 序列，消息丢失。
+ * 就绪时长无上界（取决于机器与扩展数量），所以不能用固定延时猜，只能用「新输出之后
+ * 静默」这一可观测事实近似。
+ */
+export const AGENT_READY_QUIET_MS = 500;
+
+/** 就绪等待的上限：宁可兜底投递一次，也不能让指令永久悬挂。 */
+export const AGENT_READY_TIMEOUT_MS = 20_000;
+
+const AGENT_READY_POLL_MS = 100;
+
+/**
+ * 等待 agent TUI 进入交互态（可观测近似）：**启动命令之后出现过新输出**，且此后
+ * 静默满 `quietMs`。
+ *
+ * @param lastOutputAt 读取「最近一次 PTY 输出时间戳」的探针（毫秒）。
+ * @param since 启动命令写入时刻；早于它的输出（shell 提示符）不算「TUI 已启动」。
+ * @returns `true` = 观察到就绪；`false` = 超时（调用方仍应兜底投递一次）。
+ */
+export async function waitForAgentReady(
+  lastOutputAt: () => number,
+  since: number,
+  opts: { quietMs?: number; timeoutMs?: number; pollMs?: number } = {},
+): Promise<boolean> {
+  const quietMs = opts.quietMs ?? AGENT_READY_QUIET_MS;
+  const timeoutMs = opts.timeoutMs ?? AGENT_READY_TIMEOUT_MS;
+  const pollMs = opts.pollMs ?? AGENT_READY_POLL_MS;
+  const deadline = since + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const at = lastOutputAt();
+    if (at > since && Date.now() - at >= quietMs) return true;
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  return false;
+}
+
 /** 一笔写入（纯字节，不加回车）。 */
 type TerminalWriter = (bytes: number[]) => Promise<unknown>;
 
@@ -86,6 +127,11 @@ export interface AgentAutoLaunchInput {
   onInitialPromptConsumed?: () => void;
   /** 从「会话就绪」到「把命令打进去」的等待（策略里的 `agentDelayMs`）。 */
   delayMs: number;
+  /**
+   * PTY 输出探针（`TerminalViewBase` 的 `writeChunk` 更新 `.last`）。
+   * 缺省 = 不做就绪等待（兼容只拉起、无正文的场景与单测）。
+   */
+  outputActivity?: { last: number };
 }
 
 /**
@@ -93,7 +139,8 @@ export interface AgentAutoLaunchInput {
  * 会话是否还在）。
  */
 export function scheduleAgentAutoLaunch(input: AgentAutoLaunchInput): void {
-  const { agentId, sessionId, initialPrompt, onInitialPromptConsumed, delayMs } = input;
+  const { agentId, sessionId, initialPrompt, onInitialPromptConsumed, delayMs, outputActivity } =
+    input;
   setTimeout(async () => {
     const ready = sessionId();
     if (!ready) return;
@@ -111,6 +158,11 @@ export function scheduleAgentAutoLaunch(input: AgentAutoLaunchInput): void {
     // 状态不在这里写：PTY 一旦创建就是 running，注册表（后端）已经是唯一写者。
 
     if (!initialPrompt) return;
+    // 必须等 TUI 真正进入交互态再投递：命令发出 ≠ TUI 就绪（`pi` 启动要加载数秒）。
+    // 有探针时才等待；超时也继续投递（兜底，不让指令永久悬挂）。
+    if (outputActivity) {
+      await waitForAgentReady(() => outputActivity.last, Date.now());
+    }
     const sent = await pasteIntoAgent(ready, initialPrompt);
     if (sent) onInitialPromptConsumed?.();
   }, delayMs);

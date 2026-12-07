@@ -16,6 +16,7 @@ import { useAgentInputRegistration } from '../hooks/useAgentInputRegistration';
 import { useChatAutoFollow } from '../hooks/useChatAutoFollow';
 import { useComposerSources } from '../hooks/useComposerSources';
 import { useOpenAgentFile } from '../hooks/useOpenAgentFile';
+import { usePendingPromptConsumer } from '../hooks/usePendingPromptConsumer';
 import { useWorkingStatus } from '../hooks/useWorkingStatus';
 import { envLabelOf, unitDisplayName } from '../utils/sessionContextLabel';
 
@@ -134,6 +135,20 @@ export default function AgentChatTabView({
 
   // 登记本 composer 为 agent 投递的接收端（Q1=(a) · Q5=A，详见该 hook 的 docstring）。
   useAgentInputRegistration({ session, tabId });
+
+  // 编辑器 AI 动作的一次性投递（pendingPrompt）：composer 就绪后插入并按需提交。
+  // `agentId` 收**落定值**（`selectedAgent.id`）：新建 tab 的 tab data `agentId` 可能为空，
+  // 模型目录必须问真正会被发送使用的 agent（见 `state-management` §14）。
+  usePendingPromptConsumer({
+    tabKey,
+    tabId,
+    pending: data.pendingPrompt ?? null,
+    streaming,
+    agentId: selectedAgent.id,
+    modelId: data.modelId,
+    selectedModelId: selectedModel?.id ?? null,
+    onSend: handleSend,
+  });
 
   const openAgentFile = useOpenAgentFile({ projectId, projectPath });
 
