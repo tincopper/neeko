@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -95,5 +95,21 @@ describe('ProjectSwitcherItem（状态栏左下角项目切换器）', () => {
     fireEvent.click(screen.getByTestId('project-switcher-button'));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('project-switcher-panel')).not.toBeInTheDocument();
+  });
+
+  it('已被上层消费的 Esc 不再关闭面板（与编辑器选区面板共存时只关最上层）', () => {
+    const a = createProject({ name: 'alpha' });
+    useProjectStore.setState({ projects: [a], activeProjectId: a.id, activeProject: a });
+    render(<ProjectSwitcherItem />);
+
+    fireEvent.click(screen.getByTestId('project-switcher-button'));
+    // 模拟更上层的弹层（编辑器选区面板）已在 document 监听里消费该按键。
+    const consumed = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    consumed.preventDefault();
+    // 必须包 act：裸 dispatchEvent 不刷新 React 状态，断言会假通过。
+    act(() => {
+      document.dispatchEvent(consumed);
+    });
+    expect(screen.getByTestId('project-switcher-panel')).toBeInTheDocument();
   });
 });

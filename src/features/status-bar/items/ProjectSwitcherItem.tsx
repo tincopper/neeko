@@ -34,6 +34,9 @@ export function ProjectSwitcherItem() {
   useEffect(() => {
     if (!panelOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      // 更上层弹层（编辑器选区面板等）已消费的 Esc 不再降级关闭本面板，
+      // 否则一次按键关掉两个东西。
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') setPanelOpen(false);
     };
     document.addEventListener('keydown', onKey);
