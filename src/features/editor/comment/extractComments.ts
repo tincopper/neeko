@@ -28,8 +28,8 @@
  */
 import { createLineLookup } from '@/features/runner';
 
-import type { LanguageFamily } from './commentSyntax';
-import { docstringSpecOf, syntaxFor } from './commentSyntax';
+import type { LanguageFamily } from '../language/commentSyntax';
+import { docstringSpecOf, syntaxFor } from '../language/commentSyntax';
 
 /**
  * 语法树节点（结构子集）。

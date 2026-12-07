@@ -24,7 +24,8 @@
  */
 import { createLineStarts } from '@/features/runner';
 
-import { docRuleOf, type LanguageFamily } from './commentSyntax';
+import { docRuleOf, type LanguageFamily } from '../language/commentSyntax';
+
 import type { TreeNode, TreeLike } from './extractComments';
 import type { CommentGroup } from './groupComments';
 

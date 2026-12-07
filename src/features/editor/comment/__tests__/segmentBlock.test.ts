@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
+import type { LanguageFamily } from '../../language/commentSyntax';
 import {
   DOC_SECTION_HEADER,
   EXAMPLE_LEAD,
@@ -9,7 +10,6 @@ import {
   looksLikeCode,
   looksLikeSentence,
 } from '../commentHeuristics';
-import type { LanguageFamily } from '../commentSyntax';
 import { groupComments } from '../groupComments';
 import { segmentBlock, type SegmentKind } from '../segmentBlock';
 

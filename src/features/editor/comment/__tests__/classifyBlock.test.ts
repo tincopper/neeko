@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createLineStarts } from '@/features/runner';
 
+import { docRuleOf, type LanguageFamily } from '../../language/commentSyntax';
 import { classifyBlock, createDeclIndex, type BlockKind } from '../classifyBlock';
-import { docRuleOf, type LanguageFamily } from '../commentSyntax';
 import { groupComments, type CommentGroup } from '../groupComments';
 
 import { extractFromSource } from './commentTestParsers';

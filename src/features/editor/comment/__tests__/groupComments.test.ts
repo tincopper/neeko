@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import type { LanguageFamily } from '../commentSyntax';
+import type { LanguageFamily } from '../../language/commentSyntax';
 import { groupComments } from '../groupComments';
 
 import { extractFromSource } from './commentTestParsers';

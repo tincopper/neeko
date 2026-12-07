@@ -18,8 +18,8 @@
  * 注释节点名的方言分裂（`LineComment` / `Comment` / `comment`）是实测出来的，
  * 不是能凭直觉猜的。mock 语法树会让测试与真实树形状脱钩 —— 已因此误过两次。
  */
-import type { LanguageFamily } from '../commentSyntax';
-import { detectFamily } from '../commentSyntax';
+import type { LanguageFamily } from '../../language/commentSyntax';
+import { detectFamily } from '../../language/commentSyntax';
 import { extractComments, type RawUnit, type TreeLike } from '../extractComments';
 
 /** family → 取 parser 的加载器（动态 import，避免把 7 个语言包拖进测试启动）。 */

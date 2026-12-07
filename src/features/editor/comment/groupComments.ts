@@ -29,8 +29,9 @@
  * | `docstring` | 是字符串表达式，与相邻注释没有排版连续性 |
  * | 尾随注释（`code; // x`） | 附着在代码行上，与下一行的独立注释语义不同 |
  */
-import type { LanguageFamily } from './commentSyntax';
-import { lineMarkersOf } from './commentSyntax';
+import type { LanguageFamily } from '../language/commentSyntax';
+import { lineMarkersOf } from '../language/commentSyntax';
+
 import { stripMarkers, type RawUnit } from './extractComments';
 
 /** 组的排版形态。 */

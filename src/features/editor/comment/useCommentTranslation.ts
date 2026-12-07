@@ -42,9 +42,10 @@
  */
 import { createLineStarts } from '@/features/runner';
 
+import { detectFamily, type LanguageFamily } from '../language/commentSyntax';
+
 import { classifyBlock, createDeclIndex, type DeclIndex } from './classifyBlock';
 import { commentAddress } from './commentAddress';
-import { detectFamily, type LanguageFamily } from './commentSyntax';
 import type { CommentDisplayMode, CommentTranslationEntry } from './commentTranslations';
 import { extractComments, type TreeLike } from './extractComments';
 import { groupComments, type CommentGroup } from './groupComments';
