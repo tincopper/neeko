@@ -1194,3 +1194,37 @@ IDEA 级接口↔实现导航与 gutter 分层；设备实测推翻 4 个假设�
 ### Next Steps
 
 - 真机验收 AC3（pnpm tauri dev 连 127.0.0.1:2222 验终端与凭据对话框）与 AC8（Windows WSL）
+
+
+## Session 544: 远程/WSL 项目单一存在性：连接降级为环境派生视图（已提交）
+<!-- trellis-session: v=2 fp=4e20f450e05395ba -->
+
+**Date**: 2026-12-08
+**Task**: 远程/WSL 项目单一存在性：连接降级为环境派生视图（已提交）
+**Branch**: `main`
+
+### Summary
+
+按功能分三组提交：后端单一存在性入口、前端渲染/凭据去双轨、spec 契约。全量测试绿。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6549a6c1` | feat(project): create non-local projects through a single backend entry |
+| `ed6da7c7` | fix(connection): derive ssh groups and credentials from the environment |
+| `5a710366` | docs(spec): record the single-existence and credential contracts |
+
+### Testing
+
+- [OK] cargo test: 3655 + 125 passed
+- [OK] pnpm test（test_fe + test_rust 两条护栏）: 通过
+- [OK] lefthook pre-commit: 45/45 护栏通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收 AC3（终端激活 + 凭据对话框）与 AC8（Windows WSL），再 archive 任务
