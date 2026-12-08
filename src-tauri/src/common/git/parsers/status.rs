@@ -76,40 +76,15 @@ pub(crate) fn parse_status_line(line: &str) -> Option<FileChange> {
         None => (None, unquote_git_path(raw_path)),
     };
 
-    // G1 契约统一：porcelain `?? dir/` 折叠目录条目尾带斜杠 —— 剥离尾斜杠并把
-    // 目录性落到显式 is_dir 字段（前端不再用尾斜杠判定目录，P0）。
-    let is_dir = file_path.ends_with('/');
-    let clean_path = file_path.trim_end_matches('/');
-    if clean_path.is_empty() {
-        return None;
-    }
-
+    // G1 契约统一：`?? dir/` 折叠目录的尾斜杠 → `is_dir`、空路径丢弃，都在
+    // `entry::build_entry` 单点实现（v1 / v2 共用）。此处只把**原始**路径交给它。
     let x = xy.as_bytes()[0];
     let y = xy.as_bytes()[1];
-    let file_status = if x == b'?' && y == b'?' {
-        FileStatus::Untracked
-    } else if x == b'A' && y != b'A' {
-        // AA 属于 unmerged，落入下方 Modified 分支
-        FileStatus::Added
-    } else if x == b'D' || y == b'D' {
-        // DD 属于 unmerged，但作为 Deleted 呈现同样成立（双方都删）
-        FileStatus::Deleted
-    } else if x == b'R' {
-        FileStatus::Renamed
-    } else {
-        // 含 unmerged（U*、AA）、typechange（T）、其余未知码
-        FileStatus::Modified
-    };
 
-    Some(FileChange {
-        path: PathBuf::from(clean_path),
-        status: file_status,
-        additions: 0,
-        deletions: 0,
-        is_dir,
-        // G6 契约：porcelain 原始 XY 字符（'?' 与空格均保留原语义）
-        index_status: Some(x as char),
-        worktree_status: Some(y as char),
+    super::entry::build_entry(super::entry::EntryParts {
+        raw_path: file_path,
+        x,
+        y,
         renamed_from,
     })
 }
