@@ -1,0 +1,31 @@
+{
+  "id": "lsp-observability-settings",
+  "name": "lsp-observability-settings",
+  "title": "jdtls 故障后续四项：日志分层 / 已知模式解释 / 元数据写回可见性 / 设置通道",
+  "description": "把 jdtls 报错刷屏事件拆成四个可独立验证的交付物：日志来源域分层、已知上游噪音的解释层、服务器写回项目元数据的可见性、以及三层设置模型与 workspace/configuration 真实现。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-08",
+  "completedAt": "2026-12-08",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-08-lsp-log-source-domains",
+    "12-08-lsp-known-noise-explanations",
+    "12-08-lsp-project-metadata-writes",
+    "12-08-lsp-settings-channels"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

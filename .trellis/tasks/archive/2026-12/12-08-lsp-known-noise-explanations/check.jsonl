@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "核对解释层不改变原文、判定语言无关"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "核对断言风格与夹具"}

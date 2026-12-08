@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "核对证据分层不丢失、域由写入方声明"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "核对红线 4 字节预算断言与平台无关夹具"}
