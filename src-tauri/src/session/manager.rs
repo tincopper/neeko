@@ -99,6 +99,11 @@ impl StorageManager {
     }
 
     /// Builds a SessionStore from the current project list.
+    ///
+    /// **凭据降级**：`environment.auth` 是运行期唯一凭据载体，但**不能**无条件落盘 ——
+    /// 只有 `remember_credentials` 为真时才写真实凭据，否则写 [`AuthMethod::Unset`]。
+    /// 这条判据必须在这里（唯一的落盘投影点），不能在 `save_session` 之后补写：
+    /// 否则「前端忘了清」就成了一次明文落盘事故。
     #[must_use]
     pub fn create_session_from_projects(
         &self,
@@ -111,7 +116,7 @@ impl StorageManager {
                 id: p.id.clone(),
                 name: p.name.clone(),
                 path: p.path.clone(),
-                environment: p.environment.clone(),
+                environment: persisted_environment(p),
                 selected_agents: p.selected_agents.clone(),
                 selected_ide: p.selected_ide.clone(),
                 terminal_history: p.terminal.history.clone(),
@@ -119,6 +124,7 @@ impl StorageManager {
                 collapsed: p.collapsed,
                 avatar_color: p.avatar_color.clone(),
                 primary_language: p.primary_language.clone(),
+                remember_credentials: p.remember_credentials,
             })
             .collect();
 
@@ -245,6 +251,31 @@ impl StorageManager {
     }
 }
 
+/// 项目的落盘环境：按 `remember_credentials` 决定凭据是原样还是降级为 `Unset`。
+///
+/// 纯函数（无 I/O、无 store）：落盘语义的唯一实现点，可直接断言。
+#[must_use]
+pub fn persisted_environment(p: &Project) -> crate::core::ProjectEnvironment {
+    match &p.environment {
+        crate::core::ProjectEnvironment::Remote {
+            host,
+            port,
+            username,
+            auth,
+        } => crate::core::ProjectEnvironment::Remote {
+            host: host.clone(),
+            port: *port,
+            username: username.clone(),
+            auth: if p.remember_credentials {
+                auth.clone()
+            } else {
+                crate::common::connection::types::AuthMethod::Unset
+            },
+        },
+        other => other.clone(),
+    }
+}
+
 /// `watcherExclude` 字段的纯解析（配置读取的可测内核）。
 ///
 /// 缺失 / 非数组 → 空；非字符串项与空串被过滤；合法项保序。
@@ -266,6 +297,165 @@ pub fn watcher_excludes_from_config(config: &serde_json::Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::connection::types::AuthMethod;
+    use crate::common::terminal::types::{TerminalSession, TerminalStatus};
+    use crate::core::{ProjectEnvironment, ViewMode};
+
+    fn remote_project() -> Project {
+        remote_project_with(ProjectEnvironment::Remote {
+            host: "build.example.com".to_string(),
+            port: 2222,
+            username: "dev".to_string(),
+            auth: AuthMethod::KeyFile("/home/dev/.ssh/id_ed25519".to_string()),
+        })
+    }
+
+    /// 记住凭据的远程项目：落盘时凭据必须原样保留（AC6 的「勾了就能免密重连」）。
+    fn remembered_remote_project() -> Project {
+        let mut project = remote_project();
+        project.remember_credentials = true;
+        project
+    }
+
+    fn remote_project_with(environment: ProjectEnvironment) -> Project {
+        Project {
+            id: "p-remote".to_string(),
+            name: "app".to_string(),
+            path: PathBuf::from("/srv/app"),
+            environment,
+            git_info: None,
+            terminal: TerminalSession {
+                id: "t-1".to_string(),
+                pid: None,
+                status: TerminalStatus::Idle,
+                history: Vec::new(),
+                agent: None,
+            },
+            selected_agents: Vec::new(),
+            selected_ide: None,
+            active_view: ViewMode::Terminal,
+            collapsed: true,
+            avatar_color: None,
+            primary_language: None,
+            remember_credentials: false,
+        }
+    }
+
+    /// 添加 → 保存 → 重启 → 读回：环境必须原样往返（AC2 的落盘面）。
+    ///
+    /// 事故形态：`save_session` 由 `project_manager` 重建会话并恒写
+    /// `remote_entries: Vec::new()` ⇒ 非 Local 项目只有写在 `projects` 里才活得过重启。
+    #[test]
+    fn a_remote_project_survives_a_save_load_round_trip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = StorageManager::with_dir(dir.path().to_path_buf()).expect("storage");
+
+        let session = storage.create_session_from_projects(&[remembered_remote_project()], None);
+        storage.save_session(&session).expect("save session");
+        let loaded = storage.load_session().expect("load session");
+
+        assert_eq!(loaded.projects.len(), 1, "项目必须留在 projects 里");
+        assert!(
+            loaded.projects[0].remember_credentials,
+            "「记住凭据」开关必须随会话往返，否则重启后无从判断该不该免密重连"
+        );
+        assert_eq!(loaded.projects[0].path, PathBuf::from("/srv/app"));
+        assert!(
+            loaded.remote_entries.is_empty(),
+            "新格式不得回填旧 entries 字段"
+        );
+        match &loaded.projects[0].environment {
+            ProjectEnvironment::Remote {
+                host,
+                port,
+                username,
+                auth,
+            } => {
+                assert_eq!(host, "build.example.com");
+                assert_eq!(*port, 2222);
+                assert_eq!(username, "dev");
+                assert!(
+                    matches!(auth, AuthMethod::KeyFile(path) if path == "/home/dev/.ssh/id_ed25519"),
+                    "凭据必须随环境往返：{auth:?}"
+                );
+            }
+            other => panic!("读回的环境不是 Remote：{other:?}"),
+        }
+    }
+
+    /// B1 回归：**未勾「记住凭据」时真实凭据绝不能落盘**。
+    ///
+    /// 事故形态：`create_session_from_projects` 原样 `p.environment.clone()` ⇒ 无论用户
+    /// 是否勾选，密码 / 私钥路径都明文写进 `~/.neeko/sessions.json`。
+    #[test]
+    fn credentials_are_downgraded_to_unset_when_not_remembered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = StorageManager::with_dir(dir.path().to_path_buf()).expect("storage");
+
+        let session = storage.create_session_from_projects(&[remote_project()], None);
+        storage.save_session(&session).expect("save session");
+
+        // 断言落盘**字节**：内存里降级了、文件里没降级同样是一次凭据泄漏。
+        let raw = std::fs::read_to_string(dir.path().join("sessions.json")).expect("read");
+        assert!(
+            !raw.contains("id_ed25519"),
+            "未勾「记住凭据」时私钥路径不得出现在 sessions.json：{raw}"
+        );
+
+        let loaded = storage.load_session().expect("load session");
+        match &loaded.projects[0].environment {
+            ProjectEnvironment::Remote {
+                host,
+                port,
+                username,
+                auth,
+            } => {
+                assert_eq!(
+                    (host.as_str(), *port, username.as_str()),
+                    ("build.example.com", 2222, "dev"),
+                    "降级只影响凭据，连接身份必须原样保留（否则项目变成不可寻址）"
+                );
+                assert_eq!(auth, &AuthMethod::Unset, "凭据必须降级为 Unset");
+            }
+            other => panic!("读回的环境不是 Remote：{other:?}"),
+        }
+        assert!(
+            !loaded.projects[0].remember_credentials,
+            "开关本身也要往返（false = 下次仍按「需输入凭据」处理）"
+        );
+    }
+
+    /// 勾了「记住凭据」⇒ 真实凭据原样落盘（免密重连的前提）。
+    #[test]
+    fn credentials_survive_the_round_trip_when_remembered() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = StorageManager::with_dir(dir.path().to_path_buf()).expect("storage");
+
+        let session = storage.create_session_from_projects(&[remembered_remote_project()], None);
+        storage.save_session(&session).expect("save session");
+        let loaded = storage.load_session().expect("load session");
+
+        match &loaded.projects[0].environment {
+            ProjectEnvironment::Remote { auth, .. } => assert_eq!(
+                auth,
+                &AuthMethod::KeyFile("/home/dev/.ssh/id_ed25519".to_string())
+            ),
+            other => panic!("读回的环境不是 Remote：{other:?}"),
+        }
+        assert!(loaded.projects[0].remember_credentials);
+    }
+
+    /// 降级是**纯函数**语义，可直接对单元断言（Local 不受影响）。
+    #[test]
+    fn persisted_environment_leaves_non_remote_environments_untouched() {
+        let mut project = remote_project();
+        project.environment = ProjectEnvironment::Local;
+        project.remember_credentials = false;
+        assert!(matches!(
+            persisted_environment(&project),
+            ProjectEnvironment::Local
+        ));
+    }
 
     /// `watcherExclude` 纯解析：缺失 / 非数组 → 空；非字符串与空串被过滤；合法项保序。
     #[test]

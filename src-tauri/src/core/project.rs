@@ -108,6 +108,12 @@ pub struct Project {
     /// When set, soft-warm / onProjectSelect prefer this language over root-marker order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_language: Option<String>,
+    /// 是否把**真实凭据**写进 `sessions.json`（D1：默认不记住）。
+    ///
+    /// 它**只**决定落盘时的降级：`false` ⇒ `environment.auth` 写成 [`AuthMethod::Unset`]。
+    /// 运行期凭据的唯一载体始终是 `environment.auth` —— 本字段不是第二份凭据。
+    #[serde(default)]
+    pub remember_credentials: bool,
 }
 
 /// 路径 → 归属项目的执行环境（「这条路属于哪个环境」的唯一实现）。

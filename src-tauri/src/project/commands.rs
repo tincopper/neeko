@@ -2,10 +2,10 @@
 
 use crate::common::runtime::run_blocking;
 use crate::lsp::LspManager;
-use crate::project::types::{GitInfo, Project};
+use crate::project::types::{GitInfo, Project, ProjectEnvironment};
 use crate::AppError;
 use crate::AppStateWrapper;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tauri::State;
 
@@ -27,6 +27,136 @@ pub fn add_project(
 
     // 不自动挂 watcher —— 由 set_active_project 显式激活时挂载
     Ok(project)
+}
+
+/// Adds a project for a non-local environment (SSH / WSL) to the project list.
+///
+/// 存在的唯一入口是 `project_manager`：前端只送环境与项目元数据，项目 id 由后端铸。
+/// 命令层只做形态校验 + 调度（红线 6）。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn add_connection_project(
+    name: String,
+    path: String,
+    environment: ProjectEnvironment,
+    agent_id: Option<String>,
+    ide: Option<String>,
+    avatar_color: Option<String>,
+    remember_credentials: Option<bool>,
+    state: State<AppStateWrapper>,
+) -> Result<Project, AppError> {
+    validate_connection_project(&name, &path, &environment)?;
+
+    state
+        .project_manager
+        .lock()
+        .map_err(AppError::from)?
+        .add_project_with_env_credentials(
+            name,
+            PathBuf::from(path),
+            environment,
+            agent_id,
+            ide,
+            avatar_color,
+            remember_credentials.unwrap_or(false),
+        )
+        .map_err(AppError::from)
+}
+
+/// 写回远程项目的凭据（「输入凭据」对话框成功后的唯一落点）。
+///
+/// 凭据只有一份表示：`environment.auth`。`remember` 决定它是否会被写进 `sessions.json`
+/// （见 `StorageManager::create_session_from_projects` 的降级语义）。
+#[tauri::command]
+pub fn set_remote_project_auth(
+    project_id: String,
+    auth: crate::common::connection::types::AuthMethod,
+    remember: bool,
+    state: State<AppStateWrapper>,
+) -> Result<Project, AppError> {
+    if auth.is_unset() {
+        return Err(AppError::InvalidInput(
+            "Refusing to store unset credentials; provide a password or key file".to_string(),
+        ));
+    }
+
+    state
+        .project_manager
+        .lock()
+        .map_err(AppError::from)?
+        .set_remote_project_auth(&project_id, auth, remember)
+        .map_err(AppError::from)
+}
+
+/// `add_connection_project` 的形态校验（红线 8 的「形态」而非「存在」）。
+///
+/// 远端路径在本机不存在 ⇒ **不能** `canonicalize`（必失败），只能校验形态：
+///
+/// - 非 Local 环境是 POSIX 语义（WSL / SSH）：绝对路径不能用宿主 `Path::is_absolute`
+///   判定（Windows 宿主上 `/home/u/x` 不是 absolute），统一按「以 `/` 开头」；
+/// - Local 用宿主语义；
+/// - `..` 一律拒绝（穿越）。
+///
+/// 判据与宿主平台无关 —— 同一份输入在 macOS / Windows 上给出同一结论。
+fn validate_connection_project(
+    name: &str,
+    path: &str,
+    environment: &ProjectEnvironment,
+) -> Result<(), AppError> {
+    if name.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "Project name must not be empty".to_string(),
+        ));
+    }
+    if path.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "Project path must not be empty".to_string(),
+        ));
+    }
+    if Path::new(path)
+        .components()
+        .any(|c| c == Component::ParentDir)
+    {
+        return Err(AppError::InvalidInput(format!(
+            "Project path must not contain '..': {path}"
+        )));
+    }
+
+    let absolute = match environment {
+        ProjectEnvironment::Local => Path::new(path).is_absolute(),
+        _ => path.starts_with('/'),
+    };
+    if !absolute {
+        return Err(AppError::InvalidInput(format!(
+            "Project path must be absolute: {path}"
+        )));
+    }
+
+    if let ProjectEnvironment::Remote {
+        host,
+        port,
+        username,
+        ..
+    } = environment
+    {
+        if host.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Remote host must not be empty".to_string(),
+            ));
+        }
+        if username.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Remote username must not be empty".to_string(),
+            ));
+        }
+        if *port == 0 {
+            return Err(AppError::InvalidInput(
+                "Remote port must not be 0".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
 }
 
 /// 删除项目时的 LSP 拆除段。
@@ -407,5 +537,53 @@ mod tests {
             vec![TEST_LANGUAGE.to_string()],
             "没有路径就不肯猜：不得摘除任何会话"
         );
+    }
+
+    fn remote(host: &str, port: u16, username: &str) -> ProjectEnvironment {
+        ProjectEnvironment::Remote {
+            host: host.to_string(),
+            port,
+            username: username.to_string(),
+            auth: crate::common::connection::types::AuthMethod::Password("x".to_string()),
+        }
+    }
+
+    /// 远端 POSIX 绝对路径在任何宿主上都必须通过 —— 判定不得依赖宿主 `Path` 语义
+    /// （Windows 上 `/home/u/x` 不是 absolute，用宿主语义会把整类 SSH 项目拦在门外）。
+    #[test]
+    fn a_posix_remote_path_is_accepted_on_every_host() {
+        assert!(
+            validate_connection_project("app", "/srv/app", &remote("h", 22, "u")).is_ok(),
+            "POSIX 绝对路径是远端项目的正常形态"
+        );
+        assert!(
+            validate_connection_project("app", "srv/app", &remote("h", 22, "u")).is_err(),
+            "相对路径必须拒绝"
+        );
+    }
+
+    #[test]
+    fn a_local_project_still_needs_a_host_absolute_path() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let absolute = dir.path().to_string_lossy().to_string();
+
+        assert!(validate_connection_project("app", &absolute, &ProjectEnvironment::Local).is_ok());
+        assert!(
+            validate_connection_project("app", "relative/dir", &ProjectEnvironment::Local).is_err(),
+            "Local 用宿主语义判定绝对路径"
+        );
+    }
+
+    /// 红线 8 的形态校验：穿越与非法身份一律在命令边界拦下（不靠 `canonicalize`，
+    /// 因为远端路径本机不存在）。
+    #[test]
+    fn a_path_with_parent_dir_or_a_broken_identity_is_refused() {
+        let env = remote("h", 22, "u");
+        assert!(validate_connection_project("app", "/srv/../../etc", &env).is_err());
+        assert!(validate_connection_project("app", "", &env).is_err());
+        assert!(validate_connection_project("", "/srv/app", &env).is_err());
+        assert!(validate_connection_project("app", "/srv/app", &remote("", 22, "u")).is_err());
+        assert!(validate_connection_project("app", "/srv/app", &remote("h", 22, "  ")).is_err());
+        assert!(validate_connection_project("app", "/srv/app", &remote("h", 0, "u")).is_err());
     }
 }

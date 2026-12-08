@@ -47,6 +47,12 @@ pub struct ProjectSession {
     /// Project-level primary LSP language override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_language: Option<String>,
+    /// 是否把真实凭据写进了 `environment.auth`（`false` ⇒ 落盘时已降级为 `Unset`）。
+    ///
+    /// 必须持久化：否则重启后无从判断「这条 `Unset` 是用户没勾记住，还是他压根没输」，
+    /// 也就无法在 UI 上区分「需重新输入」与「从未配置」。
+    #[serde(default)]
+    pub remember_credentials: bool,
 }
 
 /// 会话存储
@@ -108,6 +114,8 @@ impl SessionStore {
                     collapsed: true,
                     avatar_color: wp.avatar_color,
                     primary_language: None,
+                    // 旧格式没有「记住凭据」开关：WSL 环境本就没有凭据位。
+                    remember_credentials: false,
                 });
             }
         }
@@ -131,9 +139,13 @@ impl SessionStore {
                         host: entry.host.clone(),
                         port: entry.port,
                         username: entry.username.clone(),
-                        auth: auth.clone().unwrap_or(
-                            crate::common::connection::types::AuthMethod::Password(String::new()),
-                        ),
+                        // 旧文件里 `saved_auth` 的存在本身 = 用户当年显式勾了「记住」，
+                        // 因此这里恢复出的项目一律视为 `remember_credentials: true`；
+                        // 缺失则一律 `Unset`（**不**回退成 `Password("")` —— 那会让
+                        // 「从未配置凭据」与「密码是空串」不可区分）。
+                        auth: auth
+                            .clone()
+                            .unwrap_or(crate::common::connection::types::AuthMethod::Unset),
                     },
                     selected_agents: rp.selected_agent.map(|a| vec![a]).unwrap_or_default(),
                     selected_ide: rp.selected_ide,
@@ -142,6 +154,7 @@ impl SessionStore {
                     collapsed: true,
                     avatar_color: rp.avatar_color,
                     primary_language: None,
+                    remember_credentials: true,
                 });
             }
         }

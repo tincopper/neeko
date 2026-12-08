@@ -93,6 +93,8 @@ macro_rules! neeko_invoke_handler {
         tauri::generate_handler![
             // ── project ──────────────────────────────────────────────────────
             $crate::project::commands::add_project,
+            $crate::project::commands::add_connection_project,
+            $crate::project::commands::set_remote_project_auth,
             $crate::project::commands::remove_project,
             $crate::project::commands::list_projects,
             $crate::project::commands::get_project,

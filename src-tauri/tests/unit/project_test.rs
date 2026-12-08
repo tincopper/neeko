@@ -244,6 +244,7 @@ fn add_project_from_session() {
         collapsed: false,
         avatar_color: None,
         primary_language: Some("go".into()),
+        remember_credentials: false,
     };
     let project = pm.add_project_from_session(&ps).unwrap();
 
@@ -273,6 +274,7 @@ fn add_project_from_session_git_repo_restores_git_info() {
         collapsed: true,
         avatar_color: None,
         primary_language: None,
+        remember_credentials: false,
     };
     let project = pm.add_project_from_session(&ps).unwrap();
     assert!(
@@ -298,6 +300,7 @@ fn add_project_from_session_non_git_keeps_git_info_none() {
         collapsed: true,
         avatar_color: None,
         primary_language: None,
+        remember_credentials: false,
     };
     let project = pm.add_project_from_session(&ps).unwrap();
     assert!(project.git_info.is_none());
@@ -349,6 +352,7 @@ fn add_project_from_session_nonexistent_path_fails() {
         collapsed: true,
         avatar_color: None,
         primary_language: None,
+        remember_credentials: false,
     };
     let result = pm.add_project_from_session(&ps);
     assert!(result.is_err());

@@ -99,6 +99,7 @@ mod tests {
                 collapsed: false,
                 avatar_color: None,
                 primary_language: None,
+                remember_credentials: false,
             })
             .collect();
         let session = SessionStore {

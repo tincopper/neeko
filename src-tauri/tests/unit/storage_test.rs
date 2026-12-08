@@ -39,6 +39,7 @@ fn save_and_load_session_with_projects() {
             collapsed: true,
             avatar_color: None,
             primary_language: None,
+            remember_credentials: false,
         }],
         active_project_id: Some("p1".into()),
         last_updated: String::new(),
@@ -112,6 +113,7 @@ fn create_session_from_projects() {
         environment: ProjectEnvironment::Local,
         avatar_color: Some("#61afef".into()),
         primary_language: Some("rust".into()),
+        remember_credentials: false,
     }];
 
     let store = manager.create_session_from_projects(&projects, Some(300));
