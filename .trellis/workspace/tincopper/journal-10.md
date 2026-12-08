@@ -1262,3 +1262,36 @@ IDEA 级接口↔实现导航与 gutter 分层；设备实测推翻 4 个假设�
 ### Next Steps
 
 - 真机验收 AC3（终端激活 + 凭据对话框）与 AC8（Windows WSL）
+
+
+## Session 546: SSH 执行器：exit-status 与 EOF 乱序 + 一次性会话泄漏
+<!-- trellis-session: v=2 fp=7d4c31b5fb2198dd -->
+
+**Date**: 2026-12-08
+**Task**: SSH 执行器：exit-status 与 EOF 乱序 + 一次性会话泄漏
+**Branch**: `main`
+
+### Summary
+
+test -e（无 stdout）在 OpenSSH 上先收 EOF，旧实现就此 break ⇒ 退出状态丢失 ⇒ 报 Killed ⇒ is_git_repo_remote 恒 false ⇒ 所有远端项目被判 not a git repository。同时修复每条命令泄漏一个 guest logind session（累积后 sshd 拒绝新连接）。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3ff875dd` | fix(ssh): wait for exit-status before closing a channel |
+
+### Testing
+
+- [OK] cargo test: 3660 + 125 passed
+- [OK] 45/45 护栏通过
+- [OK] 变异验证：on_eof 改回 true ⇒ 顺序测试变红
+- [OK] 实测：修复前 test -e => Err(Killed)，修复后 Ok("")；会话数 56 -> 56（修复前每次 +1）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收 AC3 / AC8

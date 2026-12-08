@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 545
+- **Total Sessions**: 546
 - **Last Active**: 2026-12-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1264 | Active |
+| `journal-10.md` | ~1297 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 546 | 2026-12-08 | SSH 执行器：exit-status 与 EOF 乱序 + 一次性会话泄漏 | `3ff875dd` | `main` |
 | 545 | 2026-12-08 | 远程 git 探测修复：跨传输守卫 + 「不是仓库」回归值域 | `874bbcdf`, `e61bb5a3` | `main` |
 | 544 | 2026-12-08 | 远程/WSL 项目单一存在性：连接降级为环境派生视图（已提交） | `6549a6c1`, `ed6da7c7`, `5a710366` | `main` |
 | 543 | 2026-12-08 | 远程/WSL 项目单一存在性：连接降级为环境派生视图 | - | `main` |
