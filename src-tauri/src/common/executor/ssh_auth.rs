@@ -5,6 +5,20 @@ use anyhow::Result;
 use russh::client;
 use std::sync::Arc;
 
+/// 连接池取用失败：区分「凭据缺失」与「建连失败」。
+///
+/// 调用方据此给出可行动的报错（缺凭据 → 提示输入；建连失败 → 显示网络/认证原因），
+/// 而不是统一压成一句「SSH error」。
+#[derive(Debug, thiserror::Error)]
+pub enum PoolError {
+    /// 凭据尚未提供（`AuthMethod::Unset`）：**没有发起任何网络连接**。
+    #[error("{0}")]
+    MissingCredentials(String),
+    /// 建连 / 认证失败。
+    #[error("{0}")]
+    Connect(#[from] anyhow::Error),
+}
+
 /// SSH client handler that accepts all server keys.
 pub struct Client;
 

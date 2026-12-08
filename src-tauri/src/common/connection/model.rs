@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// [`AuthMethod::Unset`] 是**合法状态**而不是错误：它表示「此刻没有可用凭据」——
 /// 用户尚未输入，或上次输入后没有勾选「记住凭据」（落盘时真实凭据被降级为它）。
 /// 消费侧必须显式处理它（`ssh_auth::authenticate` 返回明确错误，绝不回退成空密码登录）。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuthMethod {
     /// 尚未提供凭据（未输入 / 重启后未记住）。连接前必须先补齐。
     Unset,

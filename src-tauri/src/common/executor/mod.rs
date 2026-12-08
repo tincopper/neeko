@@ -14,6 +14,7 @@ mod login_script;
 mod process_guard;
 mod ssh;
 pub mod ssh_auth;
+mod ssh_pool;
 mod traits;
 mod types;
 mod wsl;
@@ -26,6 +27,7 @@ pub use collect::{
 pub(crate) use env_defaults::with_default_env;
 pub use error::{format_command_failed_msg, ExecError};
 pub use process_guard::ProcessGuard;
+pub use ssh_pool::{ConnectionKey, ConnectionPool};
 pub use traits::CommandExecutor;
 pub use types::{
     BoxAsyncRead, BoxAsyncWrite, ExecChild, ExecChunkSink, ExecOutput, ExecStream, KillFn,

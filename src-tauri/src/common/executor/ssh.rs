@@ -32,8 +32,8 @@ use super::{
     SpawnOptions,
 };
 use crate::common::connection::types::AuthMethod;
-use crate::common::executor::ssh_auth;
 use crate::common::executor::ssh_auth::Client;
+use crate::common::executor::ssh_pool::{self as pool, ConnectionKey};
 
 /// Receiver type for collecting stdout/stderr data from an SSH channel.
 type StdioReceiver = mpsc::Receiver<Vec<u8>>;
@@ -140,19 +140,19 @@ impl SshExecutor {
     ) -> Result<ExecChild, ExecError> {
         use crate::common::utils::command::local::quote_shell_arg;
 
-        let handle = Arc::new(tokio::sync::Mutex::new(
-            ssh_auth::connect_and_authenticate(&self.host, self.port, &self.username, &self.auth)
-                .await
-                .map_err(|e| ExecError::Ssh(e.to_string()))?,
-        ));
+        // 连接来自**进程级连接池**：同一 (host, port, user, auth) 复用已认证的连接，
+        // 每条命令只开一个新 channel。旧实现每次 spawn 都完整握手一次 —— 打开一个远程
+        // 项目要 12 条 git 命令，就是 12 次 TCP + 认证 + 12 个远端 sshd 会话。
+        let key = ConnectionKey::new(&self.host, self.port, &self.username, &self.auth);
+        let handle = pool::shared()
+            .acquire(&key)
+            .await
+            .map_err(|e| ExecError::Ssh(e.to_string()))?;
 
-        let mut channel = {
-            let guard = handle.lock().await;
-            guard
-                .channel_open_session()
-                .await
-                .map_err(|e| ExecError::Ssh(format!("channel_open_session: {e}")))?
-        };
+        let mut channel = handle
+            .channel_open_session()
+            .await
+            .map_err(|e| ExecError::Ssh(format!("channel_open_session: {e}")))?;
 
         // Login shell so remote profile PATH applies (nvm/fnm/cargo, …).
         // First line prints remote PID for kill support; then run the body.
@@ -178,7 +178,7 @@ impl SshExecutor {
         let stdin: BoxAsyncWrite = Box::pin(RusshWriteAdapter { sender: stdin_tx });
         let stdout: BoxAsyncRead = Box::pin(RusshReadAdapter::new(stdout_rx));
         let stderr: BoxAsyncRead = Box::pin(RusshReadAdapter::new(stderr_rx));
-        let wait = wait_from_watch(exit_rx, Arc::clone(&handle));
+        let wait = wait_from_watch(exit_rx, key.clone());
         // 远端 pid 与本地 pid 无关：kill 动作在**远端**执行（新通道 `kill -9`），
         // 由 cancel 与退出收敛共用同一个动作。
         let kill = kill_for(Arc::clone(&handle), remote_pid, kill_tree);
@@ -352,7 +352,7 @@ async fn bridge_loop(
 
 async fn wait_from_watch(
     mut rx: tokio::sync::watch::Receiver<Option<u32>>,
-    handle: Arc<tokio::sync::Mutex<Handle<Client>>>,
+    key: ConnectionKey,
 ) -> Result<i32, ExecError> {
     loop {
         if rx.changed().await.is_err() {
@@ -361,18 +361,11 @@ async fn wait_from_watch(
         // 先把值拷出来：`rx.borrow()` 的 `Ref` 若活到 await 之后会跨 await 持有借用。
         let code = *rx.borrow();
         if let Some(code) = code {
-            // 命令已结束 ⇒ 这条**一次性**连接没有后续用途，必须显式断开。
-            //
-            // 只 drop `Handle` 不够：russh 不会替我们发 `SSH_MSG_DISCONNECT`，服务端的
-            // session 会一直挂着。实测每条命令泄漏**一个** guest logind session
-            // （48 → 53，五次调用）；累积到几十个后 sshd 直接拒绝新连接
-            // （`kex_exchange_identification: Connection closed by remote host`），
-            // 表现为「远程项目用一会儿就整台机器连不上」。
-            let guard = handle.lock().await;
-            let _ = guard
-                .disconnect(russh::Disconnect::ByApplication, "", "")
-                .await;
-            drop(guard);
+            // 命令结束**不**断连接 —— 连接是池里的共享资源，断开它会连带杀掉
+            // 同主机上其它命令的 channel。旧实现「一次命令一条连接」时这里必须
+            // 显式 disconnect（否则每条命令泄漏一个远端 sshd 会话）；池化之后
+            // 回收责任转移到 `ConnectionPool::sweep_idle`（空闲超时才关）。
+            pool::shared().touch(&key);
             return Ok(i32::try_from(code).unwrap_or(i32::MAX));
         }
     }
@@ -381,19 +374,17 @@ async fn wait_from_watch(
 /// 远端终止：`kill_tree` 时先按**进程组**杀（sshd 为每个会话 `setsid`，故会话内
 /// 命令与其后代同组），组不存在再回退直接杀该 pid —— 一条命令覆盖两种语义。
 fn kill_for(
-    handle: Arc<tokio::sync::Mutex<Handle<Client>>>,
+    handle: Arc<Handle<Client>>,
     pid: u32,
     kill_tree: bool,
 ) -> impl Fn() -> KillFuture + Send + Sync + 'static {
     move || {
         let handle = Arc::clone(&handle);
         async move {
-            let guard = handle.lock().await;
-            let kc = guard
+            let kc = handle
                 .channel_open_session()
                 .await
                 .map_err(|e| ExecError::Ssh(format!("kill channel: {e}")))?;
-            drop(guard);
             let kill_cmd = if kill_tree {
                 format!("kill -9 -{pid} 2>/dev/null || kill -9 {pid} 2>/dev/null || true")
             } else {
