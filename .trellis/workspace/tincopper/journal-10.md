@@ -1481,3 +1481,37 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 553: 侧栏会话行去掉 unverified 状态点
+<!-- trellis-session: v=2 fp=7e9433589cff110b -->
+
+**Date**: 2026-12-08
+**Task**: 侧栏会话行去掉 unverified 状态点
+**Branch**: `main`
+
+### Summary
+
+侧栏与 tab 前导点口径统一：不画 unverified；同步删除仅为该点服务的 title 提示与过时注释。
+
+### Main Changes
+
+- SessionListRow.showStatus 省略 unverified（侧栏不再显示灰虚环）
+- SessionStatusIcon 删除 title 字段与「装 hooks 可改善」文案（已无消费方）
+- 同步 SessionStatusIcon / TabItemLeading 注释与 frontend/state-management.md 契约
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] SessionList.test.tsx / SessionStatusIcon.test.tsx / TabItem.test.tsx 70 项通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户确认后提交（本轮未自动提交）
