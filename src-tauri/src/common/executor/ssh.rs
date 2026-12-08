@@ -178,7 +178,7 @@ impl SshExecutor {
         let stdin: BoxAsyncWrite = Box::pin(RusshWriteAdapter { sender: stdin_tx });
         let stdout: BoxAsyncRead = Box::pin(RusshReadAdapter::new(stdout_rx));
         let stderr: BoxAsyncRead = Box::pin(RusshReadAdapter::new(stderr_rx));
-        let wait = wait_from_watch(exit_rx);
+        let wait = wait_from_watch(exit_rx, Arc::clone(&handle));
         // 远端 pid 与本地 pid 无关：kill 动作在**远端**执行（新通道 `kill -9`），
         // 由 cancel 与退出收敛共用同一个动作。
         let kill = kill_for(Arc::clone(&handle), remote_pid, kill_tree);
@@ -260,6 +260,38 @@ async fn read_pid(
     }
 }
 
+/// 一次 channel 调用的结束判据。
+///
+/// `exit-status` 与 `Eof` 的**到达顺序不保证**（RFC 4254 §6.10）。实测 OpenSSH 对
+/// **无 stdout 输出**的命令（`true` / `test -e` / `sh -c`）先发 EOF：
+///
+/// ```text
+/// 旧实现「见到 Eof 就 break」⇒ 在退出状态到达前丢掉通道 ⇒ exit_tx 无值即 drop
+/// ⇒ wait_from_watch 只能报 Killed ⇒ is_git_repo_remote（test -e）恒 false
+/// ⇒ 远端项目的 status / git info 一律被判「not a git repository」。
+/// ```
+///
+/// 两半都到齐才算结束；`Close` / `None` 另行直接结束（对端断开没有退出状态可言）。
+#[derive(Default)]
+struct ChannelLifetime {
+    eof_seen: bool,
+    exit_seen: bool,
+}
+
+impl ChannelLifetime {
+    /// @returns `true` = 这次调用可以结束了。
+    const fn on_exit_status(&mut self) -> bool {
+        self.exit_seen = true;
+        self.eof_seen
+    }
+
+    /// @returns `true` = 这次调用可以结束了。
+    const fn on_eof(&mut self) -> bool {
+        self.eof_seen = true;
+        self.exit_seen
+    }
+}
+
 async fn bridge_loop(
     mut channel: Channel<client::Msg>,
     mut stdin_rx: mpsc::UnboundedReceiver<Vec<u8>>,
@@ -268,6 +300,13 @@ async fn bridge_loop(
     exit_tx: tokio::sync::watch::Sender<Option<u32>>,
 ) {
     let mut eof_sent = false;
+    // 退出状态与 EOF 的**到达顺序不保证**（RFC 4254 §6.10：`exit-status` may be sent
+    // before or after the channel EOF）。实测 OpenSSH 对**无 stdout 输出**的命令
+    // （`true` / `test -e` / `sh -c`）先发 EOF，于是「见到 Eof 就 break」会在退出状态
+    // 到达前丢掉通道 ⇒ `exit_tx` 无值即 drop ⇒ `wait_from_watch` 只能报 `Killed`。
+    // 症状：`is_git_repo_remote`（`test -e <path>/.git`）恒 false，远端项目的 status
+    // 与 git info 全被判「not a git repository」，而 `git rev-parse`（有输出）正常。
+    let mut lifetime = ChannelLifetime::default();
     loop {
         tokio::select! {
             data = stdin_rx.recv(), if !eof_sent => {
@@ -294,8 +333,16 @@ async fn bridge_loop(
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => {
                         let _ = exit_tx.send(Some(exit_status));
+                        if lifetime.on_exit_status() {
+                            break;
+                        }
                     }
-                    Some(ChannelMsg::Eof) | None => break,
+                    Some(ChannelMsg::Eof) => {
+                        if lifetime.on_eof() {
+                            break;
+                        }
+                    }
+                    Some(ChannelMsg::Close) | None => break,
                     _ => {}
                 }
             }
@@ -305,12 +352,27 @@ async fn bridge_loop(
 
 async fn wait_from_watch(
     mut rx: tokio::sync::watch::Receiver<Option<u32>>,
+    handle: Arc<tokio::sync::Mutex<Handle<Client>>>,
 ) -> Result<i32, ExecError> {
     loop {
         if rx.changed().await.is_err() {
             return Err(ExecError::Killed);
         }
-        if let Some(code) = *rx.borrow() {
+        // 先把值拷出来：`rx.borrow()` 的 `Ref` 若活到 await 之后会跨 await 持有借用。
+        let code = *rx.borrow();
+        if let Some(code) = code {
+            // 命令已结束 ⇒ 这条**一次性**连接没有后续用途，必须显式断开。
+            //
+            // 只 drop `Handle` 不够：russh 不会替我们发 `SSH_MSG_DISCONNECT`，服务端的
+            // session 会一直挂着。实测每条命令泄漏**一个** guest logind session
+            // （48 → 53，五次调用）；累积到几十个后 sshd 直接拒绝新连接
+            // （`kex_exchange_identification: Connection closed by remote host`），
+            // 表现为「远程项目用一会儿就整台机器连不上」。
+            let guard = handle.lock().await;
+            let _ = guard
+                .disconnect(russh::Disconnect::ByApplication, "", "")
+                .await;
+            drop(guard);
             return Ok(i32::try_from(code).unwrap_or(i32::MAX));
         }
     }
@@ -344,5 +406,33 @@ fn kill_for(
             Ok(())
         }
         .boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ChannelLifetime;
+
+    /// OpenSSH 对**无 stdout 输出**的命令先发 EOF（RFC 4254 §6.10 允许两种顺序）。
+    ///
+    /// 旧实现在 EOF 处直接 break ⇒ 退出状态永远采不到 ⇒ `wait_from_watch` 报 `Killed`
+    /// ⇒ `is_git_repo_remote`（`test -e <path>/.git`）恒 false ⇒ 远端项目的 status 与
+    /// git info 一律被判「not a git repository」，而 `git rev-parse`（有输出）正常。
+    #[test]
+    fn eof_before_exit_status_does_not_end_the_call() {
+        let mut lifetime = ChannelLifetime::default();
+        assert!(!lifetime.on_eof(), "只有 EOF 时不得结束（退出状态还没到）");
+        assert!(lifetime.on_exit_status(), "退出状态到达后才可以结束");
+    }
+
+    /// 另一种顺序（先退出状态、后 EOF）同样必须两半都到齐。
+    #[test]
+    fn exit_status_before_eof_does_not_end_the_call() {
+        let mut lifetime = ChannelLifetime::default();
+        assert!(
+            !lifetime.on_exit_status(),
+            "只有退出状态时不得结束（EOF 还没到）"
+        );
+        assert!(lifetime.on_eof(), "EOF 到达后才可以结束");
     }
 }
