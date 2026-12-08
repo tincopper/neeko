@@ -78,6 +78,55 @@ function PaneTabBar({
   onSplitVertical,
   onClosePane,
 }: PaneTabBarProps) {
+  // 分屏 / 关面板控件：只在中心 pane（full chrome）出现。
+  //
+  // 它们的**落点是 tab 条右侧**，不是单独一行。旧实现把它们放在「Agent Bar 那一行」的
+  // 末尾，于是没有可用 agent 时整行只剩这几个图标 + 一段空白 —— 一条没有内容的横带。
+  // 分屏能力与 agent 列表本来就没有关系，寄居在那一行只是历史巧合。
+  const splitControls =
+    chrome === 'full' && showAgentBarRow ? (
+      <div className="flex items-center gap-0.5 shrink-0">
+        <button
+          className="tb-icon-btn flex items-center justify-center w-6 h-6 rounded-md transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+          title={splitInfo.canSplit ? 'Split Horizontal' : 'Maximum panes reached'}
+          disabled={!splitInfo.canSplit}
+          onClick={onSplitHorizontal}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <rect x="1" y="2" width="10" height="8" stroke="currentColor" strokeWidth="1" />
+            <path d="M6 2V10" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        <button
+          className="tb-icon-btn flex items-center justify-center w-6 h-6 rounded-md transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+          title={splitInfo.canSplit ? 'Split Vertical' : 'Maximum panes reached'}
+          disabled={!splitInfo.canSplit}
+          onClick={onSplitVertical}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <rect x="1" y="2" width="10" height="8" stroke="currentColor" strokeWidth="1" />
+            <path d="M1 6H11" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        {splitInfo.paneCount > 1 && (
+          <button
+            className="tb-icon-btn flex items-center justify-center w-6 h-6 rounded-md transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
+            title="Close Pane"
+            onClick={onClosePane}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M3 3L9 9M9 3L3 9"
+                stroke="currentColor"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+        )}
+      </div>
+    ) : null;
+
   return (
     <div className="shrink-0 bg-bg-secondary">
       <div className="h-8 flex items-center px-2 gap-1">
@@ -100,6 +149,7 @@ function PaneTabBar({
             renderTabLeading={renderTabLeading}
           />
         </div>
+        {splitControls}
         {chrome === 'full' && actionMenuRect && (
           <ActionMenuDropdown
             items={actionMenuItems}
@@ -112,57 +162,14 @@ function PaneTabBar({
         )}
       </div>
 
-      {chrome === 'full' && showAgentBarRow && (
+      {chrome === 'full' && showAgentBarRow && showAgentBarContent && (
         <div className="px-2 py-1 flex flex-wrap items-center gap-1">
-          {showAgentBarContent && (
-            <AgentBar
-              agents={agents}
-              selectedAgentId={currentAgentId}
-              compactMode={compactMode}
-              onAgentClick={onAgentClick}
-            />
-          )}
-          {!showAgentBarContent && <div className="flex-1" />}
-          <div className="flex items-center gap-0.5 shrink-0 ml-auto">
-            <button
-              className="tb-icon-btn flex items-center justify-center w-6 h-6 rounded-md transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-              title={splitInfo.canSplit ? 'Split Horizontal' : 'Maximum panes reached'}
-              disabled={!splitInfo.canSplit}
-              onClick={onSplitHorizontal}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <rect x="1" y="2" width="10" height="8" stroke="currentColor" strokeWidth="1" />
-                <path d="M6 2V10" stroke="currentColor" strokeWidth="1" />
-              </svg>
-            </button>
-            <button
-              className="tb-icon-btn flex items-center justify-center w-6 h-6 rounded-md transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-              title={splitInfo.canSplit ? 'Split Vertical' : 'Maximum panes reached'}
-              disabled={!splitInfo.canSplit}
-              onClick={onSplitVertical}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                <rect x="1" y="2" width="10" height="8" stroke="currentColor" strokeWidth="1" />
-                <path d="M1 6H11" stroke="currentColor" strokeWidth="1" />
-              </svg>
-            </button>
-            {splitInfo.paneCount > 1 && (
-              <button
-                className="tb-icon-btn flex items-center justify-center w-6 h-6 rounded-md transition-colors text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-                title="Close Pane"
-                onClick={onClosePane}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path
-                    d="M3 3L9 9M9 3L3 9"
-                    stroke="currentColor"
-                    strokeWidth="1.2"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
-            )}
-          </div>
+          <AgentBar
+            agents={agents}
+            selectedAgentId={currentAgentId}
+            compactMode={compactMode}
+            onAgentClick={onAgentClick}
+          />
         </div>
       )}
     </div>
