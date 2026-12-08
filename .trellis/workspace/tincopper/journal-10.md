@@ -1153,3 +1153,44 @@ IDEA 级接口↔实现导航与 gutter 分层；设备实测推翻 4 个假设�
 ### Next Steps
 
 - 用真实 pi 验证：new-cli 打开后消息在 TUI 就绪后进入输入框并可继续对话
+
+
+## Session 543: 远程/WSL 项目单一存在性：连接降级为环境派生视图
+<!-- trellis-session: v=2 fp=bda96c9bb9f2976f -->
+
+**Date**: 2026-12-08
+**Task**: 远程/WSL 项目单一存在性：连接降级为环境派生视图
+**Branch**: `main`
+
+### Summary
+
+修好「SSH 连接成功但侧栏不显示、重启即丢」：后端新增 add_connection_project 作为唯一存在性入口，前端渲染改为 groupProjects(projects) 单输入，凭据收敛到 environment.auth + AuthMethod::Unset，删除 connectionStore 全部影子副本。
+
+### Main Changes
+
+- src-tauri/src/project/{manager,commands}.rs：add_project_with_env 成为唯一字段装配点；非 Local 跳过本地路径校验与本地 git 探测
+- src-tauri/src/common/connection/types.rs：AuthMethod 增 Unset（合法状态），ssh_auth 在建连前拒绝
+- src-tauri/src/session/manager.rs：persisted_environment 纯函数做落盘降级（remember_credentials=false ⇒ Unset），修掉凭据无条件明文落盘
+- src/features/project/utils/groupProjects.ts：签名去掉 remoteEntries，分组键 = host:port:username
+- src/features/connection/hooks/useRemoteAuthRequest.ts：凭据对话框的唯一编排点，判据完全由 activeProject 派生
+- src/shared/utils/connectionIdentity.ts：connectionRemembersCredentials —— 「记住凭据」的连接级换算点
+- 删除 src/shared/store/connectionStore.ts、shared/utils/connectionEntries.ts、features/connection/store.ts、useRemoteAuthActions.ts
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test: 3655 + 125 passed
+- [OK] vitest related（379 文件 / 3669 测试）passed
+- [OK] tools/guards/run.py lint: 45/45 通过
+- [OK] 变异验证：把 rememberCredentials 改回 undefined ⇒ RemoteDialog.auth.test.tsx 两条变红
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收 AC3（pnpm tauri dev 连 127.0.0.1:2222 验终端与凭据对话框）与 AC8（Windows WSL）

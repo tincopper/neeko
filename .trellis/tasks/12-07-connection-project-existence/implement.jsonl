@@ -1,0 +1,9 @@
+{"file": "src-tauri/AGENTS.md", "reason": "后端红线：命令层极薄(6)/mod.rs(9)/平台门控(10)/路径校验(8)"}
+{"file": "src/AGENTS.md", "reason": "前端红线：状态单源/影子副本(17)/导入防火墙"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增命令的委派模式与注册单一事实源"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "project/session 域的落点与 manager 职责"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "AppError 变体与命令边界转换"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "同一事实只有一个表示/派生点；store 与持久化契约"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "API wrapper 约定（invoke 收敛点）"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 测试域与夹具平台无关约束"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Vitest 层级与 mock invoke 策略"}

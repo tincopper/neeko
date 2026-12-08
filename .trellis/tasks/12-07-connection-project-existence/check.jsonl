@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "平台 cfg 落点/mod.rs 极薄/禁止模式的机器判据"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门禁与 check:quick 分工"}
+{"file": ".trellis/spec/security/allowlist.md", "reason": "capabilities 与路径校验边界（本任务新增命令入参）"}
+{"file": ".trellis/spec/unit-test/index.md", "reason": "测试层级选择与覆盖要求"}

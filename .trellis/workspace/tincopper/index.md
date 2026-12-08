@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 542
-- **Last Active**: 2026-12-07
+- **Total Sessions**: 543
+- **Last Active**: 2026-12-08
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1155 | Active |
+| `journal-10.md` | ~1196 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 543 | 2026-12-08 | 远程/WSL 项目单一存在性：连接降级为环境派生视图 | - | `main` |
 | 542 | 2026-12-07 | 选中 AI 投递时机修复：等 agent TUI 就绪再发送 | - | `main` |
 | 541 | 2026-12-07 | 选中 AI 弹窗：审查问题清单优化 | - | `main` |
 | 540 | 2026-12-07 | 编辑器选中 AI 弹窗重设计（Agent/模型选择） | - | `main` |
