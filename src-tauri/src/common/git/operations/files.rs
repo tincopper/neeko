@@ -1,9 +1,8 @@
 // Git operations — files sub-module (split from operations.rs God File).
 
-use crate::common::git::status_worker::parse_porcelain;
 use crate::common::git::transport::GitTransport;
 use crate::project::types::FileChange;
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 /// 计算某Workspace的 status：**porcelain 单一引擎**（三端一致）。
 ///
@@ -18,29 +17,17 @@ pub async fn status_porcelain(
     transport: &dyn GitTransport,
     work_dir: &str,
 ) -> Result<(Vec<FileChange>, String)> {
-    // 「是不是仓库」必须由 transport 判定：WSL / SSH 的工作树在别的机器上，
-    // 本地 `path.join(".git").exists()` 必然为 false —— 用本地判定会把远端单元的
-    // status 一律判死（本次改造实测踩过，见任务 09-26 的 AC13）。
-    if !transport.is_git_repo(work_dir).await {
-        bail!("not a git repository: {work_dir}");
-    }
+    // 一次读取给出 entries + branch（+ ahead/behind，本函数不用）。
+    //
+    // 「是不是仓库」不再单独探测：`status --porcelain=v2` 在非仓库时以 exit 128 退出，
+    // 该错误由 `run_git` 原样上浮 —— 那是「问一次 git 给状态，它拒绍回答」的同一个答案，
+    // 多问一次 `is_git_repo` 只是把已回答的问题再问一遍（每条链路各一次，共 3 次往返）。
     let output = transport
-        .run_git(&["status", "--porcelain"], work_dir)
+        .run_git(&["status", "--porcelain=v2", "-z", "--branch"], work_dir)
         .await?;
-    let entries = parse_porcelain(&output);
-    let branch = transport
-        .run_git(&["rev-parse", "--abbrev-ref", "HEAD"], work_dir)
-        .await
-        .map(|head| {
-            let head = head.trim().to_string();
-            if head.is_empty() {
-                "HEAD".to_string()
-            } else {
-                head
-            }
-        })
-        .unwrap_or_default();
-    Ok((entries, branch))
+    let status = crate::common::git::parsers::parse_work_status_v2(output.as_bytes())
+        .ok_or_else(|| anyhow::anyhow!("empty git status output for {work_dir}"))?;
+    Ok((status.entries, status.branch))
 }
 
 /// List untracked files under `dir_path`, expanding a collapsed untracked-dir

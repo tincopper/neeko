@@ -5,11 +5,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::common::executor::factory::ExecTarget;
+use crate::common::git::parsers::{parse_work_status_v2, WorkStatus};
 use crate::common::git::WorkspaceRef;
 use crate::core::exec::collect_blocking;
 
 use super::collapsed_probe::{collapsed_dirs_digest, Digest};
-use super::writer::{parse_porcelain, GitStatusSnapshot, MAX_STATUS_ENTRIES};
+use super::writer::{GitStatusSnapshot, MAX_STATUS_ENTRIES};
 
 const fn exit_diagnostics(code: i32) -> (Option<i32>, Option<i32>) {
     (Some(code), None)
@@ -173,25 +174,21 @@ fn worker_loop(
 
         log::debug!("[GitWorker] Running git status for {}", path_str);
 
-        let current = git_status_porcelain(&repo);
-        let current_branch = get_current_branch(&repo);
-        // 第三类输入（refs）：ahead/behind 依赖本地分支 ref 与 remote-tracking ref，
-        // 与 HEAD / index / workdir 完全正交 —— 必须与它们同一轮次计算、同一份快照投递。
-        let (ahead, behind) = ahead_behind(&repo);
-
-        let current_files = parse_porcelain(&current);
+        let work_status = git_work_status(&repo);
 
         // G4（P7）：numstat/行数不再进 status 主链路 —— 行数由 CommitPanel 独立的
-        // get_changed_files_diff_stats 按需提供（stats 优先、快照行数仅 fallback），
-        // status 重算从「status + 2×diff --numstat」降为单次 porcelain。
+        // get_changed_files_diff_stats 按需提供（stats 优先、快照行数仅 fallback）。
+        //
+        // 一条 `status --porcelain=v2 -z --branch` 同时给出 entries / branch / ahead / behind
+        // （原先三条命令跨越三个时刻，中间任何 commit / checkout / fetch 都会让快照自相矛盾）。
 
         // 候选快照必须在闸门**之前**组装：闸门要回答的是「即将 emit 的那个值
         // 有没有变」，所以比较对象就是它本身，而不是一组与之平行的本地变量。
         let mut candidate = GitStatusSnapshot::for_unit(&repo, 0);
-        candidate.branch = current_branch;
-        candidate.entries = current_files;
-        candidate.ahead = ahead;
-        candidate.behind = behind;
+        candidate.branch = work_status.branch;
+        candidate.entries = work_status.entries;
+        candidate.ahead = work_status.ahead;
+        candidate.behind = work_status.behind;
 
         // 全链路封顶（公理：随输入规模增长的结构必须有界；对齐 orca 1000 条超限截断）。
         // 上限的单一实现是 `enforce_entry_cap`（worker 与 pull 生产者共用，禁止各写一份）。
@@ -231,9 +228,8 @@ fn worker_loop(
         }
 
         log::debug!(
-            "[GitWorker] git status result for {}: {} bytes, entries={}, digest={:?}",
+            "[GitWorker] git status result for {}: {} entries, digest={:?}",
             path_str,
-            current.len(),
             candidate.entries.len(),
             collapsed_digest
         );
@@ -260,62 +256,30 @@ fn worker_loop(
     }
 }
 
-/// Get current branch name (detached HEAD → "HEAD"), empty on error.
-pub(crate) fn get_current_branch(repo: &WorkspaceRef) -> String {
-    let path_str = repo.root();
-    match collect_blocking(
-        &ExecTarget::Local,
-        "git",
-        &["-C", path_str, "rev-parse", "--abbrev-ref", "HEAD"],
-    ) {
-        Ok(output) if output.exit_code == 0 => {
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
-        }
-        _ => String::new(),
-    }
-}
-
-/// 计算相对 `@{upstream}` 的 `(ahead, behind)`。
+/// 读一次工作区状态：`git status --porcelain=v2 -z --branch`。
 ///
-/// `git rev-list --left-right --count @{upstream}...HEAD` 输出 `left\tright`：
-/// - `left` = 上游独有 = `behind`；
-/// - `right` = 本地独有 = `ahead`。
-///
-/// 无 upstream（未设置 tracking / detached HEAD）或命令失败一律 `(0, 0)` —— 那是合法
-/// 状态，不是错误（对齐 `design.md` §4.2）。只读语义（不刷新 index）由 exec facade
-/// 统一注入（见 `.trellis/spec/backend/git-domain.md` §9），此处不传任何 CLI 可选锁标志。
-fn ahead_behind(repo: &WorkspaceRef) -> (u32, u32) {
-    let path_str = repo.root();
-    match collect_blocking(
-        &ExecTarget::Local,
-        "git",
-        &[
-            "-C",
-            path_str,
-            "rev-list",
-            "--left-right",
-            "--count",
-            "@{upstream}...HEAD",
-        ],
-    ) {
-        Ok(output) if output.exit_code == 0 => crate::common::git::parsers::parse_ahead_behind(
-            &String::from_utf8_lossy(&output.stdout),
-        ),
-        _ => (0, 0),
-    }
-}
-
-/// Execute `git status --porcelain` for one workspace.
+/// **一条命令给出四个维度**（entries / branch / ahead / behind），因此它们来自同一个
+/// 时刻、内部一致。原先这是三条命令（`status --porcelain` / `rev-parse --abbrev-ref HEAD` /
+/// `rev-list --left-right --count`），中间任何 commit / checkout / fetch 都会让快照
+/// 自相矛盾（branch 是新的、entries 是旧的）。
 ///
 /// 只读语义（不 refresh index、不取 optional lock）由 exec facade 统一注入只读 env
-/// 承担（见 `common::executor::env_defaults`），因此这里**不再**传 CLI 可选锁标志，
-/// 也就不需要"老 git 不支持该标志"的回退分支 —— 回退分支恰恰是当年漏掉锁语义的地方之一。
-fn git_status_porcelain(repo: &WorkspaceRef) -> String {
+/// 承担（见 `common::executor::env_defaults`），因此这里**不再**传 CLI 可选锁标志。
+///
+/// 失败语义与改造前逐字一致：命令失败 ⇒ 记日志 + 返回空状态（**不 panic**，
+/// worker 线程不能因单次读失败而死掉）。
+fn git_work_status(repo: &WorkspaceRef) -> WorkStatus {
     let path_str = repo.root();
+    let empty = WorkStatus {
+        entries: Vec::new(),
+        branch: String::new(),
+        ahead: 0,
+        behind: 0,
+    };
     match collect_blocking(
         &ExecTarget::Local,
         "git",
-        &["-C", path_str, "status", "--porcelain"],
+        &["-C", path_str, "status", "--porcelain=v2", "-z", "--branch"],
     ) {
         Ok(output) => {
             if output.exit_code != 0 {
@@ -328,12 +292,13 @@ fn git_status_porcelain(repo: &WorkspaceRef) -> String {
                     signal,
                     stderr.trim()
                 );
+                return empty;
             }
-            String::from_utf8_lossy(&output.stdout).to_string()
+            parse_work_status_v2(&output.stdout).unwrap_or(empty)
         }
         Err(e) => {
             log::error!("[GitWorker] Failed to spawn git at {}: {}", path_str, e);
-            String::new()
+            empty
         }
     }
 }
@@ -366,14 +331,14 @@ mod tests {
     }
 
     #[test]
-    fn get_current_branch_returns_initial_branch() {
+    fn work_status_reports_initial_branch() {
         let (tmp, repo) = create_repo_with_commit();
         let expected = repo.head().unwrap().shorthand().unwrap().to_string();
-        assert_eq!(get_current_branch(&main_ref(tmp.path())), expected);
+        assert_eq!(git_work_status(&main_ref(tmp.path())).branch, expected);
     }
 
     #[test]
-    fn get_current_branch_detects_branch_switch() {
+    fn work_status_detects_branch_switch() {
         let (tmp, repo) = create_repo_with_commit();
         let head = repo.head().unwrap();
         let commit = head.peel_to_commit().unwrap();
@@ -381,15 +346,19 @@ mod tests {
         repo.set_head("refs/heads/feature-commands").unwrap();
         repo.checkout_head(None).unwrap();
         assert_eq!(
-            get_current_branch(&main_ref(tmp.path())),
+            git_work_status(&main_ref(tmp.path())).branch,
             "feature-commands"
         );
     }
 
+    /// 非仓库 ⇒ 空状态（不 panic、不返回部分数据）：worker 线程不能因单次读失败而死掉。
     #[test]
-    fn get_current_branch_returns_empty_for_non_repo() {
+    fn work_status_is_empty_for_non_repo() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(get_current_branch(&main_ref(tmp.path())), "");
+        let status = git_work_status(&main_ref(tmp.path()));
+        assert_eq!(status.branch, "");
+        assert!(status.entries.is_empty());
+        assert_eq!((status.ahead, status.behind), (0, 0));
     }
 
     /// Nit 4 核心契约：写入 → `check_and_wait` 返回 true 时，emit（快照推送 +
@@ -662,12 +631,17 @@ mod tests {
             .expect("branch switch should emit");
         assert_eq!(after_switch.branch, "feature-stress");
 
-        // 最终一致：快照 entries 与 porcelain 真值逐条一致（同一解析入口）
+        // 最终一致：快照 entries 与 porcelain 真值逐条一致。
+        // 真值走 v1 文本解析（**独立于**被测的 v2 解析器）—— 用同一个解析器做对照是自证，
+        // 而 v1/v2 的等价性另由 `parsers::work_status_v2::tests::differential_*` 钉住。
         let output = std::process::Command::new("git")
             .args(["-C", tmp.path().to_str().unwrap(), "status", "--porcelain"])
             .output()
             .expect("git should be available (worker itself shells out to git)");
-        let truth = parse_porcelain(&String::from_utf8_lossy(&output.stdout));
+        let truth: Vec<_> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(crate::common::git::parsers::status::parse_status_line)
+            .collect();
         assert_eq!(after_switch.entries.len(), truth.len());
         for (entry, truth_entry) in after_switch.entries.iter().zip(truth.iter()) {
             assert_eq!(entry.path, truth_entry.path);
@@ -756,7 +730,8 @@ mod tests {
     #[test]
     fn ahead_behind_is_zero_without_upstream() {
         let (tmp, _repo) = create_repo_with_commit();
-        assert_eq!(ahead_behind(&main_ref(tmp.path())), (0, 0));
+        let status = git_work_status(&main_ref(tmp.path()));
+        assert_eq!((status.ahead, status.behind), (0, 0));
     }
 
     /// R1.2 / R3.1：本地领先 upstream 一个提交 → `(1, 0)`。
@@ -764,7 +739,8 @@ mod tests {
     fn ahead_behind_counts_local_commits_ahead() {
         let (_tmp, work) = create_repo_with_upstream();
         commit_a_file(&work, "ahead.txt");
-        assert_eq!(ahead_behind(&main_ref(&work)), (1, 0));
+        let status = git_work_status(&main_ref(&work));
+        assert_eq!((status.ahead, status.behind), (1, 0));
     }
 
     /// R1.2 / R3.1：upstream 领先 HEAD → `(0, 1)`。
@@ -776,7 +752,8 @@ mod tests {
         // remote-tracking 前进到 c2，再把 HEAD（与本地分支）退回 c1
         git_run(&work, &["update-ref", &upstream_ref(&work), &c2]);
         git_run(&work, &["reset", "--hard", "HEAD~1"]);
-        assert_eq!(ahead_behind(&main_ref(&work)), (0, 1));
+        let status = git_work_status(&main_ref(&work));
+        assert_eq!((status.ahead, status.behind), (0, 1));
     }
 
     /// **回归钉子（R4.1）**：外部 push 只改写 remote-tracking ref，workdir / HEAD / index

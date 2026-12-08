@@ -78,10 +78,18 @@ impl GitStatusSnapshot {
     }
 }
 
-/// Parse `git status --porcelain` output into a `FileChange` list.
+/// 解析 `git status --porcelain`（**v1 文本**）输出为 `FileChange` 列表。
 ///
-/// 唯一解析入口仍是 `parsers::status::parse_status_line`（DRY：status_worker /
-/// operations / remote 共用）；此处仅做过滤收集，条目已携带 G1 `is_dir`。
+/// # 它不是生产读路径
+///
+/// 生产读路径已统一到 `parsers::work_status_v2::parse_work_status_v2`
+/// （一条命令给出 entries + branch + ahead/behind，内部一致）。本函数保留的原因只有一个：
+/// **给 v1/v2 对拍测试提供一个独立的真值源**（`work_status_v2/tests.rs::differential_*`），
+/// 以及 `worker` 里那条「快照 entries 与 porcelain 真值逐条一致」的回归测试。
+///
+/// 若将来这两处不再需要 v1，本函数连同 `parsers::status::parse_status_line` 可以一起删除 ——
+/// 但**不要**因为「没人调了」就删 `parse_status_line`：`parsers::entry` 的 XY 映射语义
+/// 仍以它为历史基准。
 #[must_use]
 pub fn parse_porcelain(output: &str) -> Vec<FileChange> {
     output.lines().filter_map(parse_status_line).collect()

@@ -169,9 +169,8 @@ pub(crate) async fn get_revision_file_diff(
 /// 在别的机器上，本地 `path.join(".git").exists()` 必然为 false —— 用本地判定会把远端单元
 /// 的 ahead/behind 一律判死（Fix 5 / R3.2）。
 pub async fn get_ahead_behind(transport: &dyn GitTransport, work_dir: &str) -> Result<AheadBehind> {
-    if !transport.is_git_repo(work_dir).await {
-        anyhow::bail!("not a git repository: {work_dir}");
-    }
+    // 不再单独探测 `is_git_repo`：`rev-list` 在非仓库时以非零退出，`run_git` 会把它
+    // 作为错误原样上浮 —— 同样是一句「git 拒绍回答」。
     let output = transport
         .run_git(
             &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],

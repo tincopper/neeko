@@ -100,13 +100,10 @@ pub async fn pull(
     work_dir: &str,
     hooks: GitRunHooks,
 ) -> Result<PushOutcome> {
-    let branch = transport
-        .run_git(&["rev-parse", "--abbrev-ref", "HEAD"], work_dir)
-        .await?;
-    let branch = branch.trim();
+    let branch = current_branch_for_sync(transport, work_dir).await?;
     let _ = run_git_streaming(
         transport,
-        &["fetch", "origin", branch],
+        &["fetch", "origin", &branch],
         work_dir,
         hooks.clone(),
     )
@@ -136,14 +133,11 @@ pub async fn pull_with_credentials(
     password: &str,
     hooks: GitRunHooks,
 ) -> Result<PushOutcome> {
-    let branch = transport
-        .run_git(&["rev-parse", "--abbrev-ref", "HEAD"], work_dir)
-        .await?;
-    let branch = branch.trim();
+    let branch = current_branch_for_sync(transport, work_dir).await?;
     exec_with_credentials(
         transport,
         work_dir,
-        &["fetch", "origin", branch],
+        &["fetch", "origin", &branch],
         username,
         password,
         hooks.clone(),
@@ -293,14 +287,32 @@ async fn get_remote_url(transport: &dyn GitTransport, work_dir: &str) -> Result<
         .map(|s| s.trim().to_string())
 }
 
-/// 获取当前分支名（Option 版，失败返回 None）。
+/// 同步操作要的**真实分支名**（`fetch origin <branch>` / `push origin <branch>` 的入参）。
+///
+/// 与「对外的当前分支」不是同一件事：detached HEAD 下 `rev-parse` 给 `HEAD`，
+/// 而 `git fetch origin HEAD` 没有意义 —— 所以这里**拒绝** detached（返回错误），
+/// 由调用方决定提示什么。对外展示用的归一走
+/// [`crate::common::git::parsers::branch_name::normalize_current_branch`]（把 detached 变成
+/// 可展示的 `"HEAD"`），两者用途不同，不可混用。
+async fn current_branch_for_sync(transport: &dyn GitTransport, work_dir: &str) -> Result<String> {
+    let raw = transport
+        .run_git(&["rev-parse", "--abbrev-ref", "HEAD"], work_dir)
+        .await?;
+    let branch = raw.trim();
+    if branch.is_empty() || branch == "HEAD" {
+        anyhow::bail!("cannot sync a detached HEAD in {work_dir}");
+    }
+    Ok(branch.to_string())
+}
+
+/// 获取当前分支名（Option 版，失败或 detached 返回 None）。
 async fn get_current_branch_opt(transport: &dyn GitTransport, work_dir: &str) -> Option<String> {
     transport
         .run_git(&["rev-parse", "--abbrev-ref", "HEAD"], work_dir)
         .await
         .ok()
         .map(|s| s.trim().to_string())
-        .filter(|b| b != "HEAD")
+        .filter(|b| !b.is_empty() && b != "HEAD")
 }
 
 /// 从 https://user@host/path 中提取 user。
