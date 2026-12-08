@@ -3409,3 +3409,146 @@ categorizeSessionTabs(session): {
 
 - `terminalRouting.test.ts`：候选按纯视觉序 + `foregroundAgentCliTab` 激活优先；跨 session 隔离；
   `categorizeSessionTabs` 三类视图同序。
+
+---
+
+## 场景：连接 = 环境的派生视图（单一存在性）2026-12-07
+
+### 1. Scope / Trigger
+
+- Trigger：SSH / WSL 项目「添加成功但侧栏不显示、重启即丢」。根因是**同一事实两份表示**：
+  项目存在性在 `project_manager`，而侧栏渲染还要求 `connectionStore.remoteEntries` 命中。
+  第二个同族缺陷：凭据有三份表示（`environment.auth` / `entry.saved_auth` / `remoteAuthStore`），
+  其中后两者在重启后为空 ⇒ 点 SSH 分组头的「+」永远报 `Credentials are required`。
+- Scope：`src/features/project/utils/groupProjects.ts`、`src/shared/hooks/useConnectionProjects.ts`、
+  `src/shared/utils/connectionIdentity.ts`、`src/shared/utils/remoteProject.ts`、
+  `src/features/connection/hooks/useRemoteAuthRequest.ts`、`src/features/project/api/projectApi.ts`
+  （后端侧见 `add_connection_project` / `set_remote_project_auth`）。
+
+### 2. Signatures
+
+```ts
+// 连接身份的唯一实现（分组键 = 连接身份；禁止各消费点自拼）
+function remoteConnectionKey(env: { host: string; port: number; username: string }): string;
+function connectionKeyOf(environment: ProjectEnvironment): string | null; // Local → null
+function remoteEnvironmentForConnection(projects: Project[], key: string): RemoteEnvironment | null;
+function projectsOfConnection(projects: Project[], key: string): Project[];
+
+// 分组：**单输入**（不再接收 remoteEntries）
+function groupProjects(projects: Project[]): {
+  localProjects: Project[];
+  wslGroups: { distro: string; projects: Project[] }[];
+  remoteGroups: { key: string; host: string; port: number; username: string; projects: Project[] }[];
+};
+
+// 创建 / 写回凭据：存在性与凭据都只经命令，前端只送「环境 + 路径 + 元数据」
+function addConnectionProject(input: ConnectionProjectInput): Promise<Project>;
+function setRemoteProjectAuth(projectId, auth: AuthMethod, remember: boolean): Promise<Project>;
+
+// 凭据判据：**单输入**（没有第二份 map 可传）
+function remoteAuthOf(project: Project | null): AuthMethod | null;      // 'Unset' → null
+function needsRemoteAuthOf(project: Project | null): boolean;           // 远程 ∧ 'Unset'
+function remoteTargetOf(project: Project | null): { host; port; username } | null;
+```
+
+### 3. Contracts
+
+1. **存在性唯一**：非 Local 项目的唯一创建入口是后端 `add_connection_project` →
+   `ProjectManager::add_project_with_env`（`Local` 保留路径存在性 + 本地 git 探测，其他环境两者都跳过，
+   `git_info = null`）。前端**不得**就地构造项目对象。
+2. **渲染单输入**：侧栏分组是 `projects` 的纯函数；分组键 = 环境身份
+   （`host:port:username` / `distro`），裸 host 别名匹配会把同 host 不同端口串成一组。
+3. **添加是事务**：`add_connection_project` → 追加 `projectStore.projects` → `saveSession()`；
+   任一步失败都不写 UI 状态（禁止「界面成功、后端没有」的半态）。
+4. **删除走投影入口**：`dropProjectsFromStore(ids)`（`projectStore`）是删项目的唯一投影写入口，
+   它同时清 `activeProjectId` / `activeProject`。删除「服务器 / 发行版分组」= 删除其下全部项目，
+   必须经 `confirmRemoval`（`confirmStore.confirmAction`）二次确认，确认框要说出项目数（D2）。
+5. **凭据一份表示**：唯一载体是 `ProjectEnvironment::Remote.auth`。
+   `AuthMethod::Unset`（TS 侧是字符串字面量 `'Unset'`，Rust 外部标记枚举的 unit variant）
+   **是合法状态**：表示「尚未输入 / 重启后未记住」。判据不读任何 store 副本。
+   三层语义：`'Unset'`（无可用凭据）· 真实凭据（运行期可用）· `Project.remember_credentials`
+   （**只**决定落盘时是否把真实凭据降级为 `'Unset'`，D1 默认不记住）。
+6. **`connectionStore` 已删除**：`remoteEntries` / `wslEntries` / `remoteAuthStore` /
+   `pendingAuthEntry` 全部不再存在。「输入凭据」的编排只有一处
+   （`useRemoteAuthRequest`），它按 `activeProject` 派生待鉴权目标，
+   成功后经 `set_remote_project_auth` 写回后端 → 换掉投影 → 落盘。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 期望 |
+| --- | --- |
+| 非 Local 环境 + 本机不存在的路径 | 创建成功，`git_info = null` |
+| Local 环境 + 路径不存在 | `Err`，且不留半截项目 |
+| 相对路径 / 含 `..` / host 空 / username 空 / port 0 | `InvalidInput`（命令边界拦下） |
+| 创建命令失败 | store 不变、不落盘、错误上抛给对话框 |
+| 同 host 不同 port / username | 两个独立分组（不串组） |
+| 重启后（`auth == 'Unset'`） | 项目仍可见；凭据页出现；`set_remote_project_auth` 可补齐 |
+| `remember_credentials = false` | 落盘时 `environment.auth` 降级为 `'Unset'`（凭据不写盘） |
+| `remember_credentials = true` | 真实凭据原样落盘（免密重连） |
+| 对 Local / WSL 项目写凭据 | 后端 `bail!`（编程错误，不静默忽略） |
+| `set_remote_project_auth` 传 `Unset` | 命令边界 `InvalidInput`（拒绝把「无凭据」存成凭据） |
+| 删除分组时用户取消确认 | 一个项目都不删（AC7） |
+
+### 5. Wrong vs Correct
+
+```ts
+// Wrong：补写 entries 并让渲染依赖它（把双轨固化成两个持久化字段）
+const entry = remoteEntries.find((e) => e.host === env.host);
+if (!entry) return;            // ⇒ 远程项目加完不显示
+setEntries(upsertEntryById(entries, entry));
+await saveSession(undefined, newEntries);
+
+// Wrong：凭据另存一份运行期 map，判据读它（重启后为空 ⇒ 凭据页永不出现 / 永远出现）
+const auth = remoteAuthStore.get(connectionKey) ?? null;
+if (!auth) setError('Credentials are required');
+
+// Correct：后端建立存在性 → 投影 → 落盘；渲染只看 projects
+const project = await addConnectionProject(input);
+useProjectStore.setState((s) => ({ projects: [...s.projects, project] }));
+await saveSession();
+
+// Correct：凭据就在环境里，写回只经命令
+const auth = remoteAuthOf(activeProject);          // 'Unset' → null
+const updated = await setRemoteProjectAuth(id, nextAuth, remember);
+useProjectStore.setState((s) => ({ projects: replace(s.projects, updated), activeProject: updated }));
+await saveSession();
+```
+
+### 6. Tests Required
+
+- `groupProjects.test.ts`：无 entries 也能分组、同 host 不同 port/username 分两组、空列表。
+- `useConnectionProjects.test.ts`：`handleEntryAdd` 调 `add_connection_project`（含
+  `rememberCredentials`）、store 追加、失败不落半态。
+- `useRemoteProjects.test.ts` / `useWslProjects.test.ts`：创建链、删除连带清理、分组删除的二次确认
+  （取消 ⇒ 零删除）。
+- `useRemoteAuthRequest.test.ts`：判据来自 `environment.auth`（重启后可判）、取消只关对话框、
+  成功后命令 + 投影 + 落盘、命令失败不落半态。
+- `RemoteDialog.auth.test.tsx`：**B2 回归** —— 重启后（无任何内存凭据表）向已有服务器添加项目，
+  路径补全仍带 `environment.auth`；`'Unset'` 时不发请求。
+- `useRemoteProjectSession.test.ts`：凭据只取自 `environment.auth`；`needsRemoteAuthOf` 单参数。
+- Rust `project::manager::tests`：非 Local 可创建、Local 仍拒绝不存在路径、
+  `set_remote_project_auth` 只对 Remote 生效；
+  `session::manager::tests`：`Remote` 环境 save → load 往返，且 `remember_credentials=false` 时
+  **落盘字节里不含凭据**；`common::executor::ssh_auth::tests`：`Unset` 在建连前就报错。
+
+### 8. 「记住凭据」是连接级策略，落在项目上
+
+`remember_credentials` 存在 `Project` 上（因为项目是唯一真相），但 UI 上「Save credentials」是
+**按服务器勾的**。两者之间必须有且只有一个换算点：`connectionRemembersCredentials(projects, key)`
+（`shared/utils/connectionIdentity.ts`）。
+
+向已有服务器追加项目时**必须**读它已有项目的策略：
+
+```ts
+// Wrong：undefined ⇒ 后端 unwrap_or(false) ⇒ 静默降级成 Unset
+rememberCredentials: selectedServer ? undefined : saveCredentials
+
+// Correct：沿用该连接既有策略（取该连接下任一项目的声明）
+rememberCredentials: selectedServer
+  ? connectionRemembersCredentials(projects, remoteConnectionKey(selectedServer))
+  : saveCredentials
+```
+
+事故形态：一个本来记住凭据的服务器，只要用分组头的「+」加一个项目，新项目的凭据就在落盘时
+被降级成 `Unset` —— 下次重启要重输，且**没有任何提示**（因为运行期凭据仍在内存里，当场可用）。
+回归：`RemoteDialog.auth.test.tsx` 的「沿用记住策略」两条（记着 / 没记着各一条）。

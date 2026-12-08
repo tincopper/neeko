@@ -767,3 +767,102 @@ if let Some(target) = next_auto_stage(&Self::stage_plan(), &item.stage, event) {
     self.store.update(&item)?;
 }
 ```
+
+---
+
+## 场景：远程项目凭据的单源与落盘降级 2026-12-07
+
+### 1. Scope / Trigger
+
+- Trigger：SSH 项目「添加成功但侧栏不显示、重启即丢」修好之后暴露的第二类缺陷 ——
+  凭据被原样克隆进 `sessions.json`（无论用户是否勾了「记住凭据」），
+  且「待鉴权」状态由一份内存条目决定，重启后恒为空 ⇒ 凭据对话框永不出现。
+- Scope：`common/connection/types.rs`（`AuthMethod`）、`common/executor/ssh_auth.rs`、
+  `core/project.rs`（`Project`）、`project/{manager,commands}.rs`、
+  `session/{types,model,manager}.rs`。
+
+### 2. Signatures
+
+```rust
+// 凭据的唯一表示：环境自足。`Unset` 是**合法状态**（尚未输入 / 重启后未记住），不是错误。
+pub enum AuthMethod { Unset, Password(String), KeyFile(String), KeyFileWithPassphrase { key_path: String, passphrase: String } }
+impl AuthMethod { pub const fn is_unset(&self) -> bool; }
+
+pub struct Project { /* … */ pub remember_credentials: bool }  // #[serde(default)]，只决定落盘降级
+
+// 创建（非 Local 环境跳过本地路径校验与本地 git 探测）
+pub fn add_project_with_env_credentials(name, path, environment, agent_id, ide, avatar_color, remember_credentials: bool) -> Result<Project>;
+// 凭据写回（只对 Remote 生效）
+pub fn set_remote_project_auth(&mut self, project_id: &str, auth: AuthMethod, remember: bool) -> Result<Project>;
+// 落盘投影的纯函数（降级的唯一实现点）
+pub fn persisted_environment(p: &Project) -> ProjectEnvironment;
+
+#[tauri::command] pub fn add_connection_project(/* … */ remember_credentials: Option<bool>, state) -> Result<Project, AppError>;
+#[tauri::command] pub fn set_remote_project_auth(project_id: String, auth: AuthMethod, remember: bool, state) -> Result<Project, AppError>;
+```
+
+### 3. Contracts
+
+1. **一份表示**：运行期凭据只存在于 `ProjectEnvironment::Remote.auth`。禁止第三份 map
+   （前端 `remoteAuthStore` / `pendingAuthEntry`、旧 `entry.saved_auth` 都已删除）。
+2. **`Unset` 必须在建连之前被拒绝**：`ssh_auth::connect_and_authenticate` 先 `ensure_credentials`
+   再 `client::connect`。反过来（先连再在 `authenticate` 里报错）会让「缺凭据」以网络错误的形态
+   出现 —— 实测 `127.0.0.1:1` 上先撞 `Connection refused`，用户以为服务器挂了。
+   **绝不**把 `Unset` 当空密码去试（服务器侧留下失败记录）。
+3. **落盘降级在 `create_session_from_projects`**（唯一的落盘投影点）：
+   `remember_credentials == false` ⇒ 写 `Unset`；`true` ⇒ 写真实凭据。
+   放在命令层或前端「记得清」的位置等于把凭据泄漏的防线交给调用方。
+4. **`remember_credentials` 必须持久化**：否则重启后无从区分「用户没勾记住」与「从未配置」。
+   旧格式 `flatten_old_format` 恢复出的远程项目一律 `true`（当年 `saved_auth` 的存在本身
+   就是显式勾选），`saved_auth` 缺失一律 `Unset`（**不再**回退 `Password("")`）。
+5. **命令层极薄（红线 6）**：`set_remote_project_auth` 只做「拒绝 `Unset` 入参」+ 调度；
+   环境判据（非 Remote ⇒ `bail!`）在 `ProjectManager` 里。
+6. **未知项目 / 非 Remote 项目不静默成功**：静默会让「凭据写丢了」表现为「每次都要重输」，
+   而没有任何地方报错。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 错误 / 风险 |
+|---|---|---|
+| `AuthMethod::Unset` 建连 | `Err("SSH credentials are required for <user>…")`，**不发网络请求** | 先连再报错 ⇒ 错误被网络层掩盖 |
+| `remember_credentials = false` 落盘 | `environment.auth == Unset`，`sessions.json` 字节里不含凭据 | 原样 clone ⇒ 明文凭据泄漏（B1） |
+| `remember_credentials = true` 落盘 | 真实凭据原样保留 | — |
+| `set_remote_project_auth` 对 Local / WSL | `Err`（`bail!`） | 静默忽略 ⇒ 凭据写丢无处报错 |
+| `set_remote_project_auth` 未知 project_id | `Err("Project not found: …")` | — |
+| 命令入参 `auth == Unset` | `AppError::InvalidInput` | 把「无凭据」存成凭据会让下次误判为已就绪 |
+
+### 5. Good / Base / Bad Cases
+
+- Good：添加时未勾「记住凭据」→ 运行期可连 → 重启后 `auth == Unset` → 凭据页出现 → 重输后可用。
+- Base：勾了「记住凭据」→ 重启后 `auth` 仍是真实凭据 → 免密重连。
+- Bad：把 `Password("")` 当「未提供」的标记 —— 认证层无法区分「空密码」与「还没输」，
+  它会真的发一次空密码登录。
+
+### 6. Tests Required
+
+- `common::executor::ssh_auth::tests::unset_credentials_are_refused_before_any_login_attempt`
+  （对 `127.0.0.1:1` 断言错误来自凭据判据，而不是 `Connection refused`）。
+- `session::manager::tests`：`credentials_are_downgraded_to_unset_when_not_remembered`
+  （断言 `sessions.json` **字节**不含私钥路径）、`credentials_survive_the_round_trip_when_remembered`、
+  `a_remote_project_survives_a_save_load_round_trip`（带 `remember_credentials`）、
+  `persisted_environment_leaves_non_remote_environments_untouched`。
+- `project::manager::tests`：`setting_remote_auth_updates_the_environment_in_place` /
+  `setting_auth_on_a_local_project_is_refused` / `setting_auth_for_an_unknown_project_is_refused`。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+```rust
+// ① 落盘原样克隆：未勾「记住」也把密码写进 sessions.json
+environment: p.environment.clone(),
+// ② 把「未提供」编码成空密码
+auth: saved.map(...).unwrap_or(AuthMethod::Password(String::new())),
+```
+
+#### Correct
+```rust
+// ① 降级是落盘投影点的事，纯函数、可直测
+environment: persisted_environment(p),
+// ② 合法状态用 variant 表达，建连前就拦下
+AuthMethod::Unset => return Err(missing_credentials(username)),
+```
