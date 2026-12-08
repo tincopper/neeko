@@ -1,134 +1,66 @@
-import { useState, useCallback, useEffect } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
-import { useShallow } from 'zustand/shallow';
+import { useCallback, useState } from 'react';
 
-import { useConnectionStore } from '@/shared/store/connectionStore';
-import { useProjectStore } from '@/shared/store/projectStore';
-import type { AuthMethod, RemoteEntrySession, WSLEntrySession } from '@/shared/types';
-import { applyStateAction, upsertEntryById } from '@/shared/utils/entryUpdates';
+import { dropProjectsFromStore, useProjectStore } from '@/shared/store/projectStore';
+import type { ConnectionProjectInput, Project } from '@/shared/types';
+import { projectsOfConnection } from '@/shared/utils/connectionIdentity';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+// eslint-disable-next-line import/no-restricted-paths -- shared hook depends on the project API (single existence entry point)
+import { addConnectionProject, removeProject } from '../../features/project/api/projectApi';
 import {
   destroyTerminalsForProject,
   // eslint-disable-next-line import/no-restricted-paths -- shared hook depends on terminal cache for cleanup
 } from '../../features/terminal/components/terminalCache';
+
 export type SaveSessionFn = (...args: unknown[]) => Promise<void>;
-export type ProjectEnvironment = 'wsl' | 'remote';
+export type ProjectEnvironmentKind = 'wsl' | 'remote';
+/** @deprecated 旧名，保留以兼容既有导入；语义是「连接类型」而非 `ProjectEnvironment`。 */
+export type ProjectEnvironment = ProjectEnvironmentKind;
 
 interface UseConnectionProjectsParams {
-  environment: ProjectEnvironment;
+  environment: ProjectEnvironmentKind;
   saveSession: SaveSessionFn;
-  showToast?: (message: string, type?: 'info' | 'error') => void;
+  /** 删除连接分组前的二次确认（D2）。注入而不是内建，便于测试与替换文案。 */
+  confirmRemoval?: (message: string) => Promise<boolean>;
 }
 
 /**
  * 统一项目 CRUD hook —— 替代 useWslProjects / useRemoteProjects。
  *
- * 通过 `environment` 参数分派 WSL 或 Remote 的内部实现。
- * WSL 环境不返回 auth 相关字段。
+ * **存在性只有一条链**：`add_connection_project`（后端 `project_manager`）→ 追加
+ * `projectStore.projects`（投影）→ `saveSession()`（落盘由后端按 project_manager 重建）。
+ * 前端不构造项目对象，失败时不写任何 UI 状态。
+ *
+ * **没有连接条目**：`connectionStore` 已删除。分组键由 `projectStore.projects` 派生
+ * （见 `groupProjects`），凭据只住在 `environment.auth`。本 hook 因此只剩「瞬时 UI 态」
+ * （对话框开关、openSessions）与两条命令调用。
  */
 export function useConnectionProjects({
   environment,
   saveSession,
-  showToast,
+  confirmRemoval,
 }: UseConnectionProjectsParams) {
   const isWsl = environment === 'wsl';
 
-  // ── Store selectors ──────────────────────────────────────────────────────
-  const wslEntries = useConnectionStore((state) => state.wslEntries);
-  const remoteEntries = useConnectionStore(useShallow((state) => state.remoteEntries));
-  const remoteAuthStore = useConnectionStore((state) => state.remoteAuthStore);
-  const pendingAuthEntry = useConnectionStore((state) => state.pendingAuthEntry);
-
-  const entries: (WSLEntrySession | RemoteEntrySession)[] = isWsl ? wslEntries : remoteEntries;
-
-  // ── Store setters ────────────────────────────────────────────────────────
-
-  const setEntries: Dispatch<SetStateAction<any[]>> = useCallback(
-    (updater) => {
-      const key = isWsl ? ('wslEntries' as const) : ('remoteEntries' as const);
-      useConnectionStore.setState((state) => ({
-        [key]: applyStateAction(isWsl ? state.wslEntries : state.remoteEntries, updater),
-      }));
-    },
-    [isWsl],
-  );
-
-  const setRemoteAuthStore: Dispatch<SetStateAction<Map<string, AuthMethod>>> = useCallback(
-    (updater) => {
-      useConnectionStore.setState((state) => ({
-        remoteAuthStore: applyStateAction(state.remoteAuthStore, updater),
-      }));
-    },
-    [],
-  );
-
-  const setPendingAuthEntry: Dispatch<SetStateAction<RemoteEntrySession | null>> = useCallback(
-    (updater) => {
-      useConnectionStore.setState((state) => ({
-        pendingAuthEntry: applyStateAction(state.pendingAuthEntry, updater),
-      }));
-    },
-    [],
-  );
-
-  // ── Local state ──────────────────────────────────────────────────────────
+  // ── Local state（只剩瞬时 UI 态）──────────────────────────────────────────
 
   const [openSessions, setOpenSessions] = useState<Set<string>>(new Set());
   const [dialogOpen, setDialogOpen] = useState(false);
   const [addToEntryId, setAddToEntryId] = useState<string | null>(null);
 
-  // ── Remote: auth detection effect ────────────────────────────────────────
-
-  useEffect(() => {
-    if (isWsl) return;
-    const activeProject = useProjectStore.getState().activeProject;
-    if (!activeProject) {
-      setPendingAuthEntry(null);
-      return;
-    }
-    const env = activeProject.environment;
-    if (!env || env.type !== 'Remote') {
-      setPendingAuthEntry(null);
-      return;
-    }
-    const entry = (remoteEntries as RemoteEntrySession[]).find((e) => e.host === (env as any).host);
-    if (!entry) {
-      setPendingAuthEntry(null);
-      return;
-    }
-    if (!remoteAuthStore.has(entry.id)) {
-      setPendingAuthEntry(entry);
-    } else {
-      setPendingAuthEntry(null);
-    }
-  }, [isWsl, remoteEntries, remoteAuthStore, setPendingAuthEntry]);
-
-  // ── Entry add ────────────────────────────────────────────────────────────
+  // ── Project add（唯一存在性入口）─────────────────────────────────────────
 
   const handleEntryAdd = useCallback(
-    async (
-      entry: WSLEntrySession | RemoteEntrySession,
-      auth?: AuthMethod | null,
-      saved_auth?: string | null,
-    ) => {
-      try {
-        const persistEntry = saved_auth ? { ...entry, saved_auth } : entry;
-        const newEntries = upsertEntryById(entries, persistEntry);
-        setEntries(newEntries);
-        if (isWsl) {
-          await saveSession(newEntries);
-        } else {
-          await saveSession(undefined, newEntries);
-          if (auth) {
-            setRemoteAuthStore((prev) => new Map(prev).set(entry.id, auth));
-          }
-        }
-      } catch (error) {
-        console.error(`[App] Failed to save ${isWsl ? 'WSL' : 'remote'} entry:`, error);
-      }
+    async (input: ConnectionProjectInput): Promise<Project> => {
+      // ① 后端建立存在性（失败即抛 —— 调用方不写任何 UI 状态）
+      const project = await addConnectionProject(input);
+      // ② 前端只做投影
+      useProjectStore.setState((state) => ({ projects: [...state.projects, project] }));
+      // ③ 落盘（后端按 project_manager 重建会话，凭据按 remember_credentials 降级）
+      await saveSession();
+      return project;
     },
-    [isWsl, entries, setEntries, saveSession, setRemoteAuthStore],
+    [saveSession],
   );
 
   // ── Close project ────────────────────────────────────────────────────────
@@ -149,74 +81,67 @@ export function useConnectionProjects({
   // ── Remove project ───────────────────────────────────────────────────────
 
   const handleRemoveProject = useCallback(
-    async (entryId: string, projectId: ProjectId) => {
+    async (_entryId: string, projectId: ProjectId) => {
       destroyTerminalsForProject(projectId);
-      const activeId = useProjectStore.getState().activeProjectId;
-      if (activeId === projectId) {
-        useProjectStore.setState({ activeProjectId: null, activeProject: null });
-      }
       setOpenSessions((prev) => {
         const n = new Set(prev);
         n.delete(projectId);
         return n;
       });
 
-      const newEntries = (entries as any[]).map((entryItem: any) => {
-        if (entryItem.id !== entryId) return entryItem;
-        return {
-          ...entryItem,
-          projects: entryItem.projects.filter((p: any) => p.id !== projectId),
-        };
-      });
-      setEntries(newEntries);
-      if (isWsl) {
-        await saveSession(newEntries).catch(console.error);
-      } else {
-        await saveSession(undefined, newEntries).catch(console.error);
+      try {
+        // 后端是唯一真相：先删它，再动投影（反过来会留下「前端没了、后端还在」的半态）
+        await removeProject(projectId);
+      } catch (error) {
+        console.error(`[${isWsl ? 'WSL' : 'SSH'}] Failed to remove project:`, error);
+        return;
       }
+
+      dropProjectsFromStore([projectId]);
+      await saveSession();
     },
-    [isWsl, entries, setEntries, saveSession],
+    [isWsl, saveSession],
   );
 
-  // ── Remove entry ─────────────────────────────────────────────────────────
+  // ── Remove entry（= 删除该连接下的全部项目，D2：二次确认）────────────────
 
   const handleRemoveEntry = useCallback(
     async (entryId: string) => {
-      const entry = (entries as any[]).find((e: any) => e.id === entryId);
-      if (entry) {
-        if (isWsl) {
-          entry.projects.forEach((p: any) => {
-            destroyTerminalsForProject(p.id);
-            setOpenSessions((prev) => {
-              const next = new Set(prev);
-              next.delete(p.id);
-              return next;
-            });
-          });
-        } else {
-          entry.projects.forEach((p: any) => {
-            destroyTerminalsForProject(p.id);
-          });
-          setRemoteAuthStore((prev) => {
-            const next = new Map(prev);
-            next.delete(entryId);
-            return next;
-          });
-        }
-        const activeId = useProjectStore.getState().activeProjectId;
-        if (activeId && entry.projects.some((p: any) => p.id === activeId)) {
-          useProjectStore.setState({ activeProjectId: null, activeProject: null });
-        }
+      const doomed = projectsOfConnection(useProjectStore.getState().projects, entryId);
+      if (doomed.length === 0) return;
+
+      // D2：删除服务器分组 = 删除其下全部项目，必须先让用户看到范围。
+      if (confirmRemoval) {
+        const label = isWsl ? 'distribution' : 'server';
+        const accepted = await confirmRemoval(
+          `Remove this ${label}? ${doomed.length} project${doomed.length > 1 ? 's' : ''} under it will also be removed.`,
+        );
+        if (!accepted) return;
       }
-      const newEntries = (entries as any[]).filter((e: any) => e.id !== entryId);
-      setEntries(newEntries);
-      if (isWsl) {
-        await saveSession(newEntries).catch(console.error);
-      } else {
-        await saveSession(undefined, newEntries).catch(console.error);
+
+      const removed: ProjectId[] = [];
+      for (const project of doomed) {
+        destroyTerminalsForProject(project.id);
+        setOpenSessions((prev) => {
+          const next = new Set(prev);
+          next.delete(project.id);
+          return next;
+        });
+        try {
+          await removeProject(project.id);
+        } catch (error) {
+          console.error(`[${isWsl ? 'WSL' : 'SSH'}] Failed to remove project:`, error);
+          // 半途失败：已删掉的从投影摘掉，剩下的保持可见（不静默谎报「全删了」）
+          dropProjectsFromStore(removed);
+          return;
+        }
+        removed.push(project.id);
       }
+
+      dropProjectsFromStore(removed);
+      await saveSession();
     },
-    [isWsl, entries, setEntries, setRemoteAuthStore, saveSession],
+    [confirmRemoval, isWsl, saveSession],
   );
 
   // ── Add project (opening dialog) ─────────────────────────────────────────
@@ -234,86 +159,36 @@ export function useConnectionProjects({
   // ── Drag end ─────────────────────────────────────────────────────────────
 
   const handleDragEnd = useCallback(
-    (entryId: string, draggedId: string, targetId: string) => {
+    (_entryId: string, draggedId: string, targetId: string) => {
       if (draggedId === targetId) return;
 
-      setEntries((prev: any) => {
-        const newEntries = prev.map((entry: any) => {
-          if (entry.id !== entryId) return entry;
+      const projects = useProjectStore.getState().projects;
+      const draggedIndex = projects.findIndex((p) => p.id === draggedId);
+      const targetIndex = projects.findIndex((p) => p.id === targetId);
+      if (draggedIndex < 0 || targetIndex < 0) return;
 
-          const projects = [...entry.projects];
-          const draggedIndex = projects.findIndex((p: any) => p.id === draggedId);
-          const targetIndex = projects.findIndex((p: any) => p.id === targetId);
+      const reordered = [...projects];
+      const [dragged] = reordered.splice(draggedIndex, 1);
+      reordered.splice(targetIndex, 0, dragged);
+      useProjectStore.setState({ projects: reordered });
 
-          if (draggedIndex < 0 || targetIndex < 0) return entry;
-
-          const [dragged] = projects.splice(draggedIndex, 1);
-          projects.splice(targetIndex, 0, dragged);
-
-          return { ...entry, projects };
-        });
-
-        // Persist the new order
-        if (isWsl) {
-          saveSession(newEntries).catch((e: any) =>
-            console.error(`[WSL] Failed to persist project order:`, e),
-          );
-        } else {
-          saveSession(undefined, newEntries).catch((e: any) =>
-            console.error(`[Remote] Failed to persist project order:`, e),
-          );
-        }
-
-        return newEntries;
-      });
+      // 顺序的唯一持久化载体是 `reorder_projects`（后端 project_manager）；
+      // 这里只同步投影，落盘由 saveSession 重建会话完成。
+      saveSession().catch((e: unknown) =>
+        console.error(`[${isWsl ? 'WSL' : 'SSH'}] Failed to persist project order:`, e),
+      );
     },
-    [isWsl, saveSession, setEntries],
-  );
-
-  // ── Remote-specific: restoreAuthFromEntries ──────────────────────────────
-
-  const restoreAuthFromEntries = useCallback(
-    (restoreEntries: RemoteEntrySession[]) => {
-      if (isWsl) return;
-      const restored = new Map<string, AuthMethod>();
-      for (const entry of restoreEntries) {
-        if (entry.saved_auth) {
-          try {
-            const auth: AuthMethod = JSON.parse(atob(entry.saved_auth));
-            restored.set(entry.id, auth);
-          } catch (e) {
-            console.warn(`[Remote] Failed to parse saved_auth for entry ${entry.id}:`, e);
-            showToast?.(
-              `Failed to restore credentials for ${entry.host}:${entry.port}. Please re-enter.`,
-              'error',
-            );
-          }
-        }
-      }
-      if (restored.size > 0) {
-        useConnectionStore.setState((state) => {
-          const merged = new Map(state.remoteAuthStore);
-          for (const [k, v] of restored) merged.set(k, v);
-          return { remoteAuthStore: merged };
-        });
-      }
-    },
-    [isWsl, showToast],
+    [isWsl, saveSession],
   );
 
   // ── Return ───────────────────────────────────────────────────────────────
 
-  const result: any = {
-    // Unified fields
-    entries,
-    setEntries,
+  return {
     openSessions,
     setOpenSessions,
     dialogOpen,
     setDialogOpen,
     addToEntryId,
-
-    // Unified handlers
     handleEntryAdd,
     handleCloseProject,
     handleRemoveProject,
@@ -322,15 +197,4 @@ export function useConnectionProjects({
     handleDialogClose,
     handleDragEnd,
   };
-
-  // Remote-only fields
-  if (!isWsl) {
-    result.remoteAuthStore = remoteAuthStore;
-    result.setRemoteAuthStore = setRemoteAuthStore;
-    result.pendingAuthEntry = pendingAuthEntry;
-    result.setPendingAuthEntry = setPendingAuthEntry;
-    result.restoreAuthFromEntries = restoreAuthFromEntries;
-  }
-
-  return result;
 }

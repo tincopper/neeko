@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
 import { bumpGitRefresh } from '@/shared/hooks/useGitRefresh';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import {
@@ -10,8 +9,8 @@ import {
   useActiveCheckoutPath,
   useWorkspaceStore,
 } from '@/shared/store/workspaceStore';
-import type { AgentConfig, AppConfig, RemoteEntrySession, Tab } from '@/shared/types';
-import { updateProjectInEntries } from '@/shared/utils/entryUpdates';
+import type { AgentConfig, AppConfig, Tab } from '@/shared/types';
+import { remoteEnvironmentForConnection } from '@/shared/utils/connectionIdentity';
 import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
 
 // eslint-disable-next-line import/no-restricted-paths -- shared hook depends on git API for git info refresh
@@ -59,8 +58,6 @@ export function useProjectActions({
 }: UseProjectActionsParams) {
   const isWsl = environment === 'wsl';
   // ── Store selectors ──────────────────────────────────────────────────────
-  const remoteEntries = useConnectionStore((state) => state.remoteEntries);
-  const remoteAuthStore = useConnectionStore((state) => state.remoteAuthStore);
   const activeCheckoutPath = useActiveCheckoutPath();
   // ── Diff state (WSL-only) ────────────────────────────────────────────────
   const [wslDiffState, setWslDiffState] = useState<WslDiffState | null>(null);
@@ -110,14 +107,8 @@ export function useProjectActions({
       });
       if (!gitInfo) return;
 
-      const storeKey = isWsl ? 'wslEntries' : 'remoteEntries';
-      useConnectionStore.setState((state: any) => ({
-        [storeKey]: updateProjectInEntries(state[storeKey], projectId, (project: any) => ({
-          ...project,
-          git_info: gitInfo,
-        })),
-      }));
-
+      // git_info 的投影只有一份（`projectStore.projects`）—— 曾经的 entries 镜像
+      // 是同一事实的第二份副本，删掉后「刷新后卡片不更新」这类漂移不再可能发生。
       useProjectStore.setState((state) => {
         if (!state.activeProject || state.activeProject.id !== projectId) return state;
         return {
@@ -190,16 +181,23 @@ export function useProjectActions({
           showToast(String(error), 'error');
         });
       } else {
-        const entry = (remoteEntries as RemoteEntrySession[]).find(
-          (item) => item.id === connectionId,
+        // 连接身份 → 建连信息：环境是唯一真相（没有条目镜像可以依赖）。
+        const target = remoteEnvironmentForConnection(
+          useProjectStore.getState().projects,
+          connectionId,
         );
-        if (!entry) return;
-        openRemoteIde(entry.host, entry.port, entry.username, projectPath, ide).catch((error) => {
-          showToast(String(error), 'error');
-        });
+        if (!target) {
+          showToast(`Connection ${connectionId} no longer exists`, 'error');
+          return;
+        }
+        openRemoteIde(target.host, target.port, target.username, projectPath, ide).catch(
+          (error) => {
+            showToast(String(error), 'error');
+          },
+        );
       }
     },
-    [isWsl, remoteEntries, showToast],
+    [isWsl, showToast],
   );
 
   const handleOpenWorktreeTerminal = useCallback(
@@ -217,23 +215,19 @@ export function useProjectActions({
       if (!activeProject) return;
 
       const agentId = agent?.id ?? null;
-      const storeKey = isWsl ? 'wslEntries' : 'remoteEntries';
-      useConnectionStore.setState((state: any) => ({
-        [storeKey]: updateProjectInEntries(state[storeKey], activeProject.id, (project: any) => ({
-          ...project,
-          selected_agents: agentId ? [agentId] : [],
-        })),
+      const agents = agentId ? [agentId] : [];
+      useProjectStore.setState((state) => ({
+        projects: state.projects.map((p) =>
+          p.id === activeProject.id ? { ...p, selected_agents: agents } : p,
+        ),
+        activeProject:
+          state.activeProject?.id === activeProject.id
+            ? { ...state.activeProject, selected_agents: agents }
+            : state.activeProject,
       }));
-
-      useProjectStore.setState((state) => {
-        if (state.activeProject?.id !== activeProject.id) return state;
-        return {
-          activeProject: { ...state.activeProject, selected_agents: agentId ? [agentId] : [] },
-        };
-      });
       saveSession().catch(console.error);
     },
-    [saveSession, isWsl],
+    [saveSession],
   );
 
   const handleSelectAgent = useCallback(
@@ -273,14 +267,24 @@ export function useProjectActions({
       const { invokeRemoteGitCommand } = await import(
         '../../features/connection/api/connectionApi' // eslint-disable-line import/no-restricted-paths
       );
-      const entry = (remoteEntries as RemoteEntrySession[]).find((item) => item.id === entryId);
-      const auth = remoteAuthStore.get(entryId);
-      if (!entry || !auth) {
-        throw new Error('No auth for entry');
+      // 连接身份 → 建连信息：环境是唯一真相（凭据也在环境里，`Unset` 视为缺凭据）。
+      const target = remoteEnvironmentForConnection(useProjectStore.getState().projects, entryId);
+      if (!target) {
+        throw new Error(`No connection for ${entryId}`);
       }
-      return invokeRemoteGitCommand(command, entry.host, entry.port, entry.username, auth, extra);
+      if (target.auth === 'Unset') {
+        throw new Error(`SSH credentials are required for ${entryId}`);
+      }
+      return invokeRemoteGitCommand(
+        command,
+        target.host,
+        target.port,
+        target.username,
+        target.auth,
+        extra,
+      );
     },
-    [isWsl, remoteEntries, remoteAuthStore],
+    [isWsl],
   );
 
   // ── Return ───────────────────────────────────────────────────────────────

@@ -51,7 +51,6 @@ export interface AppShellData {
     saveTabById: FileActionsContextValue['onFileSaveTab'];
   };
   // wsl
-  wslEntries: ConnectionProjectContextValue['wslEntries'];
   wslOpenSessions: ConnectionProjectContextValue['wslOpenSessions'];
   activeWslCheckoutPath: ConnectionProjectContextValue['activeWslCheckoutPath'];
   wslDiffState: ConnectionProjectContextValue['wslDiffState'];
@@ -71,10 +70,8 @@ export interface AppShellData {
   handleWslDialogClose: AppModalsProps['onWslDialogClose'];
   handleWslEntryAdd: AppModalsProps['onAddWslEntry'];
   // remote
-  remoteEntries: ConnectionProjectContextValue['remoteEntries'];
   remoteOpenSessions: ConnectionProjectContextValue['remoteOpenSessions'];
   activeRemoteCheckoutPath: ConnectionProjectContextValue['activeRemoteCheckoutPath'];
-  remoteAuthStore: ConnectionProjectContextValue['remoteAuthStore'];
   setRemoteOpenSessions: ConnectionProjectContextValue['setRemoteOpenSessions'];
   handleCloseRemoteProject: ConnectionProjectContextValue['onCloseRemoteProject'];
   handleRemoveRemoteProject: ConnectionProjectContextValue['onRemoveRemoteProject'];
@@ -89,8 +86,8 @@ export interface AppShellData {
   remoteAddToEntryId: AppModalsProps['remoteAddToEntryId'];
   handleRemoteDialogClose: AppModalsProps['onRemoteDialogClose'];
   handleRemoteEntryAdd: AppModalsProps['onAddRemoteEntry'];
-  pendingAuthEntry: AppModalsProps['pendingAuthEntry'];
-  setPendingAuthEntry: ConnectionProjectContextValue['setPendingAuthEntry'];
+  pendingAuthTarget: AppModalsProps['pendingAuthTarget'];
+  onRemoteAuthRequest: AppModalsProps['onRemoteAuthRequest'];
   // editor
   tabs: EditorContextValue['tabs'];
   handleActivateTab: EditorContextValue['onActivateTab'];
@@ -132,7 +129,6 @@ export function buildAppShellValues(data: AppShellData) {
     handleSaveProjectSettings,
     handleFileSelect,
     fileView,
-    wslEntries,
     wslOpenSessions,
     activeWslCheckoutPath,
     wslDiffState,
@@ -151,10 +147,8 @@ export function buildAppShellValues(data: AppShellData) {
     wslAddToEntryId,
     handleWslDialogClose,
     handleWslEntryAdd,
-    remoteEntries,
     remoteOpenSessions,
     activeRemoteCheckoutPath,
-    remoteAuthStore,
     setRemoteOpenSessions,
     handleCloseRemoteProject,
     handleRemoveRemoteProject,
@@ -169,8 +163,8 @@ export function buildAppShellValues(data: AppShellData) {
     remoteAddToEntryId,
     handleRemoteDialogClose,
     handleRemoteEntryAdd,
-    pendingAuthEntry,
-    setPendingAuthEntry,
+    pendingAuthTarget,
+    onRemoteAuthRequest,
     tabs,
     handleActivateTab,
     handleCloseTab,
@@ -210,7 +204,6 @@ export function buildAppShellValues(data: AppShellData) {
   };
   const connectionProjectValue: ConnectionProjectContextValue = {
     // WSL fields
-    wslEntries,
     wslOpenSessions,
     activeWslCheckoutPath,
     wslDiffState: wslDiffState ?? null,
@@ -226,10 +219,8 @@ export function buildAppShellValues(data: AppShellData) {
     onWslDiffBack: handleWslDiffBack,
     onWslDragEnd: handleWslDragEnd,
     // Remote fields
-    remoteEntries,
     remoteOpenSessions,
     activeRemoteCheckoutPath,
-    remoteAuthStore,
     setRemoteOpenSessions,
     onCloseRemoteProject: handleCloseRemoteProject,
     onRemoveRemoteProject: handleRemoveRemoteProject,
@@ -240,7 +231,7 @@ export function buildAppShellValues(data: AppShellData) {
     onOpenRemoteWorktreeTerminal: handleOpenRemoteWorktreeTerminal,
     invokeRemoteGit,
     onRemoteDragEnd: handleRemoteDragEnd,
-    setPendingAuthEntry,
+    onRequestRemoteAuth: onRemoteAuthRequest,
   };
   const editorValue: EditorContextValue = {
     tabs,
@@ -283,16 +274,14 @@ export function buildAppShellValues(data: AppShellData) {
     onCancelExit,
     wslDialogOpen,
     wslAddToEntryId,
-    wslEntries,
     onWslDialogClose: handleWslDialogClose,
     onAddWslEntry: handleWslEntryAdd,
     remoteDialogOpen,
     remoteAddToEntryId,
-    remoteEntries,
     onRemoteDialogClose: handleRemoteDialogClose,
     onAddRemoteEntry: handleRemoteEntryAdd,
-    remoteAuthStore,
-    pendingAuthEntry,
+    pendingAuthTarget,
+    onRemoteAuthRequest,
     onRemoteAuthCancel,
     onRemoteAuthSuccess,
   };

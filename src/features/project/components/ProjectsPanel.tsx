@@ -54,7 +54,6 @@ const ProjectsPanel: React.FC = () => {
     onDragEnd,
   } = useProjectActionsContext();
   const {
-    wslEntries,
     onRemoveWslProject,
     onRemoveWslEntry,
     onAddWslProject,
@@ -63,7 +62,6 @@ const ProjectsPanel: React.FC = () => {
     onOpenWslWorktreeTerminal,
   } = useWslContext();
   const {
-    remoteEntries,
     onRemoveRemoteProject,
     onRemoveRemoteEntry,
     onAddRemoteProject,
@@ -120,10 +118,11 @@ const ProjectsPanel: React.FC = () => {
 
   const isEmpty = projects.length === 0;
 
-  // Derived: WSL projects grouped by distro, Remote projects grouped by host
+  // Derived: WSL projects grouped by distro, Remote projects grouped by environment identity
+  // （单输入 = projects：连接是环境的派生视图，entries 不参与渲染判据）
   const { localProjects, wslGroups, remoteGroups } = useMemo(
-    () => groupProjects(projects, remoteEntries),
-    [projects, remoteEntries],
+    () => groupProjects(projects),
+    [projects],
   );
 
   // Derive active dialog key; reset remoteHomeDir during render when dialog becomes inactive
@@ -232,10 +231,7 @@ const ProjectsPanel: React.FC = () => {
                       addTitle="Add WSL project"
                       removeTitle="Remove distro"
                       onAdd={() => onAddWslProject(distro)}
-                      onRemove={() => {
-                        const entry = wslEntries.find((e) => e.distro === distro);
-                        if (entry) onRemoveWslEntry(entry.id);
-                      }}
+                      onRemove={() => onRemoveWslEntry(distro)}
                     />
                     {wslProjs.map((project) => {
                       return (
@@ -269,26 +265,27 @@ const ProjectsPanel: React.FC = () => {
                   </React.Fragment>
                 ))}
 
-                {remoteGroups.map(({ entry, projects: remoteProjs }) => (
-                  <React.Fragment key={entry.id}>
+                {remoteGroups.map(({ key, host, port, username, projects: remoteProjs }) => (
+                  <React.Fragment key={key}>
                     <SectionHeader
                       iconSrc={serverIcon}
                       iconAlt="server"
                       kindLabel="SSH"
-                      name={`${entry.host}:${entry.port}`}
+                      // 分组身份 = 环境身份：同 host 不同端口 / 用户必须能区分（AC4）
+                      name={username ? `${username}@${host}:${port}` : `${host}:${port}`}
                       count={remoteProjs.length}
                       addTitle="Add Remote project"
                       removeTitle="Remove server"
-                      onAdd={() => onAddRemoteProject(entry.id)}
-                      onRemove={() => onRemoveRemoteEntry(entry.id)}
+                      onAdd={() => onAddRemoteProject(key)}
+                      onRemove={() => onRemoveRemoteEntry(key)}
                     />
                     {remoteProjs.map((project) => {
                       return (
                         <ConnectionProjectCard
                           key={project.id}
                           project={project}
-                          entryId={entry.id}
-                          source={{ type: 'remote', entryId: entry.id, host: entry.host }}
+                          entryId={key}
+                          source={{ type: 'remote', entryId: key, host }}
                           isActive={activeProjectId === project.id}
                           onSelectProject={onSelectProject}
                           onRemoveProject={onRemoveRemoteProject}
@@ -297,7 +294,7 @@ const ProjectsPanel: React.FC = () => {
                           ideCommandOverrides={ideCommandOverrides}
                           onRefresh={
                             onRefreshRemoteGit
-                              ? () => onRefreshRemoteGit(entry.id, project.id, project.path)
+                              ? () => onRefreshRemoteGit(key, project.id, project.path)
                               : undefined
                           }
                           agents={agents}
@@ -331,18 +328,13 @@ const ProjectsPanel: React.FC = () => {
               ? () => {
                   const src = dialog.source;
                   if (!src) return;
+                  // 项目按路径在 `projects` 投影里定位（不再经 entries —— 那条路重启后就没了）
+                  const project = projects.find((p) => p.path === src.projectPath);
+                  if (!project) return;
                   if (src.type === 'wsl' && src.distro && onRefreshWslGit) {
-                    const entry = wslEntries.find((e) => e.distro === src.distro);
-                    const project = entry?.projects.find((p) => p.path === src.projectPath);
-                    if (entry && project) {
-                      onRefreshWslGit(src.distro, project.id, src.projectPath);
-                    }
+                    onRefreshWslGit(src.distro, project.id, src.projectPath);
                   } else if (src.type === 'remote' && src.entryId && onRefreshRemoteGit) {
-                    const entry = remoteEntries.find((e) => e.id === src.entryId);
-                    const project = entry?.projects.find((p) => p.path === src.projectPath);
-                    if (entry && project) {
-                      onRefreshRemoteGit(src.entryId, project.id, src.projectPath);
-                    }
+                    onRefreshRemoteGit(src.entryId, project.id, src.projectPath);
                   }
                 }
               : undefined

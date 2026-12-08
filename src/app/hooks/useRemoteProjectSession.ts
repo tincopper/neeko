@@ -1,9 +1,8 @@
 import { useCallback, useMemo } from 'react';
 
-import { useConnectionStore } from '@/shared/store/connectionStore';
-import { useProjectStore } from '@/shared/store/projectStore';
-import type { AuthMethod, Project, RemoteEntrySession } from '@/shared/types';
-import { remoteEntryOf } from '@/shared/utils/remoteProject';
+import type { AuthMethod, Project } from '@/shared/types';
+import { remoteConnectionKey } from '@/shared/utils/connectionIdentity';
+import { remoteAuthOf, remoteTargetOf } from '@/shared/utils/remoteProject';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 export interface RemoteProjectProp {
@@ -20,27 +19,27 @@ export interface RemoteProjectProp {
 
 interface UseRemoteProjectSessionParams {
   activeProject: Project | null;
-  remoteAuthStore: Map<string, AuthMethod>;
   activeRemoteCheckoutPath: string | null;
   setRemoteOpenSessions: (updater: (prev: Set<string>) => Set<string>) => void;
-  setPendingAuthEntry: React.Dispatch<React.SetStateAction<RemoteEntrySession | null>>;
+  /** 「Enter Credentials」入口（重新打开被用户取消过的凭据请求）。 */
+  onRequestRemoteAuth: () => void;
 }
 
 /**
  * 远程项目会话派生逻辑：供给 EditorGroupLayout 的 `remoteProject` + 「输入凭据」动作。
- * 从 ProjectView 抽出，集中 Remote 环境判断与 store 查询。
+ *
+ * **凭据只有一个来源**：`activeProject.environment.auth`（`Unset` = 尚未提供）。
+ * 曾经的 `remoteAuthStore` 是它的运行期副本，副本在重启后为空 ⇒ 远程项目既装不出
+ * 终端会话，也永远进不了凭据页。删除副本后本 hook 不再订阅任何 store。
  *
  * **不产出 `needsRemoteAuth`**：那是中心区路由的判据，唯一来源是
- * `useWorkspaceContentState`（它订阅 entries）。本 hook 再算一份就是第二个新鲜度 ——
- * 两个新鲜度即两个事实。这里只回答「能不能装配出可用的远程会话」，与「中心该路由到
- * 哪一态」是两件事，不该共用一个派生值。
+ * `useWorkspaceContentState`。本 hook 只回答「能不能装配出可用的远程会话」。
  */
 export function useRemoteProjectSession({
   activeProject,
-  remoteAuthStore,
   activeRemoteCheckoutPath,
   setRemoteOpenSessions,
-  setPendingAuthEntry,
+  onRequestRemoteAuth,
 }: UseRemoteProjectSessionParams): {
   remoteProjectProp: RemoteProjectProp | null;
   onRemoteSessionReady: (pid: string) => void;
@@ -53,45 +52,30 @@ export function useRemoteProjectSession({
     [setRemoteOpenSessions],
   );
 
-  // 订阅 entries，不是 `getState()` 快照：条目在「添加连接」时才出现，快照读会让
-  // 新条目的 auth 在下次无关重渲染前都拿不到（症状：凭据填完了，编辑器还是空）。
-  const remoteEntries = useConnectionStore((s) => s.remoteEntries);
-
   const remoteProjectProp = useMemo(() => {
     if (!activeProject) return null;
-    const entry = remoteEntryOf(activeProject, remoteEntries);
-    if (!entry) return null;
-    const auth = remoteAuthStore.get(entry.id);
+    const target = remoteTargetOf(activeProject);
+    if (!target) return null;
+    const auth = remoteAuthOf(activeProject);
     if (!auth) return null;
     const projectPath = activeRemoteCheckoutPath ?? activeProject.path;
     return {
-      entryId: entry.id,
+      // 连接身份 = 环境身份（与 `groupProjects` 的分组键同一实现）
+      entryId: remoteConnectionKey(target),
       projectId: activeProject.id,
       projectName: activeProject.name,
       projectPath,
-      host: entry.host,
-      port: entry.port,
-      username: entry.username,
+      host: target.host,
+      port: target.port,
+      username: target.username,
       auth,
       onSessionReady: onRemoteSessionReady,
     };
-  }, [
-    activeProject,
-    remoteEntries,
-    remoteAuthStore,
-    activeRemoteCheckoutPath,
+  }, [activeProject, activeRemoteCheckoutPath, onRemoteSessionReady]);
+
+  return {
+    remoteProjectProp,
     onRemoteSessionReady,
-  ]);
-
-  // 命令路径（点「Enter Credentials」）读**当下**的 store 快照，不复用渲染期的订阅值：
-  // handler 可能在很久以后才被触发。
-  const handleEnterCredentials = useCallback(() => {
-    const entry = remoteEntryOf(
-      useProjectStore.getState().activeProject,
-      useConnectionStore.getState().remoteEntries,
-    );
-    if (entry) setPendingAuthEntry(entry);
-  }, [setPendingAuthEntry]);
-
-  return { remoteProjectProp, onRemoteSessionReady, handleEnterCredentials };
+    handleEnterCredentials: onRequestRemoteAuth,
+  };
 }

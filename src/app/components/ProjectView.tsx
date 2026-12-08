@@ -34,7 +34,7 @@ import { WelcomeScreen } from './WelcomeScreen';
 function ProjectView() {
   const { showToast } = useAppContext();
   const { onAddProject } = useProjectActionsContext();
-  const { remoteAuthStore, activeRemoteCheckoutPath, setRemoteOpenSessions, setPendingAuthEntry } =
+  const { activeRemoteCheckoutPath, setRemoteOpenSessions, onRequestRemoteAuth } =
     useRemoteContext();
   const { agents, onAgentClick } = useEditorContext();
   const activeProject = useProjectStore((state) => state.activeProject);
@@ -67,10 +67,9 @@ function ProjectView() {
 
   const { remoteProjectProp, handleEnterCredentials } = useRemoteProjectSession({
     activeProject,
-    remoteAuthStore,
     activeRemoteCheckoutPath,
     setRemoteOpenSessions,
-    setPendingAuthEntry,
+    onRequestRemoteAuth,
   });
 
   const selectedAgent = useMemo(() => {

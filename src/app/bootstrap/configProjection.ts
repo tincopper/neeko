@@ -25,7 +25,6 @@
 import { isBuiltinTheme } from '@/features/settings/api/appConfigNormalize';
 import { syncAgentTheme } from '@/features/settings/api/settingsApi';
 import { updateAllTerminalThemes } from '@/features/terminal';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { syncTypographyTokens } from '@/shared/utils/typography';
 
@@ -69,11 +68,12 @@ function scheduleTerminalThemeRefresh(): void {
  * 故各自独立成函数，投影只负责按序调用。
  */
 function syncAgentThemeForKnownProjects(theme: string): void {
+  // 环境是唯一真相：WSL 目标从 `projects[].environment` 派生（曾经的 `wslEntries`
+  // 镜像在重启后为空 ⇒ 远程/WSL 项目的 agent 主题永远不会被同步）。
   const { projects } = useProjectStore.getState();
-  const { wslEntries } = useConnectionStore.getState();
-  const localPaths = projects.map((p) => p.path);
-  const wsl = wslEntries.flatMap((e) =>
-    e.projects.map((p) => ({ distro: e.distro, path: p.path })),
+  const localPaths = projects.filter((p) => p.environment.type === 'Local').map((p) => p.path);
+  const wsl = projects.flatMap((p) =>
+    p.environment.type === 'Wsl' ? [{ distro: p.environment.distro, path: p.path }] : [],
   );
   if (localPaths.length === 0 && wsl.length === 0) return;
   syncAgentTheme(theme, { local_paths: localPaths, wsl }).catch((e) => {

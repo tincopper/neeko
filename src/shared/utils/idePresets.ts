@@ -216,3 +216,26 @@ export function getMacAppNameByCommand(
   const preset = resolveIdePreset(command, overrides);
   return preset?.macAppName ?? null;
 }
+
+/**
+ * 把下拉框的选中值（`custom:<index>` / 预设 id / 空）解析成 `selected_ide` 要存的命令串。
+ *
+ * 两个「添加连接项目」对话框（Remote / WSL）此前各自逐字重复这段分支；它属于 IDE 预设
+ * 的知识，落在这里才能保证两处的解析规则不会漂移。
+ */
+export function resolveSelectedIdeCommand(
+  selectedIdeId: string | null,
+  config: {
+    customIdes?: { name: string; command: string }[];
+    ideCommandOverrides?: Record<string, string>;
+  },
+): string | null {
+  if (!selectedIdeId) return null;
+  if (selectedIdeId.startsWith('custom:')) {
+    const customIdx = parseInt(selectedIdeId.replace('custom:', ''), 10);
+    return config.customIdes?.[customIdx]?.command ?? null;
+  }
+  const preset = IDE_PRESETS.find((i) => i.id === selectedIdeId);
+  if (!preset) return null;
+  return config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset);
+}

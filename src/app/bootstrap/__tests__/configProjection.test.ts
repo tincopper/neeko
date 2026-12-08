@@ -6,10 +6,14 @@ const mocks = vi.hoisted(() => ({
   syncAgentTheme: vi.fn(() => Promise.resolve()),
   updateAllTerminalThemes: vi.fn(),
   syncTypographyTokens: vi.fn(),
-  /** 投影的两个扇出下游读的是这两个 store：可变，才能断言「有项目 / 没项目」两种形态。 */
+  /**
+   * 扇出下游读的是 `projectStore.projects`：可变，才能断言「有项目 / 没项目」两种形态。
+   *
+   * 环境是唯一真相（WSL 目标从 `projects[].environment` 派生）—— 这里也照此播种，
+   * 不再有 `wslEntries` 镜像可喂。
+   */
   storeState: {
-    projects: [] as Array<{ path: string }>,
-    wslEntries: [] as Array<{ distro: string; projects: Array<{ path: string }> }>,
+    projects: [] as Array<{ path: string; environment: { type: string; distro?: string } }>,
   },
 }));
 
@@ -27,9 +31,6 @@ vi.mock('@/shared/utils/typography', () => ({ syncTypographyTokens: mocks.syncTy
 vi.mock('@/shared/store/projectStore', () => ({
   useProjectStore: { getState: () => ({ projects: mocks.storeState.projects }) },
 }));
-vi.mock('@/shared/store/connectionStore', () => ({
-  useConnectionStore: { getState: () => ({ wslEntries: mocks.storeState.wslEntries }) },
-}));
 
 import { applyThemeHintBeforeRender, projectTheme, projectTypography } from '../configProjection';
 import { readThemeHint } from '../themeHint';
@@ -40,7 +41,6 @@ beforeEach(() => {
   document.documentElement.removeAttribute('data-theme');
   document.documentElement.removeAttribute('style');
   mocks.storeState.projects = [];
-  mocks.storeState.wslEntries = [];
 });
 
 afterEach(() => {
@@ -148,7 +148,10 @@ describe('configProjection — 唯一投影点', () => {
   });
 
   it('有本地项目时主题扇出到 agent 侧（带 local_paths）', () => {
-    mocks.storeState.projects = [{ path: '/p/one' }, { path: '/p/two' }];
+    mocks.storeState.projects = [
+      { path: '/p/one', environment: { type: 'Local' } },
+      { path: '/p/two', environment: { type: 'Local' } },
+    ];
     projectTheme({ theme: 'light', customThemeVariables: null });
     expect(mocks.syncAgentTheme).toHaveBeenCalledWith('light', {
       local_paths: ['/p/one', '/p/two'],
@@ -156,8 +159,10 @@ describe('configProjection — 唯一投影点', () => {
     });
   });
 
-  it('WSL 项目按 distro 一起扇出', () => {
-    mocks.storeState.wslEntries = [{ distro: 'Ubuntu', projects: [{ path: '/w/one' }] }];
+  it('WSL 项目按 distro 一起扇出（从 environment 派生，无条目镜像）', () => {
+    mocks.storeState.projects = [
+      { path: '/w/one', environment: { type: 'Wsl', distro: 'Ubuntu' } },
+    ];
     projectTheme({ theme: 'dark', customThemeVariables: null });
     expect(mocks.syncAgentTheme).toHaveBeenCalledWith('dark', {
       local_paths: [],

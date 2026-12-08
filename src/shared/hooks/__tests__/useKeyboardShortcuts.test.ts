@@ -9,7 +9,6 @@ import { useMruTabsStore } from '@/features/quick-open/store/mruTabsStore';
 import { useQuickOpenStore } from '@/features/quick-open/store/quickOpenStore';
 import { useKeyboardShortcuts } from '@/shared/hooks/useKeyboardShortcuts';
 import { useAppViewStore } from '@/shared/store/appViewStore';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { activeTabIdOf, useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore, type WorkspaceState } from '@/shared/store/workspaceStore';
@@ -58,14 +57,6 @@ function seedStore(overrides: Record<string, unknown> = {}) {
     selectProject: vi.fn(),
     openIde: vi.fn(),
   };
-  const connectionDefaults = {
-    wslEntries: [] as unknown[],
-    activeWslKey: null as string | null,
-    remoteEntries: [] as unknown[],
-    activeRemoteKey: null as unknown,
-    selectWslProject: vi.fn(),
-    selectRemoteProject: vi.fn(),
-  };
   const worktreeDefaults = {
     // 单一表示：单元归属只按 projectId 存 on byProject（旧的 activeWorktreePath /
     // activeWorktreeBranch / openedWorktrees 全局镜像已删除，worktreeStateMap 亦是）。
@@ -75,15 +66,13 @@ function seedStore(overrides: Record<string, unknown> = {}) {
   // Apply overrides to matching fields
   for (const [key, value] of Object.entries(overrides)) {
     if (key in projectDefaults) (projectDefaults as Record<string, unknown>)[key] = value;
-    if (key in connectionDefaults) (connectionDefaults as Record<string, unknown>)[key] = value;
     if (key in worktreeDefaults) (worktreeDefaults as Record<string, unknown>)[key] = value;
   }
 
   useProjectStore.setState(projectDefaults);
-  useConnectionStore.setState(connectionDefaults);
   useWorkspaceStore.setState(worktreeDefaults);
 
-  return { ...projectDefaults, ...connectionDefaults, ...worktreeDefaults };
+  return { ...projectDefaults, ...worktreeDefaults };
 }
 
 function dispatchKey(code: string, opts: { ctrlKey?: boolean; altKey?: boolean } = {}) {

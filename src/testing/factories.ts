@@ -461,7 +461,6 @@ export function createConnectionProjectValue(
   overrides: Partial<ConnectionProjectContextValue> = {},
 ): ConnectionProjectContextValue {
   return {
-    wslEntries: [],
     wslOpenSessions: new Set(),
     activeWslCheckoutPath: null,
     wslDiffState: null,
@@ -471,16 +470,14 @@ export function createConnectionProjectValue(
     onRemoveWslEntry: () => {},
     onAddWslProject: () => {},
     onWslDiffBack: () => {},
-    remoteEntries: [],
     remoteOpenSessions: new Set(),
     activeRemoteCheckoutPath: null,
-    remoteAuthStore: new Map(),
     setRemoteOpenSessions: () => {},
     onCloseRemoteProject: () => {},
     onRemoveRemoteProject: () => {},
     onRemoveRemoteEntry: () => {},
     onAddRemoteProject: () => {},
-    setPendingAuthEntry: () => {},
+    onRequestRemoteAuth: () => {},
     ...overrides,
   };
 }

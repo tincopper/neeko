@@ -55,6 +55,8 @@ export interface ProjectSessionData {
   avatar_color?: string | null;
   /** Project-level primary LSP language override. */
   primary_language?: string | null;
+  /** 是否把真实凭据写进了 `environment.auth`（false ⇒ 落盘时已降级为 `'Unset'`）。 */
+  remember_credentials?: boolean;
 }
 
 export interface SessionStore {

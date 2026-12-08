@@ -1,12 +1,10 @@
 import React, { createContext, useContext } from 'react';
 
-import type { AuthMethod, RemoteEntrySession, WSLEntrySession } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 // ── WSL-specific types ────────────────────────────────────────────────────
 
 export interface WslContextValue {
-  wslEntries: WSLEntrySession[];
   wslOpenSessions: Set<string>;
   activeWslCheckoutPath: string | null;
   wslDiffState: { distro: string; projectPath: string; filePath: string } | null;
@@ -26,10 +24,8 @@ export interface WslContextValue {
 // ── Remote-specific types ─────────────────────────────────────────────────
 
 export interface RemoteContextValue {
-  remoteEntries: RemoteEntrySession[];
   remoteOpenSessions: Set<string>;
   activeRemoteCheckoutPath: string | null;
-  remoteAuthStore: Map<string, AuthMethod>;
   setRemoteOpenSessions: (updater: (prev: Set<string>) => Set<string>) => void;
   onCloseRemoteProject: (entryId: string, projectId: ProjectId) => void;
   onRemoveRemoteProject: (entryId: string, projectId: ProjectId) => void;
@@ -44,7 +40,14 @@ export interface RemoteContextValue {
     extra: Record<string, unknown>,
   ) => Promise<unknown>;
   onRemoteDragEnd?: (entryId: string, draggedId: string, targetId: string) => void;
-  setPendingAuthEntry: React.Dispatch<React.SetStateAction<RemoteEntrySession | null>>;
+  /**
+   * 「Enter Credentials」入口：重新打开被用户取消过的凭据请求。
+   *
+   * 凭据请求本身由 `activeProject.environment.auth === 'Unset'` 派生（见
+   * `needsRemoteAuthOf`），**不是** context 里的一份状态 —— 曾经这里放的是
+   * `setPendingAuthEntry`，它背后那条 store 字段在重启后恒为空。
+   */
+  onRequestRemoteAuth: () => void;
 }
 
 // ── Unified context value (combines WSL + Remote) ─────────────────────────

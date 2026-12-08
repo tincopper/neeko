@@ -1,114 +1,124 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { AuthMethod, RemoteEntrySession, WSLEntrySession } from '@/shared/types';
+import type { ConnectionProjectInput, GitInfo, Project } from '@/shared/types';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { createProject } from '@/testing/factories';
 
 import { useAppEntryAddRefresh } from '../useAppEntryAddRefresh';
 
-function makeWslEntry(projectId = 'p1', withGitInfo = true): WSLEntrySession {
-  return {
-    id: 'wsl-1',
-    distro: 'Ubuntu',
-    projects: [{ id: projectId, git_info: withGitInfo ? ({} as never) : undefined }],
-  } as unknown as WSLEntrySession;
+const wslInput: ConnectionProjectInput = {
+  environment: { type: 'Wsl', distro: 'Ubuntu' },
+  name: 'app',
+  path: '/home/user/app',
+};
+
+const remoteInput: ConnectionProjectInput = {
+  environment: {
+    type: 'Remote',
+    host: 'build.example.com',
+    port: 2222,
+    username: 'dev',
+    auth: { Password: 'x' },
+  },
+  name: 'app',
+  path: '/srv/app',
+};
+
+function wslProject(id = 'p1', gitInfo: GitInfo | null = null): Project {
+  return createProject({
+    id: id as ProjectId,
+    name: 'app',
+    path: '/home/user/app',
+    environment: { type: 'Wsl', distro: 'Ubuntu' },
+    git_info: gitInfo,
+  });
 }
 
-function makeRemoteEntry(
-  entryId = 'r1',
-  projectId = 'p2',
-  withGitInfo = false,
-): RemoteEntrySession {
-  return {
-    id: entryId,
-    host: 'host',
-    port: 22,
-    username: 'user',
-    projects: [{ id: projectId, git_info: withGitInfo ? ({} as never) : undefined }],
-  } as unknown as RemoteEntrySession;
+function remoteProject(id = 'p2', gitInfo: GitInfo | null = null): Project {
+  return createProject({
+    id: id as ProjectId,
+    name: 'app',
+    path: '/srv/app',
+    environment: remoteInput.environment as Extract<Project['environment'], { type: 'Remote' }>,
+    git_info: gitInfo,
+  });
 }
 
 describe('useAppEntryAddRefresh', () => {
-  it('refreshes git for wsl projects missing git_info after add', async () => {
-    const handleWSLEntryAdd = vi.fn().mockResolvedValue(undefined);
+  it('刷新刚创建的 WSL 项目的 git（缺 git_info）', async () => {
+    const handleWSLEntryAdd = vi.fn().mockResolvedValue(wslProject('p1'));
     const handleRefreshGit = vi.fn();
     const { result } = renderHook(() =>
       useAppEntryAddRefresh({
         handleWSLEntryAdd,
         wslActionsWrap: { handleRefreshGit },
         handleRemoteEntryAdd: vi.fn(),
-        remoteAuthStore: { has: () => true },
         remoteActionsWrap: { handleRefreshGit: vi.fn() },
       }),
     );
 
     await act(async () => {
-      await result.current.handleWslEntryAddRefresh(makeWslEntry('p1', false));
+      await result.current.handleWslEntryAddRefresh(wslInput);
     });
-    expect(handleWSLEntryAdd).toHaveBeenCalledTimes(1);
+
+    expect(handleWSLEntryAdd).toHaveBeenCalledWith(wslInput);
     expect(handleRefreshGit).toHaveBeenCalledWith('Ubuntu', 'p1');
   });
 
-  it('skips wsl git refresh when project already has git_info', async () => {
+  it('项目已带 git_info 时不重复刷新', async () => {
     const handleRefreshGit = vi.fn();
     const { result } = renderHook(() =>
       useAppEntryAddRefresh({
-        handleWSLEntryAdd: vi.fn().mockResolvedValue(undefined),
+        handleWSLEntryAdd: vi.fn().mockResolvedValue(wslProject('p1', {} as GitInfo)),
         wslActionsWrap: { handleRefreshGit },
         handleRemoteEntryAdd: vi.fn(),
-        remoteAuthStore: { has: () => true },
         remoteActionsWrap: { handleRefreshGit: vi.fn() },
       }),
     );
 
     await act(async () => {
-      await result.current.handleWslEntryAddRefresh(makeWslEntry('p1', true));
+      await result.current.handleWslEntryAddRefresh(wslInput);
     });
+
     expect(handleRefreshGit).not.toHaveBeenCalled();
   });
 
-  it('refreshes remote git only when auth is present', async () => {
-    const handleRemoteEntryAdd = vi.fn().mockResolvedValue(undefined);
+  it('远端刷新按连接身份（host:port:username）+ 新建项目 id 发起', async () => {
     const remoteRefreshGit = vi.fn();
-    const remoteAuthStore = { has: vi.fn((id: string) => id === 'r1') };
     const { result } = renderHook(() =>
       useAppEntryAddRefresh({
         handleWSLEntryAdd: vi.fn(),
         wslActionsWrap: { handleRefreshGit: vi.fn() },
-        handleRemoteEntryAdd,
-        remoteAuthStore: remoteAuthStore as { has: (id: string) => boolean },
+        handleRemoteEntryAdd: vi.fn().mockResolvedValue(remoteProject('p2')),
         remoteActionsWrap: { handleRefreshGit: remoteRefreshGit },
       }),
     );
 
     await act(async () => {
-      await result.current.handleRemoteEntryAddRefresh(makeRemoteEntry('r1', 'p2', false), null);
+      await result.current.handleRemoteEntryAddRefresh(remoteInput);
     });
-    expect(handleRemoteEntryAdd).toHaveBeenCalledTimes(1);
-    expect(remoteRefreshGit).toHaveBeenCalledWith('r1', 'p2');
 
-    remoteRefreshGit.mockClear();
-    await act(async () => {
-      await result.current.handleRemoteEntryAddRefresh(makeRemoteEntry('r2', 'p3', false), null);
-    });
-    expect(remoteRefreshGit).not.toHaveBeenCalled();
+    expect(remoteRefreshGit).toHaveBeenCalledWith('build.example.com:2222:dev', 'p2');
   });
 
-  it('passes explicit auth to remote refresh even without store auth', async () => {
+  it('创建失败时不发起刷新，错误上抛', async () => {
     const remoteRefreshGit = vi.fn();
     const { result } = renderHook(() =>
       useAppEntryAddRefresh({
         handleWSLEntryAdd: vi.fn(),
         wslActionsWrap: { handleRefreshGit: vi.fn() },
-        handleRemoteEntryAdd: vi.fn().mockResolvedValue(undefined),
-        remoteAuthStore: { has: () => false },
+        handleRemoteEntryAdd: vi.fn().mockRejectedValue(new Error('unreachable')),
         remoteActionsWrap: { handleRefreshGit: remoteRefreshGit },
       }),
     );
 
-    const auth: AuthMethod = { type: 'password', secret: 'x' };
     await act(async () => {
-      await result.current.handleRemoteEntryAddRefresh(makeRemoteEntry('r1', 'p2', false), auth);
+      await expect(result.current.handleRemoteEntryAddRefresh(remoteInput)).rejects.toThrow(
+        'unreachable',
+      );
     });
-    expect(remoteRefreshGit).toHaveBeenCalledWith('r1', 'p2');
+
+    expect(remoteRefreshGit).not.toHaveBeenCalled();
   });
 });

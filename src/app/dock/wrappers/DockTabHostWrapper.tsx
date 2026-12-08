@@ -24,15 +24,14 @@ const DockTabHostSlot: React.FC<{ slot: DockSlot }> = ({ slot }) => {
   const project = useProjectStore((s) => s.activeProject);
   // 无激活项目 → tabKey = null → 宿主渲染为空（空宿主不占位，见 isZoneRenderable）
   const tabKey = useActiveWorkspaceKey(project?.id ?? null);
-  const { remoteAuthStore, activeRemoteCheckoutPath, setRemoteOpenSessions, setPendingAuthEntry } =
+  const { activeRemoteCheckoutPath, setRemoteOpenSessions, onRequestRemoteAuth } =
     useConnectionProjectContext();
   // 停靠的终端可能是 SSH 项目的：remoteConfig 与中心组同源（复用会话派生，不新写一份）
   const { remoteProjectProp } = useRemoteProjectSession({
     activeProject: project,
-    remoteAuthStore,
     activeRemoteCheckoutPath,
     setRemoteOpenSessions,
-    setPendingAuthEntry,
+    onRequestRemoteAuth,
   });
   const { move: onMoveTabToSlot, canDock: canDockTab } = useMoveTabToSlot(tabKey);
 

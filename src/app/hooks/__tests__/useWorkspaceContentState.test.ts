@@ -9,20 +9,13 @@
  * 不含停靠 tab）由 `editorTabSelectors` 钉住，这里钉的是「入口与优先级」。
  */
 import { act, renderHook } from '@testing-library/react';
-import { createElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  ConnectionProjectProvider,
-  type ConnectionProjectContextValue,
-} from '@/shared/contexts/ConnectionProjectContext';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { Project } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
-import { createConnectionProjectValue } from '@/testing/factories';
 
 import {
   centerStateOf,
@@ -40,12 +33,6 @@ function mkTab(id: string) {
   };
 }
 
-/** Provider 包装（createElement：.ts 文件无 JSX）。 */
-function wrapperWith(value: ConnectionProjectContextValue) {
-  return ({ children }: { children?: ReactNode }) =>
-    createElement(ConnectionProjectProvider, { value }, children);
-}
-
 const LOCAL_PROJECT = {
   id: 'p1',
   name: 'neeko',
@@ -58,14 +45,20 @@ const REMOTE_PROJECT = {
   id: 'p2',
   name: 'worker',
   path: '/srv/worker',
-  environment: { type: 'Remote', host: 'box.example.com', port: 22, username: 'tomgs' },
+  // `Unset` = 尚未提供凭据（重启后未记住也是它，而不是「没有这个字段」）
+  environment: {
+    type: 'Remote',
+    host: 'box.example.com',
+    port: 22,
+    username: 'tomgs',
+    auth: 'Unset',
+  },
   selected_agents: [],
 } as unknown as Project;
 
 beforeEach(() => {
   useProjectStore.setState({ activeProject: null, activeProjectId: null });
   useEditorStore.setState({ tabs: {}, editorLayout: {} } as never);
-  useConnectionStore.setState({ remoteEntries: [] } as never);
 });
 
 describe('centerStateOf — 四态的优先级（纯函数）', () => {
@@ -98,9 +91,7 @@ describe('centerStateOf — 四态的优先级（纯函数）', () => {
 
 describe('useWorkspaceContentState — 输入接线', () => {
   it('无项目（欢迎页态）：welcome，且不是真内容', () => {
-    const { result } = renderHook(() => useWorkspaceContentState(), {
-      wrapper: wrapperWith(createConnectionProjectValue()),
-    });
+    const { result } = renderHook(() => useWorkspaceContentState());
 
     expect(result.current).toEqual({ centerState: 'welcome', hasRealContent: false });
   });
@@ -108,9 +99,7 @@ describe('useWorkspaceContentState — 输入接线', () => {
   it('有项目无 tab（引导页态）：guide，但仍不是真内容（看板可独占中心）', () => {
     useProjectStore.setState({ activeProject: LOCAL_PROJECT, activeProjectId: 'p1' });
 
-    const { result } = renderHook(() => useWorkspaceContentState(), {
-      wrapper: wrapperWith(createConnectionProjectValue()),
-    });
+    const { result } = renderHook(() => useWorkspaceContentState());
 
     expect(result.current).toEqual({ centerState: 'guide', hasRealContent: false });
   });
@@ -127,54 +116,61 @@ describe('useWorkspaceContentState — 输入接线', () => {
       editorLayout: { [tabKey]: layout },
     } as never);
 
-    const { result } = renderHook(() => useWorkspaceContentState(), {
-      wrapper: wrapperWith(createConnectionProjectValue()),
-    });
+    const { result } = renderHook(() => useWorkspaceContentState());
 
     expect(result.current).toEqual({ centerState: 'editor', hasRealContent: true });
   });
 
   it('远程项目未存凭据：credentials（凭据页是有待办的真内容，看板不得盖住它）', () => {
+    // 「尚未提供凭据」是**环境**的合法状态：不依赖任何连接条目（重启后条目并不存在）
     useProjectStore.setState({ activeProject: REMOTE_PROJECT, activeProjectId: 'p2' });
-    useConnectionStore.setState({
-      remoteEntries: [{ id: 'entry-1', host: 'box.example.com' }],
-    } as never);
 
-    const { result } = renderHook(() => useWorkspaceContentState(), {
-      wrapper: wrapperWith(createConnectionProjectValue()),
-    });
+    const { result } = renderHook(() => useWorkspaceContentState());
 
     expect(result.current).toEqual({ centerState: 'credentials', hasRealContent: true });
   });
 
-  it('远程项目已存凭据：退回 guide（凭据页消失）', () => {
-    useProjectStore.setState({ activeProject: REMOTE_PROJECT, activeProjectId: 'p2' });
-    useConnectionStore.setState({
-      remoteEntries: [{ id: 'entry-1', host: 'box.example.com' }],
-    } as never);
-
-    const auth = new Map([['entry-1', { kind: 'password', password: 'x' }]]);
-    const { result } = renderHook(() => useWorkspaceContentState(), {
-      wrapper: wrapperWith(createConnectionProjectValue({ remoteAuthStore: auth as never })),
+  it('凭据已提供（environment.auth 有值）：退回 guide（凭据页消失）', () => {
+    useProjectStore.setState({
+      activeProject: {
+        ...REMOTE_PROJECT,
+        environment: {
+          type: 'Remote',
+          host: 'box.example.com',
+          port: 22,
+          username: 'tomgs',
+          auth: { Password: 'x' },
+        },
+      } as unknown as Project,
+      activeProjectId: 'p2',
     });
+
+    const { result } = renderHook(() => useWorkspaceContentState());
 
     expect(result.current).toEqual({ centerState: 'guide', hasRealContent: false });
   });
 
-  it('entries 变化要**重算**（订阅而非 getState 快照）：删掉条目 → 凭据页消失', () => {
+  it('环境里的凭据变化要**重算**：记住的凭据到位 → 凭据页消失', () => {
     useProjectStore.setState({ activeProject: REMOTE_PROJECT, activeProjectId: 'p2' });
-    useConnectionStore.setState({
-      remoteEntries: [{ id: 'entry-1', host: 'box.example.com' }],
-    } as never);
 
-    const { result } = renderHook(() => useWorkspaceContentState(), {
-      wrapper: wrapperWith(createConnectionProjectValue()),
-    });
+    const { result } = renderHook(() => useWorkspaceContentState());
     expect(result.current.centerState).toBe('credentials');
 
-    // 条目被移除 ⇒ 不再有「等输凭据」这回事（needsRemoteAuthOf 返回 false）。
-    // 必须包 act：这是 store 驱动的重渲染，不包 act 读到的是上一帧的 result.current。
-    act(() => useConnectionStore.setState({ remoteEntries: [] } as never));
+    // 凭据的持久载体是 `environment.auth`（不是条目）：填上即视为「已提供」。
+    act(() =>
+      useProjectStore.setState({
+        activeProject: {
+          ...REMOTE_PROJECT,
+          environment: {
+            type: 'Remote',
+            host: 'box.example.com',
+            port: 22,
+            username: 'tomgs',
+            auth: { Password: 'remembered' },
+          },
+        } as unknown as Project,
+      }),
+    );
     expect(result.current.centerState).toBe('guide');
   });
 });

@@ -2,7 +2,7 @@ import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useAgentActions, useAgentClickHandler } from '@/features/agent';
-import { useRemoteAuthActions } from '@/features/connection';
+import { useRemoteAuthRequest } from '@/features/connection/hooks/useRemoteAuthRequest';
 import { useFileTabRefresh, useFileView, useTabManagement } from '@/features/editor';
 import { useGitConsoleBridge } from '@/features/git';
 import { useNotificationReflow } from '@/features/notification';
@@ -22,6 +22,7 @@ import { useApplyProjectSkills } from '@/features/skill';
 import { useAutoUpdateCheck, useUpdaterBridge } from '@/features/updater';
 import { CLOSE_TAB_EVENT } from '@/shared/events';
 import { useKeyboardShortcuts } from '@/shared/hooks/useKeyboardShortcuts';
+import { confirmAction } from '@/shared/store/confirmStore';
 import { notify } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
@@ -64,6 +65,24 @@ export function useAppShellData(): UseAppShellDataResult {
   const showToast = useCallback((message: string, type: 'info' | 'error' = 'info') => {
     notify(message, type);
   }, []);
+  /**
+   * 删除连接分组的二次确认（D2）。
+   *
+   * 走 `confirmStore` 的命令式通道（`ConfirmHost` 是唯一渲染点）：删除动作发生在
+   * hook 的回调里，没有「待确认条目」这个 React 状态可挂，`DeleteConfirmDialog` 那族
+   * 需要 pending 条目才能用。
+   */
+  const confirmRemovalRequest = useCallback(
+    (message: string) =>
+      confirmAction({
+        title: 'Remove connection',
+        message,
+        confirmLabel: 'Remove',
+        danger: true,
+      }),
+    [],
+  );
+
   const local = useLocalProjects();
   const session = useSessionPersistence();
   // Agent 通知的点击回流（app 级挂载一次）。
@@ -76,7 +95,7 @@ export function useAppShellData(): UseAppShellDataResult {
   const remote = useConnectionProjects({
     environment: 'remote',
     saveSession: session.saveSession,
-    showToast,
+    confirmRemoval: confirmRemovalRequest,
   });
   // Skill auto-load: install bound tag-group skills on project select (no remove)
   useApplyProjectSkills();
@@ -99,7 +118,6 @@ export function useAppShellData(): UseAppShellDataResult {
     handleDragEnd,
   } = local;
   const {
-    entries: wslEntries,
     openSessions: wslOpenSessions,
     setOpenSessions: setWslOpenSessions,
     dialogOpen: wslDialogOpen,
@@ -114,15 +132,11 @@ export function useAppShellData(): UseAppShellDataResult {
     handleDragEnd: handleWslDragEnd,
   } = wsl;
   const {
-    entries: remoteEntries,
     openSessions: remoteOpenSessions,
     setOpenSessions: setRemoteOpenSessions,
     dialogOpen: remoteDialogOpen,
     setDialogOpen: setRemoteDialogOpen,
     addToEntryId: remoteAddToEntryId,
-    remoteAuthStore,
-    pendingAuthEntry,
-    setPendingAuthEntry,
     handleEntryAdd: handleRemoteEntryAdd,
     handleCloseProject: handleCloseRemoteProject,
     handleRemoveProject: handleRemoveRemoteProject,
@@ -157,7 +171,8 @@ export function useAppShellData(): UseAppShellDataResult {
     markWorkspaceOpened,
     saveWorktreeState: session.saveWorktreeState,
   });
-  const remoteAuthActions = useRemoteAuthActions({ saveSession: session.saveSession });
+  // 「输入凭据」的唯一编排点：判据由 activeProject 派生，凭据写回后端。
+  const remoteAuth = useRemoteAuthRequest(session.saveSession);
   const fileView = useFileView();
   const { selectProject } = useProjectSelection();
   const cross = useCrossTypeSelection({
@@ -194,9 +209,6 @@ export function useAppShellData(): UseAppShellDataResult {
   // 启动完成后为缺失 git_info 的 WSL/远程项目补一轮 git 刷新（仅一次）
   useAppInitialGitRefresh({
     initializing,
-    wslEntries,
-    remoteEntries,
-    remoteAuthStore,
     wslActionsWrap,
     remoteActionsWrap,
   });
@@ -265,7 +277,6 @@ export function useAppShellData(): UseAppShellDataResult {
     handleWSLEntryAdd,
     wslActionsWrap,
     handleRemoteEntryAdd,
-    remoteAuthStore,
     remoteActionsWrap,
   });
 
@@ -317,7 +328,6 @@ export function useAppShellData(): UseAppShellDataResult {
     handleSaveProjectSettings: agentActionsWrap.handleSaveProjectSettings,
     handleFileSelect,
     fileView,
-    wslEntries,
     wslOpenSessions,
     activeWslCheckoutPath: wslActionsWrap.activeCheckoutPath,
     wslDiffState: wslActionsWrap.wslDiffState ?? null,
@@ -336,10 +346,8 @@ export function useAppShellData(): UseAppShellDataResult {
     wslAddToEntryId,
     handleWslDialogClose,
     handleWslEntryAdd: handleWslEntryAddRefresh,
-    remoteEntries,
     remoteOpenSessions,
     activeRemoteCheckoutPath: remoteActionsWrap.activeCheckoutPath,
-    remoteAuthStore,
     setRemoteOpenSessions,
     handleCloseRemoteProject,
     handleRemoveRemoteProject,
@@ -354,8 +362,6 @@ export function useAppShellData(): UseAppShellDataResult {
     remoteAddToEntryId,
     handleRemoteDialogClose,
     handleRemoteEntryAdd: handleRemoteEntryAddRefresh,
-    pendingAuthEntry,
-    setPendingAuthEntry,
     tabs,
     handleActivateTab,
     handleCloseTab,
@@ -366,8 +372,10 @@ export function useAppShellData(): UseAppShellDataResult {
     unsavedFileNames,
     onConfirmExit: confirmExit,
     onCancelExit: closeExitDialog,
-    onRemoteAuthCancel: remoteAuthActions.handleRemoteAuthCancel,
-    onRemoteAuthSuccess: remoteAuthActions.handleRemoteAuthSuccess,
+    pendingAuthTarget: remoteAuth.pendingAuthTarget,
+    onRemoteAuthRequest: remoteAuth.requestRemoteAuth,
+    onRemoteAuthCancel: remoteAuth.cancelRemoteAuth,
+    onRemoteAuthSuccess: remoteAuth.handleRemoteAuthSuccess,
     toolbarProps,
   };
 }

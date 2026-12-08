@@ -43,7 +43,6 @@ function makeData(): AppShellData {
     handleSaveProjectSettings: fn,
     handleFileSelect: fn,
     fileView,
-    wslEntries: [],
     wslOpenSessions: [],
     activeWslCheckoutPath: '/wt',
     wslDiffState: { distro: 'Ubuntu', projectPath: '/p', filePath: 'f.ts' },
@@ -62,10 +61,8 @@ function makeData(): AppShellData {
     wslAddToEntryId: 'wsl-1',
     handleWslDialogClose: fn,
     handleWslEntryAdd: fn,
-    remoteEntries: [],
     remoteOpenSessions: [],
     activeRemoteCheckoutPath: null,
-    remoteAuthStore: {} as AppShellData['remoteAuthStore'],
     setRemoteOpenSessions: fn,
     handleCloseRemoteProject: fn,
     handleRemoveRemoteProject: fn,
@@ -80,8 +77,8 @@ function makeData(): AppShellData {
     remoteAddToEntryId: null,
     handleRemoteDialogClose: fn,
     handleRemoteEntryAdd: fn,
-    pendingAuthEntry: null,
-    setPendingAuthEntry: fn,
+    pendingAuthTarget: null,
+    onRemoteAuthRequest: fn,
     tabs: [],
     handleActivateTab: fn,
     handleCloseTab: fn,
@@ -139,7 +136,6 @@ describe('buildAppShellValues', () => {
     const { connectionProjectValue } = buildAppShellValues(data);
 
     // WSL
-    expect(connectionProjectValue.wslEntries).toBe(data.wslEntries);
     expect(connectionProjectValue.wslOpenSessions).toBe(data.wslOpenSessions);
     expect(connectionProjectValue.activeWslCheckoutPath).toBe('/wt');
     expect(connectionProjectValue.wslDiffState).toEqual(data.wslDiffState);
@@ -152,16 +148,14 @@ describe('buildAppShellValues', () => {
     );
     expect(connectionProjectValue.onWslDiffBack).toBe(data.handleWslDiffBack);
     // Remote
-    expect(connectionProjectValue.remoteEntries).toBe(data.remoteEntries);
     expect(connectionProjectValue.remoteOpenSessions).toBe(data.remoteOpenSessions);
     expect(connectionProjectValue.activeRemoteCheckoutPath).toBeNull();
-    expect(connectionProjectValue.remoteAuthStore).toBe(data.remoteAuthStore);
     expect(connectionProjectValue.onCloseRemoteProject).toBe(data.handleCloseRemoteProject);
     expect(connectionProjectValue.onRefreshRemoteGit).toBe(data.handleRefreshRemoteGit);
     expect(connectionProjectValue.onOpenRemoteIde).toBe(data.handleOpenRemoteIde);
     expect(connectionProjectValue.invokeRemoteGit).toBe(data.invokeRemoteGit);
     expect(connectionProjectValue.onRemoteDragEnd).toBe(data.handleRemoteDragEnd);
-    expect(connectionProjectValue.setPendingAuthEntry).toBe(data.setPendingAuthEntry);
+    expect(connectionProjectValue.onRequestRemoteAuth).toBe(data.onRemoteAuthRequest);
   });
 
   it('should_nullify_wsl_diff_state_when_absent', () => {
@@ -231,16 +225,14 @@ describe('buildAppShellValues', () => {
     expect(appModalsProps.onCancelExit).toBe(data.onCancelExit);
     expect(appModalsProps.wslDialogOpen).toBe(true);
     expect(appModalsProps.wslAddToEntryId).toBe('wsl-1');
-    expect(appModalsProps.wslEntries).toBe(data.wslEntries);
     expect(appModalsProps.onWslDialogClose).toBe(data.handleWslDialogClose);
     expect(appModalsProps.onAddWslEntry).toBe(data.handleWslEntryAdd);
     expect(appModalsProps.remoteDialogOpen).toBe(false);
     expect(appModalsProps.remoteAddToEntryId).toBeNull();
-    expect(appModalsProps.remoteEntries).toBe(data.remoteEntries);
     expect(appModalsProps.onRemoteDialogClose).toBe(data.handleRemoteDialogClose);
     expect(appModalsProps.onAddRemoteEntry).toBe(data.handleRemoteEntryAdd);
-    expect(appModalsProps.remoteAuthStore).toBe(data.remoteAuthStore);
-    expect(appModalsProps.pendingAuthEntry).toBeNull();
+    expect(appModalsProps.pendingAuthTarget).toBeNull();
+    expect(appModalsProps.onRemoteAuthRequest).toBe(data.onRemoteAuthRequest);
     expect(appModalsProps.onRemoteAuthCancel).toBe(data.onRemoteAuthCancel);
     expect(appModalsProps.onRemoteAuthSuccess).toBe(data.onRemoteAuthSuccess);
   });

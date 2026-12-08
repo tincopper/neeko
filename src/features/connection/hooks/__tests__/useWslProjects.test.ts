@@ -2,55 +2,39 @@ import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { useWslProjects } from '@/features/connection/hooks/useWslProjects';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useProjectStore } from '@/shared/store/projectStore';
-import type { WSLEntrySession } from '@/shared/types';
+import type { ConnectionProjectInput } from '@/shared/types';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { createProject } from '@/testing/factories';
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
 vi.mock('@/features/terminal/components/terminalCache', () => ({
   destroyTerminalsForProject: vi.fn(),
 }));
 
-function makeWslEntry(overrides: Partial<WSLEntrySession> = {}): WSLEntrySession {
+const DISTRO = 'Ubuntu';
+
+function wslInput(overrides: Partial<ConnectionProjectInput> = {}): ConnectionProjectInput {
   return {
-    id: 'e1',
-    distro: 'Ubuntu',
-    projects: [
-      {
-        id: 'p1',
-        name: 'proj-p1',
-        path: '/home/user/p1',
-        distro: 'Ubuntu',
-        entry_id: 'e1',
-        selected_agents: [],
-        selected_ide: null,
-        git_info: null,
-        avatar_color: null,
-      },
-      {
-        id: 'p2',
-        name: 'proj-p2',
-        path: '/home/user/p2',
-        distro: 'Ubuntu',
-        entry_id: 'e1',
-        selected_agents: [],
-        selected_ide: null,
-        git_info: null,
-        avatar_color: null,
-      },
-      {
-        id: 'p3',
-        name: 'proj-p3',
-        path: '/home/user/p3',
-        distro: 'Ubuntu',
-        entry_id: 'e1',
-        selected_agents: [],
-        selected_ide: null,
-        git_info: null,
-        avatar_color: null,
-      },
-    ],
+    environment: { type: 'Wsl', distro: DISTRO },
+    name: 'app',
+    path: '/home/user/app',
+    agentId: null,
+    ide: null,
+    avatarColor: null,
     ...overrides,
   };
+}
+
+function createdProject(id = 'created-1', path = '/home/user/app') {
+  return createProject({
+    id: id as ProjectId,
+    name: path.split('/').pop() ?? 'app',
+    path,
+    environment: { type: 'Wsl', distro: DISTRO },
+  });
 }
 
 describe('useWslProjects', () => {
@@ -58,126 +42,133 @@ describe('useWslProjects', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useProjectStore.setState({ activeProjectId: null, activeProject: null });
-    useConnectionStore.setState({
-      wslEntries: [],
-      remoteEntries: [],
-      remoteAuthStore: new Map(),
-      pendingAuthEntry: null,
-    });
+    useProjectStore.setState({ projects: [], activeProjectId: null, activeProject: null });
   });
-
-  // The old wrapper useWslProjects now calls new useConnectionProjects which
-  // returns unified property names: entries, setEntries, handleEntryAdd, etc.
-  // (instead of wslEntries, setWslEntries, handleWSLEntryAdd, etc.)
 
   it('初始状态为空', () => {
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
 
-    expect(result.current.entries).toEqual([]);
     expect(result.current.dialogOpen).toBe(false);
     expect(result.current.addToEntryId).toBeNull();
+    expect(useProjectStore.getState().projects).toEqual([]);
   });
 
-  it('handleEntryAdd 添加新 entry', async () => {
+  it('handleEntryAdd：后端创建项目 → 追加 store → 落盘', async () => {
+    invokeMock.mockResolvedValueOnce(createdProject());
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
-    const entry = makeWslEntry({ id: 'new-entry' });
 
     await act(async () => {
-      await result.current.handleEntryAdd(entry);
+      await result.current.handleEntryAdd(wslInput());
     });
 
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].id).toBe('new-entry');
+    expect(invokeMock).toHaveBeenCalledWith(
+      'add_connection_project',
+      expect.objectContaining({
+        name: 'app',
+        path: '/home/user/app',
+        environment: { type: 'Wsl', distro: DISTRO },
+      }),
+    );
+    expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['created-1']);
     expect(mockSaveSession).toHaveBeenCalled();
   });
 
-  it('handleEntryAdd 更新已有 entry', async () => {
+  it('handleEntryAdd：同一发行版追加第二个项目仍是一个分组', async () => {
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
 
-    // First add
-    const entry = makeWslEntry({ id: 'e1', distro: 'Ubuntu' });
+    invokeMock.mockResolvedValueOnce(createdProject('p1', '/home/user/a'));
     await act(async () => {
-      await result.current.handleEntryAdd(entry);
+      await result.current.handleEntryAdd(wslInput({ name: 'a', path: '/home/user/a' }));
     });
 
-    // Then update
-    const updated = { ...entry, distro: 'Debian' };
+    invokeMock.mockResolvedValueOnce(createdProject('p2', '/home/user/b'));
     await act(async () => {
-      await result.current.handleEntryAdd(updated);
+      await result.current.handleEntryAdd(wslInput({ name: 'b', path: '/home/user/b' }));
     });
 
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].distro).toBe('Debian');
+    expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
+
+  it('handleEntryAdd：命令失败时不写 UI 状态', async () => {
+    invokeMock.mockRejectedValueOnce(new Error('wsl unavailable'));
+    const { result } = renderHook(() => useWslProjects(mockSaveSession));
+
+    await act(async () => {
+      await expect(result.current.handleEntryAdd(wslInput())).rejects.toThrow('wsl unavailable');
+    });
+
+    expect(useProjectStore.getState().projects).toEqual([]);
+    expect(mockSaveSession).not.toHaveBeenCalled();
   });
 
   it('handleCloseProject 关闭活跃项目', () => {
     useProjectStore.setState({
-      activeProjectId: 'p1',
-      activeProject: { id: 'p1' } as any,
+      activeProjectId: 'p1' as ProjectId,
+      activeProject: { id: 'p1' } as never,
     });
 
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
 
     act(() => {
-      result.current.setEntries([makeWslEntry()]);
+      result.current.handleCloseProject(DISTRO, 'p1' as ProjectId);
     });
 
-    act(() => {
-      result.current.handleCloseProject('e1', 'p1');
-    });
-
-    const state = useProjectStore.getState();
-    expect(state.activeProjectId).toBeNull();
+    expect(useProjectStore.getState().activeProjectId).toBeNull();
   });
 
-  it('handleRemoveProject 从 entry 中移除项目', async () => {
+  it('handleRemoveProject：后端删除 + 投影移除', async () => {
+    useProjectStore.setState({ projects: [createdProject('p1')] });
+    invokeMock.mockResolvedValueOnce(undefined);
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
-    const entry = makeWslEntry();
-
-    act(() => {
-      result.current.setEntries([entry]);
-    });
 
     await act(async () => {
-      await result.current.handleRemoveProject('e1', 'p1');
+      await result.current.handleRemoveProject(DISTRO, 'p1' as ProjectId);
     });
 
-    expect(result.current.entries[0].projects).toHaveLength(2);
-    expect(result.current.entries[0].projects.find((p: any) => p.id === 'p1')).toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith('remove_project', { projectId: 'p1' });
+    expect(useProjectStore.getState().projects).toEqual([]);
   });
 
-  it('handleRemoveEntry 移除整个 entry', async () => {
+  it('handleRemoveEntry：连带删除该发行版下的全部项目（只删该分组的）', async () => {
+    useProjectStore.setState({
+      projects: [
+        createdProject('p1', '/home/user/a'),
+        createdProject('p2', '/home/user/b'),
+        createProject({
+          id: 'other' as ProjectId,
+          name: 'other',
+          path: '/home/user/other',
+          environment: { type: 'Wsl', distro: 'Debian' },
+        }),
+      ],
+    });
+    invokeMock.mockResolvedValue(undefined);
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
 
-    act(() => {
-      result.current.setEntries([makeWslEntry({ id: 'e1' }), makeWslEntry({ id: 'e2' })]);
-    });
-
     await act(async () => {
-      await result.current.handleRemoveEntry('e1');
+      await result.current.handleRemoveEntry(DISTRO);
     });
 
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].id).toBe('e2');
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['other']);
   });
 
   it('handleAddProject 打开对话框', () => {
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
 
     act(() => {
-      result.current.handleAddProject('e1');
+      result.current.handleAddProject(DISTRO);
     });
 
     expect(result.current.dialogOpen).toBe(true);
-    expect(result.current.addToEntryId).toBe('e1');
+    expect(result.current.addToEntryId).toBe(DISTRO);
   });
 
   it('handleDialogClose 关闭对话框', () => {
     const { result } = renderHook(() => useWslProjects(mockSaveSession));
 
     act(() => {
-      result.current.handleAddProject('e1');
+      result.current.handleAddProject(DISTRO);
     });
     act(() => {
       result.current.handleDialogClose();
@@ -188,130 +179,43 @@ describe('useWslProjects', () => {
   });
 
   describe('handleDragEnd', () => {
-    it('同一 entry 内正常排序', () => {
-      const { result } = renderHook(() => useWslProjects(mockSaveSession));
-      const entry = makeWslEntry({
-        id: 'e1',
+    const seed = () =>
+      useProjectStore.setState({
         projects: [
-          {
-            id: 'p1',
-            name: 'A',
-            path: '/a',
-            distro: 'Ubuntu',
-            entry_id: 'e1',
-            selected_agents: [],
-            selected_ide: null,
-            git_info: null,
-            avatar_color: null,
-          },
-          {
-            id: 'p2',
-            name: 'B',
-            path: '/b',
-            distro: 'Ubuntu',
-            entry_id: 'e1',
-            selected_agents: [],
-            selected_ide: null,
-            git_info: null,
-            avatar_color: null,
-          },
-          {
-            id: 'p3',
-            name: 'C',
-            path: '/c',
-            distro: 'Ubuntu',
-            entry_id: 'e1',
-            selected_agents: [],
-            selected_ide: null,
-            git_info: null,
-            avatar_color: null,
-          },
+          createdProject('p1', '/a'),
+          createdProject('p2', '/b'),
+          createdProject('p3', '/c'),
         ],
       });
 
+    it('同一分组内正常排序', () => {
+      seed();
+      const { result } = renderHook(() => useWslProjects(mockSaveSession));
+
       act(() => {
-        result.current.setEntries([entry]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'p3');
+        result.current.handleDragEnd(DISTRO, 'p1', 'p3');
       });
 
-      const projects = result.current.entries[0].projects;
-      expect(projects[0].id).toBe('p2');
-      expect(projects[1].id).toBe('p3');
-      expect(projects[2].id).toBe('p1');
+      expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['p2', 'p3', 'p1']);
     });
 
     it('拖拽到相同位置不做任何操作', () => {
+      seed();
       const { result } = renderHook(() => useWslProjects(mockSaveSession));
-      const entry = makeWslEntry();
 
       act(() => {
-        result.current.setEntries([entry]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'p1');
+        result.current.handleDragEnd(DISTRO, 'p1', 'p1');
       });
 
-      expect(result.current.entries[0].projects).toHaveLength(3);
-    });
-
-    it('跨 entry 拖拽被忽略', () => {
-      const { result } = renderHook(() => useWslProjects(mockSaveSession));
-      const entries = [
-        makeWslEntry({
-          id: 'e1',
-          projects: [
-            {
-              id: 'p1',
-              name: 'A',
-              path: '/a',
-              distro: 'Ubuntu',
-              entry_id: 'e1',
-              selected_agents: [],
-              selected_ide: null,
-              git_info: null,
-              avatar_color: null,
-            },
-          ],
-        }),
-        makeWslEntry({
-          id: 'e2',
-          projects: [
-            {
-              id: 'p2',
-              name: 'B',
-              path: '/b',
-              distro: 'Ubuntu',
-              entry_id: 'e2',
-              selected_agents: [],
-              selected_ide: null,
-              git_info: null,
-              avatar_color: null,
-            },
-          ],
-        }),
-      ];
-
-      act(() => {
-        result.current.setEntries(entries);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'e2');
-      });
-
-      expect(result.current.entries[0].projects).toHaveLength(1);
+      expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
     });
 
     it('排序后调用 saveSession 持久化', () => {
+      seed();
       const { result } = renderHook(() => useWslProjects(mockSaveSession));
-      const entry = makeWslEntry();
 
       act(() => {
-        result.current.setEntries([entry]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'p3');
+        result.current.handleDragEnd(DISTRO, 'p1', 'p3');
       });
 
       expect(mockSaveSession).toHaveBeenCalledTimes(1);

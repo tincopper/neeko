@@ -28,7 +28,8 @@ export { useWslActions } from './hooks/useWslActions';
 export { useRemoteProjects } from './hooks/useRemoteProjects';
 /** @deprecated Use useProjectActions from features/project/hooks instead */
 export { useRemoteActions } from './hooks/useRemoteActions';
-export { useRemoteAuthActions } from './hooks/useRemoteAuthActions';
+export { useRemoteAuthRequest } from './hooks/useRemoteAuthRequest';
+export type { RemoteAuthRequest, RemoteAuthTarget } from './hooks/useRemoteAuthRequest';
 
 // Contexts (re-exported for backwards compatibility; prefer ConnectionProjectContext)
 /** @deprecated Use ConnectionProjectContext from features/project/contexts instead */

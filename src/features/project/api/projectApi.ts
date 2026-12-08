@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
-import type { Project } from '@/shared/types';
+import type { AuthMethod, Project } from '@/shared/types';
+import type { ConnectionProjectInput } from '@/shared/types/connection';
 import type { GitInfo } from '@/shared/types/git';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -13,6 +14,41 @@ export function addProject(
   avatarColor?: string | null,
 ): Promise<Project> {
   return invoke<Project>('add_project', { path, agentId, ide, avatarColor });
+}
+
+/**
+ * 添加连接项目（SSH / WSL）—— 存在性由后端 `project_manager` 建立。
+ *
+ * 与 `addProject` 的区别只在环境：前端不构造项目对象，只描述「哪个环境 + 哪个路径」。
+ */
+export function addConnectionProject(input: ConnectionProjectInput): Promise<Project> {
+  return invoke<Project>('add_connection_project', {
+    name: input.name,
+    path: input.path,
+    environment: input.environment,
+    agentId: input.agentId ?? null,
+    ide: input.ide ?? null,
+    avatarColor: input.avatarColor ?? null,
+    // 只声明「是否记住」：凭据本身在 `environment.auth`（落盘降级由后端执行）
+    rememberCredentials: input.rememberCredentials ?? false,
+  });
+}
+
+/**
+ * 写回远程项目的凭据（「输入凭据」成功后的唯一落点）。
+ *
+ * 凭据只有一份表示：`environment.auth`。`remember` 只决定它是否会被写进
+ * `sessions.json`（`false` ⇒ 后端落盘时降级为 `Unset`）。
+ *
+ * 返回**更新后的项目**：调用方据此换掉 `projectStore.projects` 与 `activeProject`，
+ * 而不是自己拼一个「凭据已就绪」的局部状态（那会成为第二份凭据表示）。
+ */
+export function setRemoteProjectAuth(
+  projectId: ProjectId,
+  auth: AuthMethod,
+  remember: boolean,
+): Promise<Project> {
+  return invoke<Project>('set_remote_project_auth', { projectId, auth, remember });
 }
 
 export function cloneGitProject(params: CloneProjectParams): Promise<CloneProjectResult> {

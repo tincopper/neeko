@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect } from 'react';
 
 import { RemoteAuthDialog, RemoteDialog, WSLDialog } from '@/features/connection';
+import type { RemoteAuthTarget } from '@/features/connection/hooks/useRemoteAuthRequest';
 import {
   CloseConfirmDialog,
   SessionDeleteConfirmDialog,
@@ -14,7 +15,7 @@ import { PromptDialogHost } from '@/features/library';
 import { CloneProjectDialog } from '@/features/project';
 import ConfirmDialog from '@/shared/components/ConfirmDialog';
 import ConfirmHost from '@/shared/components/ConfirmHost';
-import type { AuthMethod, RemoteEntrySession, WSLEntrySession } from '@/shared/types';
+import type { AuthMethod, ConnectionProjectInput } from '@/shared/types';
 import { IS_WINDOWS } from '@/shared/utils/platform';
 
 interface AppModalsProps {
@@ -25,24 +26,23 @@ interface AppModalsProps {
   wslDialogOpen: boolean;
 
   onWslDialogClose: () => void;
-  onAddWslEntry: (entry: WSLEntrySession) => void;
-  wslEntries: WSLEntrySession[];
+  onAddWslEntry: (input: ConnectionProjectInput) => void | Promise<unknown>;
   wslAddToEntryId: string | null;
 
   remoteDialogOpen: boolean;
   onRemoteDialogClose: () => void;
-  onAddRemoteEntry: (
-    entry: RemoteEntrySession,
-    auth: AuthMethod | null,
-    saved_auth?: string | null,
-  ) => void;
-  remoteEntries: RemoteEntrySession[];
+  onAddRemoteEntry: (input: ConnectionProjectInput) => void | Promise<unknown>;
   remoteAddToEntryId: string | null;
-  remoteAuthStore: Map<string, AuthMethod>;
 
-  pendingAuthEntry: RemoteEntrySession | null;
+  /**
+   * 等着输凭据的连接（`null` = 不需要）。判据来自 `activeProject.environment.auth`，
+   * 不是任何 store 里的「待鉴权条目」—— 后者重启后恒为空（B2）。
+   */
+  pendingAuthTarget: RemoteAuthTarget | null;
+  /** 「Enter Credentials」入口（重新打开被用户取消过的请求）。 */
+  onRemoteAuthRequest: () => void;
   onRemoteAuthCancel: () => void;
-  onRemoteAuthSuccess: (auth: AuthMethod, saved_auth?: string | null) => void;
+  onRemoteAuthSuccess: (auth: AuthMethod, remember: boolean) => void | Promise<unknown>;
 
   confirmExitOpen: boolean;
   onConfirmExit: () => void;
@@ -58,15 +58,12 @@ function AppModals({
   wslDialogOpen,
   onWslDialogClose,
   onAddWslEntry,
-  wslEntries,
   wslAddToEntryId,
   remoteDialogOpen,
   onRemoteDialogClose,
   onAddRemoteEntry,
-  remoteEntries,
   remoteAddToEntryId,
-  remoteAuthStore,
-  pendingAuthEntry,
+  pendingAuthTarget,
   onRemoteAuthCancel,
   onRemoteAuthSuccess,
   confirmExitOpen,
@@ -120,8 +117,7 @@ function AppModals({
           isOpen={wslDialogOpen}
           onClose={onWslDialogClose}
           onAdd={onAddWslEntry}
-          existingEntries={wslEntries}
-          selectedEntryId={wslAddToEntryId ?? undefined}
+          selectedConnectionKey={wslAddToEntryId ?? undefined}
         />
       )}
 
@@ -129,10 +125,8 @@ function AppModals({
         isOpen={remoteDialogOpen}
         onClose={onRemoteDialogClose}
         onAdd={onAddRemoteEntry}
-        existingEntries={remoteEntries}
         addProjectMode={remoteAddToEntryId !== null}
-        selectedEntryId={remoteAddToEntryId ?? undefined}
-        existingEntryAuth={remoteAuthStore}
+        selectedConnectionKey={remoteAddToEntryId ?? undefined}
       />
       {/* 未保存关闭确认对话框（全局单例：TabBar X / 菜单 Close Tab / Cmd+W 三条关闭路径共用） */}
       <CloseConfirmDialog
@@ -157,12 +151,12 @@ function AppModals({
         onDelete={onSessionDeleteConfirm}
         onCancel={onCloseConfirmCancel}
       />
-      {pendingAuthEntry && (
+      {pendingAuthTarget && (
         <RemoteAuthDialog
           isOpen={true}
-          host={pendingAuthEntry.host}
-          port={pendingAuthEntry.port}
-          username={pendingAuthEntry.username}
+          host={pendingAuthTarget.host}
+          port={pendingAuthTarget.port}
+          username={pendingAuthTarget.username}
           onCancel={onRemoteAuthCancel}
           onSuccess={onRemoteAuthSuccess}
         />

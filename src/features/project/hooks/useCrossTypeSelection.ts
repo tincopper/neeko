@@ -1,9 +1,9 @@
 import { useCallback } from 'react';
 
 import { useAppViewStore } from '@/shared/store/appViewStore';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
+import { remoteConnectionKey } from '@/shared/utils/connectionIdentity';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 interface WslActions {
@@ -62,12 +62,10 @@ export function useCrossTypeSelection({
       if (project.environment.type === 'Wsl') {
         void wslActions.handleRefreshGit(project.environment.distro, project.id, project.path);
       } else if (project.environment.type === 'Remote') {
-        const host = project.environment.host;
-        const entry =
-          useConnectionStore.getState().remoteEntries.find((e) => e.host === host) ?? null;
-        if (entry) {
-          void remoteActions.handleRefreshGit(entry.id, project.id, project.path);
-        }
+        // 连接身份 = host:port:username（裸 host 匹配会把同 host 不同端口串成一个）。
+        // 不要求条目存在：条目只是过渡镜像，重启后为空 —— 刷新只按项目身份寻址。
+        const key = remoteConnectionKey(project.environment);
+        void remoteActions.handleRefreshGit(key, project.id, project.path);
       } else {
         // local：selectProject 内部先清回主仓单元再同步 activeTabId
         await selectProject(projectId);

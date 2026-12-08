@@ -1,6 +1,6 @@
 {
   "max_lines": 300,
-  "note": "基线由 tools/guards/checks/check_component_size.py 的模块 docstring 所述命令一次性生成；只许缩小。 例外记录（2026-10-27）：RemoteDialog 729→732 / WSLDialog 611→614 / ProjectSettingsDialog 351→356 —— 三处下拉项选中态的次级文字改用 optionSecondary(selected) 统一颜色（修 7 处「灰字压 accent 蓝底」的对比度缺陷）。行数增加**不是功能需要**，而是 <span> 在 24 空格缩进下加一个函数调用后超过 printWidth=100、prettier 拆成 3 行所致。 真正的修法是抽出选项行组件，但那会改 DOM 结构（本轮 AC0 禁止），故记账而非拆分。 路径/行数变更（2026-11-08，agent-icon-unify）：`SessionList` 迁至 `features/live-sessions/components/`（252 行，未登记）；`ProjectSkillCard` 459→463、`ProjectSkillContent` 1448→1453 —— 两处均为「裸 <img> → AgentIcon」收编时，兜底内容（首字母 chip）从 if/else 分支改为 `fallback` prop 所致（ProjectSkillCard 2 处共 +4、ProjectSkillContent 3 处共 +5）；收编净删了 14 个文件里的重复渲染块，属结构性收益。",
+  "note": "基线由 tools/guards/checks/check_component_size.py 的模块 docstring 所述命令一次性生成；只许缩小。 例外记录（2026-10-27）：RemoteDialog 729→732 / WSLDialog 611→614 / ProjectSettingsDialog 351→356 —— 三处下拉项选中态的次级文字改用 optionSecondary(selected) 统一颜色（修 7 处「灰字压 accent 蓝底」的对比度缺陷）。行数增加**不是功能需要**，而是 <span> 在 24 空格缩进下加一个函数调用后超过 printWidth=100、prettier 拆成 3 行所致。 真正的修法是抽出选项行组件，但那会改 DOM 结构（本轮 AC0 禁止），故记账而非拆分。 路径/行数变更（2026-11-08，agent-icon-unify）：`SessionList` 迁至 `features/live-sessions/components/`（252 行，未登记）；`ProjectSkillCard` 459→463、`ProjectSkillContent` 1448→1453 —— 两处均为「裸 <img> → AgentIcon」收编时，兜底内容（首字母 chip）从 if/else 分支改为 `fallback` prop 所致（ProjectSkillCard 2 处共 +4、ProjectSkillContent 3 处共 +5）；收编净删了 14 个文件里的重复渲染块，属结构性收益。 行数下调（2026-12-07，connection-project-existence，含批 3/4 凭据单源）：RemoteDialog 732→662、WSLDialog 614→503、useConnectionProjects 357→200、useProjectActions 344→328。两个对话框里逐行重复的 Agent/IDE 下拉面板抽成 `features/connection/components/SelectMenu.tsx`、路径补全下拉抽成 `PathSuggestionList.tsx`（两处逐字相同的选项行渲染收成一处，触发按钮仍留在各自文件）；`useConnectionProjects` 随 `connectionStore`（remoteEntries/wslEntries/remoteAuthStore/pendingAuthEntry）整体删除而收缩到「瞬时 UI 态 + 两条命令」；`useProjectActions` 删除 entries 镜像写回，「连接身份 → 远程环境」统一走 `shared/utils/connectionIdentity.ts`。",
   "baseline": {
     "src/app/components/ProjectView.tsx": 300,
     "src/app/hooks/buildAppShellValues.ts": 316,
@@ -13,8 +13,8 @@
     "src/features/browser/hooks/useBrowserPanel.ts": 368,
     "src/features/browser/hooks/useBrowserTab.ts": 301,
     "src/features/browser/hooks/useBrowserWebview.ts": 378,
-    "src/features/connection/components/RemoteDialog.tsx": 732,
-    "src/features/connection/components/WSLDialog.tsx": 614,
+    "src/features/connection/components/RemoteDialog.tsx": 660,
+    "src/features/connection/components/WSLDialog.tsx": 498,
     "src/features/conversation/components/ConversationPanel.tsx": 339,
     "src/features/conversation/components/ConversationViewer.tsx": 566,
     "src/features/editor/hooks/useLspNavigation.ts": 342,
@@ -58,8 +58,8 @@
     "src/features/terminal/components/terminalCache.ts": 555,
     "src/shared/components/GitDialog.tsx": 332,
     "src/shared/components/ProjectSettingsDialog.tsx": 361,
-    "src/shared/hooks/useConnectionProjects.ts": 357,
+    "src/shared/hooks/useConnectionProjects.ts": 200,
     "src/shared/hooks/useKeyboardShortcuts.ts": 348,
-    "src/shared/hooks/useProjectActions.ts": 344
+    "src/shared/hooks/useProjectActions.ts": 328
   }
 }

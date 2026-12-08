@@ -64,6 +64,13 @@ export interface Project {
   avatar_color?: string | null;
   /** Project-level primary LSP language override (e.g. "go", "rust"). null = auto. */
   primary_language?: string | null;
+  /**
+   * 是否把真实凭据写进 `sessions.json`（D1：默认不记住）。
+   *
+   * 只影响落盘降级：`false` ⇒ `environment.auth` 被后端写成 `'Unset'`。
+   * 运行期凭据的唯一载体始终是 `environment.auth` —— 本字段不是第二份凭据。
+   */
+  remember_credentials?: boolean;
 }
 
 export type TerminalEntry = {

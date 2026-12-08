@@ -6,11 +6,9 @@ import { switchAgentInTerminal } from '@/features/terminal';
 /* eslint-disable import/no-restricted-paths -- test mocks terminal refresh for wsl actions */
 import { refreshTerminalForSession } from '@/features/terminal/components/terminalCache';
 /* eslint-enable import/no-restricted-paths */
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
-import type { WSLEntrySession } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -23,18 +21,6 @@ vi.mock('@/features/terminal/components/terminalCache', () => ({
 
 const mockSwitchAgent = vi.mocked(switchAgentInTerminal);
 const mockRefreshTerminal = vi.mocked(refreshTerminalForSession);
-
-function makeWslProject(id = 'wp1', overrides: Record<string, unknown> = {}) {
-  return {
-    id,
-    name: `proj-${id}`,
-    path: `/home/user/${id}`,
-    entry_id: 'e1',
-    selected_agents: [] as string[],
-    selected_ide: null,
-    ...overrides,
-  };
-}
 
 const DEFAULT_CONFIG = {
   terminalFontSize: 14,
@@ -57,24 +43,13 @@ function createWslProject(id = 'wp1') {
   };
 }
 
-function seedStore(
-  overrides: {
-    wslEntries?: WSLEntrySession[];
-    activeWslProject?: { distro: string; project: ReturnType<typeof makeWslProject> };
-  } = {},
-) {
-  const project = makeWslProject('wp1');
+function seedStore() {
   const coreProject = createWslProject('wp1');
   useProjectStore.setState({
+    projects: [coreProject],
     activeProjectId: 'wp1',
     activeProject: coreProject,
     isTerminalView: false,
-  });
-  useConnectionStore.setState({
-    wslEntries: overrides.wslEntries ?? [{ id: 'e1', distro: 'Ubuntu', projects: [project] }],
-    remoteEntries: [],
-    remoteAuthStore: new Map(),
-    pendingAuthEntry: null,
   });
   useWorkspaceStore.setState({ byProject: {} });
   useEditorStore.setState({
@@ -125,7 +100,7 @@ describe('useWslActions', () => {
   });
 
   describe('updateProjectAgent', () => {
-    it('更新 wslEntries 中的 selected_agent', () => {
+    it('更新 projectStore.projects 中的 selected_agents', () => {
       const { result } = renderHook(() =>
         useWslActions({ config: DEFAULT_CONFIG, showToast: vi.fn(), saveSession: mockSaveSession }),
       );
@@ -144,8 +119,8 @@ describe('useWslActions', () => {
         result.current.updateProjectAgent(agent);
       });
 
-      const state = useConnectionStore.getState();
-      expect(state.wslEntries[0].projects[0].selected_agents).toEqual(['claude-code']);
+      const state = useProjectStore.getState();
+      expect(state.projects[0].selected_agents).toEqual(['claude-code']);
     });
 
     it('更新 activeProject 的 selected_agent', () => {
@@ -313,8 +288,7 @@ describe('useWslActions', () => {
 
       const state = useProjectStore.getState();
       expect(state.activeProject?.selected_agents).toEqual(['claude-code']);
-      const connState = useConnectionStore.getState();
-      expect(connState.wslEntries[0].projects[0].selected_agents).toEqual(['claude-code']);
+      expect(state.projects[0].selected_agents).toEqual(['claude-code']);
     });
 
     it('传入 null 时不调用 switchAgentInTerminal', async () => {

@@ -1,41 +1,52 @@
 import { useState, useEffect, useRef } from 'react';
 
 import { AgentIcon } from '@/features/agent';
-import { cn } from '@/lib/utils';
 import { useAppContext } from '@/shared/contexts/AppContext';
-import { RemoteProject, RemoteEntrySession, AuthMethod } from '@/shared/types';
-import { getIdeCommand, getIdeIconSrc, IDE_PRESETS } from '@/shared/utils/idePresets';
+import { useProjectStore } from '@/shared/store/projectStore';
+import type { AuthMethod, ConnectionProjectInput } from '@/shared/types';
+import {
+  connectionRemembersCredentials,
+  remoteConnectionKey,
+  remoteEnvironmentForConnection,
+} from '@/shared/utils/connectionIdentity';
+import {
+  getIdeCommand,
+  getIdeIconSrc,
+  IDE_PRESETS,
+  resolveSelectedIdeCommand,
+} from '@/shared/utils/idePresets';
 import { randomAvatarColor } from '@/shared/utils/projectAvatar';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { Button } from '@/ui/Button';
 import { Checkbox } from '@/ui/Checkbox';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/ui/Dialog';
 import { Input } from '@/ui/Input';
 import { Radio } from '@/ui/Radio';
-import { optionSecondary } from '@/ui/selection';
 
 import serverIcon from '../../../assets/server.svg';
 import { testRemoteConnection, listRemoteDirectories } from '../api/connectionApi';
 
+import { PathSuggestionList } from './PathSuggestionList';
+import { SelectMenu, type SelectMenuOption } from './SelectMenu';
+
 interface RemoteDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  /** entry 为持久化数据；auth 为本次输入的认证信息（仅内存）；saved_auth 为 Base64 编码的持久化凭据 */
-  onAdd: (entry: RemoteEntrySession, auth: AuthMethod | null, saved_auth?: string | null) => void;
-  existingEntries: RemoteEntrySession[];
+  /**
+   * 提交「哪个环境 + 哪个路径」；存在性由后端 `add_connection_project` 建立。
+   *
+   * 失败时**必须**抛出：对话框据此保留输入并显示错误，不写任何 UI 状态（禁止半态）。
+   */
+  onAdd: (input: ConnectionProjectInput) => void | Promise<unknown>;
   addProjectMode?: boolean;
-  selectedEntryId?: string;
-  /** 已有服务器的 auth 缓存（entryId → AuthMethod），用于向已有服务器添加项目时的路径补全 */
-  existingEntryAuth?: Map<string, AuthMethod>;
+  /** 分组键 = 连接身份（`host:port:username`）；向已有服务器添加项目时传入。 */
+  selectedConnectionKey?: string;
 }
 export function RemoteDialog({
   isOpen,
   onClose,
   onAdd,
-  existingEntries,
   addProjectMode = false,
-  selectedEntryId: selectedEntryIdProp,
-  existingEntryAuth,
+  selectedConnectionKey,
 }: RemoteDialogProps) {
   const { agents, config } = useAppContext();
   const [step, setStep] = useState<'server-config' | 'add-project'>(
@@ -50,7 +61,13 @@ export function RemoteDialog({
   const [saveCredentials, setSaveCredentials] = useState(false);
   const [projectName, setProjectName] = useState('');
   const [projectPath, setProjectPath] = useState('');
-  const [selectedServer, setSelectedServer] = useState<RemoteEntrySession | null>(null);
+  // 已有服务器的建连信息（从 `projectStore.projects` 派生 —— 环境是唯一真相）
+  const projects = useProjectStore((state) => state.projects);
+  const [selectedServer, setSelectedServer] = useState<{
+    host: string;
+    port: number;
+    username: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -65,6 +82,9 @@ export function RemoteDialog({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  // 非阻断的存在性提示（不阻止提交，只把「服务器上没看到这个目录」说出来）
+  const [pathHint, setPathHint] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const pathDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fetchSeq = useRef(0);
   const pathInputRef = useRef<HTMLInputElement>(null);
@@ -82,24 +102,33 @@ export function RemoteDialog({
     return () => document.removeEventListener('mousedown', handleClick);
   }, [showSuggestions]);
 
-  // Sync selected server when entry prop changes
+  // Sync selected server when the connection key prop changes
   useEffect(() => {
-    if (isOpen && addProjectMode && selectedEntryIdProp) {
-      const entry = existingEntries.find((e) => e.id === selectedEntryIdProp);
-      if (entry) {
-        // Defer to avoid sync setState in effect
-        Promise.resolve().then(() => {
-          setSelectedServer(entry);
-          setStep('add-project');
-        });
-      }
-    }
-  }, [isOpen, addProjectMode, selectedEntryIdProp, existingEntries]);
+    if (!isOpen || !addProjectMode || !selectedConnectionKey) return;
+    // 连接身份 → 建连信息。凭据也在环境里：重启后这里仍能取到（B2 的修法）。
+    const env = remoteEnvironmentForConnection(projects, selectedConnectionKey);
+    if (!env) return;
+    // Defer to avoid sync setState in effect
+    Promise.resolve().then(() => {
+      setSelectedServer({ host: env.host, port: env.port, username: env.username });
+      setStep('add-project');
+    });
+  }, [isOpen, addProjectMode, selectedConnectionKey, projects]);
 
-  // 获取当前 add-project 步骤可用的 auth
+  /**
+   * 当前 add-project 步骤可用的 auth。
+   *
+   * `selectedServer` 分支必须从 `projectStore.projects` 取（`environment.auth`）：
+   * 曾经只查 `existingEntryAuth`（= 内存 `remoteAuthStore`），而它唯一的填充点是
+   * 同一次会话里的 `handleEntryAdd` —— 重启后为空，于是点分组头的「+」永远报
+   * `Credentials are required`（B2）。
+   */
   const getCurrentAuth = (): AuthMethod | null => {
     if (selectedServer) {
-      return existingEntryAuth?.get(selectedServer.id) ?? null;
+      const key = remoteConnectionKey(selectedServer);
+      const env = remoteEnvironmentForConnection(useProjectStore.getState().projects, key);
+      if (!env || env.auth === 'Unset') return null;
+      return env.auth;
     }
     if (authType === 'password' && password) return { Password: password };
     if (authType === 'key' && keyPath) return { KeyFile: keyPath };
@@ -145,10 +174,21 @@ export function RemoteDialog({
       setSuggestions(filtered);
       setShowSuggestions(filtered.length > 0);
       setActiveSuggestion(-1);
+
+      // 存在性**提示**（不阻断）：列目录成功且既无同名条目、也无前缀匹配时才提示 ——
+      // 正在输入一个真实目录名的前几个字符时不得报「不存在」。
+      const exact = dirs.some((d) => d === prefix);
+      setPathHint(
+        prefix && !exact && filtered.length === 0
+          ? `“${prefix}” was not found under ${parentDir}. You can still add it.`
+          : null,
+      );
     } catch {
       if (seq !== fetchSeq.current) return;
       setSuggestions([]);
       setShowSuggestions(false);
+      // 列目录失败只代表「没法验证」，不得声称路径不存在
+      setPathHint(null);
     } finally {
       if (seq === fetchSeq.current) setLoadingSuggestions(false);
     }
@@ -197,6 +237,51 @@ export function RemoteDialog({
     }
   };
 
+  const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
+  const agentOptions: SelectMenuOption[] = [
+    {
+      id: null,
+      label: 'None',
+      icon: <AgentIcon icon={null} fallback="&#9889;" />,
+    },
+    ...agents
+      .filter((a) => a.enabled)
+      .map((agent) => ({
+        id: agent.id,
+        label: agent.name,
+        secondary: agent.command,
+        icon: <AgentIcon icon={agent.icon} />,
+      })),
+  ];
+  const selectAgent = (id: string | null) => {
+    setSelectedAgentId(id);
+    setAgentDropdownOpen(false);
+  };
+
+  const selectedIdePreset =
+    selectedIdeId && !selectedIdeId.startsWith('custom:')
+      ? (IDE_PRESETS.find((i) => i.id === selectedIdeId) ?? null)
+      : null;
+  const selectedIdeCustomName = selectedIdeId?.startsWith('custom:')
+    ? (config.customIdes?.[parseInt(selectedIdeId.replace('custom:', ''), 10)]?.name ??
+      'Custom IDE')
+    : null;
+  const ideOptions: SelectMenuOption[] = [
+    { id: null, label: 'None' },
+    ...IDE_PRESETS.filter((preset) => ['vscode', 'cursor', 'zed'].includes(preset.id)).map(
+      (preset) => ({
+        id: preset.id,
+        label: preset.name,
+        secondary: config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset),
+        icon: <img src={getIdeIconSrc(preset.icon)} alt="" className="w-4 h-4" />,
+      }),
+    ),
+  ];
+  const selectIde = (id: string | null) => {
+    setSelectedIdeId(id);
+    setIdeDropdownOpen(false);
+  };
+
   const handleConnect = async () => {
     if (!host || !username) {
       setError('Please fill in host and username');
@@ -222,58 +307,58 @@ export function RemoteDialog({
     }
   };
 
-  const handleAddProject = () => {
+  const handleAddProject = async () => {
     if (!projectName || !projectPath) {
       setError('Please fill in all fields');
       return;
     }
 
-    // 解析 selected_ide 命令
-    let selectedIdeCommand: string | null = null;
-    if (selectedIdeId) {
-      if (selectedIdeId.startsWith('custom:')) {
-        const customIdx = parseInt(selectedIdeId.replace('custom:', ''), 10);
-        selectedIdeCommand = config.customIdes?.[customIdx]?.command ?? null;
-      } else {
-        const preset = IDE_PRESETS.find((i) => i.id === selectedIdeId);
-        if (preset)
-          selectedIdeCommand = config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset);
-      }
+    // 凭据是建连的一部分（环境自足）：缺凭据就没有可用的 Remote 环境
+    const auth = getCurrentAuth();
+    if (!auth) {
+      setError('Credentials are required to add a project on this server');
+      return;
     }
 
-    const newProject: RemoteProject = {
-      id: crypto.randomUUID() as ProjectId,
-      name: projectName,
-      path: projectPath,
-      entry_id: selectedServer?.id || crypto.randomUUID(),
-      selected_agents: selectedAgentId ? [selectedAgentId] : [],
-      selected_ide: selectedIdeCommand,
-      avatar_color: randomAvatarColor(),
+    const selectedIdeCommand = resolveSelectedIdeCommand(selectedIdeId, config);
+
+    const environment: ConnectionProjectInput['environment'] = {
+      type: 'Remote',
+      host: getCurrentHost(),
+      port: getCurrentPort(),
+      username: getCurrentUsername(),
+      auth,
     };
 
-    if (selectedServer) {
-      const updatedEntry: RemoteEntrySession = {
-        ...selectedServer,
-        projects: [...selectedServer.projects, newProject],
-      };
-      onAdd(updatedEntry, null);
-    } else {
-      const auth: AuthMethod =
-        authType === 'password' ? { Password: password } : { KeyFile: keyPath };
-      const encodedAuth = saveCredentials ? btoa(JSON.stringify(auth)) : null;
-      const newEntry: RemoteEntrySession = {
-        id: crypto.randomUUID() as ProjectId,
-        host,
-        port: parseInt(port) || 22,
-        username,
-        projects: [newProject],
-        saved_auth: encodedAuth,
-      };
-      onAdd(newEntry, auth, encodedAuth);
-    }
+    const input: ConnectionProjectInput = {
+      environment,
+      name: projectName,
+      path: projectPath,
+      agentId: selectedAgentId,
+      ide: selectedIdeCommand,
+      avatarColor: randomAvatarColor(),
+      // 凭据本身在 `environment.auth`；这里只声明「落盘时是否记住」。
+      // 已有服务器沿用它的策略：否则 `unwrap_or(false)` 会把新项目静默降级成 Unset。
+      rememberCredentials: selectedServer
+        ? connectionRemembersCredentials(
+            useProjectStore.getState().projects,
+            remoteConnectionKey(selectedServer),
+          )
+        : saveCredentials,
+    };
 
-    resetState();
-    onClose();
+    setError(null);
+    setAdding(true);
+    try {
+      // 存在性 + 落盘都在这条链上；失败则不写任何 UI 状态，对话框保留输入
+      await onAdd(input);
+      resetState();
+      onClose();
+    } catch (err) {
+      setError(`Failed to add project: ${err}`);
+    } finally {
+      setAdding(false);
+    }
   };
 
   const resetState = () => {
@@ -290,11 +375,13 @@ export function RemoteDialog({
     setSelectedServer(null);
     setError(null);
     setConnecting(false);
+    setAdding(false);
     setSelectedAgentId(null);
     setAgentDropdownOpen(false);
     setSuggestions([]);
     setShowSuggestions(false);
     setActiveSuggestion(-1);
+    setPathHint(null);
   };
 
   const handleClose = () => {
@@ -457,46 +544,17 @@ export function RemoteDialog({
                 spellCheck={false}
               />
               {showSuggestions && (
-                <div className="absolute top-[calc(100%+2px)] left-0 right-0 bg-bg-secondary border border-accent-blue rounded-md shadow-[0_6px_20px_rgba(0,0,0,0.45)] z-[1100] max-h-[220px] overflow-y-auto">
-                  {loadingSuggestions ? (
-                    <div className="p-3 text-center text-xs text-text-muted">Loading...</div>
-                  ) : (
-                    suggestions.map((s, i) => {
-                      const parts = s.split('/');
-                      const name = parts[parts.length - 1] || s;
-                      const parent = parts.slice(0, -1).join('/') || '/';
-                      return (
-                        <div
-                          key={s}
-                          role="option"
-                          tabIndex={0}
-                          aria-selected={i === activeSuggestion}
-                          className={cn(
-                            'flex items-center gap-2 py-[7px] px-3 cursor-pointer border-b border-border-subtle transition-[background-color] duration-100 last:border-b-none hover:bg-accent-blue/15',
-                            i === activeSuggestion && 'bg-accent-blue/15',
-                          )}
-                          onMouseDown={() => handleSelectSuggestion(s)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              handleSelectSuggestion(s);
-                            }
-                          }}
-                        >
-                          <span className="text-[13px] shrink-0 text-text-muted">&#128193;</span>
-                          <span className="font-mono text-[13px] text-text-primary font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1 min-w-0">
-                            {name}
-                          </span>
-                          <span className="font-mono text-[11px] text-text-muted whitespace-nowrap shrink-0 ml-1">
-                            {parent}
-                          </span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+                <PathSuggestionList
+                  suggestions={suggestions}
+                  loading={loadingSuggestions}
+                  activeSuggestion={activeSuggestion}
+                  onSelect={handleSelectSuggestion}
+                />
               )}
             </div>
+
+            {/* 非阻断存在性提示：列目录没看到这个目录时说出来，但不拦提交 */}
+            {pathHint && <p className="mt-1.5 text-[12px] text-text-muted">{pathHint}</p>}
 
             {/* 项目名预览 */}
             {projectPath && projectPath !== '/' && (
@@ -517,81 +575,27 @@ export function RemoteDialog({
                 className="flex items-center gap-2 p-1.5 px-3 bg-bg-tertiary border border-border rounded-md cursor-pointer text-text-primary text-sm transition-all duration-200 hover:bg-bg-hover hover:border-accent-blue w-full"
                 onClick={() => setAgentDropdownOpen((v) => !v)}
               >
-                {(() => {
-                  const agent = agents.find((a) => a.id === selectedAgentId);
-                  return agent ? (
-                    <>
-                      <AgentIcon icon={agent.icon} />
-                      <span className="font-medium">{agent.name}</span>
-                    </>
-                  ) : (
-                    <>
-                      <AgentIcon icon={null} fallback="&#9889;" />
-                      <span className="font-medium">None</span>
-                    </>
-                  );
-                })()}
+                {selectedAgent ? (
+                  <>
+                    <AgentIcon icon={selectedAgent.icon} />
+                    <span className="font-medium">{selectedAgent.name}</span>
+                  </>
+                ) : (
+                  <>
+                    <AgentIcon icon={null} fallback="&#9889;" />
+                    <span className="font-medium">None</span>
+                  </>
+                )}
                 <span className="text-xs text-text-secondary ml-auto">
                   {agentDropdownOpen ? '\u2212' : '+'}
                 </span>
               </button>
               {agentDropdownOpen && (
-                <div className="absolute top-full mt-1 bg-bg-secondary border border-border rounded-md shadow-lg z-[100] overflow-hidden left-0 right-0 min-w-[unset]">
-                  <div
-                    role="option"
-                    tabIndex={0}
-                    aria-selected={!selectedAgentId}
-                    className={cn(
-                      'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                      !selectedAgentId && 'bg-accent-blue text-text-on-accent',
-                    )}
-                    onClick={() => {
-                      setSelectedAgentId(null);
-                      setAgentDropdownOpen(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedAgentId(null);
-                        setAgentDropdownOpen(false);
-                      }
-                    }}
-                  >
-                    <AgentIcon icon={null} fallback="&#9889;" />
-                    <span className="font-medium">None</span>
-                  </div>
-                  {agents
-                    .filter((a) => a.enabled)
-                    .map((agent) => (
-                      <div
-                        key={agent.id}
-                        role="option"
-                        tabIndex={0}
-                        aria-selected={selectedAgentId === agent.id}
-                        className={cn(
-                          'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                          selectedAgentId === agent.id && 'bg-accent-blue text-text-on-accent',
-                        )}
-                        onClick={() => {
-                          setSelectedAgentId(agent.id);
-                          setAgentDropdownOpen(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedAgentId(agent.id);
-                            setAgentDropdownOpen(false);
-                          }
-                        }}
-                      >
-                        <AgentIcon icon={agent.icon} />
-                        <span className="font-medium">{agent.name}</span>
-                        <span className={optionSecondary(selectedAgentId === agent.id)}>
-                          {agent.command}
-                        </span>
-                      </div>
-                    ))}
-                </div>
+                <SelectMenu
+                  options={agentOptions}
+                  selectedId={selectedAgentId}
+                  onSelect={selectAgent}
+                />
               )}
             </div>
 
@@ -604,90 +608,25 @@ export function RemoteDialog({
                 className="flex items-center gap-2 p-1.5 px-3 bg-bg-tertiary border border-border rounded-md cursor-pointer text-text-primary text-sm transition-all duration-200 hover:bg-bg-hover hover:border-accent-blue w-full"
                 onClick={() => setIdeDropdownOpen((v) => !v)}
               >
-                {(() => {
-                  const preset =
-                    selectedIdeId && !selectedIdeId.startsWith('custom:')
-                      ? IDE_PRESETS.find((i) => i.id === selectedIdeId)
-                      : null;
-                  if (preset)
-                    return (
-                      <>
-                        <img src={getIdeIconSrc(preset.icon)} alt="" className="w-4 h-4" />
-                        <span className="font-medium">{preset.name}</span>
-                      </>
-                    );
-                  if (selectedIdeId?.startsWith('custom:')) {
-                    const ci = parseInt(selectedIdeId.replace('custom:', ''), 10);
-                    const customIde = config.customIdes?.[ci];
-                    return (
-                      <>
-                        <img src={getIdeIconSrc(null)} alt="" className="w-4 h-4" />
-                        <span className="font-medium">{customIde?.name ?? 'Custom IDE'}</span>
-                      </>
-                    );
-                  }
-                  return <span className="font-medium opacity-50">None (VSCode/Cursor/Zed)</span>;
-                })()}
+                {selectedIdePreset ? (
+                  <>
+                    <img src={getIdeIconSrc(selectedIdePreset.icon)} alt="" className="w-4 h-4" />
+                    <span className="font-medium">{selectedIdePreset.name}</span>
+                  </>
+                ) : selectedIdeCustomName ? (
+                  <>
+                    <img src={getIdeIconSrc(null)} alt="" className="w-4 h-4" />
+                    <span className="font-medium">{selectedIdeCustomName}</span>
+                  </>
+                ) : (
+                  <span className="font-medium opacity-50">None (VSCode/Cursor/Zed)</span>
+                )}
                 <span className="text-xs text-text-secondary ml-auto">
                   {ideDropdownOpen ? '\u2212' : '+'}
                 </span>
               </button>
               {ideDropdownOpen && (
-                <div className="absolute top-full mt-1 bg-bg-secondary border border-border rounded-md shadow-lg z-[100] overflow-hidden left-0 right-0 min-w-[unset]">
-                  <div
-                    role="option"
-                    tabIndex={0}
-                    aria-selected={!selectedIdeId}
-                    className={cn(
-                      'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                      !selectedIdeId && 'bg-accent-blue text-text-on-accent',
-                    )}
-                    onClick={() => {
-                      setSelectedIdeId(null);
-                      setIdeDropdownOpen(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedIdeId(null);
-                        setIdeDropdownOpen(false);
-                      }
-                    }}
-                  >
-                    <span className="font-medium">None</span>
-                  </div>
-                  {IDE_PRESETS.filter((p) => ['vscode', 'cursor', 'zed'].includes(p.id)).map(
-                    (preset) => (
-                      <div
-                        key={preset.id}
-                        role="option"
-                        tabIndex={0}
-                        aria-selected={selectedIdeId === preset.id}
-                        className={cn(
-                          'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                          selectedIdeId === preset.id && 'bg-accent-blue text-text-on-accent',
-                        )}
-                        onClick={() => {
-                          setSelectedIdeId(preset.id);
-                          setIdeDropdownOpen(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedIdeId(preset.id);
-                            setIdeDropdownOpen(false);
-                          }
-                        }}
-                      >
-                        <img src={getIdeIconSrc(preset.icon)} alt="" className="w-4 h-4" />
-                        <span className="font-medium">{preset.name}</span>
-                        <span className={optionSecondary(selectedIdeId === preset.id)}>
-                          {config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset)}
-                        </span>
-                      </div>
-                    ),
-                  )}
-                </div>
+                <SelectMenu options={ideOptions} selectedId={selectedIdeId} onSelect={selectIde} />
               )}
             </div>
           </>
@@ -709,9 +648,9 @@ export function RemoteDialog({
             <Button
               variant="primary"
               onClick={handleAddProject}
-              disabled={!projectName || !projectPath}
+              disabled={!projectName || !projectPath || adding}
             >
-              Add
+              {adding ? 'Adding...' : 'Add'}
             </Button>
           )}
         </DialogFooter>

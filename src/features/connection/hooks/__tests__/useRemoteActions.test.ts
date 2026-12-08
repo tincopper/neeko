@@ -6,11 +6,9 @@ import { switchAgentInTerminal } from '@/features/terminal';
 /* eslint-disable import/no-restricted-paths -- test mocks terminal refresh for remote actions */
 import { refreshTerminalForSession } from '@/features/terminal/components/terminalCache';
 /* eslint-enable import/no-restricted-paths */
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
-import type { RemoteEntrySession } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -24,42 +22,13 @@ vi.mock('@/features/terminal/components/terminalCache', () => ({
 const mockSwitchAgent = vi.mocked(switchAgentInTerminal);
 const mockRefreshTerminal = vi.mocked(refreshTerminalForSession);
 
-function makeRemoteProject(id = 'rp1', overrides: Record<string, unknown> = {}) {
-  return {
-    id,
-    name: `proj-${id}`,
-    path: `/home/user/${id}`,
-    entry_id: 'entry-1',
-    selected_agents: [] as string[],
-    selected_ide: null,
-    ...overrides,
-  };
-}
-
-function makeRemoteEntry(overrides: Partial<RemoteEntrySession> = {}): RemoteEntrySession {
-  return {
-    id: 'entry-1',
-    host: '192.168.1.1',
-    port: 22,
-    username: 'user',
-    projects: [makeRemoteProject('rp1')],
-    saved_auth: null,
-    ...overrides,
-  };
-}
-
 const DEFAULT_CONFIG = {
   terminalFontSize: 14,
   fontFamily: '',
   agentCommandOverrides: {},
 } as never;
 
-function seedStore(
-  overrides: {
-    remoteEntries?: RemoteEntrySession[];
-  } = {},
-) {
-  const entry = makeRemoteEntry();
+function seedStore() {
   const unifiedProject = {
     id: 'rp1',
     name: 'proj-rp1',
@@ -84,12 +53,6 @@ function seedStore(
     activeProjectId: 'rp1',
     activeProject: unifiedProject,
     isTerminalView: false,
-  });
-  useConnectionStore.setState({
-    remoteEntries: overrides.remoteEntries ?? [entry],
-    wslEntries: [],
-    remoteAuthStore: new Map(),
-    pendingAuthEntry: null,
   });
   useWorkspaceStore.setState({ byProject: {} });
   useEditorStore.setState({
@@ -140,7 +103,7 @@ describe('useRemoteActions', () => {
   });
 
   describe('updateProjectAgent', () => {
-    it('更新 remoteEntries 中的 selected_agent', () => {
+    it('更新 projectStore.projects 中的 selected_agents', () => {
       const { result } = renderHook(() =>
         useRemoteActions({
           config: DEFAULT_CONFIG,
@@ -163,8 +126,8 @@ describe('useRemoteActions', () => {
         result.current.updateProjectAgent(agent);
       });
 
-      const state = useConnectionStore.getState();
-      expect(state.remoteEntries[0].projects[0].selected_agents).toEqual(['claude-code']);
+      const state = useProjectStore.getState();
+      expect(state.projects[0].selected_agents).toEqual(['claude-code']);
     });
 
     it('更新 useProjectStore 中 activeProject 的 selected_agent', () => {
@@ -195,7 +158,6 @@ describe('useRemoteActions', () => {
     });
 
     it('传入 null 时清空 selected_agent', () => {
-      const entry = makeRemoteEntry();
       const unifiedProject = {
         id: 'rp1',
         name: 'proj-rp1',
@@ -220,8 +182,6 @@ describe('useRemoteActions', () => {
         activeProjectId: 'rp1',
         activeProject: unifiedProject,
       });
-      useConnectionStore.setState({ remoteEntries: [entry] });
-
       const { result } = renderHook(() =>
         useRemoteActions({
           config: DEFAULT_CONFIG,
@@ -234,10 +194,9 @@ describe('useRemoteActions', () => {
         result.current.updateProjectAgent(null);
       });
 
-      const connectionState = useConnectionStore.getState();
-      expect(connectionState.remoteEntries[0].projects[0].selected_agents).toEqual([]);
       const projectState = useProjectStore.getState();
       expect(projectState.activeProject?.selected_agents).toEqual([]);
+      expect(projectState.projects[0].selected_agents).toEqual([]);
     });
 
     it('调用 saveSession 持久化', () => {
@@ -372,10 +331,9 @@ describe('useRemoteActions', () => {
         result.current.handleSelectAgent(agent);
       });
 
-      const connectionState = useConnectionStore.getState();
-      expect(connectionState.remoteEntries[0].projects[0].selected_agents).toEqual(['claude-code']);
       const projectState = useProjectStore.getState();
       expect(projectState.activeProject?.selected_agents).toEqual(['claude-code']);
+      expect(projectState.projects[0].selected_agents).toEqual(['claude-code']);
     });
 
     it('传入 null 时不调用 switchAgentInTerminal', async () => {

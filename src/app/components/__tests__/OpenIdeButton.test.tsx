@@ -2,7 +2,6 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import OpenIdeButton from '@/app/components/OpenIdeButton';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { Project } from '@/shared/types';
 import { invoke } from '@/testing/tauriCore';
@@ -50,10 +49,6 @@ describe('OpenIdeButton', () => {
       activeProject: project,
       openIde: openIdeSpy,
       setProjectIde: setProjectIdeSpy,
-    });
-    useConnectionStore.setState({
-      activeWslProject: null,
-      activeRemoteProject: null,
     });
   });
 

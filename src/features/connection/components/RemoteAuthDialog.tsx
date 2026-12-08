@@ -15,7 +15,13 @@ interface RemoteAuthDialogProps {
   port: number;
   username: string;
   onCancel: () => void;
-  onSuccess: (auth: AuthMethod, saved_auth?: string | null) => void;
+  /**
+   * 凭据提交。`remember` 决定是否写进 `sessions.json`（D1：默认不记住）。
+   *
+   * 失败时**必须**抛出：对话框据此保留输入并显示错误（凭据写入的唯一落点是
+   * `set_remote_project_auth` 命令，禁止「UI 认为成功、后端没有」的半态）。
+   */
+  onSuccess: (auth: AuthMethod, remember: boolean) => void | Promise<unknown>;
 }
 
 export function RemoteAuthDialog({
@@ -55,9 +61,9 @@ export function RemoteAuthDialog({
     setConnecting(true);
     try {
       await testRemoteConnection(host, port, username, auth);
-      const encodedAuth = saveCredentials ? btoa(JSON.stringify(auth)) : null;
+      // 先写回后端（唯一真相），成功后才关闭对话框 —— 失败保留输入，用户可直接重试。
+      await onSuccess(auth, saveCredentials);
       reset();
-      onSuccess(auth, encodedAuth);
     } catch (err) {
       setError(`Authentication failed: ${err}`);
     } finally {
@@ -133,7 +139,7 @@ export function RemoteAuthDialog({
           <Checkbox
             checked={saveCredentials}
             onCheckedChange={(checked) => setSaveCredentials(!!checked)}
-            label="Remember credentials (local storage)"
+            label="Remember credentials (stored locally in plain text)"
           />
         </div>
 

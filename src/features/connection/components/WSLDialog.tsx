@@ -1,35 +1,39 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 
 import { AgentIcon } from '@/features/agent';
-import { cn } from '@/lib/utils';
 import { useAppContext } from '@/shared/contexts/AppContext';
-import { WSLProject, WSLEntrySession } from '@/shared/types';
+import { useProjectStore } from '@/shared/store/projectStore';
+import type { ConnectionProjectInput } from '@/shared/types';
 import { getDistroIcon } from '@/shared/utils/distros';
-import { IDE_PRESETS, getIdeCommand, getIdeIconSrc } from '@/shared/utils/idePresets';
+import {
+  IDE_PRESETS,
+  getIdeCommand,
+  getIdeIconSrc,
+  resolveSelectedIdeCommand,
+} from '@/shared/utils/idePresets';
 import { randomAvatarColor } from '@/shared/utils/projectAvatar';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { Button } from '@/ui/Button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/ui/Dialog';
 import { Input } from '@/ui/Input';
-import { optionSecondary } from '@/ui/selection';
 
 import { getWslDistros, getWslDirectories, getWslHomeDir } from '../api/connectionApi';
+
+import { PathSuggestionList } from './PathSuggestionList';
+import { SelectMenu, type SelectMenuOption } from './SelectMenu';
 
 interface WSLDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onAdd: (entry: WSLEntrySession) => void;
-  existingEntries: WSLEntrySession[];
-  /** 传入时直接跳到 select-path 步骤并预选该发行版 */
-  selectedEntryId?: string;
+  /**
+   * 提交「哪个发行版 + 哪个路径」；存在性由后端 `add_connection_project` 建立。
+   *
+   * 失败时**必须**抛出：对话框据此保留输入并显示错误，不写任何 UI 状态（禁止半态）。
+   */
+  onAdd: (input: ConnectionProjectInput) => void | Promise<unknown>;
+  /** 传入时直接跳到 select-path 步骤并预选该发行版（分组键 = distro）。 */
+  selectedConnectionKey?: string;
 }
-export function WSLDialog({
-  isOpen,
-  onClose,
-  onAdd,
-  existingEntries,
-  selectedEntryId,
-}: WSLDialogProps) {
+export function WSLDialog({ isOpen, onClose, onAdd, selectedConnectionKey }: WSLDialogProps) {
   const { agents, config } = useAppContext();
   const [step, setStep] = useState<'select-distro' | 'select-path'>('select-distro');
   const [distros, setDistros] = useState<string[]>([]);
@@ -40,6 +44,7 @@ export function WSLDialog({
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const [loadingDistros, setLoadingDistros] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentDropdownOpen, setAgentDropdownOpen] = useState(false);
@@ -80,16 +85,14 @@ export function WSLDialog({
 
   useEffect(() => {
     if (!isOpen) return;
-    if (selectedEntryId) {
-      const entry = existingEntries.find((e) => e.id === selectedEntryId);
-      if (entry) {
-        handleSelectDistroRef.current(entry.distro);
-        return;
-      }
+    if (selectedConnectionKey) {
+      // 分组键就是发行版（连接身份）—— 不需要任何条目实体
+      handleSelectDistroRef.current(selectedConnectionKey);
+      return;
     }
     // Defer to avoid sync setState in effect (loadDistros calls setState internally)
     Promise.resolve().then(() => loadDistros());
-  }, [isOpen, existingEntries, selectedEntryId]);
+  }, [isOpen, selectedConnectionKey]);
 
   // 根据输入路径查询补全。使用序号丢弃过期结果，避免慢请求覆盖新结果。
   const fetchSuggestions = useCallback(async (path: string, distro: string) => {
@@ -189,7 +192,7 @@ export function WSLDialog({
     }
   };
 
-  const handleConfirmPath = () => {
+  const handleConfirmPath = async () => {
     const finalPath = inputPath.endsWith('/') ? inputPath.slice(0, -1) : inputPath;
 
     if (!finalPath || finalPath === '/') {
@@ -197,44 +200,45 @@ export function WSLDialog({
       return;
     }
 
-    const existingEntry = existingEntries.find((e) => e.distro === selectedDistro);
     const projectName = finalPath.split('/').filter(Boolean).pop() || finalPath;
 
     // 解析 selected_ide 命令
-    let selectedIdeCommand: string | null = null;
-    if (selectedIdeId) {
-      if (selectedIdeId.startsWith('custom:')) {
-        const customIdx = parseInt(selectedIdeId.replace('custom:', ''), 10);
-        selectedIdeCommand = config.customIdes?.[customIdx]?.command ?? null;
-      } else {
-        const preset = IDE_PRESETS.find((i) => i.id === selectedIdeId);
-        if (preset)
-          selectedIdeCommand = config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset);
-      }
+    const selectedIdeCommand = resolveSelectedIdeCommand(selectedIdeId, config);
+
+    // 「重复路径」判据只看 `projectStore.projects`（唯一真相）：条目镜像已删除。
+    const duplicate = useProjectStore
+      .getState()
+      .projects.some(
+        (p) =>
+          p.environment.type === 'Wsl' &&
+          p.environment.distro === selectedDistro &&
+          p.path === finalPath,
+      );
+    if (duplicate) {
+      setError('This path is already added');
+      return;
     }
 
-    const newProject: WSLProject = {
-      id: crypto.randomUUID() as ProjectId,
+    const input: ConnectionProjectInput = {
+      environment: { type: 'Wsl', distro: selectedDistro },
       name: projectName,
       path: finalPath,
-      distro: selectedDistro,
-      entry_id: existingEntry?.id || crypto.randomUUID(),
-      selected_agents: selectedAgentId ? [selectedAgentId] : [],
-      selected_ide: selectedIdeCommand,
-      avatar_color: randomAvatarColor(),
+      agentId: selectedAgentId,
+      ide: selectedIdeCommand,
+      avatarColor: randomAvatarColor(),
     };
 
-    if (existingEntry) {
-      if (existingEntry.projects.some((p) => p.path === finalPath)) {
-        setError('This path is already added');
-        return;
-      }
-      onAdd({ ...existingEntry, projects: [...existingEntry.projects, newProject] });
-    } else {
-      onAdd({ id: crypto.randomUUID(), distro: selectedDistro, projects: [newProject] });
+    setError(null);
+    setAdding(true);
+    try {
+      // 与 SSH 同一条创建链：后端建立存在性 → projectStore 投影 → 落盘
+      await onAdd(input);
+      handleClose();
+    } catch (err) {
+      setError(`Failed to add project: ${err}`);
+    } finally {
+      setAdding(false);
     }
-
-    handleClose();
   };
 
   const handleClose = () => {
@@ -251,7 +255,45 @@ export function WSLDialog({
   };
 
   const previewName = inputPath.replace(/\/$/, '').split('/').filter(Boolean).pop() || inputPath;
-  const selectedAgent = agents.find((a) => a.id === selectedAgentId);
+  const selectedAgent = agents.find((a) => a.id === selectedAgentId) ?? null;
+  const agentOptions: SelectMenuOption[] = [
+    { id: null, label: 'None', icon: <AgentIcon icon={null} fallback="&#9889;" /> },
+    ...agents
+      .filter((a) => a.enabled)
+      .map((agent) => ({
+        id: agent.id,
+        label: agent.name,
+        secondary: agent.command,
+        icon: <AgentIcon icon={agent.icon} />,
+      })),
+  ];
+  const selectAgent = (id: string | null) => {
+    setSelectedAgentId(id);
+    setAgentDropdownOpen(false);
+  };
+
+  const selectedIdePreset =
+    selectedIdeId && !selectedIdeId.startsWith('custom:')
+      ? (IDE_PRESETS.find((i) => i.id === selectedIdeId) ?? null)
+      : null;
+  const selectedIdeCustomName = selectedIdeId?.startsWith('custom:')
+    ? (config.customIdes?.[Number(selectedIdeId.replace('custom:', ''))]?.name ?? 'Custom IDE')
+    : null;
+  const ideOptions: SelectMenuOption[] = [
+    { id: null, label: 'None' },
+    ...IDE_PRESETS.filter((preset) => ['vscode', 'cursor', 'zed'].includes(preset.id)).map(
+      (preset) => ({
+        id: preset.id,
+        label: preset.name,
+        secondary: config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset),
+        icon: <img src={getIdeIconSrc(preset.icon)} alt="" style={{ width: 16, height: 16 }} />,
+      }),
+    ),
+  ];
+  const selectIde = (id: string | null) => {
+    setSelectedIdeId(id);
+    setIdeDropdownOpen(false);
+  };
 
   return (
     <Dialog
@@ -342,44 +384,12 @@ export function WSLDialog({
                 spellCheck={false}
               />
               {showSuggestions && (
-                <div className="absolute top-[calc(100%+2px)] left-0 right-0 bg-bg-secondary border border-accent-blue rounded-md shadow-[0_6px_20px_rgba(0,0,0,0.45)] z-[1100] max-h-[220px] overflow-y-auto">
-                  {loadingSuggestions ? (
-                    <div className="p-3 text-center text-xs text-text-muted">Loading...</div>
-                  ) : (
-                    suggestions.map((s, i) => {
-                      const parts = s.split('/');
-                      const name = parts[parts.length - 1] || s;
-                      const parent = parts.slice(0, -1).join('/') || '/';
-                      return (
-                        <div
-                          key={s}
-                          role="option"
-                          tabIndex={0}
-                          aria-selected={i === activeSuggestion}
-                          className={cn(
-                            'flex items-center gap-2 py-[7px] px-3 cursor-pointer border-b border-border-subtle transition-[background-color] duration-100 last:border-b-none hover:bg-accent-blue/15',
-                            i === activeSuggestion && 'bg-accent-blue/15',
-                          )}
-                          onMouseDown={() => handleSelectSuggestion(s)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              handleSelectSuggestion(s);
-                            }
-                          }}
-                        >
-                          <span className="text-[13px] shrink-0 text-text-muted">&#128193;</span>
-                          <span className="font-mono text-[13px] text-text-primary font-medium whitespace-nowrap overflow-hidden text-ellipsis flex-1 min-w-0">
-                            {name}
-                          </span>
-                          <span className="font-mono text-[11px] text-text-muted whitespace-nowrap shrink-0 ml-1">
-                            {parent}
-                          </span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+                <PathSuggestionList
+                  suggestions={suggestions}
+                  loading={loadingSuggestions}
+                  activeSuggestion={activeSuggestion}
+                  onSelect={handleSelectSuggestion}
+                />
               )}
             </div>
 
@@ -420,62 +430,11 @@ export function WSLDialog({
                 </span>
               </button>
               {agentDropdownOpen && (
-                <div className="absolute top-full mt-1 bg-bg-secondary border border-border rounded-md shadow-lg z-[100] overflow-hidden left-0 right-0 min-w-[unset]">
-                  <div
-                    role="option"
-                    tabIndex={0}
-                    aria-selected={!selectedAgentId}
-                    className={cn(
-                      'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                      !selectedAgentId && 'bg-accent-blue text-text-on-accent',
-                    )}
-                    onClick={() => {
-                      setSelectedAgentId(null);
-                      setAgentDropdownOpen(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedAgentId(null);
-                        setAgentDropdownOpen(false);
-                      }
-                    }}
-                  >
-                    <AgentIcon icon={null} fallback="&#9889;" />
-                    <span className="font-medium">None</span>
-                  </div>
-                  {agents
-                    .filter((a) => a.enabled)
-                    .map((agent) => (
-                      <div
-                        key={agent.id}
-                        role="option"
-                        tabIndex={0}
-                        aria-selected={selectedAgentId === agent.id}
-                        className={cn(
-                          'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                          selectedAgentId === agent.id && 'bg-accent-blue text-text-on-accent',
-                        )}
-                        onClick={() => {
-                          setSelectedAgentId(agent.id);
-                          setAgentDropdownOpen(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedAgentId(agent.id);
-                            setAgentDropdownOpen(false);
-                          }
-                        }}
-                      >
-                        <AgentIcon icon={agent.icon} />
-                        <span className="font-medium">{agent.name}</span>
-                        <span className={optionSecondary(selectedAgentId === agent.id)}>
-                          {agent.command}
-                        </span>
-                      </div>
-                    ))}
-                </div>
+                <SelectMenu
+                  options={agentOptions}
+                  selectedId={selectedAgentId}
+                  onSelect={selectAgent}
+                />
               )}
             </div>
 
@@ -491,104 +450,29 @@ export function WSLDialog({
                 className="flex items-center gap-2 p-1.5 px-3 bg-bg-tertiary border border-border rounded-md cursor-pointer text-text-primary text-sm transition-all duration-200 hover:bg-bg-hover hover:border-accent-blue w-full"
                 onClick={() => setIdeDropdownOpen((v) => !v)}
               >
-                {(() => {
-                  const selectedPreset =
-                    selectedIdeId && !selectedIdeId.startsWith('custom:')
-                      ? IDE_PRESETS.find((i) => i.id === selectedIdeId)
-                      : null;
-                  if (selectedPreset) {
-                    return (
-                      <>
-                        <img
-                          src={getIdeIconSrc(selectedPreset.icon)}
-                          alt=""
-                          style={{ width: 16, height: 16 }}
-                        />
-                        <span className="font-medium">{selectedPreset.name}</span>
-                      </>
-                    );
-                  }
-                  if (selectedIdeId?.startsWith('custom:')) {
-                    const idx = Number(selectedIdeId.replace('custom:', ''));
-                    const customIde = config.customIdes?.[idx];
-                    return (
-                      <>
-                        <img src={getIdeIconSrc(null)} alt="" style={{ width: 16, height: 16 }} />
-                        <span className="font-medium">{customIde?.name ?? 'Custom IDE'}</span>
-                      </>
-                    );
-                  }
-                  return (
-                    <>
-                      <span className="font-medium opacity-50">None (VSCode/Cursor/Zed)</span>
-                    </>
-                  );
-                })()}
+                {selectedIdePreset ? (
+                  <>
+                    <img
+                      src={getIdeIconSrc(selectedIdePreset.icon)}
+                      alt=""
+                      style={{ width: 16, height: 16 }}
+                    />
+                    <span className="font-medium">{selectedIdePreset.name}</span>
+                  </>
+                ) : selectedIdeCustomName ? (
+                  <>
+                    <img src={getIdeIconSrc(null)} alt="" style={{ width: 16, height: 16 }} />
+                    <span className="font-medium">{selectedIdeCustomName}</span>
+                  </>
+                ) : (
+                  <span className="font-medium opacity-50">None (VSCode/Cursor/Zed)</span>
+                )}
                 <span className="text-xs text-text-secondary ml-auto">
                   {ideDropdownOpen ? '\u2212' : '+'}
                 </span>
               </button>
               {ideDropdownOpen && (
-                <div className="absolute top-full mt-1 bg-bg-secondary border border-border rounded-md shadow-lg z-[100] overflow-hidden left-0 right-0 min-w-[unset]">
-                  <div
-                    role="option"
-                    tabIndex={0}
-                    aria-selected={!selectedIdeId}
-                    className={cn(
-                      'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                      !selectedIdeId && 'bg-accent-blue text-text-on-accent',
-                    )}
-                    onClick={() => {
-                      setSelectedIdeId(null);
-                      setIdeDropdownOpen(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedIdeId(null);
-                        setIdeDropdownOpen(false);
-                      }
-                    }}
-                  >
-                    <span className="font-medium">None</span>
-                  </div>
-                  {/* 支持 VSCode、Cursor 和 Zed */}
-                  {IDE_PRESETS.filter((p) => ['vscode', 'cursor', 'zed'].includes(p.id)).map(
-                    (preset) => (
-                      <div
-                        key={preset.id}
-                        role="option"
-                        tabIndex={0}
-                        aria-selected={selectedIdeId === preset.id}
-                        className={cn(
-                          'flex items-center gap-2.5 p-2.5 px-3 cursor-pointer transition-colors duration-150 hover:bg-bg-hover',
-                          selectedIdeId === preset.id && 'bg-accent-blue text-text-on-accent',
-                        )}
-                        onClick={() => {
-                          setSelectedIdeId(preset.id);
-                          setIdeDropdownOpen(false);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setSelectedIdeId(preset.id);
-                            setIdeDropdownOpen(false);
-                          }
-                        }}
-                      >
-                        <img
-                          src={getIdeIconSrc(preset.icon)}
-                          alt=""
-                          style={{ width: 16, height: 16 }}
-                        />
-                        <span className="font-medium">{preset.name}</span>
-                        <span className={optionSecondary(selectedIdeId === preset.id)}>
-                          {config.ideCommandOverrides?.[preset.id] ?? getIdeCommand(preset)}
-                        </span>
-                      </div>
-                    ),
-                  )}
-                </div>
+                <SelectMenu options={ideOptions} selectedId={selectedIdeId} onSelect={selectIde} />
               )}
             </div>
           </>
@@ -602,9 +486,9 @@ export function WSLDialog({
             <Button
               variant="primary"
               onClick={handleConfirmPath}
-              disabled={!inputPath || inputPath === '/'}
+              disabled={!inputPath || inputPath === '/' || adding}
             >
-              Add
+              {adding ? 'Adding...' : 'Add'}
             </Button>
           )}
         </DialogFooter>

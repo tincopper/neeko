@@ -142,6 +142,24 @@ export function selectBranch(
 }
 
 /**
+ * 从项目投影里删掉一批项目（激活态同步清空 —— 删掉的不能还是「当前项目」）。
+ *
+ * 写操作只有这一个入口：先删后端、再删投影，投影侧不得留下「后端没了、前端还在」
+ * 的半态，也不得各自拼一遍 `activeProjectId` 的清理（那是最容易漏的一处）。
+ */
+export function dropProjectsFromStore(projectIds: readonly string[]): void {
+  const doomed = new Set<string>(projectIds);
+  if (doomed.size === 0) return;
+  useProjectStore.setState((state) => ({
+    projects: state.projects.filter((p) => !doomed.has(p.id)),
+    activeProjectId:
+      state.activeProjectId && doomed.has(state.activeProjectId) ? null : state.activeProjectId,
+    activeProject:
+      state.activeProject && doomed.has(state.activeProject.id) ? null : state.activeProject,
+  }));
+}
+
+/**
  * 由项目根路径反查项目身份。
  *
  * 用途：某些事实按 `projectPath` 定址（LSP 诊断切片），而「当前占用哪个底部面板」这类

@@ -2,196 +2,219 @@ import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { useRemoteProjects } from '@/features/connection/hooks/useRemoteProjects';
-import { useConnectionStore } from '@/shared/store/connectionStore';
 import { useProjectStore } from '@/shared/store/projectStore';
-import { useWorkspaceStore } from '@/shared/store/workspaceStore';
-import type { RemoteEntrySession, AuthMethod } from '@/shared/types';
+import type { ConnectionProjectInput } from '@/shared/types';
+import { remoteConnectionKey } from '@/shared/utils/connectionIdentity';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { createProject } from '@/testing/factories';
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
 vi.mock('@/features/terminal/components/terminalCache', () => ({
   destroyTerminalsForProject: vi.fn(),
 }));
 
-function makeRemoteProject(id = 'rp1') {
-  return {
-    id,
-    name: `proj-${id}`,
-    path: `/home/user/${id}`,
-    entry_id: 'entry-1',
-    selected_agents: [] as string[],
-    selected_ide: null as string | null,
-    git_info: null as any,
-    avatar_color: null as string | null,
-  };
-}
+const HOST = '192.168.1.1';
+const CONNECTION_KEY = remoteConnectionKey({ host: HOST, port: 22, username: 'user' });
 
-function makeRemoteEntry(overrides: Partial<RemoteEntrySession> = {}): RemoteEntrySession {
+function remoteInput(overrides: Partial<ConnectionProjectInput> = {}): ConnectionProjectInput {
   return {
-    id: 'entry-1',
-    host: '192.168.1.1',
-    port: 22,
-    username: 'user',
-    projects: [makeRemoteProject('rp1'), makeRemoteProject('rp2')],
-    saved_auth: null,
+    environment: {
+      type: 'Remote',
+      host: HOST,
+      port: 22,
+      username: 'user',
+      auth: { Password: 'secret' },
+    },
+    name: 'app',
+    path: '/home/user/app',
+    agentId: null,
+    ide: null,
+    avatarColor: null,
     ...overrides,
   };
 }
 
+function createdProject(id = 'created-1', path = '/home/user/app') {
+  return createProject({
+    id: id as ProjectId,
+    name: path.split('/').pop() ?? 'app',
+    path,
+    environment: {
+      type: 'Remote',
+      host: HOST,
+      port: 22,
+      username: 'user',
+      auth: { Password: 'secret' },
+    },
+  });
+}
+
 describe('useRemoteProjects', () => {
   const mockSaveSession = vi.fn().mockResolvedValue(undefined);
-  const mockShowToast = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
-    useProjectStore.setState({ activeProjectId: null, activeProject: null });
-    useConnectionStore.setState({
-      remoteEntries: [],
-      wslEntries: [],
-      remoteAuthStore: new Map(),
-      pendingAuthEntry: null,
-    });
-    useWorkspaceStore.setState({ byProject: {} });
+    useProjectStore.setState({ projects: [], activeProjectId: null, activeProject: null });
   });
-
-  // The old wrapper useRemoteProjects now calls new useConnectionProjects which
-  // returns unified property names: entries, setEntries, handleEntryAdd, etc.
-  // Auth-related fields (remoteAuthStore, etc.) are still included for Remote.
 
   it('初始状态为空', () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
-    expect(result.current.entries).toEqual([]);
     expect(result.current.dialogOpen).toBe(false);
-    expect(result.current.pendingAuthEntry).toBeNull();
+    expect(result.current.addToEntryId).toBeNull();
+    expect(useProjectStore.getState().projects).toEqual([]);
   });
 
-  it('handleEntryAdd 添加新 entry', async () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-    const entry = makeRemoteEntry({ id: 'new-entry' });
+  it('handleEntryAdd：后端创建项目 → 追加 store → 落盘', async () => {
+    invokeMock.mockResolvedValueOnce(createdProject());
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     await act(async () => {
-      await result.current.handleEntryAdd(entry, null);
+      await result.current.handleEntryAdd(remoteInput());
     });
 
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].id).toBe('new-entry');
+    expect(invokeMock).toHaveBeenCalledWith(
+      'add_connection_project',
+      expect.objectContaining({ name: 'app', path: '/home/user/app' }),
+    );
+    expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['created-1']);
     expect(mockSaveSession).toHaveBeenCalled();
   });
 
-  it('handleEntryAdd 更新已有 entry', async () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-    const entry = makeRemoteEntry({ id: 'entry-1', host: '10.0.0.1' });
+  it('handleEntryAdd：同一连接追加第二个项目仍是一个分组（分组由环境派生）', async () => {
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
+    invokeMock.mockResolvedValueOnce(createdProject('p1', '/home/user/a'));
     await act(async () => {
-      await result.current.handleEntryAdd(entry, null);
+      await result.current.handleEntryAdd(remoteInput({ name: 'a', path: '/home/user/a' }));
     });
 
-    // Update
-    const updated = { ...entry, host: '10.0.0.2' };
+    invokeMock.mockResolvedValueOnce(createdProject('p2', '/home/user/b'));
     await act(async () => {
-      await result.current.handleEntryAdd(updated, null);
+      await result.current.handleEntryAdd(remoteInput({ name: 'b', path: '/home/user/b' }));
     });
 
-    expect(result.current.entries).toHaveLength(1);
-    expect(result.current.entries[0].host).toBe('10.0.0.2');
+    expect(useProjectStore.getState().projects).toHaveLength(2);
   });
 
-  it('handleEntryAdd 保存 auth 到 store', async () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-    const entry = makeRemoteEntry({ id: 'new-entry' });
-    const auth: AuthMethod = { Password: 'secret' };
+  it('handleEntryAdd：命令失败时不写 UI 状态', async () => {
+    invokeMock.mockRejectedValueOnce(new Error('unreachable'));
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     await act(async () => {
-      await result.current.handleEntryAdd(entry, auth);
+      await expect(result.current.handleEntryAdd(remoteInput())).rejects.toThrow('unreachable');
     });
 
-    expect(result.current.remoteAuthStore.get('new-entry')).toEqual(auth);
+    expect(useProjectStore.getState().projects).toEqual([]);
+    expect(mockSaveSession).not.toHaveBeenCalled();
   });
 
-  it('handleEntryAdd 有 saved_auth 时写入 entry', async () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-    const entry = makeRemoteEntry({ id: 'new-entry' });
+  it('handleEntryAdd 把 rememberCredentials 透传给命令（凭据落盘策略）', async () => {
+    invokeMock.mockResolvedValueOnce(createdProject());
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     await act(async () => {
-      await result.current.handleEntryAdd(entry, null, 'encoded-auth');
+      await result.current.handleEntryAdd(remoteInput({ rememberCredentials: true }));
     });
 
-    expect(result.current.entries[0].saved_auth).toBe('encoded-auth');
+    expect(invokeMock).toHaveBeenCalledWith(
+      'add_connection_project',
+      expect.objectContaining({ rememberCredentials: true }),
+    );
   });
 
   it('handleCloseProject 关闭活跃项目', () => {
     useProjectStore.setState({
-      activeProjectId: 'rp1',
-      activeProject: {
-        id: 'rp1',
-        environment: { type: 'Remote', host: '10.0.0.1', user: 'u', port: 22 },
-      } as any,
+      activeProjectId: 'rp1' as ProjectId,
+      activeProject: { id: 'rp1' } as never,
     });
 
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     act(() => {
-      result.current.setEntries([makeRemoteEntry()]);
+      result.current.handleCloseProject(CONNECTION_KEY, 'rp1' as ProjectId);
     });
 
-    act(() => {
-      result.current.handleCloseProject('entry-1', 'rp1');
-    });
-
-    const state = useProjectStore.getState();
-    expect(state.activeProjectId).toBeNull();
+    expect(useProjectStore.getState().activeProjectId).toBeNull();
   });
 
-  it('handleRemoveProject 从 entry 中移除项目', async () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-    const entry = makeRemoteEntry();
-
-    act(() => {
-      result.current.setEntries([entry]);
-    });
+  it('handleRemoveProject：后端删除 + 投影移除', async () => {
+    useProjectStore.setState({ projects: [createdProject('rp1')] });
+    invokeMock.mockResolvedValueOnce(undefined);
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     await act(async () => {
-      await result.current.handleRemoveProject('entry-1', 'rp1');
+      await result.current.handleRemoveProject(CONNECTION_KEY, 'rp1' as ProjectId);
     });
 
-    expect(result.current.entries[0].projects).toHaveLength(1);
-    expect(result.current.entries[0].projects.find((p: any) => p.id === 'rp1')).toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith('remove_project', { projectId: 'rp1' });
+    expect(useProjectStore.getState().projects).toEqual([]);
   });
 
-  it('handleRemoveEntry 移除整个 entry 并清理 auth', async () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-    const auth: AuthMethod = { Password: 'secret' };
-    const entry = makeRemoteEntry({ id: 'entry-1' });
+  it('handleRemoveEntry：删除该连接下的全部项目（无需确认时直接执行）', async () => {
+    useProjectStore.setState({
+      projects: [createdProject('p1', '/home/user/a'), createdProject('p2', '/home/user/b')],
+    });
+    invokeMock.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
-    // First add with auth
     await act(async () => {
-      await result.current.handleEntryAdd(entry, auth);
+      await result.current.handleRemoveEntry(CONNECTION_KEY);
     });
 
-    // Now remove
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(useProjectStore.getState().projects).toEqual([]);
+    expect(mockSaveSession).toHaveBeenCalled();
+  });
+
+  it('handleRemoveEntry：用户取消二次确认时什么都不删（AC7）', async () => {
+    const projects = [createdProject('p1', '/home/user/a'), createdProject('p2', '/home/user/b')];
+    useProjectStore.setState({ projects });
+    const confirmRemoval = vi.fn().mockResolvedValue(false);
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, confirmRemoval));
+
     await act(async () => {
-      await result.current.handleRemoveEntry('entry-1');
+      await result.current.handleRemoveEntry(CONNECTION_KEY);
     });
 
-    expect(result.current.entries).toHaveLength(0);
-    expect(result.current.remoteAuthStore.has('entry-1')).toBe(false);
+    expect(confirmRemoval).toHaveBeenCalledTimes(1);
+    expect(confirmRemoval.mock.calls[0][0]).toContain('2 projects');
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(useProjectStore.getState().projects).toHaveLength(2);
+  });
+
+  it('handleRemoveEntry：用户确认后才执行删除（AC7）', async () => {
+    useProjectStore.setState({ projects: [createdProject('p1')] });
+    invokeMock.mockResolvedValue(undefined);
+    const confirmRemoval = vi.fn().mockResolvedValue(true);
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, confirmRemoval));
+
+    await act(async () => {
+      await result.current.handleRemoveEntry(CONNECTION_KEY);
+    });
+
+    expect(confirmRemoval).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith('remove_project', { projectId: 'p1' });
   });
 
   it('handleAddProject 打开对话框', () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     act(() => {
-      result.current.handleAddProject('entry-1');
+      result.current.handleAddProject(CONNECTION_KEY);
     });
 
     expect(result.current.dialogOpen).toBe(true);
-    expect(result.current.addToEntryId).toBe('entry-1');
+    expect(result.current.addToEntryId).toBe(CONNECTION_KEY);
   });
 
   it('handleDialogClose 关闭对话框', () => {
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+    const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
     act(() => {
-      result.current.handleAddProject('entry-1');
+      result.current.handleAddProject(CONNECTION_KEY);
     });
     act(() => {
       result.current.handleDialogClose();
@@ -201,106 +224,48 @@ describe('useRemoteProjects', () => {
     expect(result.current.addToEntryId).toBeNull();
   });
 
-  it('pendingAuthEntry 在无 auth 时触发', () => {
-    const host = '192.168.1.1';
-    useProjectStore.setState({
-      activeProjectId: 'rp1',
-      activeProject: {
-        id: 'rp1',
-        environment: { type: 'Remote', host, port: 22, username: 'user', auth: { Password: 'x' } },
-      } as any,
-    });
-
-    const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-
-    act(() => {
-      result.current.setEntries([makeRemoteEntry()]);
-    });
-
-    expect(result.current.pendingAuthEntry).toBeTruthy();
-    expect(result.current.pendingAuthEntry?.host).toBe(host);
-  });
-
   describe('handleDragEnd', () => {
-    function createSortableEntry() {
-      return makeRemoteEntry({
-        id: 'e1',
-        projects: [makeRemoteProject('p1'), makeRemoteProject('p2'), makeRemoteProject('p3')],
+    function seedThree() {
+      useProjectStore.setState({
+        projects: [
+          createdProject('p1', '/a'),
+          createdProject('p2', '/b'),
+          createdProject('p3', '/c'),
+        ],
       });
     }
 
-    it('同一 entry 内正常排序', () => {
-      const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+    it('同一连接内正常排序', () => {
+      seedThree();
+      const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
       act(() => {
-        result.current.setEntries([createSortableEntry()]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'p3');
+        result.current.handleDragEnd(CONNECTION_KEY, 'p1', 'p3');
       });
 
-      const projects = result.current.entries[0].projects;
-      expect(projects[0].id).toBe('p2');
-      expect(projects[1].id).toBe('p3');
-      expect(projects[2].id).toBe('p1');
+      expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['p2', 'p3', 'p1']);
     });
 
     it('拖拽到相同位置不做任何操作', () => {
-      const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+      seedThree();
+      const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
       act(() => {
-        result.current.setEntries([createSortableEntry()]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'p1');
+        result.current.handleDragEnd(CONNECTION_KEY, 'p1', 'p1');
       });
 
-      expect(result.current.entries[0].projects).toHaveLength(3);
-    });
-
-    it('跨 entry 拖拽被忽略', () => {
-      const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-
-      act(() => {
-        result.current.setEntries([
-          makeRemoteEntry({ id: 'e1', projects: [makeRemoteProject('p1')] }),
-          makeRemoteEntry({ id: 'e2', projects: [makeRemoteProject('p2')] }),
-        ]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'e2');
-      });
-
-      expect(result.current.entries[0].projects).toHaveLength(1);
+      expect(useProjectStore.getState().projects.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
     });
 
     it('排序后调用 saveSession 持久化', () => {
-      const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
+      seedThree();
+      const { result } = renderHook(() => useRemoteProjects(mockSaveSession));
 
       act(() => {
-        result.current.setEntries([createSortableEntry()]);
-      });
-      act(() => {
-        result.current.handleDragEnd('e1', 'p1', 'p3');
+        result.current.handleDragEnd(CONNECTION_KEY, 'p1', 'p3');
       });
 
       expect(mockSaveSession).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  describe('restoreAuthFromEntries', () => {
-    it('从 saved_auth 恢复 remoteAuthStore', () => {
-      // Encode the auth JSON to base64 (matching the production code using btoa/atob)
-      const authPayload: AuthMethod = { Password: 'restored-pwd' };
-      const encoded = btoa(JSON.stringify(authPayload));
-
-      const { result } = renderHook(() => useRemoteProjects(mockSaveSession, mockShowToast));
-
-      const entry = makeRemoteEntry({ id: 'restored-entry', saved_auth: encoded });
-      result.current.restoreAuthFromEntries([entry]);
-
-      const restored = useConnectionStore.getState().remoteAuthStore.get('restored-entry');
-      expect(restored).toEqual(authPayload);
     });
   });
 });
