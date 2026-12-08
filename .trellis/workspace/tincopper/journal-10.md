@@ -1415,3 +1415,25 @@ status 链路三条顺序命令来自三个时刻（快照可不一致）；git 
 ### Next Steps
 
 - 真机重启 tauri dev 验证远端项目分支/变更列表
+
+
+## Session 550: jdtls 默认值所有权：关闭反编译引用路径 + 同源护栏
+<!-- trellis-session: v=2 fp=8f5b4021e753ddfc -->
+
+**Date**: 2026-12-08
+**Task**: jdtls 默认值所有权：关闭反编译引用路径 + 同源护栏
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `84fe67cf` | chore(task): archive 12-08-git-read-snapshot |
+
+### Status
+
+[OK] **Completed**
