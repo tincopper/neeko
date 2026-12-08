@@ -1369,3 +1369,49 @@ request_shell() 之后 channel.data(前缀) 是往 tty 输入流写字节，交�
 ### Next Steps
 
 - 真机重启 tauri dev 验证；旧二进制泄漏的残留会话需手工清理
+
+
+## Session 549: git 读路径：一次调用一份快照 + 收敛重复实现
+<!-- trellis-session: v=2 fp=9813baf37058819d -->
+
+**Date**: 2026-12-08
+**Task**: git 读路径：一次调用一份快照 + 收敛重复实现
+**Branch**: `main`
+
+### Summary
+
+status 链路三条顺序命令来自三个时刻（快照可不一致）；git info 六条命令；rev-parse --abbrev-ref HEAD 六处各写一遍且归一规则不同；分支去重两份、worktree 解析三份。改为 status --porcelain=v2 --branch 一条命令给出四维度，git info 一次往返，重复规则收敛到 parsers/{entry,layout,branch_name}。
+
+### Main Changes
+
+- 新增 parsers/work_status_v2（v2 唯一解析入口）、parsers/entry（XY→FileStatus 唯一映射）、parsers/layout（仓库结构+分支去重）、parsers/branch_name（detached 归一唯一出口）
+- worker 与 status_porcelain 改为单条 status --porcelain=v2 -z --branch；删掉 is_git_repo 前置往返
+- get_git_info 远端改一条 \x1e 分隔脚本，Local 走 git2；新增 GitTransport::run_git_script（默认返回 Err）
+- 删掉 local/worktree.rs 的 N+1（worktree list --porcelain 已含 HEAD+branch）与 local/branch.rs 的重复去重
+- ShellLocalTransport 测试替身收到 common::testing（第 2 份即收）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `640766d3` | feat(git): parse porcelain v2 as one consistent work-status snapshot |
+| `5f1c9a66` | perf(git): read workspace status in one call instead of three |
+| `effdf783` | perf(git): fetch repository structure in one round trip |
+| `4b961351` | docs(spec): record the git read-path snapshot boundary |
+
+### Testing
+
+- [OK] cargo test: 3710 passed
+- [OK] cargo clippy --all-targets -D warnings 干净
+- [OK] 45/45 护栏通过
+- [OK] 对拍：v1 vs v2 解析逐字相同（覆盖 rename/unmerged/折叠目录/空格路径/unborn）
+- [OK] 对拍：Local git2 路径 vs 脚本路径产出相同 RepoLayout
+- [OK] 端到端：打开项目 11 条命令 106ms → 3 条 39ms；git info 6 条 65ms → 1 条 19ms
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机重启 tauri dev 验证远端项目分支/变更列表

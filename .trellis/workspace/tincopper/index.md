@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 548
+- **Total Sessions**: 549
 - **Last Active**: 2026-12-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1371 | Active |
+| `journal-10.md` | ~1417 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 549 | 2026-12-08 | git 读路径：一次调用一份快照 + 收敛重复实现 | `640766d3`, `5f1c9a66`, `effdf783`, `4b961351` | `main` |
 | 548 | 2026-12-08 | SSH 连接池：复用认证连接，12 次握手降到 1 次 | `04ef0350`, `e7aff14d` | `main` |
 | 547 | 2026-12-08 | SSH 终端：会话前缀从 tty 输入流改为 argv | `a09c4041` | `main` |
 | 546 | 2026-12-08 | SSH 执行器：exit-status 与 EOF 乱序 + 一次性会话泄漏 | `3ff875dd` | `main` |
