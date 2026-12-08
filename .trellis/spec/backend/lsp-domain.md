@@ -783,6 +783,139 @@ error**（`on_reader_exit` 里 `if !init_completed { return false }`），由 ma
 `successful_request_resets_restart_streak` / `channel_failure_rebuilds_the_session` /
 `handshake_failure_reports_one_error`。
 
+## 日志证据的来源域：`level` 不是对用户的严重度（2026-12-08 实测）
+
+**事故**：jdtls 把 Eclipse/m2e 的内部异常（`Cannot nest '…/generated-sources/annotations'
+inside '…/generated-sources'`，Java Model code 964）经 `window/logMessage` 以
+`MessageType.Error` 发出。映射成 `level: "error"` 后，它与「服务器起不来」在面板里长得
+一模一样 —— 但用户既不能处理它，它也不指示任何功能缺失。
+
+**判据**：`level` 是服务器**自评**严重度，域是「这行是谁说的」。两维正交，**禁止**用
+降级 `level` 实现折叠（那会让证据在按 level 过滤时消失）。
+
+| 域（线上名） | 含义 | 写入点 |
+| --- | --- | --- |
+| `lifecycle` | 客户端可操作的生命周期事实（探针拒绝、装配失败、终态） | `record_failure` / 探针判据 |
+| `protocol` | JSON-RPC 协议层（**缺省值**） | `push_line`（通用证据） |
+| `server-internal` | 服务器自述的内部诊断（Eclipse/m2e、反编译引擎） | `push_line_from(ServerInternal, …)`：`window/logMessage` 与 **stderr 泵** |
+
+**域由写入方声明**，禁止在渲染侧用消息文本正则反推来源：文本是无界输入上的猜测，且同一
+文本可能来自不同域。渲染侧只按 `source` 分两段，**两段各自保持原始顺序**（折叠是分组不是
+重排序 —— 按域重排会切断「探针失败 → 内部报错 → 终态」的因果链）。
+
+**不丢证据是硬不变量**：两段条目数之和恒等于输入长度；折叠段必须显示条数（20 条与 1 条
+是完全不同的故事）。
+
+**护栏**：
+
+- `log_source_wire_names_are_stable`（`lsp/types.rs`）—— 线上词表是跨端契约
+- `log_entry_without_source_deserializes_to_protocol`（`lsp/types.rs`）—— 旧载荷兼容
+- `log_message_is_tagged_server_internal_without_downgrading_level`（`lsp/session/notify.rs`）
+  —— 盯事故本身：内部异常必须归 `server-internal`，且 `level` 仍是 `error`
+- `terminal_failure_is_lifecycle_not_server_internal`（同文件）—— 客户端结论不得被折叠
+- `plain_evidence_defaults_to_protocol`（同文件）—— 通用写入缺省域
+- `partitionLspLogs` 纯函数组（`src/features/task/utils/__tests__/lspLogPartition.test.ts`）
+- `should_fold_server_internal_logs_below_visible_ones_with_count`
+  （`src/features/task/__tests__/taskStore.console.test.ts`）—— **真实消费点**：折叠发生在
+  store → output 链上，而不只是纯函数里
+- `worst_case_entry_json_stays_within_declared_bound`（`lsp/attempt_diagnostics.rs`）——
+  新增字段会增大单条 JSON，`LOG_ENTRY_JSON_MAX_BYTES` 是手工估算，必须用**真实序列化**
+  钉住，否则红线 4 的编译期断言变成同义反复
+
+## 已知上游噪音：解释层是数据，匹配必须保守（2026-12-08 实测）
+
+**事故样本**：`Java Model Exception: … (code 964): Cannot nest
+'…/target/generated-sources/annotations' inside '…/target/generated-sources'`
+在用户 Java 项目里稳定复现（`.metadata/.log` 累计 20 次），但**不影响任何功能**：
+Lombok 走 `.factorypath` 的 AST 改写，protobuf 产物已在源码根。
+
+**判据**：
+
+1. **目录是数据**。新增模式 = 新增一条 `KNOWN_NOISE_PATTERNS` 条目，不改匹配逻辑
+   （开闭原则）。每条必须含：稳定 `id` / 指纹数组 / 解释 / **显式影响判定** /
+   可执行修法 / 适用边界。
+2. **保守匹配**。指纹是 **AND** 语义（数组全命中才算），禁止模糊匹配与大小写折叠 ——
+   把「不认识」变成「错误解释」比不解释更糟。反例：只出现 `Cannot nest` 或只出现
+   `generated-sources` 都**不**得命中（正常构建输出也会提到后者）。
+3. **原文不丢**。命中后解释是**追加**（前缀 `↳`），原文逐字保留；未命中的行行为与
+   改动前逐字节一致。
+4. **影响判定必须显式二态**：`none` 的文案必须含「不影响编辑与调试」（这是用户判断
+   要不要管的唯一依据）；`possible` 不得被说成「无影响」。
+5. **边界不可省**。code 964 的解释在「项目确实用 MapStruct 等**生成源文件**的处理器」
+   时**不成立** —— 那时 `annotations/` 不可见**会**影响那些生成类的补全与跳转，
+   必须按「可能影响」处理。缺边界 = 解释会误导用户。
+6. **不改用户仓库**。文案不得暗示 Neeko 会替用户改文件（无「自动修复」「已为你」类措辞）。
+
+**落点**：`src/features/task/utils/lspKnownNoise.ts`（纯数据 + 匹配 + 文案），
+消费点 `taskStore.formatLspLogs`。与来源域分层（`lspLogPartition.ts`）**正交**：
+分层按 `source` 工作，解释按内容工作，两者叠加生效（折叠段内的条目同样带解释）。
+
+**护栏**：
+
+- `matchKnownNoise` 组（`src/features/task/utils/__tests__/lspKnownNoise.test.ts`）
+  —— 事故样本命中、两条单指纹反例、其他 Java Model 错误码不误命中、
+  反编译引擎噪音不被误吃、空行 / 无关行返回 `null`
+- `KNOWN_NOISE_PATTERNS` 结构组 —— 必填字段齐备、`id` 唯一
+- `formatKnownNoiseNote` 组 —— 「不影响编辑与调试」出现、原因/修法齐备、边界可见、
+  不暗示自动修复、`possible` 与 `none` 文案可区分
+- `should_append_explanation_after_known_noise_line_without_replacing_it`
+  （`src/features/task/__tests__/taskStore.console.test.ts`）—— 真实渲染链上原文保留
+- `should_leave_unknown_lines_byte_identical`（同文件）—— 未命中行为不变
+
+## 服务器写回项目元数据：只观测，不改写（2026-12-08 实测，同日审核后修订）
+
+**事实**：用户 Java 仓库里 `.classpath` / `.factorypath` / `.settings/*.prefs` 的 mtime
+全部是 `2026-11-12 18:51:35`，与 jdtls data 目录创建时刻（`18:51:29`）同一秒 ——
+**这些文件是 Neeko 启动的 jdtls 会话写的**，共 42 个 `.factorypath`。该仓 `.gitignore`
+只忽略 `.classpath` / `.project` / `.settings`，**没有** `.factorypath` 规则。
+
+### 观测窗口（第一性原理，这条最容易做错）
+
+要观测的事实是「服务器在**它的启动过程**里写了什么」。写入时刻由服务器的调度决定，
+不由握手决定：jdtls 的 Maven 导入是 `initialize` 响应**之后**才 `Job.schedule()` 的
+异步 job —— 实测 `.classpath` 的 mtime 比握手完成晚约 5 秒。
+
+**所以「握手返回就 diff」必然空手而归**（历史缺陷：功能对目标服务器恒为空，而三个纯函数
+测试全绿）。正确信号是**服务器安静下来**：在途 `$/progress` 清空 = 导入/索引结束。
+`schedule_metadata_observation` 轮询该状态（250ms / 上限 60s），静默或超时后观测一次。
+
+轮询而非事件：进度事件在 reader 线程上处理，把 `std::fs` + `git` 子进程塞进那条线程会
+拖慢全部报文（红线 3）。轮询跑在独立线程上，参数窄到只有四个（证据句柄 / 观测器 /
+执行环境 / 进度集合），**不持有 manager**。
+
+### 边界（不可越）
+
+1. **只观测**：只读文件系统，不创建 / 不修改 / 不删除用户文件，不写 `.gitignore`。
+2. **不改 jdtls 行为**：m2e 是否写元数据是上游 + 用户工程侧的事。
+3. **不猜忽略规则**：是否受 git 跟踪由 **git 自己**回答
+   （`git status --porcelain -z -- <paths>`）。在客户端重实现 `.gitignore` 语义必然是
+   影子副本 —— 红线 17 的反向。
+4. **只盯已知文件名**：`METADATA_NAMES` + `METADATA_DIRS`（`.settings/`）。
+5. **local-only，且显式**：`MetadataWatch::new` 对非 Local 目标回 `None` 并记一条日志。
+   本模块用 `std::fs` 读项目目录，WSL / SSH 的 `workspace_root` 是远端路径 —— 本地读它
+   只会得到空快照，然后静默报告「没有写回」。显式不观测比假阴性诚实（红线 1：跨环境读写
+   必须按项目环境分发；远端实现落地前不假装支持）。
+6. **命令按环境分发**：`first_visible_noise` 的 `ExecTarget` 由调用方传入，不硬编码
+   `Local`（历史缺陷：WSL/SSH 项目会静默失效）。
+7. **删除不进入报告**：本报告只描述「写回」。
+
+### 幂等与去重
+
+`MetadataWatch` 持有**启动前**基线快照 + 已报告指纹：多次观测点（握手后 / 静默后）
+共用同一基线，否则第二次会把第一次报过的文件当成新增；同一文件集合只报告一次。
+
+### 护栏（`lsp/project_metadata.rs`）
+
+- `added_metadata_files_are_reported` / `modified_metadata_files_are_reported` /
+  `unchanged_metadata_produces_empty_report` —— 三种情形
+- `unrelated_files_are_not_observed` / `directories_inside_metadata_dir_are_skipped`
+- `missing_root_yields_empty_snapshot` / `deletions_are_not_reported`
+- `watch_is_local_only` —— 非 Local 目标显式不观测
+- `watch_reports_each_file_set_once` —— 幂等 + 集合扩大时重报
+- `untracked_visible_files_are_flagged` / `tracked_or_ignored_files_are_not_flagged` /
+  `classification_requires_exact_path_match` / `empty_status_output_means_no_visible_noise`
+  —— git 归类四条腿
+
 ## jdtls 启动即崩：先看 Eclipse 自己的日志（2026-12-03 实测）
 
 **症状**：前端报 `LSP initialization: no response received | server stderr: WARNING: Using
