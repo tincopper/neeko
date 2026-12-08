@@ -82,6 +82,197 @@ fn creation_failure_message(error: &AppError) -> String {
     }
 }
 
+/// 变更载荷是否可能影响该会话的设置（数据驱动，不看语言名）。
+///
+/// ## 判据与两个方向的取舍
+///
+/// **顶层键**交集非空即视为受影响。「顶层」是有意的保守近似：
+/// `{java: {format: …}}` 与 `{java: {references: …}}` 都命中 `java`，于是同语言的
+/// 无关改动也会被推送 —— 代价是多发一条幂等的通知，收益是不必为每个服务器维护
+/// 「哪些叶子属于我」的注册表。
+///
+/// ## 为什么「生效设置为空」时反而**必须**推送
+///
+/// 生效设置为空 = 该服务器没有任何已声明的设置根（gopls / rust-analyzer 都是如此）。
+/// 这时我们**无法证明**这次改动与它无关：用户可能正在给它加**第一条**设置，而
+/// `server_settings` 的落盘与 `apply_settings_from_json` 的刷新之间没有事务保证 ——
+/// 一旦此刻判定「无关」，用户的第一次配置就永远不生效，且没有任何症状。
+///
+/// 反向的代价只是「多推一次」（服务器忽略未知键）。**漏推是静默的功能缺失，
+/// 多推是无害的冗余** —— 两者不对称，所以不确定时选择推送。
+fn settings_touch_effective(effective: &serde_json::Value, changed: &serde_json::Value) -> bool {
+    let Some(changed_obj) = changed.as_object() else {
+        return false;
+    };
+    if changed_obj.is_empty() {
+        return false;
+    }
+    let Some(effective_obj) = effective.as_object() else {
+        return true;
+    };
+    if effective_obj.is_empty() {
+        return true;
+    }
+    // 「键交集非空」是对称谓词，一个方向即可（曾写成两个方向，第二个子句恒等于第一个）。
+    changed_obj.keys().any(|k| effective_obj.contains_key(k))
+}
+
+/// 把一次写回报告记入证据宿主（只观测，不改写用户仓库）。
+///
+/// 归 `server-internal` 域：这是服务器干的事，不是客户端结论 —— 不该与「服务器
+/// 起不来」争顶层注意力，但必须可查（View Logs）。
+///
+/// 清单条数**有界**（红线 4 / 16）：只展示前 [`METADATA_LIST_MAX`] 条并标注被省略
+/// 条数 —— 稀缺只影响展示，不得让「存在写回」这个事实变得不可观测。
+///
+/// 只接 `&AttemptDiagnostics` + `&ExecTarget`，不接 manager：本函数是纯观测输出，
+/// 依赖越窄越容易复用（红线：低耦合）。
+fn report_metadata_writes(
+    diag: &crate::lsp::attempt_diagnostics::AttemptDiagnostics,
+    root: &std::path::Path,
+    report: &crate::lsp::project_metadata::MetadataWriteReport,
+    git_target: &crate::common::executor::factory::ExecTarget,
+) {
+    diag.push_line_from(
+        crate::lsp::types::LogSource::ServerInternal,
+        "warn",
+        &report.summary(),
+    );
+    for path in report
+        .added
+        .iter()
+        .chain(report.modified.iter())
+        .take(METADATA_LIST_MAX)
+    {
+        diag.push_line_from(
+            crate::lsp::types::LogSource::ServerInternal,
+            "info",
+            &format!("  metadata: {path}"),
+        );
+    }
+    if report.total() > METADATA_LIST_MAX {
+        diag.push_line_from(
+            crate::lsp::types::LogSource::ServerInternal,
+            "info",
+            &format!(
+                "  metadata: … and {} more (see git status for the full set)",
+                report.total() - METADATA_LIST_MAX
+            ),
+        );
+    }
+
+    // AC3：**是否受 git 跟踪由 git 回答**，本模块不自造 `.gitignore` 解析
+    //（那会是影子副本 —— 红线 17 的反向）。抽样一条即可回答「有没有可见噪音」。
+    if let Some(visible) = first_visible_noise(root, report, git_target) {
+        diag.push_line_from(
+            crate::lsp::types::LogSource::ServerInternal,
+            "warn",
+            &format!(
+                "  {} of these are untracked and not ignored — they will show up in the \
+                 Git panel. Add a .gitignore rule if that is unwanted (Neeko will not \
+                 modify your repository).",
+                visible
+            ),
+        );
+    }
+}
+
+/// 等服务器「安静下来」后观测一次写回（幂等），跑在阻塞池上。
+///
+/// ## 为什么不是握手后立刻 diff（第一性原理）
+///
+/// 要观测的事实是「服务器在**它的启动过程**里写了什么」。写入时刻由服务器的调度
+/// 决定，不由握手决定：jdtls 的 Maven 导入是 `initialize` 响应之后才
+/// `Job.schedule()` 的异步 job —— 实测 `.classpath` mtime 比握手完成晚约 5 秒。
+/// 在握手后 diff 必然空手而归（历史缺陷：功能对目标服务器恒为空）。
+///
+/// 正确的信号是「服务器安静下来」：在途 `$/progress` 清空 = 导入/索引结束。
+///
+/// **只接四个窄参数**（证据句柄 / 观测器 / 执行环境 / 进度集合），不接 manager：
+/// 后台任务与编排对象之间没有反向依赖。
+fn schedule_metadata_observation(
+    diag: Arc<crate::lsp::attempt_diagnostics::AttemptDiagnostics>,
+    watch: Arc<crate::lsp::project_metadata::MetadataWatch>,
+    target: crate::common::executor::factory::ExecTarget,
+    in_flight: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+) {
+    // 轮询而非事件：进度事件在 reader 线程上处理，把 fs + `git` 子进程塞进那条
+    // 线程会拖慢全部报文（红线 3）。这里跑在阻塞池，周期与总时长都有界。
+    let spawned = std::thread::Builder::new()
+        .name("lsp-metadata-watch".to_string())
+        .spawn(move || {
+            let deadline = std::time::Instant::now() + METADATA_SETTLE_TIMEOUT;
+            while std::time::Instant::now() < deadline {
+                let idle = in_flight.lock().map(|set| set.is_empty()).unwrap_or(true);
+                if idle {
+                    break;
+                }
+                std::thread::sleep(METADATA_SETTLE_POLL);
+            }
+            if let Some(report) = watch.observe() {
+                report_metadata_writes(&diag, watch.root(), &report, &target);
+            }
+        });
+    if let Err(e) = spawned {
+        // 起不了线程不是会话故障：写回观测是**可选证据**，丢了不影响编辑。
+        log::warn!("[LSP] failed to spawn metadata observation thread: {e}");
+    }
+}
+
+/// 抽样判定写回文件在 git 眼中是否可见（返回首个命中的路径）。
+///
+/// 只用一次 `git status --porcelain -z -- <paths>`：与 Git 面板同一事实源。
+/// 任何失败（非仓库 / git 不可用）都回 `None` —— 不知道不得拿猜测填空。
+fn first_visible_noise(
+    workspace_root: &std::path::Path,
+    report: &crate::lsp::project_metadata::MetadataWriteReport,
+    target: &crate::common::executor::factory::ExecTarget,
+) -> Option<usize> {
+    let paths: Vec<&str> = report
+        .added
+        .iter()
+        .chain(report.modified.iter())
+        .take(METADATA_LIST_MAX)
+        .map(String::as_str)
+        .collect();
+    if paths.is_empty() {
+        return None;
+    }
+    let root = workspace_root.to_str()?;
+    let mut args: Vec<&str> = vec!["status", "--porcelain", "-z", "--"];
+    args.extend(paths.iter().copied());
+    // **按项目环境分发**（红线 1）：`target` 由调用方从会话上下文传入，本函数不假定
+    // 自己跑在宿主上。已跑在阻塞池上（唯一调用点），故用同步桥（红线 3 的允许位置）。
+    let run = crate::core::exec::collect_blocking_with(
+        target,
+        crate::common::executor::SpawnOptions::new("git", &args).with_current_dir(root),
+    )
+    .ok()?;
+    if run.exit_code != 0 {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    let visible = paths
+        .iter()
+        .filter(|p| {
+            crate::lsp::project_metadata::classify_git_tracking(&stdout, p).is_visible_noise()
+        })
+        .count();
+    (visible > 0).then_some(visible)
+}
+
+/// 写回清单的展示上限（不是观测上限 —— 总数始终在摘要里）。
+const METADATA_LIST_MAX: usize = 20;
+
+/// 等服务器「安静下来」的最长时间：超过它仍观测一次（宁可早一点报，不要永不报）。
+///
+/// 取值依据：jdtls 在本次事故仓库的 Maven 导入实测 ~6s；给 60s 覆盖大型多模块工程，
+/// 又不至于让后台线程长期驻留。
+const METADATA_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 静默判定的轮询周期（一次会话一条线程，250ms 的 `HashSet::is_empty` 成本可忽略）。
+const METADATA_SETTLE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// 单次 `lsp_get_server_logs` 的 **JSON 字节预算**（红线 4：序列化结果 ≤ 2MB）。
 ///
 /// 条数上限（默认 500）**不能替代**字节上限：控制字符 JSON 转义最长 6×
@@ -173,6 +364,14 @@ pub struct LspManager {
     /// serialization is a manager-level orchestration concern. parking_lot
     /// (no poisoning) because the gate is held across the spawn.
     creation_locks: parking_lot::Mutex<HashMap<String, Arc<parking_lot::Mutex<()>>>>,
+    /// 用户设置覆盖（`config.json` 的 `lsp.serverSettings`，按语言定址）。
+    /// 由 `apply_settings_from_json` 从整份 config 填充 —— manager 不自己读配置文件。
+    ///
+    /// **与设置面板写入的键完全相同**（单一事实源）：面板写 `serverSettings[java]`，
+    /// 这里读 `serverSettings[java]`。历史上两处各用一套键（面板写
+    /// `includeDecompiledReferences`、这里读 `projectSettings`），结果用户的改动
+    /// 永远进不了会话设置 —— 而且没人能通过测试发现，因为两侧都「自洽」。
+    server_settings: Mutex<serde_json::Value>,
 }
 
 /// 关闭一个 LSP 会话的**唯一**序列（LSP 规范顺序，三步全部有界）：
@@ -268,6 +467,7 @@ impl LspManager {
             deactivate_stop_secs: Mutex::new(DEFAULT_DEACTIVATE_STOP_SECS),
             preauth: Mutex::new(super::preauth::PreauthorizedTargets::new()),
             creation_locks: parking_lot::Mutex::new(HashMap::new()),
+            server_settings: Mutex::new(serde_json::json!({})),
         }
     }
 
@@ -343,6 +543,11 @@ impl LspManager {
             .cloned()
             .and_then(|v| serde_json::from_value::<LspSettings>(v).ok())
             .unwrap_or_default();
+        // 服务器设置覆盖与其余 LSP 设置**同一次解析**得出（`LspSettings` 的
+        // `server_settings` 字段）：两处各解析一次就等于两本账，迟早分叉。
+        if let Ok(mut guard) = self.server_settings.lock() {
+            *guard = settings.server_settings.clone();
+        }
         self.apply_settings(&settings);
     }
 
@@ -664,6 +869,47 @@ impl LspManager {
         outcome
     }
 
+    /// 用户设置覆盖（`config.json` 的 `lsp.serverSettings[<languageId>]`）。
+    ///
+    /// 缺省 / 损坏一律回空对象（等价于「无用户覆盖」），**不报错** —— 设置读取失败
+    /// 不该让语言服务器起不来。
+    ///
+    /// **按语言定址而不是按项目**：设置面板暴露的是「这个服务器的这一项」，
+    /// 用户的心智模型是全局偏好；按项目定址会让同一个开关在不同项目里表现不同，
+    /// 而面板没有任何地方能表达那个差异（那才是真正的影子状态）。
+    fn user_settings_override(&self, language_id: &str) -> serde_json::Value {
+        self.server_settings
+            .lock()
+            .map(|settings| {
+                settings
+                    .get(language_id)
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}))
+            })
+            .unwrap_or_else(|_| serde_json::json!({}))
+    }
+
+    /// 某语言的生效设置（插件默认 ← 用户覆盖）。**会话创建与设置推送共用的唯一构造点**。
+    fn settings_model_for(&self, language_id: &str) -> crate::lsp::settings_model::SettingsModel {
+        let plugin = self.plugin_manager.resolve_by_language(language_id);
+        crate::lsp::settings_model::SettingsModel {
+            // 插件默认取**provider**（会话创建时求值的那份）—— jdtls 的
+            // `settings` 就在 provider 里，静态字段只是后备。
+            plugin_default: plugin
+                .as_ref()
+                .and_then(|p| {
+                    p.initialization_options_provider
+                        .map(|provider| provider())
+                        .or_else(|| p.initialization_options.clone())
+                })
+                .as_ref()
+                .and_then(|o| o.get("settings"))
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({})),
+            user_override: self.user_settings_override(language_id),
+        }
+    }
+
     /// `get_or_create_session` 的慢路径本体（已持 per-key 创建门、已过冷却判据）。
     fn create_session_slow_path(
         &self,
@@ -725,6 +971,20 @@ impl LspManager {
         let workspace_root =
             crate::lsp::session::root::resolve_session_root(project_path, document_uri, &plugin);
 
+        // 服务器写回观测（只读）：**spawn 前**拍基线快照。本函数已跑在阻塞池上
+        // （`spawn_blocking`），故这里直接读盘（红线 3）。
+        //
+        // 注意观测窗口：jdtls 的 Maven 导入是 `initialize` 响应**之后**才调度的异步
+        // job，实测 `.classpath` 的 mtime 比握手完成晚约 5 秒 —— 所以真正的 diff
+        // 不能在这里做，必须等服务器安静下来（见 `schedule_metadata_observation`）。
+        let metadata_watch = crate::lsp::project_metadata::MetadataWatch::new(
+            workspace_root.as_path(),
+            &exec_target,
+        );
+        // 观测任务要用的执行环境：`exec_target` 随后被 move 进装配请求，
+        // 故在此留一份（`ExecTarget: Clone`，内容是几个 String）。
+        let exec_target_for_watch = exec_target.clone();
+
         let session = match self.session_factory.build(SessionBuildRequest {
             app_handle,
             plugin: &plugin,
@@ -734,6 +994,9 @@ impl LspManager {
             transport: Arc::clone(&transport),
             exec_target,
             diagnostics: Arc::clone(&diag),
+            // 生效设置：插件默认 ← 用户覆盖。构造点唯一（`settings_model_for`），
+            // 与设置推送共用 —— 两处各拼一遍就会让「推的值」与「答的值」分叉。
+            settings: self.settings_model_for(language_id),
         }) {
             Ok(s) => s,
             // 创建失败（spawn / install / initialize）：`starting` 可能已发（init 失败
@@ -780,8 +1043,21 @@ impl LspManager {
             plugin.server_binary,
             open_count
         );
+        // 观测任务只需「在途进度集合」这一个句柄 —— 不持有 manager（低耦合：
+        // 后台任务与编排对象之间没有反向依赖，也就没有循环引用/生命周期纠缠）。
+        let progress_for_watch = Arc::clone(&session.in_flight_progress);
         self.session_store.insert(key.to_string(), session);
         diag.record_success();
+        // 写回观测：**等服务器安静下来**再 diff（不是握手后立刻）。
+        // 排进阻塞池 —— 里面既有 `std::fs` 也有 `git` 子进程（红线 3）。
+        if let Some(watch) = metadata_watch {
+            schedule_metadata_observation(
+                Arc::clone(&diag),
+                Arc::new(watch),
+                exec_target_for_watch,
+                progress_for_watch,
+            );
+        }
         Ok(key.to_string())
     }
 
@@ -1402,6 +1678,74 @@ impl LspManager {
             .session_language_ids_for_project(project_path)
     }
 
+    /// 设置变更后**向受影响的活跃会话**推送 `workspace/didChangeConfiguration`。
+    ///
+    /// ## 为什么需要它（2026-12-08 实测）
+    ///
+    /// 我们声明 `didChangeConfiguration.dynamicRegistration: false` 后**从不发送**
+    /// 该通知，于是改任何设置都要重启会话（Java 重启 = 数十秒重新导入）。而 jdtls
+    /// 其实实现了它（`JDTLanguageServer.didChangeConfiguration` →
+    /// `Preferences.updateFrom(settings)`）—— 设置本可热更新。
+    ///
+    /// ## 收件人判定是数据驱动的
+    ///
+    /// 「哪些会话受影响」由 [`SettingsModel::touches`] 判定：变更载荷里出现该语言
+    /// 设置的任一祖先/后代键即受影响。**没有** `language_id == "java"` 分支（红线 15）。
+    ///
+    /// ## 失败必须可见
+    ///
+    /// 发送失败进会话诊断（与 stderr 同一证据宿主）—— 静默失败会让用户以为「设置生效了」
+    /// 而实际没有，这比报错更糟。
+    ///
+    /// 返回实际推送成功的会话数（供调用方与测试断言收件人集合）。
+    pub fn push_settings_change(&self, project_path: &str, changed: &serde_json::Value) -> usize {
+        let mut delivered = 0usize;
+        for language_id in self
+            .session_store
+            .session_language_ids_for_project(project_path)
+        {
+            let key = session_key(project_path, &language_id);
+            // 生效设置 = 插件默认 ← 用户覆盖 ← **本次改动**。
+            //
+            // 第三项不可省：`changed` 是「用户刚改的值」，而前两层读的是**已落盘**的
+            // 配置。少了它，推送的就是旧值 —— 用户点开开关、服务器收到的却是关闭
+            //（历史事故：`changed` 只参与「受影响」判定，从不进载荷）。
+            let model = self.settings_model_for(&language_id);
+            let effective = crate::lsp::settings_model::deep_merge(&model.effective(), changed);
+            if !settings_touch_effective(&model.effective(), changed) {
+                continue;
+            }
+
+            let payload = serde_json::json!({ "settings": effective });
+            let sent = self
+                .session_store
+                .with_session(&key, |session| {
+                    session
+                        .send_notification_raw("workspace/didChangeConfiguration", payload.clone())
+                })
+                .map(|r| r.is_ok())
+                .unwrap_or(false);
+            if sent {
+                delivered += 1;
+                log::info!(
+                    "[LSP] Pushed didChangeConfiguration to {project_path}:{language_id} \
+                     ({} top-level section(s) affected)",
+                    changed.as_object().map_or(0, serde_json::Map::len)
+                );
+            } else {
+                // 失败进证据宿主：静默失败会让用户以为设置生效了。
+                self.attempt_diag.with(&key, |diag| {
+                    diag.push_line_from(
+                        crate::lsp::types::LogSource::Lifecycle,
+                        "warn",
+                        "failed to push workspace/didChangeConfiguration to the live session",
+                    );
+                });
+            }
+        }
+        delivered
+    }
+
     /// Stop every active session for a project (keeps profile cache).
     pub fn stop_all_sessions_for_project(self: &Arc<Self>, project_path: &str) {
         // 停止全部 = 「下次重新试」：没有会话对象的失败记录一并清掉。
@@ -1488,6 +1832,42 @@ mod tests {
     use crate::lsp::session::status::LspSessionStatus;
     use crate::lsp::session::testing::{live_stub_session, LiveReader, RecordingTransport};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// AC3：收件人判定必须是**数据驱动**的 —— 命中生效设置的会话才推送。
+    ///
+    /// 三条腿（都在纯函数上断言，不依赖 Tauri 运行时）：
+    /// 1. 变更键与生效设置键相交 ⇒ 受影响；
+    /// 2. 无关键 ⇒ 不受影响（否则所有会话都被广播）；
+    /// 3. 空变更 ⇒ 不命中任何会话。
+    #[test]
+    fn settings_touch_effective_is_data_driven() {
+        let effective = serde_json::json!({
+            "java": { "format": { "tabSize": 4 } },
+            "editor": { "tabSize": 2 }
+        });
+
+        // 1) 相交 ⇒ 受影响（叶子 / 整段两种形态都覆盖）
+        assert!(settings_touch_effective(
+            &effective,
+            &serde_json::json!({ "java": { "format": { "tabSize": 8 } } })
+        ));
+        assert!(settings_touch_effective(
+            &effective,
+            &serde_json::json!({ "editor": {} })
+        ));
+
+        // 2) 无关键 ⇒ 不受影响
+        assert!(
+            !settings_touch_effective(&effective, &serde_json::json!({ "python": {} })),
+            "无关 section 不得被判定为受影响（否则所有会话都被推送）"
+        );
+
+        // 3) 空变更 ⇒ 不命中（避免「改空对象就广播」）
+        assert!(!settings_touch_effective(
+            &effective,
+            &serde_json::json!({})
+        ));
+    }
 
     #[test]
     fn test_session_key() {
@@ -2160,6 +2540,81 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         predicate()
+    }
+
+    /// AC3（真实消费点）：推送载荷必须**包含用户刚改的值**。
+    ///
+    /// 历史缺陷：`changed` 只参与「受影响」判定，载荷取的是**已落盘**的生效值 ——
+    /// 于是用户把开关打开、jdtls 收到的仍是关闭。纯函数测试全绿，功能方向相反。
+    ///
+    /// 本测试用桩会话接住真实报文，断言 `workspace/didChangeConfiguration` 的
+    /// `settings.java.references.includeDecompiledSources` 等于用户改动值。
+    #[test]
+    fn settings_push_payload_carries_the_new_value() {
+        let manager = Arc::new(LspManager::new_default());
+        let transport = Arc::new(RecordingTransport::default());
+        let (session, writer_rx, _reader) =
+            crate::lsp::session::testing::live_stub_session_with_writer(
+                Arc::clone(&transport) as Arc<dyn LspTransport>,
+                TEST_PROJECT,
+                TEST_LANG,
+                TEST_SERVER,
+            );
+        manager
+            .session_store
+            .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+
+        let delivered = manager.push_settings_change(
+            TEST_PROJECT,
+            &serde_json::json!({
+                "java": { "references": { "includeDecompiledSources": true } }
+            }),
+        );
+        assert_eq!(delivered, 1, "受影响的活跃会话必须收到推送");
+
+        let msg = writer_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("必须发出 didChangeConfiguration");
+        let lsp_server::Message::Notification(notif) = msg else {
+            panic!("expected notification, got {msg:?}");
+        };
+        assert_eq!(notif.method, "workspace/didChangeConfiguration");
+        assert_eq!(
+            notif.params["settings"]["java"]["references"]["includeDecompiledSources"],
+            serde_json::json!(true),
+            "载荷必须是**用户刚改的值**，不是已落盘的旧值"
+        );
+    }
+
+    /// AC3 反向腿：**有已声明设置根**的会话，收到无关 section 的变更时不推送。
+    ///
+    /// 用 java 会话（插件声明了 `java.*` 设置根 ⇒ 生效设置非空）才能区分「无关」与
+    /// 「不知道」：gopls / rust-analyzer 没有声明设置根，那种情况按设计**必须**推送
+    ///（见 `settings_touch_effective` 的文档）。
+    #[test]
+    fn settings_push_skips_sessions_whose_known_roots_do_not_match() {
+        let manager = Arc::new(LspManager::new_default());
+        let transport = Arc::new(RecordingTransport::default());
+        let (session, writer_rx, _reader) =
+            crate::lsp::session::testing::live_stub_session_with_writer(
+                Arc::clone(&transport) as Arc<dyn LspTransport>,
+                TEST_PROJECT,
+                "java",
+                "jdtls",
+            );
+        manager
+            .session_store
+            .insert(session_key(TEST_PROJECT, "java"), session);
+
+        let delivered = manager.push_settings_change(
+            TEST_PROJECT,
+            &serde_json::json!({ "python": { "analysis": {} } }),
+        );
+        assert_eq!(delivered, 0, "已声明根不含 python ⇒ 不得推送");
+        assert!(
+            writer_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "未受影响的会话不得收到任何报文"
+        );
     }
 
     /// T0-3（审计 lifecycle #3 / orchestration §3）：关闭必须与创建共用 per-key 门。

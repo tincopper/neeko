@@ -553,6 +553,20 @@ pub struct LspSettings {
     /// 缺字段回落 `auto`（老 config.json 向后兼容）。
     #[serde(default = "default_import_strategy")]
     pub import_strategy: String,
+    /// **服务器设置覆盖**：`{ "<languageId>": <settings 子树> }`（自由形状）。
+    ///
+    /// 形状之所以自由：每个服务器的设置树不同（`java.references.*` /
+    /// `rust-analyzer.*` / `gopls.*`），用强类型字段描述它们只能得到一堆
+    /// `Option<Value>` —— 那正是「按语言开洞」的变体，不如直接当数据。
+    ///
+    /// **它是服务器设置的第二层（用户覆盖）的唯一事实源**：
+    ///
+    /// - 写入：前端设置面板（`LspPanel` 按 [`LspServerSettingSpec`] 表写对应路径）；
+    /// - 读取：`LspManager::user_settings_override` 在会话创建与设置推送时取用。
+    ///
+    /// 缺字段回落空对象（老 config.json 向后兼容，等价于「无用户覆盖」）。
+    #[serde(default)]
+    pub server_settings: serde_json::Value,
 }
 
 fn default_auto_start() -> String {
@@ -574,6 +588,7 @@ impl Default for LspSettings {
             deactivate_stop_minutes: default_deactivate_minutes(),
             custom_servers: Vec::new(),
             import_strategy: default_import_strategy(),
+            server_settings: serde_json::json!({}),
         }
     }
 }

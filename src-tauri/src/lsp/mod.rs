@@ -25,11 +25,15 @@ pub mod plugin_manager;
 pub mod preauth;
 pub mod process;
 pub mod profile;
+/// 服务器写回项目元数据的观测（只读，不改写用户仓库）。
+pub mod project_metadata;
 pub mod server_request;
 pub mod session;
 /// Session assembly port (transport + live session construction).
 pub mod session_factory;
 pub mod session_store;
+/// LSP 设置的三层模型与两条通道的取值逻辑（红线 14 的 `workspace/configuration` 实现）。
+pub mod settings_model;
 /// 「在哪执行」的唯一事实源：探测 / 启动 / 安装共用（P2a）。
 pub(crate) mod spawn_spec;
 pub mod symbol;

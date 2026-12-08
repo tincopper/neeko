@@ -65,6 +65,19 @@ export interface LspConfig {
    * 功能时逐字一致（design §6 G5）。缺字段回落 `true`（老 config.json 向后兼容）。
    */
   hierarchyGutter: boolean;
+  /**
+   * 服务器设置覆盖：`{ "<languageId>": <设置子树> }`（自由形状）。
+   *
+   * **它是「用户覆盖」层的唯一事实源**：设置面板按
+   * `features/settings/components/lspServerSettings.ts` 的 spec 表写入对应路径，
+   * 后端 `LspSettings.serverSettings` 读同一棵树。两侧同键是「设置能生效」的
+   * 结构性前提（历史上面板写 `includeDecompiledReferences`、后端读
+   * `projectSettings`，用户的改动永远进不了会话）。
+   *
+   * 形状自由是有意的：每个服务器的设置树不同，强类型化只会得到一堆
+   * `Option<Value>`。缺字段回落 `{}`（老 config.json 向后兼容）。
+   */
+  serverSettings: Record<string, unknown>;
 }
 
 /**

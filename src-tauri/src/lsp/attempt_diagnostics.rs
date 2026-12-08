@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::lsp::session::{iso_timestamp_now, LogRingBuffer};
-use crate::lsp::types::{LspAttemptOutcome, LspServerLogEntry};
+use crate::lsp::types::{LogSource, LspAttemptOutcome, LspServerLogEntry};
 
 /// 内联进失败消息的证据尾部上限（红线 4：单次命令 / 事件载荷 ≤ 2MB 的保守预算）。
 pub(crate) const TAIL_INLINE_MAX_BYTES: usize = 2 * 1024;
@@ -43,19 +43,32 @@ impl AttemptDiagnostics {
     }
 
     /// 追加一行**证据**（stderr 泵 / 探测判据 / 记账路径共用）。不写终态。
+    ///
+    /// 缺省域为 [`LogSource::Protocol`]：既有调用点里探针 / 装配 / 安装结果都是
+    /// 协议层事实。**服务器自己说的话**必须走 [`Self::push_line_from`] 并声明
+    /// [`LogSource::ServerInternal`] —— 域由写入方声明，不从文本反推。
     pub(crate) fn push_line(&self, level: &str, message: &str) {
+        self.push_line_from(LogSource::Protocol, level, message);
+    }
+
+    /// 带来源域的证据写入（判定发生在**写入点**：只有写入方知道这行是谁说的）。
+    pub(crate) fn push_line_from(&self, source: LogSource, level: &str, message: &str) {
         if let Ok(mut log) = self.log.lock() {
             log.push(LspServerLogEntry {
                 timestamp: iso_timestamp_now(),
                 level: level.to_string(),
                 message: message.to_string(),
+                source,
             });
         }
     }
 
     /// 写终态失败。**同时把 message 追加进 log**（消息与日志同源，避免两处文案漂移）。
+    ///
+    /// 终态是**客户端的结论**（不是服务器说的话）⇒ 归 `Lifecycle`：它可操作，
+    /// 必须进顶层而不是被折叠。
     pub(crate) fn record_failure(&self, message: &str) {
-        self.push_line("error", message);
+        self.push_line_from(LogSource::Lifecycle, "error", message);
         if let Ok(mut outcome) = self.outcome.lock() {
             *outcome = Some(LspAttemptOutcome {
                 status: "error".to_string(),
@@ -158,6 +171,25 @@ mod tests {
 
     const KEY: &str = "/tmp/proj:go";
     const PROJECT: &str = "/tmp/proj";
+
+    /// 服务器自述（stderr / `window/logMessage`）一律归 `ServerInternal`：
+    /// 它们的 `level` 只能靠文本猜（stderr 无结构化字段），更不该冒充客户端结论。
+    ///
+    /// 这条护栏盯的是**域归属**而不是某个调用点：`push_line_from` 是唯一带域入口，
+    /// `push_line` 的缺省域必须保持 `Protocol`（客户端自己的协议层事实）。
+    #[test]
+    fn server_voice_uses_server_internal_domain() {
+        let store = AttemptDiagnosticsStore::new();
+        let diag = store.begin(KEY, PROJECT);
+
+        diag.push_line_from(LogSource::ServerInternal, "error", "Eclipse internal boom");
+        diag.push_line("warn", "probe refused to answer");
+
+        let entries = diag.snapshot_logs(0, 0);
+        assert_eq!(entries[0].source, LogSource::ServerInternal);
+        assert_eq!(entries[0].level, "error", "域与 level 正交，不得降级");
+        assert_eq!(entries[1].source, LogSource::Protocol);
+    }
 
     /// AC7 重置语义：新一次尝试（新条目）不得混入上一次的输出与终态。
     #[test]
@@ -308,5 +340,34 @@ mod tests {
         let tail = mb.tail_inline(64).expect("non-empty tail");
         assert!(tail.len() <= 64, "内联 tail 必须受上限约束: {}", tail.len());
         assert!(tail.chars().all(|c| c == '宽'), "不得撕裂多字节字符");
+    }
+
+    /// 红线 4：新增 `source` 字段会增大单条 JSON —— 常量 `LOG_ENTRY_JSON_MAX_BYTES`
+    /// 是对该上界的**手工估算**，估算与真实序列化一旦漂移，`LSP_SERVER_LOGS_MAX_BYTES`
+    /// 的编译期断言就失去意义（它比较的是两个常量）。本测试用**最坏形态的真实序列化**
+    /// 长度把这个估算钉住。
+    ///
+    /// 最坏形态：4KB 内容全为控制字符（`\x01` → `\u0001` 转义 6×）+ 三个域里线上名
+    /// 最长的那个（`server-internal`，15 字符）+ 最长时间戳与 level 词。
+    #[test]
+    fn worst_case_entry_json_stays_within_declared_bound() {
+        use crate::lsp::session::{LOG_ENTRY_JSON_MAX_BYTES, LOG_LINE_MAX_BYTES};
+
+        let mut buffer = crate::lsp::session::LogRingBuffer::new();
+        buffer.push(LspServerLogEntry {
+            timestamp: "1796724875".to_string(), // 10 位 epoch 秒（当前时间源）
+            level: "error".to_string(),
+            message: "\u{1}".repeat(LOG_LINE_MAX_BYTES),
+            source: LogSource::ServerInternal,
+        });
+
+        let entries = buffer.snapshot(0, 0);
+        assert_eq!(entries.len(), 1);
+        let real = serde_json::to_string(&entries[0]).expect("serialize").len() + 1;
+        assert!(
+            real <= LOG_ENTRY_JSON_MAX_BYTES,
+            "真实序列化 {real} 超过常量上限 {LOG_ENTRY_JSON_MAX_BYTES} —— \
+             新增字段后必须重新计量该常量，否则红线 4 的编译期断言变成同义反复"
+        );
     }
 }

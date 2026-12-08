@@ -27,12 +27,10 @@ export interface LspServerInfo {
   outcome?: LspAttemptOutcome;
 }
 
-/** One stderr / log line from an LSP server process. camelCase from Rust. */
-export interface LspServerLogEntry {
-  timestamp: string;
-  level: 'debug' | 'info' | 'warn' | 'error' | string;
-  message: string;
-}
+// 日志条目的线上契约定义在 `shared/types/lspLog`（消费方跨 `shared` 与 `features` 两层，
+// 放这里会让 `shared/` 反向依赖 `features/`）。此处 re-export，既有导入路径不变。
+export type { LspLogSource, LspServerLogEntry } from '@/shared/types/lspLog';
+export { LSP_LOG_DEFAULT_SOURCE } from '@/shared/types/lspLog';
 
 /** Root-marker detection result (no server spawn). camelCase from Rust serde. */
 export interface DetectedLanguage {

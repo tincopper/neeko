@@ -245,6 +245,21 @@ export function lspApplySettings(): Promise<LspExtensionMapEntryDto[]> {
 }
 
 /**
+ * 把设置变更推送给**受影响的**活跃会话（`workspace/didChangeConfiguration`）。
+ *
+ * 返回收到推送的会话数：`> 0` = 已热更新；`0` = 没有活跃会话受影响（改动会在
+ * 下次会话创建时生效，不需要用户手动重启 —— 但 UI 仍应如实说明）。
+ *
+ * 收件人判定是后端数据驱动的（变更键 vs 该语言生效设置），前端不按语言分流。
+ */
+export function lspPushSettingsChange(
+  projectPath: string,
+  changed: Record<string, unknown>,
+): Promise<number> {
+  return lspInvoke<number>('lsp_push_settings_change', { projectPath, changed });
+}
+
+/**
  * Read a file that was returned as a definition target (pre-authorized by the
  * backend when the definition response was served). Required for targets that
  * live outside the project root, which `read_file_content` refuses to serve.

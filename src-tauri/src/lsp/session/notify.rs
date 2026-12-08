@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::super::attempt_diagnostics::AttemptDiagnostics;
 use super::super::diag_bus::{DiagnosticBus, DiagnosticEvent};
 use super::super::transport::{LspTransport, ProgressKind};
+use super::super::types::LogSource;
 use super::lifecycle::Lifecycle;
 use super::publish_status;
 use super::status::LspSessionStatus;
@@ -38,7 +39,15 @@ pub(super) fn handle_log_message_notification(
         if trimmed.is_empty() {
             continue;
         }
-        log.push_line(level, &format!("[{server_name}] {trimmed}"));
+        // 域由**写入方**声明：本函数是「服务器自己说的话」的唯一入口
+        // （`window/logMessage` 的 MessageType 只是服务器自评）。折叠成
+        // `server-internal` 后，Eclipse/m2e 内部异常不再冒充用户错误 ——
+        // 但证据一条不少（level 保留原值，折叠只在渲染侧）。
+        log.push_line_from(
+            LogSource::ServerInternal,
+            level,
+            &format!("[{server_name}] {trimmed}"),
+        );
     }
 }
 
@@ -640,6 +649,60 @@ mod tests {
         let entries = log.snapshot_logs(50, 0);
         let levels: Vec<&str> = entries.iter().map(|e| e.level.as_str()).collect();
         assert_eq!(levels, ["error", "warn", "info", "info"]);
+    }
+
+    /// AC2：`window/logMessage` 是「服务器自己说的话」的唯一入口 ⇒ 域必须是
+    /// `server-internal`，而 `level` 仍保留服务器自评（两维正交）。
+    ///
+    /// 这条护栏盯的是**事故本身**：Eclipse/m2e 的 code 964 就是以 `MessageType.Error`
+    /// 发出来的，若域标成 `protocol`，它会重新冒充用户错误。
+    #[test]
+    fn log_message_is_tagged_server_internal_without_downgrading_level() {
+        let log = Arc::new(AttemptDiagnostics::new("/p"));
+        handle_log_message_notification(
+            &serde_json::json!({
+                "type": 1,
+                "message": "Failed to add classpath entry for generated source folder annotations"
+            }),
+            "jdtls",
+            &log,
+        );
+        let entries = log.snapshot_logs(50, 0);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].source,
+            LogSource::ServerInternal,
+            "服务器自述必须归 server-internal（否则折叠失效，内部异常重新冒充用户错误）"
+        );
+        assert_eq!(
+            entries[0].level, "error",
+            "域与 level 正交：不得用降级 level 实现折叠"
+        );
+    }
+
+    /// AC2 的反向腿：客户端自己的结论（终态失败）归 `lifecycle`，必须进顶层。
+    #[test]
+    fn terminal_failure_is_lifecycle_not_server_internal() {
+        let log = Arc::new(AttemptDiagnostics::new("/p"));
+        log.record_failure("LSP initialization: no response received");
+
+        let entries = log.snapshot_logs(50, 0);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].source,
+            LogSource::Lifecycle,
+            "客户端结论可操作，不得被折叠进 server-internal"
+        );
+    }
+
+    /// AC2 的第二条腿：通用证据写入（探针 / 装配）缺省归 `protocol`。
+    #[test]
+    fn plain_evidence_defaults_to_protocol() {
+        let log = Arc::new(AttemptDiagnostics::new("/p"));
+        log.push_line("warn", "jdtls --version refused to answer: boom");
+
+        let entries = log.snapshot_logs(50, 0);
+        assert_eq!(entries[0].source, LogSource::Protocol);
     }
 
     #[test]

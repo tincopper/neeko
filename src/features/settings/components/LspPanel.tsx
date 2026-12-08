@@ -5,7 +5,7 @@ import {
   applyBackendExtensionMap,
   toExtensionMapEntry,
 } from '@/features/lsp/api/languageMap';
-import { lspGetExtensionMap } from '@/features/lsp/api/lspApi';
+import { lspGetExtensionMap, lspPushSettingsChange } from '@/features/lsp/api/lspApi';
 import { useLspStore } from '@/features/lsp/store/lspStore';
 import type {
   AppConfig,
@@ -13,6 +13,7 @@ import type {
   LspConfig,
   LspImportStrategy,
 } from '@/features/settings/types';
+import { useProjectStore } from '@/shared/store/projectStore';
 import { Separator, Switch, ToggleGroup, ToggleGroupItem } from '@/ui';
 
 import LspCustomServersSection from './LspCustomServersSection';
@@ -23,6 +24,13 @@ import {
   IMPORT_STRATEGY_OPTIONS,
   type ServerDraftForm,
 } from './lspServerDraft';
+import {
+  LSP_SERVER_SETTING_SPECS,
+  readSpecValue,
+  specChangePayload,
+  writeSpecValue,
+  type LspServerSettingSpec,
+} from './lspServerSettings';
 import SettingRow from './SettingRow';
 
 interface LspPanelProps {
@@ -48,9 +56,11 @@ const LspPanel: React.FC<LspPanelProps> = ({ config, onConfigChange }) => {
       ...(config.lsp ?? {}),
       importStrategy: config.lsp?.importStrategy ?? 'auto',
       customServers: config.lsp?.customServers ?? [],
+      serverSettings: config.lsp?.serverSettings ?? {},
     }),
     [config.lsp],
   );
+  const activeProjectPath = useProjectStore((s) => s.activeProject?.path ?? null);
   const [draft, setDraft] = useState<ServerDraftForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -63,6 +73,40 @@ const LspPanel: React.FC<LspPanelProps> = ({ config, onConfigChange }) => {
       await refreshFrontendExtensionMap();
     },
     [config, onConfigChange],
+  );
+
+  /**
+   * 写一条**服务器设置**：落盘（`lsp.serverSettings`）→ 推给活跃会话。
+   *
+   * 两步都走同一条 spec 路径（`writeSpecValue` / `specChangePayload`），因此
+   * 「存到哪」与「推什么」不可能分叉。顺序是**先落盘再推送**：推送失败不该让
+   * 设置丢失（下次会话创建仍会读到新值）。
+   */
+  const applyServerSetting = useCallback(
+    async (spec: LspServerSettingSpec, value: boolean) => {
+      setSaving(true);
+      setError(null);
+      try {
+        await persistLsp({
+          ...lsp,
+          serverSettings: writeSpecValue(lsp.serverSettings, spec, value),
+        });
+        const projectPath = activeProjectPath;
+        if (!projectPath) return;
+        try {
+          await lspPushSettingsChange(projectPath, specChangePayload(spec, value));
+        } catch (e) {
+          // 推送失败不是保存失败：设置已落盘，下次会话创建仍会生效。
+          console.warn('[LSP] Failed to push settings change to live sessions:', e);
+        }
+      } catch (e) {
+        setError(String(e));
+        console.error('[LSP] Failed to save settings:', e);
+      } finally {
+        setSaving(false);
+      }
+    },
+    [lsp, persistLsp, activeProjectPath],
   );
 
   const patchLsp = useCallback(
@@ -161,6 +205,17 @@ const LspPanel: React.FC<LspPanelProps> = ({ config, onConfigChange }) => {
           onCheckedChange={(checked) => void patchLsp({ hierarchyGutter: checked })}
         />
       </SettingRow>
+
+      {LSP_SERVER_SETTING_SPECS.map((spec) => (
+        <SettingRow key={spec.id} title={spec.label} description={spec.description}>
+          <Switch
+            aria-label={spec.label}
+            checked={readSpecValue(lsp.serverSettings, spec)}
+            disabled={saving}
+            onCheckedChange={(checked) => void applyServerSetting(spec, checked)}
+          />
+        </SettingRow>
+      ))}
 
       <SettingRow
         title="Idle stop after switch"

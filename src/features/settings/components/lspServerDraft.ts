@@ -13,6 +13,7 @@ export const DEFAULT_LSP: LspConfig = {
   customServers: [],
   importStrategy: 'auto',
   hierarchyGutter: true,
+  serverSettings: {},
 };
 
 export const AUTO_START_OPTIONS: { value: LspAutoStart; label: string }[] = [

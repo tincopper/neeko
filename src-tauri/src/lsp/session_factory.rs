@@ -34,6 +34,10 @@ pub(crate) struct SessionBuildRequest<'a> {
     pub(crate) exec_target: ExecTarget,
     /// 本次尝试的诊断句柄（与 `transport` 同构：装配前先取，装配失败也要回写）。
     pub(crate) diagnostics: Arc<AttemptDiagnostics>,
+    /// 该会话的**生效设置**（三层合并结果）。`workspace/configuration` 的唯一数据源
+    /// （红线 14：声明即契约）。按值传：会话持有自己的一份快照，运行时覆盖后续
+    /// 经 `didChangeConfiguration` 推送，不共享可变状态。
+    pub(crate) settings: crate::lsp::settings_model::SettingsModel,
 }
 
 /// 会话装配端口。生产实现见 [`IpcSessionFactory`]。
@@ -85,6 +89,7 @@ impl SessionFactory for IpcSessionFactory {
                 diag_bus: request.diag_bus,
                 transport: request.transport,
                 diagnostics: request.diagnostics,
+                settings: request.settings,
             },
         )
         .map_err(|e| AppError::Lsp(e.to_string()))

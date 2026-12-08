@@ -19,9 +19,9 @@ pub(crate) use instance::{emit_session_error, publish_status, LspSession, Sessio
 pub(crate) use log_ring_buffer::LogRingBuffer;
 // 单条 JSON 上界：manager 的 IPC 预算以它为编译期下界（见 `LSP_SERVER_LOGS_MAX_BYTES`）。
 pub(crate) use log_ring_buffer::LOG_ENTRY_JSON_MAX_BYTES;
-// 环上限仅供测试断言（生产消费点经 `LogRingBuffer` 自持该常量）。
+// 环上限 / 单行上限仅供测试断言（生产消费点经 `LogRingBuffer` 自持这些常量）。
 #[cfg(test)]
-pub(crate) use log_ring_buffer::LOG_RING_MAX_BYTES;
+pub(crate) use log_ring_buffer::{LOG_LINE_MAX_BYTES, LOG_RING_MAX_BYTES};
 pub(crate) use request::do_send_request;
 #[cfg(test)]
 pub(crate) use request::PendingSender;

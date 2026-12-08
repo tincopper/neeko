@@ -170,12 +170,14 @@ fn entry_json_bytes(entry: &LspServerLogEntry) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::types::LogSource;
 
     fn entry(message: &str) -> LspServerLogEntry {
         LspServerLogEntry {
             timestamp: "2026-10-11T00:00:00Z".to_string(),
             level: "info".to_string(),
             message: message.to_string(),
+            source: LogSource::Protocol,
         }
     }
 

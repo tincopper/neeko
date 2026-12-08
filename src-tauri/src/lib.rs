@@ -487,6 +487,7 @@ macro_rules! neeko_invoke_handler {
             $crate::lsp::commands::lsp_get_extension_map,
             $crate::lsp::commands::lsp_get_extension_conflicts,
             $crate::lsp::commands::lsp_apply_settings,
+            $crate::lsp::commands::lsp_push_settings_change,
             $crate::lsp::commands::lsp_resolve_language,
             // ── dap ──────────────────────────────────────────────────────────
             $crate::dap::commands::dap_list_configs,

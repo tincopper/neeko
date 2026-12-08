@@ -26,6 +26,10 @@ pub struct ServerRequestCtx<'a> {
     pub language_id: &'a str,
     /// 转发面 —— 只有它碰 Tauri 运行时。
     pub transport: &'a dyn LspTransport,
+    /// 该会话的**生效设置**（三层合并结果）。
+    ///
+    /// `workspace/configuration` 的唯一数据源（红线 14：声明即契约）。
+    pub settings: &'a crate::lsp::settings_model::SettingsModel,
 }
 
 /// Build a client Response for a server-initiated LSP request.
@@ -39,14 +43,22 @@ pub fn respond_to_server_request(req: &Request, ctx: &ServerRequestCtx<'_>) -> R
             Response::new_ok(req.id.clone(), Value::Null)
         }
         "workspace/configuration" => {
-            let n = req
+            // 红线 14：声明了 `workspace.configuration: true` 就必须**真答**。
+            //
+            // 取值语义全在 [`crate::lsp::settings_model`]：三层合并 + 按点分 section 下钻。
+            // 关键一点：取不到 ⇒ `null`，**不得** `{}` —— 空对象会被服务器当成
+            // 「用户显式设为空」，覆盖它自己的默认值（jdtls 的
+            // `Preferences.updateFrom` 就是按 map 键存在与否判定的）。
+            let items = req
                 .params
                 .get("items")
                 .and_then(|i| i.as_array())
-                .map(|a| a.len())
-                .unwrap_or(0);
-            let configs: Vec<Value> = (0..n).map(|_| json!({})).collect();
-            Response::new_ok(req.id.clone(), configs)
+                .cloned()
+                .unwrap_or_default();
+            Response::new_ok(
+                req.id.clone(),
+                crate::lsp::settings_model::configuration_response(ctx.settings, &items),
+            )
         }
         // 服务端请客户端落一个 WorkspaceEdit（典型来源：codeAction 的 command 执行后、
         // 或 source.organizeImports）。转发给前端编辑，**不能**回 MethodNotFound ——
@@ -141,8 +153,13 @@ mod tests {
             project_path: "/proj",
             language_id: "go",
             transport,
+            settings: &EMPTY_SETTINGS,
         }
     }
+
+    /// 测试默认：三层皆空 ⇒ 所有 section 都取不到 ⇒ 应答全是 `null`。
+    static EMPTY_SETTINGS: std::sync::LazyLock<crate::lsp::settings_model::SettingsModel> =
+        std::sync::LazyLock::new(crate::lsp::settings_model::SettingsModel::default);
 
     #[test]
     fn should_return_null_ok_when_work_done_progress_create() {
@@ -207,8 +224,12 @@ mod tests {
         assert_eq!(t.take_apply_edits(), vec![Value::Null]);
     }
 
+    /// AC2：空设置模型下每个 section 都取不到 ⇒ 应答全是 `null`。
+    ///
+    /// **不能回 `{}`**：空对象会被服务器当成「用户显式设为空」，覆盖它自己的默认值
+    ///（jdtls 的 `Preferences.updateFrom` 按 map 键存在与否判定）。
     #[test]
-    fn should_return_empty_configs_matching_items_when_workspace_configuration() {
+    fn workspace_configuration_answers_null_for_unknown_sections() {
         let t = CapturingTransport::default();
         let r = req(
             "workspace/configuration",
@@ -220,8 +241,46 @@ mod tests {
         let result = resp.result.expect("ok result");
         let arr = result.as_array().expect("array of configs");
         assert_eq!(arr.len(), 2);
-        assert_eq!(arr[0], json!({}));
-        assert_eq!(arr[1], json!({}));
+        assert_eq!(arr[0], Value::Null);
+        assert_eq!(arr[1], Value::Null);
+    }
+
+    /// AC2（真实消费点）：已知 section 必须回**生效值**，而不是桩的 `{}`。
+    ///
+    /// 这是红线 14 的正向证据 —— `workspace.configuration: true` 的声明只有在
+    /// 这条路径真的答出用户设置时才成立。
+    #[test]
+    fn workspace_configuration_answers_effective_values_for_known_sections() {
+        let t = CapturingTransport::default();
+        let settings = crate::lsp::settings_model::SettingsModel {
+            plugin_default: json!({
+                "java": {
+                    "format": { "tabSize": 4 },
+                    "references": { "includeDecompiledSources": false }
+                }
+            }),
+            ..crate::lsp::settings_model::SettingsModel::default()
+        };
+        let r = req(
+            "workspace/configuration",
+            json!({"items": [
+                {"section": "java.format.tabSize", "scopeUri": "file:///proj"},
+                {"section": "java.references.includeDecompiledSources"},
+                {"section": "java.unknown"}
+            ]}),
+        );
+        let ctx = ServerRequestCtx {
+            workspace_folder_uri: None,
+            project_path: "/proj",
+            language_id: "java",
+            transport: &t,
+            settings: &settings,
+        };
+        let resp = respond_to_server_request(&r, &ctx);
+
+        assert!(resp.error.is_none());
+        let arr = resp.result.expect("ok result");
+        assert_eq!(arr, json!([4, false, null]));
     }
 
     #[test]

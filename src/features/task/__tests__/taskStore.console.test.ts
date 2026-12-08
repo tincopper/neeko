@@ -308,6 +308,116 @@ describe('task store console / run lifecycle', () => {
     expect(secondSession.output.match(/Stopping/g)?.length).toBe(1);
   });
 
+  it('should_fold_server_internal_logs_below_visible_ones_with_count', async () => {
+    // AC3 的**真实消费点**：折叠必须发生在 store → output 的渲染链上，
+    // 而不只是纯函数单测里。事故样本：jdtls 把 Eclipse/m2e 内部异常当 error 发出。
+    mockLspGetServerLogs.mockReset();
+    mockLspGetServerLogs.mockResolvedValue([
+      {
+        timestamp: '1',
+        level: 'error',
+        message: 'LSP initialization: no response received',
+        source: 'lifecycle',
+      },
+      {
+        timestamp: '2',
+        level: 'error',
+        message:
+          "Cannot nest 'hodor-register-embedded/target/generated-sources/annotations' inside 'target/generated-sources'",
+        source: 'server-internal',
+      },
+      { timestamp: '3', level: 'error', message: 'still running fine', source: 'protocol' },
+    ]);
+
+    await useTaskStore.getState().openLspLogConsole({
+      projectId: 'proj-1',
+      projectPath: '/tmp/proj',
+      languageId: 'java',
+      serverName: 'jdtls',
+    });
+
+    const output = useTaskStore.getState().consoleSessions[0].output;
+    const lifecycleAt = output.indexOf('no response received');
+    const protocolAt = output.indexOf('still running fine');
+    const foldHeaderAt = output.indexOf('另有 1 条服务器内部日志');
+    const internalAt = output.indexOf('Cannot nest');
+
+    expect(lifecycleAt).toBeGreaterThanOrEqual(0);
+    expect(protocolAt).toBeGreaterThanOrEqual(0);
+    expect(foldHeaderAt).toBeGreaterThan(protocolAt);
+    // 折叠段标题在前，条目紧随其后
+    expect(internalAt).toBeGreaterThan(foldHeaderAt);
+    // 不丢证据：内部条目仍在输出里（折叠 ≠ 隐藏）
+    expect(internalAt).toBeGreaterThanOrEqual(0);
+  });
+
+  it('should_append_explanation_after_known_noise_line_without_replacing_it', async () => {
+    // AC2/AC3：解释层必须发生在 store → output 的真实渲染链上，且**原文不丢**。
+    const raw =
+      'Java Model Exception: Error in Java Model (code 964): Cannot nest ' +
+      "'hodor-register-embedded/target/generated-sources/annotations' inside " +
+      "'hodor-register-embedded/target/generated-sources'";
+    mockLspGetServerLogs.mockReset();
+    mockLspGetServerLogs.mockResolvedValue([
+      { timestamp: '1', level: 'error', message: raw, source: 'server-internal' },
+    ]);
+
+    await useTaskStore.getState().openLspLogConsole({
+      projectId: 'proj-1',
+      projectPath: '/tmp/proj',
+      languageId: 'java',
+      serverName: 'jdtls',
+    });
+
+    const output = useTaskStore.getState().consoleSessions[0].output;
+    // 原文逐字保留（解释是追加，不是替换）
+    expect(output).toContain(raw);
+    // 解释紧随其后，且带缩进标记（视觉上属于上一行）
+    const rawAt = output.indexOf(raw);
+    const noteAt = output.indexOf('↳ 原因：');
+    expect(noteAt).toBeGreaterThan(rawAt);
+    expect(output).toContain('不影响编辑与调试');
+  });
+
+  it('should_leave_unknown_lines_byte_identical', async () => {
+    // AC3：未命中任何模式的行行为与改动前完全一致（不得因「不认识」而降级/加注）
+    mockLspGetServerLogs.mockReset();
+    mockLspGetServerLogs.mockResolvedValue([
+      { timestamp: '1', level: 'error', message: 'plain unknown line', source: 'protocol' },
+    ]);
+
+    await useTaskStore.getState().openLspLogConsole({
+      projectId: 'proj-1',
+      projectPath: '/tmp/proj',
+      languageId: 'rust',
+      serverName: 'rust-analyzer',
+    });
+
+    const output = useTaskStore.getState().consoleSessions[0].output;
+    expect(output).toContain('plain unknown line');
+    expect(output).not.toContain('↳');
+    expect(output).not.toContain('原因：');
+  });
+
+  it('should_not_render_fold_header_when_all_entries_are_visible', async () => {
+    mockLspGetServerLogs.mockReset();
+    mockLspGetServerLogs.mockResolvedValue([
+      { timestamp: '1', level: 'info', message: 'aaa first', source: 'protocol' },
+      { timestamp: '2', level: 'warn', message: 'bbb second', source: 'lifecycle' },
+    ]);
+
+    await useTaskStore.getState().openLspLogConsole({
+      projectId: 'proj-1',
+      projectPath: '/tmp/proj',
+      languageId: 'rust',
+      serverName: 'rust-analyzer',
+    });
+
+    const output = useTaskStore.getState().consoleSessions[0].output;
+    expect(output).not.toContain('服务器内部日志');
+    expect(output.indexOf('aaa first')).toBeLessThan(output.indexOf('bbb second'));
+  });
+
   it('should_open_lsp_log_console_tab_and_not_stop_process_on_close', async () => {
     mockLspGetServerLogs.mockReset();
     mockLspGetServerLogs.mockResolvedValue([

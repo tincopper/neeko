@@ -59,6 +59,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     customServers: [],
     importStrategy: 'auto',
     hierarchyGutter: true,
+    serverSettings: {},
   },
   favoriteBranches: {},
 };
@@ -106,6 +107,11 @@ export function mergeLspConfig(raw: unknown): LspConfig {
     // 缺字段 / 非布尔 → 默认开启（老 config.json 向后兼容）。
     hierarchyGutter:
       typeof o.hierarchyGutter === 'boolean' ? o.hierarchyGutter : base.hierarchyGutter,
+    // 缺字段 / 非对象 → 空对象（等价于「无用户覆盖」，老 config.json 向后兼容）。
+    serverSettings:
+      o.serverSettings && typeof o.serverSettings === 'object'
+        ? (o.serverSettings as Record<string, unknown>)
+        : base.serverSettings,
   };
 }
 

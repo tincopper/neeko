@@ -135,6 +135,32 @@ pub struct LspServerLogEntry {
     pub level: String,
     /// Raw log message line.
     pub message: String,
+    /// 证据来源域（[`LogSource`]）。**由写入方声明**，不从文本反推。
+    ///
+    /// 缺省 = `protocol`：既有写入点（探针 / 装配 / 安装）都是协议层事实，
+    /// 旧载荷无此字段时反序列化不得失败（`#[serde(default)]`）。
+    #[serde(default)]
+    pub source: LogSource,
+}
+
+/// 日志条目的来源域：**服务器的自评严重度（`level`）不是对用户的严重度**。
+///
+/// 事故（2026-12-08）：jdtls 把 Eclipse/m2e 的内部异常（如 Java Model code 964）
+/// 经 `window/logMessage` 以 `MessageType.Error` 发出，`level` 映射成 `error` 后
+/// 与「服务器起不来」在面板里长得一模一样 —— 用户无法从文本判断该不该管。
+///
+/// 域是**与 `level` 正交**的第二维：`level` 保留服务器自评严重度，域表达「这行是谁说的」。
+/// 禁止用「降级 level」实现折叠 —— 那会让证据在按 level 过滤时消失。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogSource {
+    /// 启动 / 握手 / 退出 / 重启预算 / 安装等**客户端可操作**的生命周期事实。
+    Lifecycle,
+    /// JSON-RPC 协议层事实（默认：既有写入点大多属此类）。
+    #[default]
+    Protocol,
+    /// 服务器自身的内部诊断（Eclipse/m2e 异常、反编译引擎噪音、`window/logMessage`）。
+    ServerInternal,
 }
 
 impl LspServerInfo {
@@ -471,11 +497,45 @@ mod tests {
             timestamp: "2026-07-29T00:00:00Z".into(),
             level: "warn".into(),
             message: "hello".into(),
+            source: LogSource::Protocol,
         };
         let v = serde_json::to_value(&entry).unwrap();
         assert_eq!(v["timestamp"], "2026-07-29T00:00:00Z");
         assert_eq!(v["level"], "warn");
         assert_eq!(v["message"], "hello");
+        assert_eq!(v["source"], "protocol");
+    }
+
+    /// AC1（向后兼容）：旧载荷无 `source` 字段时反序列化必须成功，并取缺省域。
+    ///
+    /// 缺省值定为 `protocol` 而非「未知」：既有写入点（探针 / 装配 / 安装）都是协议层
+    /// 事实，缺字段的老数据按同一语义读回才不会凭空多出一类「未知」条目。
+    #[test]
+    fn log_entry_without_source_deserializes_to_protocol() {
+        let legacy = serde_json::json!({
+            "timestamp": "2026-07-29T00:00:00Z",
+            "level": "error",
+            "message": "legacy line"
+        });
+        let entry: LspServerLogEntry =
+            serde_json::from_value(legacy).expect("旧载荷缺 source 不得反序列化失败");
+        assert_eq!(entry.source, LogSource::Protocol);
+    }
+
+    /// 三个域必须各自有稳定的线上词表（前端按它折叠；改名即破坏契约）。
+    #[test]
+    fn log_source_wire_names_are_stable() {
+        for (source, wire) in [
+            (LogSource::Lifecycle, "lifecycle"),
+            (LogSource::Protocol, "protocol"),
+            (LogSource::ServerInternal, "server-internal"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(source).unwrap(),
+                serde_json::json!(wire),
+                "来源域的线上名是跨端契约"
+            );
+        }
     }
 
     /// LSP spec 3.17：`Diagnostic.code` 为 number|string。三态序列化往返：

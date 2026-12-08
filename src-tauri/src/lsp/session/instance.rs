@@ -121,6 +121,8 @@ pub(crate) struct SessionPlumbing {
     pub(crate) transport: Arc<dyn LspTransport>,
     /// 本次尝试的键控诊断句柄（写只走句柄；证据宿主是身份键，不随会话存活变化）。
     pub(crate) diagnostics: Arc<AttemptDiagnostics>,
+    /// 该会话的生效设置（三层合并结果）。`workspace/configuration` 的唯一数据源。
+    pub(crate) settings: crate::lsp::settings_model::SettingsModel,
 }
 
 impl LspSession {
@@ -137,6 +139,7 @@ impl LspSession {
             diag_bus,
             transport,
             diagnostics,
+            settings,
         } = plumbing;
         let language_id = plugin.language_id.to_string();
         let server_name = plugin.server_binary.to_string();
@@ -329,7 +332,15 @@ impl LspSession {
                         };
                         log::warn!("[LSP][{} stderr] {}", stderr_name, trimmed);
                         // 证据写入身份键句柄（不随失败蒸发；生代隔离由句柄保证）。
-                        diag_pump.push_line(level, &trimmed);
+                        //
+                        // 域 = `ServerInternal`：**stderr 是服务器自己说的话**。它的
+                        // `level` 只能靠文本猜（没有结构化字段），所以更不该让它冒充
+                        // 客户端结论 —— Eclipse/m2e 的内部异常正是从这里冒出来的。
+                        diag_pump.push_line_from(
+                            crate::lsp::types::LogSource::ServerInternal,
+                            level,
+                            &trimmed,
+                        );
                     }
                 }
             })
@@ -348,6 +359,9 @@ impl LspSession {
         let lang_id_clone = language_id.clone();
         let server_name_reader = server_name.clone();
         let transport_clone = Arc::clone(&transport);
+        // 设置快照随 reader 线程走：`workspace/configuration` 在 reader 线程上应答，
+        // 而 `settings` 的所有权在本函数 —— 故在 spawn 前克隆一份（设置是小型 JSON）。
+        let settings_for_reader = settings.clone();
         let writer_for_reader = writer_tx.clone();
         let in_flight_progress: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let progress_tokens_reader = Arc::clone(&in_flight_progress);
@@ -448,6 +462,7 @@ impl LspSession {
                                         project_path: &pp_reader,
                                         language_id: &lang_id_clone,
                                         transport: &*transport_clone,
+                                        settings: &settings_for_reader,
                                     };
                                     let resp = crate::lsp::server_request::respond_to_server_request(
                                         req,
