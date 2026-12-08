@@ -1295,3 +1295,36 @@ test -e（无 stdout）在 OpenSSH 上先收 EOF，旧实现就此 break ⇒ 退
 ### Next Steps
 
 - 真机验收 AC3 / AC8
+
+
+## Session 547: SSH 终端：会话前缀从 tty 输入流改为 argv
+<!-- trellis-session: v=2 fp=7731b9c790ac4ab1 -->
+
+**Date**: 2026-12-08
+**Task**: SSH 终端：会话前缀从 tty 输入流改为 argv
+**Branch**: `main`
+
+### Summary
+
+request_shell() 之后 channel.data(前缀) 是往 tty 输入流写字节，交互式 shell 当用户键入回显（长命令还折成两遍），并与用户抢跑。改为 exec "$SHELL" -l -c <script>（与 WSL 的 bash -c 同形），脚本以 exec "$SHELL" -l -i 收尾。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a09c4041` | fix(ssh): start the remote shell from argv instead of typing into the tty |
+
+### Testing
+
+- [OK] cargo test: 3663 + 125 passed
+- [OK] 45/45 护栏通过
+- [OK] 变异验证：前缀加回结尾换行 ⇒ 2 条形态测试变红
+- [OK] 实测 VM：SID / COLORTERM / pwd 全部就位
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收 AC3 / AC8，然后 archive 任务
