@@ -1328,3 +1328,44 @@ request_shell() 之后 channel.data(前缀) 是往 tty 输入流写字节，交�
 ### Next Steps
 
 - 真机验收 AC3 / AC8，然后 archive 任务
+
+
+## Session 548: SSH 连接池：复用认证连接，12 次握手降到 1 次
+<!-- trellis-session: v=2 fp=acb19250debfbdea -->
+
+**Date**: 2026-12-08
+**Task**: SSH 连接池：复用认证连接，12 次握手降到 1 次
+**Branch**: `main`
+
+### Summary
+
+每条命令一次完整握手 ⇒ 打开项目 12 次握手 + 12 个 sshd 会话，累积到 64 个后 sshd 拒绝新连接。改为按 (host,port,user,auth) 复用连接、channel 级并发。热路径 325ms→8.9ms，打开项目 4s→220ms。
+
+### Main Changes
+
+- 新增 common/executor/ssh_pool.rs：ConnectionKey（含凭据）+ ConnectionPool + 进程级 shared()
+- ssh.rs 用 pool.acquire 替换每次建连；kill_for 去掉 Mutex 包裹
+- wait_from_watch 语义反转：命令结束不再 disconnect（共享连接），改为 touch，回收交给 sweep_idle
+- AuthMethod 加 Hash（两份重复定义都加）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `04ef0350` | perf(ssh): reuse authenticated connections across commands |
+| `e7aff14d` | docs(spec): record the SSH connection reuse contract |
+
+### Testing
+
+- [OK] cargo test: 3671 + 125 passed
+- [OK] cargo clippy --all-targets -D warnings 干净
+- [OK] 45/45 护栏通过
+- [OK] 端到端：冷 325ms / 热 8.9ms；打开项目 220ms 且只增 1 个会话；远端杀连接后自愈
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机重启 tauri dev 验证；旧二进制泄漏的残留会话需手工清理
