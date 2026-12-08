@@ -107,15 +107,31 @@ impl RemoteTerminalManager {
             )
             .await?;
 
-        // 请求 shell
-        channel.request_shell(true).await?;
-
-        // 切换到运行根并设置 COLORTERM 以启用 truecolor；同时把会话身份 export 给
-        // 这条 channel 的 shell（远端拿不到宿主 env，只能走 shell 前缀）。
-        // 统一复用 POSIX 单引号转义：远端路径允许空格 / 引号 / shell 元字符，
-        // 直接拼接会把「切目录」变成命令注入或静默落到 home。
-        let cd_cmd = crate::terminal::services::remote_shell_prefix(cwd, &id);
-        channel.data(cd_cmd.as_bytes()).await?;
+        // 用 `exec` 直接**以 argv 形态**起一个登录 shell，而不是 `request_shell()` 之后
+        // 往 tty 里写那行前缀。
+        //
+        // 为什么必须走 argv（与 WSL 的 `bash -c` 同一形态）：
+        //
+        // 1. **回显**：交互式 shell 会把 tty 输入流上的字节当作「用户键入」原样回显。
+        //    写进 `export …; cd …` 就等于让用户看着一行自己没敲过的命令（而且因为
+        //    readline 的分行处理，长命令会被折行成两遍）。
+        // 2. **时序竞争**：那行命令要等远端 shell 起来才被读走。用户抢在这之前打字，
+        //    字符会插进命令中间 —— 轻则 cd 失败，重则拼出一条谁也没写过的命令。
+        // 3. **终端状态**：argv 形态下 shell 一启动就在目标目录、env 已就位，第一帧
+        //    就是干净的提示符，不需要「先污染再清屏」这种补偿。
+        //
+        // 脚本内容见 `remote_shell_script`：export + cd + `exec "$SHELL" -l -i`。
+        let script = crate::terminal::services::remote_shell_script(cwd, &id);
+        channel
+            .exec(
+                true,
+                format!(
+                    "exec \"${{SHELL:-bash}}\" -l -c {}",
+                    crate::common::utils::command::local::quote_shell_arg(&script)
+                )
+                .as_bytes(),
+            )
+            .await?;
 
         // 创建 session 对象
         let terminal_session = TerminalSession {

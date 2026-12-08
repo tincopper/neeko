@@ -281,33 +281,104 @@ fn spawn_writer_listener(
 ///
 /// 抽成纯函数（无 IO）以便直测；`cwd` / id 都经统一 POSIX 转义，
 /// `cd` 失败立即退出，避免后续输入在错误目录执行。
+///
+/// **不带结尾换行**：它的消费方是 `exec "$SHELL" -l -c '<本函数>'`，脚本由 argv 送达，
+/// 不需要（也不该）以「一行输入」的形态出现。
 #[must_use]
 pub(crate) fn remote_shell_prefix(cwd: &str, session_id: &str) -> String {
     use crate::common::utils::command::local::quote_shell_arg;
     format!(
-        "export {}={}; export COLORTERM=truecolor; cd {} || exit 1\n",
+        "export {}={}; export COLORTERM=truecolor; cd {} || exit 1",
         crate::live_sessions::SESSION_ID_ENV,
         quote_shell_arg(session_id),
         quote_shell_arg(cwd)
     )
 }
 
+/// SSH 会话要执行的**完整 argv 脚本**（`exec "$SHELL" -l -c <它>`）。
+///
+/// 三件事必须在这里一次做完，且**不经 tty 输入流**：
+///
+/// 1. `export NEEKO_SESSION_ID` / `COLORTERM` —— 远端拿不到宿主 env，只能走 shell；
+/// 2. `cd <run root>` —— 会话的起点目录；
+/// 3. `exec "$SHELL" -i` —— 交给**交互式**登录 shell 接管这条 channel。
+///
+/// `-i` 不可省：`-c` 默认执行完就退出，少了 `-i` 会得到一个立即结束的终端。
+/// `exec` 不可省：留一层中间 shell 会吞掉 Ctrl-D / 作业控制 / 退出码。
+///
+/// 为什么整条走 argv 而不是「`request_shell()` 之后 `channel.data()`」：后者是往 tty
+/// **输入流**写字节，交互式 shell 会把它当用户键入**原样回显**，并且与用户抢跑
+/// （字符插进命令中间）。WSL 侧一直是 argv 形态（`bash -c`），SSH 侧此前不是。
+#[must_use]
+pub(crate) fn remote_shell_script(cwd: &str, session_id: &str) -> String {
+    format!(
+        "{}; exec \"${{SHELL:-bash}}\" -l -i",
+        remote_shell_prefix(cwd, session_id)
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::remote_shell_prefix;
+    use super::{remote_shell_prefix, remote_shell_script};
 
     #[test]
     fn remote_shell_prefix_quotes_cwd_and_session_id() {
         let script = remote_shell_prefix("/tmp/a b'c", "sid'quote");
         assert!(script.contains("export NEEKO_SESSION_ID='sid'\\''quote';"));
-        assert!(script.contains("cd '/tmp/a b'\\''c' || exit 1\n"));
+        assert!(script.contains("cd '/tmp/a b'\\''c' || exit 1"));
     }
 
     #[test]
     fn remote_shell_prefix_does_not_allow_extra_commands() {
         let script = remote_shell_prefix("/tmp/x; touch /tmp/pwned", "sid");
-        assert!(script.contains("cd '/tmp/x; touch /tmp/pwned' || exit 1\n"));
+        assert!(script.contains("cd '/tmp/x; touch /tmp/pwned' || exit 1"));
         assert_eq!(script.matches("touch /tmp/pwned").count(), 1);
+    }
+
+    /// 前缀**不带结尾换行**：它由 argv 送达（`-c '<script>'`），不是「往 tty 敲一行」。
+    ///
+    /// 旧实现带 `\n` 并写进 tty 输入流 —— 交互式 shell 把它当用户键入回显，用户会看到
+    /// 一行自己没敲过的命令（长命令还会因 readline 折行显示两遍）。
+    #[test]
+    fn the_prefix_carries_no_trailing_newline() {
+        let script = remote_shell_prefix("/tmp/x", "sid");
+        assert!(
+            !script.ends_with('\n'),
+            "argv 形态不得带结尾换行：{script:?}"
+        );
+        assert!(!script.contains('\n'), "单行脚本不得含换行：{script:?}");
+    }
+
+    /// 完整脚本以 `exec "$SHELL" -l -i` 收尾。
+    ///
+    /// `-i` 不可省：`-c` 执行完就退出，少了它终端会立即结束。
+    /// 形态必须是 argv（`exec`），否则中间那层 shell 会吞掉 Ctrl-D / 作业控制 / 退出码。
+    #[test]
+    fn the_script_hands_over_to_an_interactive_login_shell() {
+        let script = remote_shell_script("/srv/app", "sid");
+        assert!(
+            script.ends_with(r#"exec "${SHELL:-bash}" -l -i"#),
+            "必须以交互式登录 shell 收尾：{script:?}"
+        );
+        assert!(
+            script.starts_with("export NEEKO_SESSION_ID='sid'"),
+            "会话身份必须在同一脚本里 export：{script:?}"
+        );
+        assert!(script.contains("cd '/srv/app' || exit 1"), "{script:?}");
+    }
+
+    /// 回显问题的结构性判据：脚本只在 argv 里出现一次，**不经过 tty 输入流**。
+    ///
+    /// 这条测试钉的是「形态」而不是「有没有调用某个函数」——`remote_shell_script`
+    /// 的消费方只有 `remote.rs` 的 `channel.exec(...)`；一旦有人改回
+    /// `channel.data(script)`，脚本就会回到 tty 输入流并被回显。
+    #[test]
+    fn the_script_is_meant_for_argv_not_for_tty_input() {
+        let script = remote_shell_script("/srv/app", "sid");
+        assert!(
+            !script.contains('\n'),
+            "argv 脚本不得是多行（多行意味着它被当成逐行输入）：{script:?}"
+        );
     }
 }
 
