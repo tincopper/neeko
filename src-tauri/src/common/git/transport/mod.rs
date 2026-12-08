@@ -282,6 +282,25 @@ pub trait GitTransport: Send + Sync {
 
 // ── Shared helper ──────────────────────────────────────────────────────────
 
+/// 「这是不是 git 仓库」的**跨传输**守卫（`local::assert_git_repo` 的 transport 版）。
+///
+/// `local::assert_git_repo` 只探测**宿主机**文件系统，对 WSL / SSH 路径必然误判
+/// （路径不在本机）—— 它自己的文档注释也写明「Not for remote work trees」。
+/// 跨传输的调用方必须走这里：`GitTransport::is_git_repo` 按目标环境分派真实探测
+/// （Local → 宿主 `.git` 探测，WSL / SSH → 远端 `test -e <path>/.git`）。
+///
+/// 事故形态（2026-12）：`get_git_info` / `get_git_branch_info` 无条件调了
+/// `assert_git_repo_async`，于是**每一条**远程 / WSL 项目的 git 刷新都在宿主机上
+/// 判「不是 git 仓库」—— 远端仓库明明存在（`git rev-parse` 在 VM 里返回 true），
+/// 侧栏却永远拿不到分支，控制台只留一条 `Unknown error: not a git repository`。
+pub async fn ensure_git_repo(transport: &dyn GitTransport, work_dir: &str) -> Result<()> {
+    if transport.is_git_repo(work_dir).await {
+        Ok(())
+    } else {
+        anyhow::bail!("not a git repository: {work_dir}")
+    }
+}
+
 /// 拼 git argv：`-c k=v` 配置项在前，用户 args 在后。
 ///
 /// 纯函数，供 golden 测试钉住「迁移前逐字一致」的 argv 形态（尤其是**不**插入 `--`，

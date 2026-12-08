@@ -82,7 +82,8 @@ pub async fn get_git_branch_info_shell(
 
 /// 查询仓库信息：本地可开 repo 时走 git2 快路径，否则回落 shell 实现。
 pub async fn get_git_info(transport: &dyn GitTransport, work_dir: &str) -> Result<GitInfo> {
-    crate::common::git::local::assert_git_repo_async(work_dir).await?;
+    // 跨传输守卫：宿主文件系统探测对 WSL / SSH 路径必然误判（见 `ensure_git_repo`）。
+    crate::common::git::transport::ensure_git_repo(transport, work_dir).await?;
     if let Some(repo) = transport.open_repo_async(work_dir).await {
         tokio::task::spawn_blocking(move || {
             let branch_info = crate::common::git::local::get_git_branch_info_from_repo(&repo)?;
@@ -111,7 +112,8 @@ pub async fn get_git_branch_info(
     transport: &dyn GitTransport,
     work_dir: &str,
 ) -> Result<GitBranchInfo> {
-    crate::common::git::local::assert_git_repo_async(work_dir).await?;
+    // 跨传输守卫：宿主文件系统探测对 WSL / SSH 路径必然误判（见 `ensure_git_repo`）。
+    crate::common::git::transport::ensure_git_repo(transport, work_dir).await?;
     if let Some(repo) = transport.open_repo_async(work_dir).await {
         tokio::task::spawn_blocking(move || {
             crate::common::git::local::get_git_branch_info_from_repo(&repo)

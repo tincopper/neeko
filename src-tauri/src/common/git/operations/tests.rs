@@ -1465,3 +1465,117 @@ async fn push_cancel_aborts_pre_push_hook_and_returns_promptly() {
         "error must be the cancellation one, got: {err:#}"
     );
 }
+
+// ── get_git_info / get_git_branch_info 的跨传输守卫 ─────────────────────
+
+/// 一个「非 Local」传输：`open_repo_async` 恒 `None`（走 shell 路径），
+/// `is_git_repo` 由用例指定，git 命令返回罐头输出。
+struct RemoteInfoTransport {
+    is_repo: bool,
+}
+
+#[async_trait::async_trait]
+impl GitTransport for RemoteInfoTransport {
+    async fn run_git(&self, args: &[&str], _work_dir: &str) -> Result<String> {
+        match args.first().copied() {
+            Some("rev-parse") => Ok("main\n".to_string()),
+            Some("branch") if args.contains(&"-r") => Ok(String::new()),
+            Some("branch") => Ok("main\nfeature\n".to_string()),
+            Some("worktree") => Ok(String::new()),
+            Some("remote") => Ok(String::new()),
+            _ => Ok(String::new()),
+        }
+    }
+
+    async fn run_git_opts(
+        &self,
+        args: &[&str],
+        work_dir: &str,
+        _opts: GitExecOptions<'_>,
+    ) -> Result<String> {
+        self.run_git(args, work_dir).await
+    }
+
+    async fn run_git_with_stdin(
+        &self,
+        _args: &[&str],
+        _work_dir: &str,
+        _opts: GitExecOptions<'_>,
+        _stdin: &[u8],
+    ) -> Result<String> {
+        unimplemented!()
+    }
+
+    fn open_repo(&self, _path: &str) -> Option<git2::Repository> {
+        None
+    }
+
+    async fn open_repo_async(&self, _path: &str) -> Option<git2::Repository> {
+        None
+    }
+
+    fn exec_target(&self) -> ExecTarget {
+        ExecTarget::Local
+    }
+
+    async fn is_git_repo(&self, _path: &str) -> bool {
+        self.is_repo
+    }
+}
+
+/// 远端路径**不在本机**，守卫必须问 transport，而不是宿主文件系统。
+///
+/// 事故形态：`get_git_info` 无条件调 `local::assert_git_repo_async`（宿主 `.git` 探测），
+/// 于是远端仓库明明存在也一律判「不是 git 仓库」—— 侧栏永远没有分支。
+#[tokio::test]
+async fn a_remote_work_tree_is_not_judged_by_the_host_filesystem() {
+    // 夹具路径由 tempdir 推导（红线 13）：它在本机**不存在**，正好代表一条远端路径。
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work_dir = dir.path().join("srv").join("app");
+    assert!(
+        !work_dir.exists(),
+        "夹具必须在本机不存在，否则测不到宿主误判"
+    );
+
+    let transport = RemoteInfoTransport { is_repo: true };
+    let info = get_git_info(&transport, &work_dir.to_string_lossy())
+        .await
+        .expect("远端仓库必须由 transport 判定，而不是宿主文件系统");
+
+    assert_eq!(info.current_branch, "main");
+    assert_eq!(
+        info.branches,
+        vec!["main".to_string(), "feature".to_string()]
+    );
+}
+
+/// 反例：transport 说「不是仓库」时才允许给出干净错误（不是「宿主上不存在」）。
+#[tokio::test]
+async fn a_non_repo_is_refused_with_a_clean_message() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work_dir = dir.path().join("plain");
+    std::fs::create_dir_all(&work_dir).expect("plain dir");
+
+    let transport = RemoteInfoTransport { is_repo: false };
+    let err = get_git_info(&transport, &work_dir.to_string_lossy())
+        .await
+        .expect_err("非仓库必须被拒绝");
+
+    assert!(
+        format!("{err:#}").contains("not a git repository"),
+        "错误必须点明「不是 git 仓库」，实际：{err:#}"
+    );
+}
+
+#[tokio::test]
+async fn branch_info_uses_the_same_cross_transport_guard() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work_dir = dir.path().join("srv").join("app");
+
+    let transport = RemoteInfoTransport { is_repo: true };
+    let info = get_git_branch_info(&transport, &work_dir.to_string_lossy())
+        .await
+        .expect("远端仓库的分支信息不得被宿主文件系统否决");
+
+    assert_eq!(info.current_branch, "main");
+}
