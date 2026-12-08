@@ -112,8 +112,10 @@ pub async fn read_dir_tree(
             // find 非零退出（如个别目录无权限）不代表整树失败：stdout 仍包含已扫描路径。
             // 故用 collect（保留非零退出）而非 run（非零即 Err），避免整树被丢弃。
             let raw = String::from_utf8_lossy(&output.stdout);
+            // 行形如 `<type> <path>`：排序键必须是**路径**，否则按类型字符先聚成一堆，
+            // 树的构建顺序虽不影响结果，但排序稳定性对测试与 diff 可读性有用。
             let mut lines: Vec<&str> = raw.lines().collect();
-            lines.sort_unstable();
+            lines.sort_unstable_by_key(|line| line.split_once(' ').map_or(*line, |(_, p)| p));
             let find_output = lines.join("\n");
             let mut tree = build_file_tree_from_find(&find_output, &actual_path);
             if let Some(sp) = effective_sub {
@@ -151,6 +153,11 @@ pub(super) fn build_find_tree_args(actual_path: &str, max_depth: u32) -> Vec<Str
         "-not".to_string(),
         "-name".to_string(),
         ".git".to_string(),
+        // 带上类型：`-maxdepth 1` 时子目录没有任何子路径，纯结构推断会把它们判成文件
+        // （远端树因此「展开一次后子目录全变文件」）。`%y` 由 `find` 直接给出，
+        // 不依赖 GNU 之外的能力（WSL 与主流 Linux 均满足）。
+        "-printf".to_string(),
+        "%y %p\n".to_string(),
     ]
 }
 

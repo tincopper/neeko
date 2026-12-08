@@ -147,25 +147,63 @@ pub(crate) fn extract_commit_hash_from_output(output: &str) -> Option<String> {
 
 // ─── File tree builder (originally from remote.rs) ───────────────────────────
 
+/// 一行 `find` 输出：`(is_dir, path)`。
+///
+/// 优先读 `find -printf '%y %p'` 的类型前缀（`d` = 目录、`l` = 符号链接、其余按文件）；
+/// 没有前缀时退回 `None`，由调用方按「有没有子路径」推断。
+///
+/// 为什么必须有类型前缀：**`-maxdepth 1` 时子目录没有任何子路径**，纯结构推断会把
+/// 它们一律判成文件 —— 远端文件树因此「展开一次之后子目录全变文件、再也展不开」
+/// （本地走 `read_dir_recursive` 有真实 `is_dir`，不受影响，所以只有远端会坏）。
+fn parse_find_line(line: &str) -> Option<(Option<bool>, String)> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    // `%y` 只有一个字符，且 `find` 输出里不会有以「单字符 + 空格」开头的路径（路径
+    // 以 `./` 或 `/` 起头）。因此「长度 >= 3 且第 2 字节是空格」是无歧义的判据。
+    let bytes = line.as_bytes();
+    if bytes.len() >= 3 && bytes[1] == b' ' {
+        let kind = bytes[0];
+        let path = line[2..].to_string();
+        return Some((Some(kind == b'd'), path));
+    }
+    Some((None, line.to_string()))
+}
+
 /// Build file tree from find command output (used by both SSH and WSL)
+///
+/// 输入两种形态都接受：
+/// - `find … -printf '%y %p'`（带类型，**推荐**）；
+/// - 裸路径（旧形态，类型只能靠「有没有子路径」推断，`-maxdepth 1` 下会误判）。
 pub(crate) fn build_file_tree_from_find(find_output: &str, root_path: &str) -> Vec<FileNode> {
     use std::collections::HashMap;
 
     let mut path_set: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut all_paths: Vec<String> = Vec::new();
+    // `find` 明确声明的目录（来自 `%y`），优先于结构推断。
+    let mut declared_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for line in find_output.lines() {
-        let p = line.trim();
+        let Some((kind, p)) = parse_find_line(line) else {
+            continue;
+        };
         if p.is_empty() || p == root_path {
             continue;
         }
-        path_set.insert(p.to_string());
-        all_paths.push(p.to_string());
+        if kind == Some(true) {
+            declared_dirs.insert(p.clone());
+        }
+        path_set.insert(p.clone());
+        all_paths.push(p);
     }
 
     let mut is_dir_map: HashMap<String, bool> = HashMap::new();
     for p in &all_paths {
-        is_dir_map.entry(p.clone()).or_insert(false);
+        // `%y` 说它是目录 ⇒ 目录；否则先按「不是目录」占位，再由结构推断补。
+        is_dir_map.insert(p.clone(), declared_dirs.contains(p));
+    }
+    for p in &all_paths {
         if let Some(parent) = std::path::Path::new(p).parent() {
             let parent_str = parent.to_string_lossy().to_string();
             if parent_str != root_path && path_set.contains(&parent_str) {
@@ -328,6 +366,49 @@ mod file_tree_tests {
     fn empty_output_yields_empty_tree() {
         assert!(build_file_tree_from_find("", "/proj").is_empty());
         assert!(build_file_tree_from_find("/proj\n", "/proj").is_empty());
+    }
+
+    /// `find -maxdepth 1` 时子目录**没有任何子路径** —— 纯结构推断会把它们判成文件，
+    /// 于是远端文件树「展开一次之后子目录全变文件、再也展不开」。
+    /// `%y` 前缀把类型带出来，判定不再依赖「有没有孩子」。
+    #[test]
+    fn a_directory_without_children_is_still_a_directory_when_find_declares_it() {
+        // 真实形态：`find <dir> -maxdepth 1 -printf '%y %p\n'`
+        let out = "d ./src\nd ./src/core\nd ./src/event\nd ./src/http\nd ./src/mail\n";
+        let tree = build_file_tree_from_find(out, "./src");
+
+        assert_eq!(names(&tree), ["core", "event", "http", "mail"]);
+        for node in &tree {
+            assert!(
+                node.is_dir,
+                "`%y` 声明为目录的条目必须 is_dir=true：{:?}",
+                node.name
+            );
+            assert!(node.children.is_empty(), "maxdepth 1 下不应有子节点");
+        }
+    }
+
+    /// 同一层里目录与文件混排时，类型来自 `%y`，不靠结构猜。
+    #[test]
+    fn declared_types_beat_structural_guessing() {
+        let out = "d ./proj\nd ./proj/conf\n- ./proj/README.md\n- ./proj/empty.txt\n";
+        let tree = build_file_tree_from_find(out, "./proj");
+
+        assert_eq!(names(&tree), ["conf", "empty.txt", "README.md"]);
+        assert!(tree[0].is_dir);
+        assert!(!tree[1].is_dir);
+        assert!(!tree[2].is_dir);
+    }
+
+    /// 无前缀的旧形态仍必须可用（既有调用点与测试依赖它）。
+    #[test]
+    fn bare_paths_fall_back_to_structural_inference() {
+        let out = "/proj\n/proj/src\n/proj/src/a.ts\n";
+        let tree = build_file_tree_from_find(out, "/proj");
+
+        assert_eq!(names(&tree), ["src"]);
+        assert!(tree[0].is_dir);
+        assert_eq!(names(&tree[0].children), ["a.ts"]);
     }
 
     #[test]

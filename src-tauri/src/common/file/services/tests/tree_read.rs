@@ -181,6 +181,25 @@ fn find_tree_args_exclude_git_but_keep_others() {
     assert!(joined.contains("-maxdepth 3"), "应保留最大深度: {joined}");
 }
 
+/// `find` 必须**输出类型**（`-printf '%y %p\n'`）。
+///
+/// `-maxdepth 1` 时子目录没有任何子路径，纯结构推断会把它们判成文件 ——
+/// 远端文件树因此「展开一次之后子目录全变文件、再也展不开」。
+#[test]
+fn find_tree_args_declare_the_entry_type() {
+    let args = build_find_tree_args("/safe/path", 1);
+    let joined = args.join(" ");
+
+    assert!(
+        joined.contains("-printf"),
+        "必须让 find 输出条目类型，否则 maxdepth 1 下目录会被判成文件: {joined}"
+    );
+    assert!(
+        args.iter().any(|a| a.contains("%y")),
+        "格式串必须含 %y（类型），实际参数: {args:?}"
+    );
+}
+
 // ── 读层 gitignore 过滤器解析（watcher 挂载 race 兜底）─────────────────
 
 /// 回归（切换项目 → 文件树首载与 watcher 挂载并发）：watcher 未挂载时
