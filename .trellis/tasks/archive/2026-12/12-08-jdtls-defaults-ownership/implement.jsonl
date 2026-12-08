@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "LSP 域契约：能力声明必须与实现一致、语言差异落插件数据、jdtls 实测结论与护栏测试清单"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Rust 质量判据：clippy -D warnings、禁止模式、测试写法"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 单测规范：断言风格、平台无关夹具、测试命名"}
