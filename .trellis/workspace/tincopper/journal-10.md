@@ -1228,3 +1228,37 @@ IDEA 级接口↔实现导航与 gutter 分层；设备实测推翻 4 个假设�
 ### Next Steps
 
 - 真机验收 AC3（终端激活 + 凭据对话框）与 AC8（Windows WSL），再 archive 任务
+
+
+## Session 545: 远程 git 探测修复：跨传输守卫 + 「不是仓库」回归值域
+<!-- trellis-session: v=2 fp=6d9dbcb905c19ae1 -->
+
+**Date**: 2026-12-08
+**Task**: 远程 git 探测修复：跨传输守卫 + 「不是仓库」回归值域
+**Branch**: `main`
+
+### Summary
+
+修两条同源缺陷：① get_git_info 用宿主文件系统探测远端路径，所有 WSL/SSH 项目的 git 信息从未成功；② 「不是仓库」被编码成 AppError::Unknown，非 git 远程项目必然留一条假故障。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `874bbcdf` | fix(git): probe remote work trees through the transport |
+| `e61bb5a3` | refactor(git): return "not a repository" as an answer, not an error |
+
+### Testing
+
+- [OK] cargo test: 3658 + 125 passed
+- [OK] pnpm test: 通过
+- [OK] 45/45 护栏通过
+- [OK] 变异验证：两条跨传输守卫测试 + refreshGit 静默测试均变红后恢复
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收 AC3（终端激活 + 凭据对话框）与 AC8（Windows WSL）
