@@ -55,12 +55,16 @@
 
 - [x] AC1 连接成功后点击 Add，侧栏**立即**出现该 SSH 分组与项目行（无需重启）。
 - [x] AC2 重启应用后该行仍在；`~/.neeko/sessions.json` 的 `projects` 中存在对应 `environment.type == "Remote"` 项。
-- [ ] AC3（待真机：`pnpm tauri dev` 连 127.0.0.1:2222 验终端与凭据对话框） 点击该行能正常激活并开终端；未记住凭据时提示输入，输入后可用。
+- [x] AC3 点击该行能正常激活并开终端；未记住凭据时提示输入，输入后可用。
+      （真机已验证：`127.0.0.1:2222` 上终端打开、git 信息/状态/文件树均正常；
+      沿途另修 4 个下游缺陷，见下「实施记录」。）
 - [x] AC4 同 host、不同 port 或不同 username 的两个连接 → 两个独立分组（不串组）。
 - [x] AC5 旧 `sessions.json`（含 `remote_entries`）升级后，原远程项目**可见且可用**。
 - [x] AC6 未勾「记住凭据」时，`sessions.json` 中不含可用凭据；勾选后可免密重连。
 - [x] AC7 删除服务器分组需二次确认，且语义为「删除其下全部项目」。
-- [ ] AC8（Windows 侧未在真机验证；代码路径与 Remote 同构） Windows 侧 WSL 添加同样满足 AC1 / AC2（同代码路径，测试按平台 item 级门控）。
+- [ ] AC8 **未验证**（归档时明确遗留）：Windows 侧 WSL 添加是否同样满足 AC1 / AC2。
+      代码路径与 Remote 同构（`add_connection_project` / `groupProjects` 不分端），
+      单测按平台 item 级门控；但本机无 Windows，未在真机跑过。
 - [x] AC9 新增单测覆盖：存在性（非 Local 项目可创建）、渲染分组不依赖 entries、save→load 往返。
 - [x] AC10 `pnpm check:quick` 绿（收尾只跑一次）。
 
@@ -90,3 +94,38 @@
 
 - 影响面：Remote 与 WSL 两条链路同根因；修复后 `connectionStore` 仅剩 UI 瞬时态。
 - 关联红线：17（禁止影子副本）、12（路径/身份唯一化）、6、9、10。
+
+## 实施记录（归档时补）
+
+### 交付的提交
+
+| Commit | 内容 |
+|---|---|
+| `6549a6c1` | `feat(project)` 后端单一存在性入口 + `AuthMethod::Unset` + 落盘降级 |
+| `ed6da7c7` | `fix(connection)` 渲染单输入、凭据单源、删全部条目镜像 |
+| `5a710366` | `docs(spec)` 两份契约 |
+| `874bbcdf` | `fix(git)` 跨传输仓库守卫（远端路径不再由宿主文件系统判定） |
+| `e61bb5a3` | `refactor(git)` 「不是仓库」回归值域（`Result<Option<GitInfo>>`） |
+| `3ff875dd` | `fix(ssh)` exit-status 与 EOF 乱序 + 一次性会话泄漏 |
+| `a09c4041` | `fix(ssh)` 会话前缀改 argv（消除回显与抢跑） |
+| `a2d76cbe` | `fix(files)` `find` 报类型（远端子目录不再变文件） |
+
+### 沿途发现的同源缺陷（本任务范围外，但同一条链路上）
+
+修复主症状后，暴露了 4 个此前被「远程项目根本加不进来」掩盖的缺陷：
+
+1. **远端 git 守卫用宿主文件系统** —— `assert_git_repo_async` 探测远端路径必然失败，
+   **所有** WSL/SSH 项目的 git 信息从未成功过（`874bbcdf`）。
+2. **「不是仓库」被编码成 `AppError::Unknown`** —— 添加非 git 远程目录必然留一条假故障红字（`e61bb5a3`）。
+3. **SSH 通道 EOF 先于 exit-status** —— 无 stdout 的命令（`test -e`）全被误判 `Killed`（`3ff875dd`）。
+4. **SSH 每条命令泄漏一个远端 sshd 会话** —— 累积到 64 个后整机拒绝新连接（`3ff875dd`）。
+
+另有两条独立优化/修复（各自成任务或独立提交）：SSH 连接池（`12-08-ssh-connection-pool`）、
+编辑器空 agent 行（`ffb54758`）。
+
+### 遗留
+
+- **AC8（Windows WSL）未真机验证**。
+- `SessionStore.wsl_entries` / `remote_entries` 字段按 PRD 保留一个版本（只读迁移），
+  前端已无消费方；删除属后续清理。
+- 凭据加密（Keychain / 系统凭据库）按 PRD 明确列为后续任务。
