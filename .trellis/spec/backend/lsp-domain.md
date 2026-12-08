@@ -521,6 +521,42 @@ LSP 是请求-响应协议：客户端对每个请求起计时器，**服务器�
   切成开关**——那会违反上文「语言差异落在插件数据」。声明统一写进
   `build_client_capabilities()` 全局生效。
 
+#### 声明解锁的路径，其开关也归我们（2026-12-08 实测）
+
+上面记的都是「声明了却没有消费实现」与「该声明却没声明」。还有第三形态，本次事故：
+**能力声明本身没错，但它解锁的服务器路径上有一个「由服务器默认值决定」的开关，而我们没管**。
+
+`classFileContentsSupport: true`（`plugin/builtins/java.rs`，jdt:// 跳转依赖它，必须保留）
+是 `JDTUtils.searchDecompiledSources` 的**第一道**门
+（`PreferenceManager.isClientSupportsClassFileContent()`）；
+`java.references.includeDecompiledSources` 是**第二道**门，两者是 **AND**，而后者 jdtls
+默认 `true`（`Preferences` 构造器硬编码，全仓此前零设置）。
+
+进入那条路径后必炸（字节码取证）：`JDTUtils` 把
+`OccurrencesFinder.initialize(CU, ASTNode)` 的返回错误消息 **`pop` 掉**就继续调
+`getOccurrences()`；`initialize` 失败时不设 `fRoot` ⇒ `performSearch()` 的
+`fRoot.accept(visitor)` 抛 `NullPointerException: this.fRoot is null`。
+`ReferencesHandler$1.acceptSearchMatch` 抛出后**整个 `textDocument/references` 变成
+JSON-RPC error response**（前端 `useLspDefinition.ts` 弹 “Find References Failed”）。
+同批日志里的 `Unable to simplify switch on enum` 是反编译引擎噪音 —— 它恰好证明
+**反编译成功了**，挂掉的是反编译之后的 AST 出现查找。
+
+修法与判据：
+
+- 载荷显式写 `settings.java.references.includeDecompiledSources: false`，
+  **不继承服务器默认值**。
+- 护栏 `java_declared_capability_implies_explicit_decompiled_reference_gate`
+  （`plugin/builtins/java.rs`）机械校验：`classFileContentsSupport == true` ⇒ 该键
+  **必须存在且为 false**；两个反例（缺键 / 显式 true）由
+  `decompiled_reference_gate_rejects_missing_and_true` 钉住「会红」。
+- **通用判据**：新增或保留任何 `extendedClientCapabilities` / `capabilities` 声明时，
+  先问「它是否门控了某条服务器内部路径」，再问「那条路径的开关在我们载荷里吗」。
+  若答案是否，要么显式声明该开关，要么删掉解锁它的能力。
+- 该设置只在**会话创建时**生效 —— 本栈声明
+  `didChangeConfiguration.dynamicRegistration: false` 后**从不发送**该通知，故改设置
+  等于重启会话（Java 重启 = 数十秒重新导入）。这也是本次选择「默认关掉」而非
+  「留设置给用户」的理由：没有设置通道时，用户没有逃生门。
+
 ### 冷启动就绪语义：serverStatus 与请求超时预算（勿回退）
 
 > 事故（2026-10-11 实测，`~/.neeko/neeko.log`）：RA 起来后 chip 显示 Running，但用户
