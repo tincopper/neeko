@@ -1247,6 +1247,148 @@ const workspace = activeWorkspaceSession(activeProject.id);
 startTaskProcess({ workspace, cwd: options?.cwd, … });   // taskStore 内部缺省 = workspaceRootOf
 ```
 
+## 16. 读路径的快照边界（一次调用 = 一份快照）2026-12-08
+
+### 1. Scope / Trigger
+
+- Trigger：一次「打开远程项目」跑 11 条 git 命令。其中 status 链路是**三条顺序命令**
+  （`status --porcelain` / `rev-parse --abbrev-ref HEAD` / `rev-list --left-right --count`），
+  跨越三个时刻 —— 中间任何 commit / checkout / fetch 都会让快照**自相矛盾**
+  （branch 是新的、entries 是旧的、ahead 更旧）。这不是性能问题，是正确性问题：
+  快照的语义是「这一瞬间该单元的状态」。
+- 同时发现实现侧重复：`rev-parse --abbrev-ref HEAD` 在 6 处各写一遍且**归一规则各不相同**
+  （detached 分别渲染成 `"HEAD (detached)"` / `"HEAD"` / 原样透传）；分支清单去重规则
+  （shell / git2）逐字重复两份；worktree 清单**三份**实现，其中 Local 侧对每个 worktree
+  再跑 2 条 `rev-parse`（N+1，而 `worktree list --porcelain` 已含 `HEAD` 与 `branch`）。
+- Scope：`common/git/parsers/{work_status_v2,layout,branch_name,entry}.rs`（新增）、
+  `status_worker/worker.rs`、`operations/{files,info,log,worktree,sync}.rs`、
+  `local/{branch,worktree}.rs`、`transport/mod.rs`。
+
+### 2. 两条快照边界
+
+两类数据的**一致性要求不同**，因此边界不同：
+
+| 边界 | 内容 | 取数方式 | 一致性 |
+| --- | --- | --- | --- |
+| **`WorkStatus`** | entries / branch / ahead / behind | 单条 `git status --porcelain=v2 -z --branch` | 高频，**必须**同一次读取 |
+| **`RepoLayout`** | current_branch / branches / worktrees / provider | Local 走 git2；WSL/SSH 走一条脚本 | 低频结构，可合并成一次往返 |
+
+合并两者会让 layout 跟着高频 status 重算，且脚本变长、失败归因变模糊。
+
+### 3. Contracts
+
+1. **`parse_work_status_v2` 是读路径的唯一条目解析入口。** v1 的 `parse_status_line` 保留，
+   但只服务**对拍测试**与 worker 的「真值对照」—— 生产读路径不得再用 v1。
+2. **v2 的 `.` 必须归一成空格。** v2 用 `.` 表示「该侧未修改」，v1 用空格；
+   `FileChange.index_status` / `worktree_status` 直接透传 XY 字符，前端
+   `gitStatusGroups` / `conflictEntry` 按**空格**判「该侧无变更」。原样透传 `.` 会让
+   冲突分组与 discard 意图判定全线错位（对拍测试实测抓到的真实差异）。
+3. **v2 记录类型与字段数**（`-z` 形态，路径恒为记录**最后一个**字段）：
+
+   | 前缀 | 含义 | XY 与 path 之间的字段数 |
+   | --- | --- | --- |
+   | `1 ` | 普通变更 | 6（sub / mH / mI / mW / hH / hI） |
+   | `2 ` | rename / copy | 7（多一个 `X<score>`），**下一条记录是 old** |
+   | `u ` | unmerged | 8（sub / m1 / m2 / m3 / mW / h1 / h2 / h3） |
+   | `? ` | 未跟踪 | 0 |
+
+   **rename 顺序与 v1 相反**：v1 行是 `old -> new`，v2 `-z` 是 `new` 后紧跟 `old`。
+   **unmerged 是独立记录类型**（v1 只是 XY 里带 `U`）；漏处理会让冲突文件整条消失
+   （历史缺陷：`_ => continue` 在 WSL/SSH 链路丢弃 `UU`）。
+4. **`branch.ab` 是 ahead/behind 的唯一来源**（`+ahead -behind`）。**无 upstream 时整行缺失**
+   ⇒ `(0, 0)`，不是错误。口径与 `rev-list --left-right --count` 一致（实测 `2 1` ↔ `+1 -2`）。
+5. **仓库探测不单独成命令。** `status --porcelain=v2` 非仓库时 exit 128，`rev-list` 同理 ——
+   那是「问一次 git 给状态，它拒绝回答」的同一个答案。`GitTransport::is_git_repo` 保留
+   （watcher 挂载判定 / `ensure_git_repo` 守卫 / `tree_read` 的 gitignore 分支），
+   但**不得出现在读快照路径上**。
+6. **`normalize_current_branch` 是 detached / unborn 渲染的唯一出口。**
+   `(detached)` 与空 ⇒ `"HEAD"`（进快照的那份，前端契约）。`sync` 要的「真实分支名」
+   是**另一件事**（`fetch origin HEAD` 无意义 ⇒ detached 必须报错），两者不可混用。
+7. **worktree 的 `branch` 必须剥 `refs/heads/` 前缀。** 前端 `filterWorktreeBranches` 用
+   `wt.branch` 做集合排除（「已被某个 worktree 占用的分支不能切」），带前缀就永远排除不掉。
+8. **worktree 路径归一 = 身份渲染**（红线 12），唯一实现在
+   `layout::normalize_worktrees`（调 `CheckoutPath::resolve` → `identity()`）。
+   Local 的 `canonicalize` 是阻塞 fs ⇒ 调用方必须已在阻塞池内（红线 3）。
+9. **脚本形态属于 transport，不属于调用方。** 合并往返是**跨传输取数**手段，必须与
+   `run_git` 共享执行细节（shell 选择 / `cd` / 只读 env / 错误分类）。调用方直接调
+   `core::exec::collect_script` 会绕过 `GitTransport` ⇒ 测试替身测不到该路径，
+   且「git 怎么跑」出现第二处事实源。`run_git_script` 的**默认实现返回 `Err`**：
+   不声明支持的 impl 显式报错，不静默降级成空数据。
+10. **``（ASCII RS）分隔脚本输出块。** 分支名可以合法地含空格，路径可以含换行；
+   而 refname 规则（`git-check-ref-format`）**禁止控制字符** ⇒ `` 不可能出现在
+    前两块的键值里。与 §8「能用 `-z` 就用 `-z`」同一原则：用不可能出现在数据里的分隔符。
+11. **平台分派只有一个点**：Local 走 git2（`printf` 在 Windows `cmd /C` 下不可用），
+    WSL/SSH 走脚本。**不得**为了统一而在 Windows 上模拟 `printf`（红线 10）。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 期望 | 风险 |
+| --- | --- | --- |
+| 干净仓库 | entries 空、branch 正确 | — |
+| staged + worktree 修改并存 | XY 两字符各自正确 | `.` 未归一 ⇒ 前端按空格判定失败 |
+| rename（含空格路径） | `renamed_from` = old，`path` = new | v2 顺序反转，按 v1 顺序取会拿反 |
+| unmerged（`u` 记录） | 出现在变更列表，`status = Modified`，XY = `U/U` | 漏处理 ⇒ 冲突文件整条消失 |
+| `?? dir/` 折叠目录 | `is_dir = true`，路径无尾斜杠 | 前端不再用尾斜杠判目录（G1） |
+| 无 upstream | `(0, 0)`，**不报错** | 当成错误会让徽标消失 |
+| detached HEAD | `branch = "HEAD"` | 三种归一值会让 `snap.branch !== prevBranch` 永远为真 |
+| unborn（空仓库） | `branch` = 分支名，entries 空 | — |
+| 非仓库 | `status` / `ahead_behind` ⇒ `Err`；`get_git_info` ⇒ `Ok(None)` | 把「不是仓库」编码成错误 ⇒ 非 git 目录留假故障红字 |
+| 远端脚本失败 | `run_git_script` 上浮错误 | 静默返回空 ⇒ 「远程项目没分支」无从排查 |
+
+### 5. Good / Base / Bad Cases
+
+- Good：打开远程项目 → git info 1 次往返（19ms）+ status 1 条（9.8ms）→ 全链路 3 条命令。
+- Base：Local 项目 → git2 零进程，比脚本更快。
+- Bad：为了「统一」把 Local 也改成脚本 —— Windows 上 `printf ''` 不可用，
+  且凭空多出两次进程启动。
+
+### 6. Tests Required
+
+- **对拍（核心）**：`parsers::work_status_v2::tests::differential_*` —— 同一仓库、同一时刻，
+  v1 解析与 v2 解析产出**逐字相同**的 `FileChange`。覆盖：干净 / staged+worktree /
+  untracked+折叠目录 / rename / 空格与非 ASCII 路径 / deleted / unmerged。
+- **两条取数路径对拍**：`operations::info::tests::local_git2_and_script_paths_produce_the_same_layout`
+  —— Local git2 与脚本路径产出相同 `RepoLayout`（分支去重、`refs/heads/` 剥前缀、
+  主工作树剔除、detached 归一，任一侧改错即红）。
+- **纯函数直测**：`branch.ab` 缺失 ⇒ `(0,0)`；`normalize_current_branch` 三分支；
+  `merge_branch_lists` 去重规则；`parse_worktree_porcelain` 的 HEAD / branch / detached。
+- **既有回归不许改断言**：worker 的「快照 entries 与 porcelain 真值逐条一致」
+  必须保留（真值走 v1，独立于被测的 v2）。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+```rust
+// 三条顺序命令 = 三个时刻，快照可以自相矛盾
+let entries = parse_porcelain(&run(&["status", "--porcelain"]).await?);
+let branch = run(&["rev-parse", "--abbrev-ref", "HEAD"]).await?;   // 中间可能已切分支
+let (ahead, behind) = run(&["rev-list", "--left-right", "--count", ...]).await?;
+
+// v2 的 '.' 原样透传 ⇒ 前端按空格判「该侧无变更」全线错位
+index_status: Some(x as char),
+
+// 每个 worktree 再跑 2 条 rev-parse —— 数据就在 worktree list 输出里
+for name in repo.worktrees()? { run(&["-C", path, "rev-parse", "HEAD"])?; }
+
+// 绕过 transport 直接调 exec ⇒ 测试替身测不到这条路径
+crate::core::exec::collect_script(&target, script, ..).await?;
+```
+
+#### Correct
+```rust
+// 一次调用 = 一份一致快照
+let status = parse_work_status_v2(&run(&["status", "--porcelain=v2", "-z", "--branch"]).await?);
+
+// v2 '.' → v1 ' '（entry 模块单点归一）
+let x = if x == b'.' { b' ' } else { x };
+
+// worktree list 已含 HEAD 与 branch
+let raw = parse_worktree_porcelain(&output);
+
+// 脚本经 transport（共享执行细节，替身可覆盖）
+let output = transport.run_git_script(&script, work_dir).await?;
+```
+
 ## 相关文件
 
 - `src-tauri/src/common/git/workspace_ref.rs` — Workspace身份（`WorkspaceRef` / `Checkout` / key 契约）
@@ -1254,7 +1396,7 @@ startTaskProcess({ workspace, cwd: options?.cwd, … });   // taskStore 内部�
 - `src-tauri/src/platform/path_identity/` — 身份字母表的平台渲染规则（红线 10）
 - `src-tauri/src/common/git/path_guard.rs` — 工作树路径与仓库内相对路径的**校验**（归一不在此）
 - `src-tauri/src/common/git/refs.rs` — refs 分类纯函数
-- `src-tauri/src/common/git/parsers/` — `status` / `numstat` / `commit` / `quoting`（C 转义唯一解码点）
+- `src-tauri/src/common/git/parsers/` — `work_status_v2`（读路径唯一入口）/ `layout`（仓库结构）/ `branch_name`（detached 归一唯一出口）/ `entry`（XY → FileStatus 唯一映射）/ `status`（v1，仅对拍与真值对照）/ `numstat` / `commit` / `quoting`（C 转义唯一解码点）
 - `src-tauri/src/common/git/cache/` — `get_cached_worktree_diff` / `capture_diff_input_fingerprint` / `DiffInputFingerprint` / LRU diff 缓存
 - `src-tauri/src/common/git/status_worker/` — status 快照唯一计算路径（含折叠 untracked 目录内容摘要 `collapsed_probe.rs`）
 - `src-tauri/src/git/services/status.rs` — 单元 status 读接口与挂载编排（`read_workspace_status` / `activate` / `wait_status_fresh`）
