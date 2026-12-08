@@ -1,30 +1,98 @@
 // Git operations — info sub-module (split from operations.rs God File).
+//
+// # 一次往返一份结构
+//
+// 本模块问 git 的是「仓库的静态结构」（分支清单 / worktree / 远端平台），不是
+// 「工作区当前状态」（那是 `status_worker` 的 `WorkStatus`）。两者一致性要求不同：
+// 结构信息低频、彼此独立，可以合并成**一次往返**；工作区状态高频、必须内部一致，
+// 所以走单条 `status --porcelain=v2 -z --branch`。
+//
+// 改造前这里是 6 条命令（`is_git_repo` / `rev-parse` / `branch` / `branch -r` /
+// `worktree list` / `remote get-url`），现在是：
+//
+// - **Local**：git2（`open_repo` → `branches` / `worktrees` / `find_remote`），零进程；
+// - **WSL / SSH**：一条脚本（`for-each-ref` + `worktree list` + `remote get-url`），一次往返。
+//
+// 两条路径共用 `parsers::layout` 的解析与去重规则 —— 分支去重曾在此文件与
+// `local/branch.rs` 各写一份（逐字重复），那是本模块要消灭的重复形态。
 
-use crate::common::git::operations::worktree::list_worktrees;
+use crate::common::executor::factory::ExecTarget;
+use crate::common::git::parsers::layout::parse_repo_layout_script;
 use crate::common::git::provider::detect_provider;
 use crate::common::git::transport::GitTransport;
 use crate::project::types::{GitBranchInfo, GitInfo, GitProvider};
 use anyhow::Result;
 
-/// 经 transport（shell）查询仓库信息：分支 + provider 检测，三端一致。
-pub async fn get_git_info_shell(transport: &dyn GitTransport, work_dir: &str) -> Result<GitInfo> {
-    let branch_info = get_git_branch_info_shell(transport, work_dir).await?;
-    // 检测 Git 提供商
-    let remote_url = transport
-        .run_git(&["remote", "get-url", "origin"], work_dir)
-        .await
-        .unwrap_or_default();
-    let git_provider = if remote_url.trim().is_empty() {
-        GitProvider::Unknown
-    } else {
-        detect_provider(remote_url.trim())
-    };
+/// 远端（WSL / SSH）取一次仓库结构的脚本。
+///
+/// 三块用 `\x1e` 分隔（理由见 `parsers::layout` 模块文档：refname 禁止控制字符）。
+///
+/// `for-each-ref` 一条命令同时给出当前分支（`*` 标记）、本地分支、远程跟踪分支 ——
+/// 原先要 `rev-parse` + `branch` + `branch -r` 三条。
+///
+/// `worktree list --porcelain` 已含 `HEAD <sha>` 与 `branch refs/heads/<name>`，
+/// 因此**不需要**对每个 worktree 再跑 `rev-parse`（那是 N+1）。
+///
+/// 非仓库 ⇒ `git status`/`for-each-ref` 非零退出 ⇒ `run_script` 上浮错误。
+fn repo_layout_script() -> String {
+    format!(
+        "git for-each-ref --format='%(HEAD)|%(refname)' refs/heads refs/remotes; printf '{sep}'; \
+         git worktree list --porcelain; printf '{sep}'; \
+         git remote get-url origin 2>/dev/null || true",
+        sep = "\\x1e"
+    )
+}
 
+/// 取一次仓库结构（Local 走 git2，WSL / SSH 走脚本）。
+///
+/// `work_dir` 已由调用方保证是仓库（`get_git_info` 的 `Ok(None)` 判定在其之前）。
+async fn load_repo_layout(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+) -> Result<crate::common::git::parsers::layout::RepoLayout> {
+    let target = transport.exec_target();
+
+    // Local：git2 取数（零进程）。`open_repo_async` 已把阻塞 fs 隔离到阻塞池（红线 3）。
+    if matches!(target, ExecTarget::Local) {
+        if let Some(repo) = transport.open_repo_async(work_dir).await {
+            let work_dir_owned = work_dir.to_string();
+            return tokio::task::spawn_blocking(move || {
+                let branch_info = crate::common::git::local::get_git_branch_info_from_repo(&repo)?;
+                let provider = repo
+                    .find_remote("origin")
+                    .ok()
+                    .and_then(|r| r.url().map(|u| u.to_string()))
+                    .map(|u| detect_provider(&u))
+                    .unwrap_or(GitProvider::Unknown);
+                Ok(crate::common::git::parsers::layout::RepoLayout {
+                    current_branch: branch_info.current_branch,
+                    branches: branch_info.branches,
+                    worktrees: branch_info.worktrees,
+                    provider,
+                })
+            })
+            .await
+            .map_err(|e| anyhow::anyhow!("repo layout task failed for {work_dir_owned}: {e}"))?;
+        }
+    }
+
+    // WSL / SSH：一次往返。脚本经 **transport**（不是直接调 exec）——
+    // 这样测试替身能覆盖这条路径，且「git 怎么跑」只有 transport 一处事实源。
+    let output = transport
+        .run_git_script(&repo_layout_script(), work_dir)
+        .await?;
+    parse_repo_layout_script(&output, &target)
+        .ok_or_else(|| anyhow::anyhow!("unexpected git repo layout output for {work_dir}"))
+}
+
+/// 经 transport（shell / git2）查询仓库信息：分支 + provider 检测，三端一致。
+pub async fn get_git_info_shell(transport: &dyn GitTransport, work_dir: &str) -> Result<GitInfo> {
+    let layout = load_repo_layout(transport, work_dir).await?;
     Ok(GitInfo {
-        current_branch: branch_info.current_branch,
-        branches: branch_info.branches,
-        worktrees: branch_info.worktrees,
-        git_provider,
+        current_branch: layout.current_branch,
+        branches: layout.branches,
+        worktrees: layout.worktrees,
+        git_provider: layout.provider,
     })
 }
 
@@ -33,50 +101,11 @@ pub async fn get_git_branch_info_shell(
     transport: &dyn GitTransport,
     work_dir: &str,
 ) -> Result<GitBranchInfo> {
-    let head = transport
-        .run_git(&["rev-parse", "--abbrev-ref", "HEAD"], work_dir)
-        .await?;
-    let current_branch = head.trim();
-    let current_branch = if current_branch == "HEAD" {
-        "HEAD (detached)"
-    } else {
-        current_branch
-    };
-
-    // 本地分支
-    let local_output = transport
-        .run_git(&["branch", "--format=%(refname:short)"], work_dir)
-        .await?;
-    let mut branches: Vec<String> = local_output
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
-
-    // 远程跟踪分支，跳过 HEAD 引用和已存在本地分支的同名分支
-    let remote_output = transport
-        .run_git(&["branch", "-r", "--format=%(refname:short)"], work_dir)
-        .await
-        .unwrap_or_default();
-    for line in remote_output.lines() {
-        let name = line.trim();
-        if name.is_empty() || name.ends_with("/HEAD") {
-            continue;
-        }
-        // 提取远程名后的分支名，如 origin/feature/xxx -> feature/xxx
-        let local_name = name.split('/').skip(1).collect::<Vec<&str>>().join("/");
-        if !local_name.is_empty() && branches.contains(&local_name) {
-            continue;
-        }
-        branches.push(name.to_string());
-    }
-
-    let worktrees = list_worktrees(transport, work_dir).await?;
-
+    let layout = load_repo_layout(transport, work_dir).await?;
     Ok(GitBranchInfo {
-        current_branch: current_branch.to_string(),
-        branches,
-        worktrees,
+        current_branch: layout.current_branch,
+        branches: layout.branches,
+        worktrees: layout.worktrees,
     })
 }
 
@@ -95,28 +124,7 @@ pub async fn get_git_info(transport: &dyn GitTransport, work_dir: &str) -> Resul
     if !transport.is_git_repo(work_dir).await {
         return Ok(None);
     }
-    if let Some(repo) = transport.open_repo_async(work_dir).await {
-        tokio::task::spawn_blocking(move || {
-            let branch_info = crate::common::git::local::get_git_branch_info_from_repo(&repo)?;
-            let git_provider = repo
-                .find_remote("origin")
-                .ok()
-                .and_then(|r| r.url().map(|u| u.to_string()))
-                .map(|u| detect_provider(&u))
-                .unwrap_or(GitProvider::Unknown);
-            Ok(GitInfo {
-                current_branch: branch_info.current_branch,
-                branches: branch_info.branches,
-                worktrees: branch_info.worktrees,
-                git_provider,
-            })
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("git info task join error: {e}"))?
-        .map(Some)
-    } else {
-        get_git_info_shell(transport, work_dir).await.map(Some)
-    }
+    get_git_info_shell(transport, work_dir).await.map(Some)
 }
 
 /// Get git branch info. Uses git2 for local transports, shell fallback otherwise.
@@ -126,13 +134,8 @@ pub async fn get_git_branch_info(
 ) -> Result<GitBranchInfo> {
     // 跨传输守卫：宿主文件系统探测对 WSL / SSH 路径必然误判（见 `ensure_git_repo`）。
     crate::common::git::transport::ensure_git_repo(transport, work_dir).await?;
-    if let Some(repo) = transport.open_repo_async(work_dir).await {
-        tokio::task::spawn_blocking(move || {
-            crate::common::git::local::get_git_branch_info_from_repo(&repo)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("git branch info task join error: {e}"))?
-    } else {
-        get_git_branch_info_shell(transport, work_dir).await
-    }
+    get_git_branch_info_shell(transport, work_dir).await
 }
+
+#[cfg(test)]
+mod tests;

@@ -7,76 +7,57 @@ use git2::Repository;
 
 /// linked worktree 清单（Local）。**本函数是 Local 侧清单的唯一产出点。**
 ///
-/// **路径即身份**：返回值会被前端拼成 `WorkspaceKey`，必须与后端 `WorkspaceRef::key()` 逐字同形 ——
-/// 因此对外字段取 [`CheckoutPath::identity`]（平台无关字母表），而 `git -C` 入参取
-/// [`CheckoutPath::exec`]（宿主形态）。`WorkspaceRef::resolve` 只在**消费侧**归一；产出侧若漏掉，
-/// 同一工作树就会有两种形态（清单一种、快照另一种）——前端按清单拼的 key 取不到快照
-/// （侧栏 +A/-D 空白），存活校验还会把激活单元误判成「已消失」并回落主仓。
+/// # 为什么走 `git worktree list --porcelain` 而不是 libgit2
 ///
-/// 实测（2026-09-30，macOS 符号链接 tempdir）：git 与 libgit2 今天返回的都已是 realpath
-/// 形态（`git worktree list --porcelain` 亦然），所以这里当前是**幂等加固**而不是修一个
-/// 现场缺陷 —— 但那是两者的实现细节，不是本仓可以依赖的契约；产出侧显式归一并由
-/// `listed_worktree_paths_are_canonical_workspace_ref_identity` 钉住，换实现（例如设计里计划的
-/// 「合并为单一清单实现」）时才不会静默漂移。
+/// porcelain 的每条记录**已经包含** `HEAD <sha>` 与 `branch refs/heads/<name>`，
+/// 一条命令就能产出全部字段。改造前这里用 libgit2 枚举 worktree，再对**每个** worktree
+/// 跑 `rev-parse --abbrev-ref HEAD` + `rev-parse HEAD` —— N 个 worktree = 1 + 2N 条命令，
+/// 而那两个值就在 `worktree list` 的输出里。那是把已知数据重新计算一遍。
+///
+/// 解析（含 `refs/heads/` 剥前缀、主工作树剔除、detached 归一）走
+/// [`crate::common::git::parsers::layout`]，与远端脚本路径**共用同一份规则**。
+///
+/// # 路径即身份（红线 12）
+///
+/// 返回值会被前端拼成 `WorkspaceKey`，必须与后端 `WorkspaceRef::key()` 逐字同形 ——
+/// 因此对外字段取 [`CheckoutPath::identity`]（平台无关字母表）。归一在
+/// [`crate::common::git::parsers::layout::normalize_worktrees`] 单点完成，本函数不自己转。
 ///
 /// 归一失败的条目不进清单：宁可缺一项，也不对外产出第二种身份表示。
+///
+/// **调用方必须已在阻塞池内**：`CheckoutPath::resolve` 对 Local 走 `canonicalize`
+/// （阻塞 fs，红线 3）。
 pub(crate) fn get_worktrees(repo: &Repository) -> Vec<Worktree> {
-    let mut worktrees = Vec::new();
-
-    let Ok(names) = repo.worktrees() else {
-        return worktrees;
+    // 仓库根：worktree list 必须在主仓或任一 linked worktree 里执行，两者输出一致。
+    let Some(work_dir) = repo.workdir().and_then(|p| p.to_str()) else {
+        log::warn!("[git] worktree list unavailable: repository has no UTF-8 workdir");
+        return Vec::new();
     };
-    for name in names.iter().flatten() {
-        let Ok(wt) = repo.find_worktree(name) else {
-            continue;
-        };
-        // 归一先于任何消费：`-C` 入参、分支探测与对外路径全部用归一后的形态。
-        // 非 UTF-8 直接丢弃（`CheckoutPath` 的构造期同样拒绝非 UTF-8 —— git CLI 的 argv
-        // 与 IPC 都要求 UTF-8，`to_string_lossy` 会把它悄悄换成 U+FFFD 的第二身份）。
-        let Some(raw_path) = wt.path().to_str() else {
-            log::warn!("[git] dropping worktree `{name}`: path is not valid UTF-8");
-            continue;
-        };
-        let Ok(path) = CheckoutPath::resolve(&ExecTarget::Local, raw_path) else {
-            log::warn!("[git] dropping worktree `{name}`: path `{raw_path}` is not normalizable");
-            continue;
-        };
-        // Use git command to get branch and head info (avoids N+1 repo opens)
-        // —— 进程入参必须用**执行渲染**（宿主形态）。
-        let Ok(output) = run_cmd_local(
-            None,
-            "git",
-            &["-C", path.exec(), "rev-parse", "--abbrev-ref", "HEAD"],
-        ) else {
-            continue;
-        };
-        let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let branch = if branch.is_empty() {
-            "HEAD".to_string()
-        } else {
-            branch
-        };
 
-        let Ok(output) = run_cmd_local(None, "git", &["-C", path.exec(), "rev-parse", "HEAD"])
-        else {
-            continue;
-        };
-        let head = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let head = if head.is_empty() {
-            "detached".to_string()
-        } else {
-            head
-        };
+    let output = match run_cmd_local(
+        None,
+        "git",
+        &["-C", work_dir, "worktree", "list", "--porcelain"],
+    ) {
+        Ok(output) if output.exit_code == 0 => output,
+        Ok(output) => {
+            log::warn!(
+                "[git] worktree list failed in `{work_dir}`: exit={} stderr={}",
+                output.exit_code,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            return Vec::new();
+        }
+        Err(e) => {
+            log::warn!("[git] worktree list failed to spawn in `{work_dir}`: {e}");
+            return Vec::new();
+        }
+    };
 
-        worktrees.push(Worktree {
-            // 对外路径 = **身份渲染**（前端据此拼 `WorkspaceKey`，见函数头注释）
-            path: path.identity().to_string(),
-            branch,
-            head,
-        });
-    }
-
-    worktrees
+    let raw = crate::common::git::parsers::layout::parse_worktree_porcelain(
+        &String::from_utf8_lossy(&output.stdout),
+    );
+    crate::common::git::parsers::layout::normalize_worktrees(&ExecTarget::Local, raw)
 }
 
 #[cfg(test)]

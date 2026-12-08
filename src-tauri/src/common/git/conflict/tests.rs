@@ -5,63 +5,13 @@
 //! `.gitattributes * -text`）。
 //!
 //! 每条用例都在**两条 transport**上跑：`ExecTarget::Local`（走 git2 → `local::read`）与
-//! [`ShellLocalTransport`]（`open_repo_async` 恒 `None` → 走 `shell::read`），断言两者同契约。
+//! [`crate::common::testing::ShellLocalTransport`]（`open_repo_async` 恒 `None` → 走 `shell::read`），断言两者同契约。
 
 use std::path::Path;
 
 use crate::common::executor::factory::ExecTarget;
 use crate::common::git::operations::read_conflict_stages;
-use crate::common::git::transport::GitTransport;
 use crate::common::git::{ConflictKind, ConflictStages};
-use anyhow::Result;
-use async_trait::async_trait;
-
-/// 走真实 git 进程、但 `open_repo_async` 恒返回 `None` 的 transport：强制走 shell 分支。
-struct ShellLocalTransport;
-
-#[async_trait]
-impl GitTransport for ShellLocalTransport {
-    async fn run_git(&self, args: &[&str], work_dir: &str) -> Result<String> {
-        ExecTarget::Local.run_git(args, work_dir).await
-    }
-
-    async fn run_git_opts(
-        &self,
-        args: &[&str],
-        work_dir: &str,
-        opts: crate::common::git::transport::GitExecOptions<'_>,
-    ) -> Result<String> {
-        ExecTarget::Local.run_git_opts(args, work_dir, opts).await
-    }
-
-    async fn run_git_with_stdin(
-        &self,
-        args: &[&str],
-        work_dir: &str,
-        opts: crate::common::git::transport::GitExecOptions<'_>,
-        stdin: &[u8],
-    ) -> Result<String> {
-        ExecTarget::Local
-            .run_git_with_stdin(args, work_dir, opts, stdin)
-            .await
-    }
-
-    fn open_repo(&self, _path: &str) -> Option<git2::Repository> {
-        None
-    }
-
-    async fn open_repo_async(&self, _path: &str) -> Option<git2::Repository> {
-        None
-    }
-
-    fn exec_target(&self) -> ExecTarget {
-        ExecTarget::Local
-    }
-
-    async fn is_git_repo(&self, _path: &str) -> bool {
-        true
-    }
-}
 
 /// 在测试中执行本地 git 命令并断言成功（红线上：只读/写夹具走统一执行接口）。
 async fn git(dir: &Path, args: &[&str]) {
@@ -128,7 +78,7 @@ async fn read_both(dir: &tempfile::TempDir, path: &str) -> (ConflictStages, Conf
     let local = read_conflict_stages(&ExecTarget::Local, &wd, path)
         .await
         .expect("local read");
-    let shell = read_conflict_stages(&ShellLocalTransport, &wd, path)
+    let shell = read_conflict_stages(&crate::common::testing::ShellLocalTransport, &wd, path)
         .await
         .expect("shell read");
     assert_eq!(local, shell, "local 与 shell 读路径必须同契约");
@@ -324,9 +274,11 @@ async fn resolved_path_returns_err_not_empty_conflict() {
             .is_err(),
         "无 unmerged 条目 → Err（调用方回退普通 diff）"
     );
-    assert!(read_conflict_stages(&ShellLocalTransport, &wd, "f.txt")
-        .await
-        .is_err());
+    assert!(
+        read_conflict_stages(&crate::common::testing::ShellLocalTransport, &wd, "f.txt")
+            .await
+            .is_err()
+    );
 }
 
 // ── 8. 三元载荷：三侧各 ~900KB → 序列化 ≤ 2MB ────────────────────────────

@@ -118,28 +118,6 @@ pub async fn default_branch(transport: &dyn GitTransport, work_dir: &str) -> Res
 
 // ─── Worktree list ───────────────────────────────────────────────────────────
 
-/// 单条清单条目的归一化出口（唯一）：归一失败返回 `None`，由调用方丢弃该条目。
-///
-/// 输出取**身份渲染**（前端据此拼 `WorkspaceKey`），与 `WorkspaceRef::key()` 同形。
-fn normalized_worktree(
-    target: &ExecTarget,
-    raw_path: &str,
-    branch: String,
-    head: String,
-) -> Option<Worktree> {
-    match crate::common::git::checkout_path::CheckoutPath::resolve(target, raw_path) {
-        Ok(path) => Some(Worktree {
-            path: path.identity().to_string(),
-            branch,
-            head,
-        }),
-        Err(e) => {
-            log::warn!("[git] dropping worktree `{raw_path}`: path is not normalizable: {e}");
-            None
-        }
-    }
-}
-
 /// Linked worktree 清单（`git worktree list --porcelain`，**已剔除主工作树**）。
 ///
 /// **归一即产出**：条目 `path` 是身份渲染（见 [`parse_worktree_list`]）—— 前端据此拼
@@ -183,52 +161,50 @@ pub async fn list_linked_worktree_roots(
         .collect())
 }
 
-/// Parse `git worktree list --porcelain` into the authoritative worktree list.
+/// 解析 `git worktree list --porcelain` 为权威 worktree 清单（**含主工作树**）。
 ///
-/// **路径即身份**：这些路径会被前端拼成 `WorkspaceKey`，必须与 `WorkspaceRef::key()` 逐字同形 ——
-/// 因此**产出即归一**为**身份渲染**（`CheckoutPath::resolve`，`target` 决定语义：Local 锚定到
-/// 文件系统 canonical 形态，WSL / SSH 走 POSIX 词法归一，远端路径绝不能经宿主 `std::path`，
-/// 详见 `common/git/checkout_path.rs`）。归一漏掉时同一单元会有两种形态：前端按清单拼的 key
-/// 取不到快照（侧栏 +A/-D 空白）、存活校验把激活单元误判成已消失并回落主仓。
+/// # 唯一实现
 ///
-/// 实测（2026-09-30）git 输出的已是 realpath 形态，所以此处当前是幂等加固；显式归一 +
-/// 同名单测是为了让「产物必须与消费侧身份同形」成为可执行契约，而非依赖 git 的实现细节。
+/// 解析与归一都走 [`crate::common::git::parsers::layout`]：`parse_worktree_porcelain`
+/// 负责记录切分（含 `refs/heads/` 剥前缀、`detached` 行），`normalize_worktrees`
+/// 负责**路径身份归一**（红线 12）。本函数只做一件事：把 layout 的「剔除主工作树」
+/// 语义还原回来（它的两个调用方中，`list_worktrees` 要剔除、本函数要保留）。
 ///
-/// 归一失败的条目不进清单：宁可缺一项，也不对外产出第二种身份表示。
+/// 改造前这里有第三份 worktree 解析实现（另两份在 `local/worktree.rs` 与
+/// `parsers/layout.rs`），各带一份归一 —— 同一契约三处维护。
+///
+/// **调用方必须已在阻塞池内**：`CheckoutPath::resolve` 对 Local 走 `canonicalize`（红线 3）。
 pub(crate) fn parse_worktree_list(output: &str, target: &ExecTarget) -> Vec<Worktree> {
-    let mut worktrees = Vec::new();
-    let mut current_path = String::new();
-    let mut current_branch = String::new();
-    let mut current_head = String::new();
-
-    for line in output.lines() {
-        let line = line.trim();
-        if let Some(stripped) = line.strip_prefix("worktree ") {
-            if !current_path.is_empty() {
-                if let Some(wt) = normalized_worktree(
-                    target,
-                    &current_path,
-                    std::mem::take(&mut current_branch),
-                    std::mem::take(&mut current_head),
-                ) {
-                    worktrees.push(wt);
-                }
-            }
-            current_path = stripped.to_string();
-        } else if let Some(ref_str) = line.strip_prefix("branch ") {
-            if let Some(name) = ref_str.strip_prefix("refs/heads/") {
-                current_branch = name.to_string();
-            }
-        } else if let Some(stripped) = line.strip_prefix("HEAD ") {
-            current_head = stripped.to_string();
-        }
+    let mut all = crate::common::git::parsers::layout::parse_worktree_porcelain(output);
+    // layout 的契约是「剔除主工作树」，但本函数需要完整清单：把首项补回来。
+    // 与其在 layout 里加一个开关（两份语义混在一个函数里），不如在这里显式重建 ——
+    // 主工作树恒为首项（git-worktree(1)），它的原始路径就是输出里的第一个 `worktree` 行。
+    if let Some(first) = output
+        .lines()
+        .find_map(|line| line.strip_prefix("worktree ").map(str::to_string))
+    {
+        let head = output
+            .lines()
+            .find_map(|line| line.strip_prefix("HEAD ").map(|h| h.trim().to_string()))
+            .unwrap_or_default();
+        let branch = output
+            .lines()
+            .find_map(|line| line.strip_prefix("branch ").map(str::trim))
+            .and_then(|r| r.strip_prefix("refs/heads/"))
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                crate::common::git::parsers::branch_name::normalize_current_branch("(detached)")
+            });
+        all.insert(
+            0,
+            crate::common::git::parsers::layout::RawWorktree {
+                raw_path: first,
+                branch,
+                head,
+            },
+        );
     }
-    if !current_path.is_empty() {
-        if let Some(wt) = normalized_worktree(target, &current_path, current_branch, current_head) {
-            worktrees.push(wt);
-        }
-    }
-    worktrees
+    crate::common::git::parsers::layout::normalize_worktrees(target, all)
 }
 
 #[cfg(test)]

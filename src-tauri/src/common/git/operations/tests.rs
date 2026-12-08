@@ -1521,6 +1521,16 @@ impl GitTransport for RemoteInfoTransport {
     async fn is_git_repo(&self, _path: &str) -> bool {
         self.is_repo
     }
+
+    /// `RepoLayout` 走合并脚本（一次往返），因此替身必须提供脚本形态的罐头输出 ——
+    /// 三块用 `\x1e` 分隔（见 `parsers::layout`）。
+    async fn run_git_script(&self, _script: &str, _work_dir: &str) -> Result<String> {
+        Ok(format!(
+            "*|refs/heads/main\n |refs/heads/feature\n{sep}             worktree /srv/app\nHEAD aaa\nbranch refs/heads/main\n{sep}\
+             https://github.com/o/r.git\n",
+            sep = crate::common::git::parsers::layout::BLOCK_SEPARATOR
+        ))
+    }
 }
 
 /// 远端路径**不在本机**，守卫必须问 transport，而不是宿主文件系统。

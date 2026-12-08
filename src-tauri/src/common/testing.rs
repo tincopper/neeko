@@ -245,3 +245,70 @@ pub fn enclosed_body(source: &str, open: usize) -> &str {
     }
     panic!("enclosed_body: `{opener}` 没有匹配的 `{closer}`（源码被截断？）");
 }
+
+/// 「强制走 shell 分支」的 Local transport（`open_repo_async` 恒 `None`）。
+///
+/// # 为什么收在这里（第 2 份 ⇒ 提前收，不等第 3 份）
+///
+/// 同一段「走真实 git 进程、但假装没有 git2」的 impl 原先在
+/// `common/git/conflict/tests.rs` 里私有实现。`common/git/operations/info/tests.rs`
+/// 的对拍（Local git2 路径 vs 脚本路径）需要一模一样的替身 —— 复制第二份就是
+/// 「同一契约两个实现」的开始：任一侧补了新 trait 方法，另一侧会编译不过或行为漂移。
+///
+/// 它断言的是**取数路径**（git2 vs shell），与冲突域无关，故不属于 conflict 模块。
+pub struct ShellLocalTransport;
+
+#[async_trait::async_trait]
+impl crate::common::git::transport::GitTransport for ShellLocalTransport {
+    async fn run_git(&self, args: &[&str], work_dir: &str) -> anyhow::Result<String> {
+        crate::common::executor::factory::ExecTarget::Local
+            .run_git(args, work_dir)
+            .await
+    }
+
+    async fn run_git_opts(
+        &self,
+        args: &[&str],
+        work_dir: &str,
+        opts: crate::common::git::transport::GitExecOptions<'_>,
+    ) -> anyhow::Result<String> {
+        crate::common::executor::factory::ExecTarget::Local
+            .run_git_opts(args, work_dir, opts)
+            .await
+    }
+
+    async fn run_git_with_stdin(
+        &self,
+        args: &[&str],
+        work_dir: &str,
+        opts: crate::common::git::transport::GitExecOptions<'_>,
+        stdin: &[u8],
+    ) -> anyhow::Result<String> {
+        crate::common::executor::factory::ExecTarget::Local
+            .run_git_with_stdin(args, work_dir, opts, stdin)
+            .await
+    }
+
+    fn open_repo(&self, _path: &str) -> Option<git2::Repository> {
+        None
+    }
+
+    async fn open_repo_async(&self, _path: &str) -> Option<git2::Repository> {
+        None
+    }
+
+    fn exec_target(&self) -> crate::common::executor::factory::ExecTarget {
+        crate::common::executor::factory::ExecTarget::Local
+    }
+
+    async fn is_git_repo(&self, _path: &str) -> bool {
+        true
+    }
+
+    /// 脚本形态转交 Local 的真实实现（`RepoLayout` 的远端路径靠它取数）。
+    async fn run_git_script(&self, script: &str, work_dir: &str) -> anyhow::Result<String> {
+        crate::common::executor::factory::ExecTarget::Local
+            .run_git_script(script, work_dir)
+            .await
+    }
+}

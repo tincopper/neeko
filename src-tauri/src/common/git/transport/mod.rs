@@ -257,6 +257,27 @@ pub trait GitTransport: Send + Sync {
         stdin: &[u8],
     ) -> Result<String>;
 
+    /// 执行一段**多命令脚本**（`script` 形态，`command-execution.md` §2），返回原始 stdout。
+    ///
+    /// # 为什么脚本也属于 transport
+    ///
+    /// 「把三条 git 命令合并成一次往返」是**跨传输取数**的手段，不是某个调用方的自由发挥：
+    /// 它必须与 `run_git` 共享同一套执行细节（shell 选择 / `cd` / 只读 env / 错误分类）。
+    /// 若调用方直接调 `core::exec::collect_script`，它就绕过了 transport —— 于是：
+    ///
+    /// - 测试替身（不接真实主机的 `GitTransport` impl）完全测不到这条路径；
+    /// - 「git 怎么跑」的细节出现在 transport 之外，成了第二处事实源。
+    ///
+    /// 因此脚本入口是 trait 方法，**默认实现返回 `Err`**：不声明支持的 impl 不会被静默
+    /// 降级成「看起来成功但拿到空数据」，而是显式报错（与 `open_repo_async` 刻意不给
+    /// 默认体的理由同构）。
+    ///
+    /// # Errors
+    /// 非零退出、spawn 失败、或 impl 不支持脚本形态。
+    async fn run_git_script(&self, _script: &str, _work_dir: &str) -> Result<String> {
+        anyhow::bail!("git script execution is not supported by this transport")
+    }
+
     /// 同步核心：打开本地 git2 仓库。**只允许**同步上下文或已在阻塞池内的调用方使用（红线 3）——
     /// 异步上下文一律用 [`Self::open_repo_async`]。
     /// Returns None for non-Local transports.
@@ -548,6 +569,26 @@ impl GitTransport for ExecTarget {
             ExecTarget::Wsl { .. } => wsl::is_git_repo_wsl(self, path).await,
             ExecTarget::Remote { .. } => ssh::is_git_repo_remote(self, path).await,
         }
+    }
+
+    /// 脚本形态取数（WSL / SSH 的 `RepoLayout` 合并往返）。
+    ///
+    /// 只读语义由 `with_default_env("git", ...)` 注入 —— 与 `run_git_opts` 同源，
+    /// 因此脚本里的 git 命令也自动带上同一份默认环境（见
+    /// `common/executor/env_defaults.rs`，`git-domain.md` §9）。
+    async fn run_git_script(&self, script: &str, work_dir: &str) -> Result<String> {
+        let env = with_default_env("git", &[]);
+        let output = crate::core::exec::collect_script(self, script, Some(work_dir), &env)
+            .await
+            .map_err(|e| anyhow::anyhow!("git script failed to spawn in {work_dir}: {e}"))?;
+        if output.exit_code != 0 {
+            anyhow::bail!(
+                "git script failed in {work_dir}: exit={} stderr={}",
+                output.exit_code,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 }
 
