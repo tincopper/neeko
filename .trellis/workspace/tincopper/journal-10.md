@@ -1437,3 +1437,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 551: LSP 可观测性与设置通道四项：日志分层/噪音解释/元数据可见性/三层设置
+<!-- trellis-session: v=2 fp=ec9a45fa6b071ee2 -->
+
+**Date**: 2026-12-08
+**Task**: LSP 可观测性与设置通道四项：日志分层/噪音解释/元数据可见性/三层设置
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a815554e` | chore(task): archive 12-08-jdtls-defaults-ownership |
+
+### Status
+
+[OK] **Completed**

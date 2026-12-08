@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 550
+- **Total Sessions**: 551
 - **Last Active**: 2026-12-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1439 | Active |
+| `journal-10.md` | ~1461 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 551 | 2026-12-08 | LSP 可观测性与设置通道四项：日志分层/噪音解释/元数据可见性/三层设置 | `a815554e` | `main` |
 | 550 | 2026-12-08 | jdtls 默认值所有权：关闭反编译引用路径 + 同源护栏 | `84fe67cf` | `main` |
 | 549 | 2026-12-08 | git 读路径：一次调用一份快照 + 收敛重复实现 | `640766d3`, `5f1c9a66`, `effdf783`, `4b961351` | `main` |
 | 548 | 2026-12-08 | SSH 连接池：复用认证连接，12 次握手降到 1 次 | `04ef0350`, `e7aff14d` | `main` |
