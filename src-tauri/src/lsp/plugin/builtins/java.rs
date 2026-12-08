@@ -82,7 +82,28 @@ fn java_initialization_options_for(bundle: &std::path::Path) -> serde_json::Valu
                 },
                 // 保持 interactive（对齐 VSCode / Zed）：该键作用于**整个 Java 编辑会话**，
                 // 不为调试便利全局放开；classpath 新鲜度由 resolveClasspath 按需保证。
-                "configuration": { "updateBuildConfiguration": "interactive" }
+                "configuration": { "updateBuildConfiguration": "interactive" },
+                // **默认值所有权**（2026-12-08 实测）：本插件声明的
+                // `extendedClientCapabilities.classFileContentsSupport` 与 jdtls 的
+                // `java.references.includeDecompiledSources` 是**同一扇门的两个半扇**
+                // （`JDTUtils.searchDecompiledSources` 的字节码里两条 AND 门控），
+                // 后者默认 `true` —— 即“能力由我们解锁、开关却继承服务器默认”。
+                //
+                // 进入那条路径后必炸：jdtls 把 `OccurrencesFinder.initialize(...)`
+                // 的失败消息 **pop 掉** 就继续用 `fRoot`，对不支持的 AST 节点抛
+                // `NullPointerException: this.fRoot is null` ⇒ 整个
+                // `textDocument/references` 变成 JSON-RPC error response
+                // （前端表现为 “Find References Failed”）。
+                //
+                // 故显式关闭：凡由我们的能力声明解锁的服务器路径，其开关必须出现在
+                // 本载荷里，不得留给服务器默认值。护栏测试
+                // `java_declared_capability_implies_explicit_decompiled_reference_gate`
+                // 机械校验这对同源关系。
+                //
+                // 代价：JDK / 三方 jar 符号的 Find References 不再列出「反编译源码内部
+                // 的自引用」（本就是 `jdt://` 虚拟文档）；带 `-sources.jar` 的依赖仍走
+                // 真实源码（`java-src-cache` 机制），不受影响。
+                "references": { "includeDecompiledSources": false }
             }
         }
     });
@@ -297,6 +318,124 @@ mod initialization_options_tests {
         assert_eq!(
             opts["bundles"],
             serde_json::json!([ready.to_string_lossy()])
+        );
+    }
+
+    /// 能力声明 ↔ 受门控设置的**同源校验**（纯函数，故「会红」的两条反例可直接测）。
+    ///
+    /// 为什么需要它：`classFileContentsSupport` 是 `JDTUtils.searchDecompiledSources`
+    /// 的第一道门（`PreferenceManager.isClientSupportsClassFileContent()`），
+    /// `java.references.includeDecompiledSources` 是**第二道**门，两者是 AND。
+    /// 只声明前者、把后者留给服务器默认值 = 我们解锁了一条自己没管的路径。
+    ///
+    /// 返回 `Some(原因)` 表示违约；`None` 表示合规。
+    fn decompiled_reference_gate_violation(
+        caps: Option<&serde_json::Value>,
+        options: &serde_json::Value,
+    ) -> Option<String> {
+        let class_file_contents = caps
+            .and_then(|c| c.get("classFileContentsSupport"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if !class_file_contents {
+            // 未声明该能力时，jdtls 根本不会进入反编译引用路径 —— 无需约束。
+            return None;
+        }
+        match options
+            .get("settings")
+            .and_then(|s| s.get("java"))
+            .and_then(|j| j.get("references"))
+            .and_then(|r| r.get("includeDecompiledSources"))
+        {
+            Some(serde_json::Value::Bool(false)) => None,
+            Some(other) => Some(format!(
+                "classFileContentsSupport=true 时 java.references.includeDecompiledSources \
+                 必须显式为 false，实为 {other}。jdtls 在该路径上把 \
+                 OccurrencesFinder.initialize() 的失败消息 pop 掉后继续用 fRoot，\
+                 对不支持的 AST 节点必 NPE ⇒ 整个 textDocument/references 变成 error response"
+            )),
+            None => Some(
+                "classFileContentsSupport=true 时 java.references.includeDecompiledSources \
+                 必须显式声明为 false；缺失即继承 jdtls 的 true 默认值，会启用一条 \
+                 jdtls 上游必 NPE 的反编译引用路径（2026-12-08 实测，hodor-register）"
+                    .to_string(),
+            ),
+        }
+    }
+
+    /// AC1：能力解锁的反编译引用路径，其开关必须**由我们显式关闭**（不继承服务器默认）。
+    #[test]
+    fn java_options_disable_decompiled_source_references() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let opts = java_initialization_options_for(&tmp.path().join("absent.jar"));
+        assert_eq!(
+            opts["settings"]["java"]["references"]["includeDecompiledSources"],
+            serde_json::json!(false),
+            "必须显式关闭反编译源码内的引用搜索：jdtls 该路径对不支持的 AST 必 NPE，\
+             会使整个 Find References 以 error response 失败"
+        );
+    }
+
+    /// AC2（护栏本体）：用**真实插件数据**跑同源校验 —— 声明能力就必须管住受门控设置。
+    #[test]
+    fn java_declared_capability_implies_explicit_decompiled_reference_gate() {
+        let plugin = plugins()
+            .into_iter()
+            .find(|p| p.language_id == "java")
+            .expect("java builtin plugin must exist");
+        let opts = (plugin
+            .initialization_options_provider
+            .expect("java 插件必须提供动态 initializationOptions"))();
+        let violation = decompiled_reference_gate_violation(
+            plugin.extended_client_capabilities.as_ref(),
+            &opts,
+        );
+        assert_eq!(violation, None, "护栏违约：{violation:?}");
+    }
+
+    /// AC2 的**反例**：护栏必须在两种退化形态下变红，否则它只是装饰。
+    ///
+    /// 形态一（缺失键）＝本次事故的原始形态：能力声明在，开关留给服务器默认。
+    /// 形态二（显式 true）＝有人「为了恢复反编译引用」把它打开。
+    #[test]
+    fn decompiled_reference_gate_rejects_missing_and_true() {
+        let caps = serde_json::json!({ "classFileContentsSupport": true });
+
+        // 形态一：`settings.java.references` 整段缺失（继承 jdtls 默认 true）。
+        let missing = serde_json::json!({ "settings": { "java": { "import": {} } } });
+        assert!(
+            decompiled_reference_gate_violation(Some(&caps), &missing).is_some(),
+            "缺键必须违约：jdtls 默认 includeDecompiledSources=true"
+        );
+
+        // 形态二：显式 true。
+        let explicit_true = serde_json::json!({
+            "settings": { "java": { "references": { "includeDecompiledSources": true } } }
+        });
+        assert!(
+            decompiled_reference_gate_violation(Some(&caps), &explicit_true).is_some(),
+            "显式 true 必须违约（会重新打开 NPE 路径）"
+        );
+
+        // 形态三：显式 false ＝ 合规。
+        let explicit_false = serde_json::json!({
+            "settings": { "java": { "references": { "includeDecompiledSources": false } } }
+        });
+        assert_eq!(
+            decompiled_reference_gate_violation(Some(&caps), &explicit_false),
+            None
+        );
+
+        // 形态四：未声明该能力时不受约束（能力与门控必须成对，不搞单边约束）。
+        assert_eq!(
+            decompiled_reference_gate_violation(None, &missing),
+            None,
+            "未声明 classFileContentsSupport 时该路径不可达，不应强制设置"
+        );
+        let without = serde_json::json!({ "classFileContentsSupport": false });
+        assert_eq!(
+            decompiled_reference_gate_violation(Some(&without), &missing),
+            None
         );
     }
 
