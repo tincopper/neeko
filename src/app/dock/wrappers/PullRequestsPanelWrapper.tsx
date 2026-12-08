@@ -39,6 +39,8 @@ const PullRequestsPanelWrapper: React.FC = React.memo(() => {
       void _projectId;
       if (!project || !commands) return;
       const gitInfo = await commands.refreshGitInfo();
+      // `null` = 这个目录不是 git 仓库（合法答案）⇒ 没有分支 / 工作树可合并。
+      if (!gitInfo) return;
       // 只合并 per-project 字段（分支清单 / 工作树清单 / provider）。
       // current_branch 的唯一写者是 applyStatus（主仓单元投影）—— 旧实现靠
       // 「worktree 激活时保留主分支名」的特例，是共享单槽造出来的补丁。

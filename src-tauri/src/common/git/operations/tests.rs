@@ -1540,7 +1540,8 @@ async fn a_remote_work_tree_is_not_judged_by_the_host_filesystem() {
     let transport = RemoteInfoTransport { is_repo: true };
     let info = get_git_info(&transport, &work_dir.to_string_lossy())
         .await
-        .expect("远端仓库必须由 transport 判定，而不是宿主文件系统");
+        .expect("远端仓库必须由 transport 判定，而不是宿主文件系统")
+        .expect("transport 说是仓库 ⇒ 必须返回 Some");
 
     assert_eq!(info.current_branch, "main");
     assert_eq!(
@@ -1549,22 +1550,22 @@ async fn a_remote_work_tree_is_not_judged_by_the_host_filesystem() {
     );
 }
 
-/// 反例：transport 说「不是仓库」时才允许给出干净错误（不是「宿主上不存在」）。
+/// 反例：「不是仓库」是**答案**（`Ok(None)`），不是错误。
+///
+/// 把它编码成 `Err` 的后果：添加一个非 git 的远程目录时，控制台会留一条
+/// `Unknown error: not a git repository` —— 用户以为出了故障，实际只是这个目录不是仓库。
 #[tokio::test]
-async fn a_non_repo_is_refused_with_a_clean_message() {
+async fn a_non_repo_is_an_answer_not_an_error() {
     let dir = tempfile::tempdir().expect("tempdir");
     let work_dir = dir.path().join("plain");
     std::fs::create_dir_all(&work_dir).expect("plain dir");
 
     let transport = RemoteInfoTransport { is_repo: false };
-    let err = get_git_info(&transport, &work_dir.to_string_lossy())
+    let info = get_git_info(&transport, &work_dir.to_string_lossy())
         .await
-        .expect_err("非仓库必须被拒绝");
+        .expect("「不是仓库」不得以错误形式返回");
 
-    assert!(
-        format!("{err:#}").contains("not a git repository"),
-        "错误必须点明「不是 git 仓库」，实际：{err:#}"
-    );
+    assert!(info.is_none(), "非仓库必须返回 None，实际：{info:?}");
 }
 
 #[tokio::test]

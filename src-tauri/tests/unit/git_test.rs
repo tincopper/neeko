@@ -133,7 +133,10 @@ async fn get_git_info_on_clean_repo() {
     let path = tmp.path().to_string_lossy().to_string();
     let transport = ExecTarget::Local;
 
-    let info = operations::get_git_info(&transport, &path).await.unwrap();
+    let info = operations::get_git_info(&transport, &path)
+        .await
+        .unwrap()
+        .expect("本地仓库必须返回 Some（`None` 只用于「不是仓库」）");
     assert!(!info.current_branch.is_empty());
 
     let (changed, branch) = operations::status_porcelain(&transport, &path)
@@ -726,19 +729,20 @@ fn create_plain_dir() -> TempDir {
     TempDir::new().expect("create temp dir")
 }
 
+/// 非 git 仓库是**答案**（`Ok(None)`），不是错误。
+///
+/// 契约变更（2026-12）：`Err` 形态会让「给非 git 目录添加远程项目」在控制台留下
+/// `Unknown error: not a git repository` —— 一个合法答案被编码成异常。分支信息
+/// （`get_git_branch_info`）仍返回 `Err`：它的调用方只对已确认是仓库的项目发问。
 #[tokio::test]
-async fn get_git_info_rejects_non_git_repo() {
+async fn get_git_info_answers_none_for_non_git_repo() {
     let tmp = create_plain_dir();
     let path = tmp.path().to_string_lossy().to_string();
     let transport = ExecTarget::Local;
-    let err = operations::get_git_info(&transport, &path)
+    let info = operations::get_git_info(&transport, &path)
         .await
-        .unwrap_err();
-    assert!(
-        err.chain()
-            .any(|e| e.to_string().contains("not a git repository")),
-        "应返回 not a git repository 错误，实际: {err:?}"
-    );
+        .expect("「不是仓库」不得以错误形式返回");
+    assert!(info.is_none(), "非 git 仓库必须返回 None，实际: {info:?}");
 }
 
 #[tokio::test]

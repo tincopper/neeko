@@ -235,8 +235,14 @@ export function isWorktreeDirty(projectId: ProjectId, worktreePath: string): Pro
 
 // ─── Info / Read operations ──────────────────────────────────────────────────
 
-export function getGitInfo(workspace: WorkspaceSession): Promise<GitInfo> {
-  return invoke<GitInfo>('get_git_info', { workspace });
+/**
+ * 仓库信息；`null` = **这个目录不是 git 仓库**（合法答案，不是错误）。
+ *
+ * 后端用 `Ok(None)` 表达它，因此调用方不得把 `null` 当异常记日志 —— 只有 reject
+ * 才是查询失败。非 git 项目的 `git_info` 保持 `null`，卡片自然不显示分支。
+ */
+export function getGitInfo(workspace: WorkspaceSession): Promise<GitInfo | null> {
+  return invoke<GitInfo | null>('get_git_info', { workspace });
 }
 
 export function getGitBranchInfo(workspace: WorkspaceSession): Promise<GitBranchInfo> {

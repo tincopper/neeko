@@ -113,7 +113,8 @@ export interface ProjectView {
 }
 
 export interface ProjectCommands {
-  refreshGitInfo(): Promise<GitInfo>;
+  /** 仓库信息；`null` = 不是 git 仓库（合法答案，不是错误）。 */
+  refreshGitInfo(): Promise<GitInfo | null>;
   /** 读取**本命令所属Workspace**（主仓或该 worktree）的权威 status */
   refreshWorkspaceStatus(): Promise<GitStatusSnapshot>;
   getAheadBehind(): Promise<AheadBehind>;

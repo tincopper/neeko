@@ -81,9 +81,20 @@ pub async fn get_git_branch_info_shell(
 }
 
 /// 查询仓库信息：本地可开 repo 时走 git2 快路径，否则回落 shell 实现。
-pub async fn get_git_info(transport: &dyn GitTransport, work_dir: &str) -> Result<GitInfo> {
-    // 跨传输守卫：宿主文件系统探测对 WSL / SSH 路径必然误判（见 `ensure_git_repo`）。
-    crate::common::git::transport::ensure_git_repo(transport, work_dir).await?;
+///
+/// `Ok(None)` = **这个目录不是 git 仓库** —— 那是一个合法答案，不是错误。
+///
+/// 用返回值而不是 `Err` 表达它，是因为调用方对它的处理与「查询失败」完全不同：
+/// 不是仓库 ⇒ 项目保持 `git_info: null`（卡片不显示分支），**不记错误、不重试**；
+/// 查询失败 ⇒ 才是需要暴露的异常。把它编码成错误（历史形态是 `AppError::Unknown`）
+/// 会让「添加一个非 git 的远程目录」在控制台留下一条看起来像故障的红字。
+///
+/// 判据必须走 transport（`is_git_repo`），不能用宿主文件系统探测 —— 后者对 WSL / SSH
+/// 路径必然误判（见 [`crate::common::git::transport::ensure_git_repo`]）。
+pub async fn get_git_info(transport: &dyn GitTransport, work_dir: &str) -> Result<Option<GitInfo>> {
+    if !transport.is_git_repo(work_dir).await {
+        return Ok(None);
+    }
     if let Some(repo) = transport.open_repo_async(work_dir).await {
         tokio::task::spawn_blocking(move || {
             let branch_info = crate::common::git::local::get_git_branch_info_from_repo(&repo)?;
@@ -102,8 +113,9 @@ pub async fn get_git_info(transport: &dyn GitTransport, work_dir: &str) -> Resul
         })
         .await
         .map_err(|e| anyhow::anyhow!("git info task join error: {e}"))?
+        .map(Some)
     } else {
-        get_git_info_shell(transport, work_dir).await
+        get_git_info_shell(transport, work_dir).await.map(Some)
     }
 }
 

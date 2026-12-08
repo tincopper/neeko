@@ -17,7 +17,7 @@ use tauri::State;
 pub async fn get_git_info(
     workspace: WorkspaceSession,
     state: State<'_, AppStateWrapper>,
-) -> Result<GitInfo, AppError> {
+) -> Result<Option<GitInfo>, AppError> {
     let (t, repo) = state.resolve_workspace_target(&workspace).await?;
     operations::get_git_info(&t, repo.root())
         .await

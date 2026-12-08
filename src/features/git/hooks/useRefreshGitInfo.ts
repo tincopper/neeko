@@ -47,34 +47,39 @@ export function useRefreshGitInfo(
       cmds.refreshWorkspaceStatus(),
     ]);
 
-    useProjectStore.setState((state) => {
-      const nextProjects = state.projects.map((p) =>
-        p.id === proj.id && p.git_info
-          ? {
-              ...p,
-              git_info: {
-                ...p.git_info,
-                branches: gitInfo.branches,
-                worktrees: gitInfo.worktrees,
-                git_provider: gitInfo.git_provider,
-              },
-            }
-          : p,
-      );
-      return {
-        projects: nextProjects,
-        activeProject:
-          state.activeProjectId === proj.id
-            ? (nextProjects.find((p) => p.id === proj.id) ?? state.activeProject)
-            : state.activeProject,
-      };
-    });
+    // `null` = 这个目录不是 git 仓库（合法答案）：没有分支 / 工作树可合并，
+    // 但 status 快照仍然要应用（它描述的是工作区，不依赖仓库存在与否）。
+    if (gitInfo) {
+      useProjectStore.setState((state) => {
+        const nextProjects = state.projects.map((p) =>
+          p.id === proj.id && p.git_info
+            ? {
+                ...p,
+                git_info: {
+                  ...p.git_info,
+                  branches: gitInfo.branches,
+                  worktrees: gitInfo.worktrees,
+                  git_provider: gitInfo.git_provider,
+                },
+              }
+            : p,
+        );
+        return {
+          projects: nextProjects,
+          activeProject:
+            state.activeProjectId === proj.id
+              ? (nextProjects.find((p) => p.id === proj.id) ?? state.activeProject)
+              : state.activeProject,
+        };
+      });
+    }
     useProjectStore.getState().applyStatus(snapshot);
     useGitStore.getState().setStatusTruncated(snapshot.workspace_key, snapshot.truncated);
 
     // 清单读取后的**一次性**收口：激活的 worktree 不在清单里 ⇒ 回落主仓。
     // 这里**不**逐渲染比较（那是被删掉的补偿机制），只在读到权威清单的这一刻判一次。
     if (
+      gitInfo &&
       fallbackToMainIfWorkspaceGone(
         proj.id,
         gitInfo.worktrees.map((wt) => wt.path),
