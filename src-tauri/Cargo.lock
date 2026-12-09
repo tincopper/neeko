@@ -3542,7 +3542,7 @@ dependencies = [
 
 [[package]]
 name = "neeko"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "anyhow",
  "arboard",

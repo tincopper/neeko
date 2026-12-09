@@ -2,6 +2,77 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.15] - 2026-12-09
+
+### 🚀 Features
+
+- **lsp**: Add interface ↔ implementation navigation contract
+- **editor**: Jump between interface and implementation (P1)
+- **editor**: Add gutter hierarchy lens and cursor hint (P2)
+- **editor**: Show the implementation count inline at the end of the line
+- **editor**: Redesign the selection AI popover with dispatch targets
+- **project**: Create non-local projects through a single backend entry
+- **git**: Parse porcelain v2 as one consistent work-status snapshot
+- **lsp**: Separate server-internal noise from actionable failures
+- **live-sessions**: Hide the unverified status dot in the sidebar
+
+### 🐛 Bug Fixes
+
+- **release**: Keep Cargo.lock inside the release commit
+- **lsp**: Project navigation capabilities from the initialize result
+- **editor**: Locate a declaration by its name, not its keyword
+- **editor**: Decide the hierarchy role from the symbol kind
+- **editor**: Draw breakpoints in the line-number slot, not a column
+- **editor**: Place breakpoints only where code can run
+- **status-bar**: Let consumed Escape close nothing extra
+- **connection**: Derive ssh groups and credentials from the environment
+- **git**: Probe remote work trees through the transport
+- **ssh**: Wait for exit-status before closing a channel
+- **ssh**: Start the remote shell from argv instead of typing into the tty
+- **editor**: Drop the empty agent row and move split controls to the tab bar
+- **files**: Let find report entry types so remote subdirectories stay directories
+- **lsp**: Disable decompiled-source references for jdtls
+
+### 🚜 Refactor
+
+- **editor**: Give the hierarchy lane its own column right of the line numbers
+- **editor**: Move the comment syntax table into a language module
+- **editor**: Extract the debounced syntax-tree refresh
+- **editor**: Stop exporting breakpoint internals from the facade
+- **git**: Return "not a repository" as an answer, not an error
+- **shared**: Drop the unused status-dot hover hint
+
+### 📚 Documentation
+
+- Describe the four-file version sync in the release flow
+- **spec**: Record the hierarchy lens contracts learned on the device
+- **task**: Record the device-verified fixes in the plan
+- **spec**: Record selection AI, delivery and model catalog contracts
+- **spec**: Record the single-existence and credential contracts
+- **spec**: Record the SSH connection reuse contract
+- **spec**: Record the git read-path snapshot boundary
+- **spec**: Record capability-gated server defaults
+- **spec**: Record the settings and observation contracts
+- **spec**: Record the status-dot projection contract
+
+### ⚡ Performance
+
+- **agent**: Share model catalog requests across consumers
+- **ssh**: Reuse authenticated connections across commands
+- **git**: Read workspace status in one call instead of three
+- **git**: Fetch repository structure in one round trip
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive 12-04-editor-interface-impl-nav
+- **task**: Archive 12-07-editor-selection-ai-popover
+- **task**: Close out both remote-project tasks
+- **task**: Archive 12-08-ssh-connection-pool
+- **task**: Archive 12-07-connection-project-existence
+- **task**: Archive 12-08-git-read-snapshot
+- **task**: Archive 12-08-jdtls-defaults-ownership
+- **task**: Archive the lsp observability batch
+
 ## [1.0.14] - 2026-12-04
 
 ### 🚀 Features
@@ -19,6 +90,7 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 12-02-live-session-new-conversation
 - **task**: Archive 12-03-agent-command-detection
 - **task**: Archive 12-03-in-app-updater
+- Release v1.0.14
 
 ## [1.0.13] - 2026-12-03
 
