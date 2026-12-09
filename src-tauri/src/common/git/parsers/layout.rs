@@ -10,19 +10,23 @@
 //!
 //! # 线上格式（仅 WSL / SSH）
 //!
-//! 三条命令的输出用 `\x1e`（ASCII Record Separator）分隔：
+//! 三条命令的输出用 U+001E（ASCII Record Separator）分隔：
 //!
 //! ```text
-//! <for-each-ref 输出>\x1e<worktree list --porcelain 输出>\x1e<remote url>
+//! <for-each-ref 输出><U+001E><worktree list --porcelain 输出><U+001E><remote url>
 //! ```
 //!
 //! **为什么不用换行分隔**：分支名可以合法地含空格（`git branch 'a b'`），路径可以含换行。
-//! `\x1e` 是 ASCII 控制字符，而 git 的 refname 规则（`git-check-ref-format`）**禁止**控制
+//! U+001E 是 ASCII 控制字符，而 git 的 refname 规则（`git-check-ref-format`）**禁止**控制
 //! 字符 —— 它不可能出现在前两块的键值里。这与 `git-domain.md` §8「能用 `-z` 就用 `-z`，
 //! 不要在调用点撒转义」是同一个原则：**用不可能出现在数据里的分隔符**。
 //!
-//! Local 不走脚本：`printf '\x1e'` 在 Windows `cmd /C` 下不可用，Local 侧走 git2 取数
-//! （零进程，比任何脚本都快），两条路径的**解析与去重规则共用本模块**。
+//! 脚本侧**必须**用 POSIX 八进制 `printf '\036'`，不能写 `printf '\x1e'`：`\xHH` 是 bash
+//! 扩展，dash（Ubuntu 的 `/bin/sh`）会原样输出 4 个字符，脚本于是「成功」却不含分隔符
+//! （v1.0.15 的 CI 红）。方言契约见 `GitTransport::run_git_script`。
+//!
+//! Local 不走脚本：Windows 的 `cmd /C` 跑不了 POSIX 脚本（`run_git_script` 直接拒绝），
+//! Local 侧走 git2 取数（零进程，比任何脚本都快），两条路径的**解析与去重规则共用本模块**。
 
 use crate::common::git::parsers::branch_name::normalize_current_branch;
 use crate::common::types::{GitProvider, Worktree};
@@ -48,7 +52,9 @@ pub struct RepoLayout {
 /// `target` 决定路径归一语义（Local 锚定 canonical 形态，远端只能词法归一）；
 /// 本函数只用于 WSL / SSH（Local 走 git2），故不会触发阻塞 fs。
 ///
-/// 返回 `None` 仅当输出里没有块分隔符（不是本格式，调用方应回落到旧路径）。
+/// 返回 `None` = **协议不匹配**（输出里没有块分隔符）。没有可回落的旧路径：调用方必须
+/// 判错，并在错误里带上「期望哪种分隔符 / 实际拿到了什么」—— 只说 unexpected output
+/// 的报错会让人再去手工复现一遍 shell（见 `git-domain.md` §17）。
 #[must_use]
 pub fn parse_repo_layout_script(
     output: &str,

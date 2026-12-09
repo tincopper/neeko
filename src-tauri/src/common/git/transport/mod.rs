@@ -272,8 +272,19 @@ pub trait GitTransport: Send + Sync {
     /// 降级成「看起来成功但拿到空数据」，而是显式报错（与 `open_repo_async` 刻意不给
     /// 默认体的理由同构）。
     ///
+    /// # 方言契约：脚本必须是 **POSIX sh**
+    ///
+    /// 同一段脚本会被两种 shell 执行：Local POSIX 的 `sh -c`（Ubuntu 上就是 **dash**）
+    /// 与 WSL / SSH 的 `bash -lc`。因此脚本里只允许 POSIX 构造 —— 典型反例是
+    /// `printf '\x1e'`：`\xHH` 是 bash 扩展，dash 会原样输出 4 个字符，脚本于是
+    /// 「成功」却不含分隔符（v1.0.15 的 CI 红就是这么来的）。
+    ///
+    /// 没有 POSIX shell 的平台（Windows Local = `cmd /C`）**必须拒绝**，不能硬跑：
+    /// `cmd` 不认 `;` / `printf`，脚本会退化成一条错误命令，而退出码来自末尾的
+    /// `|| true` ⇒ 0 —— 静默的成功比失败更难查。
+    ///
     /// # Errors
-    /// 非零退出、spawn 失败、或 impl 不支持脚本形态。
+    /// 非零退出、spawn 失败、impl 不支持脚本形态、或本平台无 POSIX shell。
     async fn run_git_script(&self, _script: &str, _work_dir: &str) -> Result<String> {
         anyhow::bail!("git script execution is not supported by this transport")
     }
@@ -576,7 +587,18 @@ impl GitTransport for ExecTarget {
     /// 只读语义由 `with_default_env("git", ...)` 注入 —— 与 `run_git_opts` 同源，
     /// 因此脚本里的 git 命令也自动带上同一份默认环境（见
     /// `common/executor/env_defaults.rs`，`git-domain.md` §9）。
+    ///
+    /// 方言门禁：Local 在无 POSIX shell 的平台（Windows `cmd /C`）直接拒绝 ——
+    /// 契约见 trait 上的「方言契约」。WSL / SSH 的脚本跑在远端 `bash -lc`，
+    /// 与宿主平台无关。
     async fn run_git_script(&self, script: &str, work_dir: &str) -> Result<String> {
+        if matches!(self, ExecTarget::Local) && crate::platform::shell_launch::posix_sh().is_none()
+        {
+            anyhow::bail!(
+                "git script needs a POSIX shell, which this platform does not provide \
+                 (local repositories must be read through git2): {work_dir}"
+            );
+        }
         let env = with_default_env("git", &[]);
         let output = crate::core::exec::collect_script(self, script, Some(work_dir), &env)
             .await

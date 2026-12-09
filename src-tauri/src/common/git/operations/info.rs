@@ -17,7 +17,7 @@
 // `local/branch.rs` 各写一份（逐字重复），那是本模块要消灭的重复形态。
 
 use crate::common::executor::factory::ExecTarget;
-use crate::common::git::parsers::layout::parse_repo_layout_script;
+use crate::common::git::parsers::layout::{parse_repo_layout_script, BLOCK_SEPARATOR};
 use crate::common::git::provider::detect_provider;
 use crate::common::git::transport::GitTransport;
 use crate::project::types::{GitBranchInfo, GitInfo, GitProvider};
@@ -25,7 +25,13 @@ use anyhow::Result;
 
 /// 远端（WSL / SSH）取一次仓库结构的脚本。
 ///
-/// 三块用 `\x1e` 分隔（理由见 `parsers::layout` 模块文档：refname 禁止控制字符）。
+/// # 方言：POSIX sh（契约见 `GitTransport::run_git_script`）
+///
+/// 三块用块分隔符分隔（理由见 `parsers::layout` 模块文档：refname 禁止控制字符）。
+/// 分隔符从解析侧的 [`BLOCK_SEPARATOR`] **派生**成 POSIX 八进制 —— 同一个字符只有一处
+/// 事实源，脚本侧只换编码。**必须**是八进制而不是 `\x1e`：`\xHH` 只有 bash 认，dash
+/// （Ubuntu 的 `/bin/sh`，也就是 Local 脚本路径的 shell）会原样输出 4 个字符，脚本于是
+/// 「成功」却不含分隔符（v1.0.15 的 CI 就是这样红的）。
 ///
 /// `for-each-ref` 一条命令同时给出当前分支（`*` 标记）、本地分支、远程跟踪分支 ——
 /// 原先要 `rev-parse` + `branch` + `branch -r` 三条。
@@ -35,11 +41,11 @@ use anyhow::Result;
 ///
 /// 非仓库 ⇒ `git status`/`for-each-ref` 非零退出 ⇒ `run_script` 上浮错误。
 fn repo_layout_script() -> String {
+    let sep = format!("\\{:03o}", u32::from(BLOCK_SEPARATOR));
     format!(
         "git for-each-ref --format='%(HEAD)|%(refname)' refs/heads refs/remotes; printf '{sep}'; \
          git worktree list --porcelain; printf '{sep}'; \
-         git remote get-url origin 2>/dev/null || true",
-        sep = "\\x1e"
+         git remote get-url origin 2>/dev/null || true"
     )
 }
 
@@ -81,8 +87,17 @@ async fn load_repo_layout(
     let output = transport
         .run_git_script(&repo_layout_script(), work_dir)
         .await?;
-    parse_repo_layout_script(&output, &target)
-        .ok_or_else(|| anyhow::anyhow!("unexpected git repo layout output for {work_dir}"))
+    parse_repo_layout_script(&output, &target).ok_or_else(|| {
+        // 协议不匹配时把「期望」和「实际」一起报出来：只说 unexpected output 的话，
+        // 下一次还是得靠复现 shell 才知道分隔符没吐出来。
+        anyhow::anyhow!(
+            "git repo layout script produced no block separator (U+001E) for {work_dir} — \
+             the shell did not expand `printf '\\{:03o}'` (POSIX octal, not `\\x1e`); \
+             output starts with {:?}",
+            u32::from(BLOCK_SEPARATOR),
+            output.chars().take(120).collect::<String>()
+        )
+    })
 }
 
 /// 经 transport（shell / git2）查询仓库信息：分支 + provider 检测，三端一致。
