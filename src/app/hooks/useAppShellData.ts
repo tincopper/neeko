@@ -56,7 +56,7 @@ export interface UseAppShellDataResult extends AppShellData {
  */
 export function useAppShellData(): UseAppShellDataResult {
   const { config, saveConfig, customThemes, hydrated } = useAppConfigOwner();
-  // 更新域：订阅状态事件（全局一次）+ 启动/周期自动检查（偏好来自 config）。
+  // 更新域：订阅状态事件（全局一次）+ 启动/周期/聚焦自动检查（偏好来自 config）。
   useUpdaterBridge();
   useAutoUpdateCheck(config.autoCheckUpdates !== false);
   // agent 配置缓存的启动期预热（终端在未命中时不启动 agent，见 agentStore）。

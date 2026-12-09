@@ -29,7 +29,9 @@ export const UpdateSection: React.FC = React.memo(() => {
       <div className="flex items-center justify-between gap-4 py-2">
         <span className="text-[0.86em] text-text-secondary">Check for updates</span>
         <span className="text-[0.86em] text-text-muted">
-          {status.kind === 'checking' ? 'Checking…' : 'Automatic checks run in the background'}
+          {status.kind === 'checking'
+            ? 'Checking…'
+            : 'Checks on launch, every 6 hours, and when the window regains focus'}
         </span>
       </div>
       <UpdateCard
