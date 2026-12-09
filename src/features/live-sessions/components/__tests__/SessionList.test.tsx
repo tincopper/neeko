@@ -31,15 +31,12 @@ function agentIconSrc(container: HTMLElement): string | null {
   return container.querySelector('img')?.getAttribute('src') ?? null;
 }
 
-const HIDDEN_SIDEBAR_STATES: SessionState[] = ['ready', 'stopped'];
-// `unverified` 属于**可见**一档：它是"我们不知道"，不是"不用关注"。省略它会让
-// 没装 hook 的会话看起来一切正常 —— 那正是这次要修的那种谎。
-const VISIBLE_SIDEBAR_STATES: SessionState[] = [
-  'running',
-  'awaitingApproval',
-  'failed',
-  'unverified',
-];
+// 侧栏省略状态点的两档：
+// - ready / stopped：无需关注，不占窄行空间；
+// - unverified：它几乎落在**每个**未装 hooks 的会话上，是常驻噪声而非「这条会话需要我」；
+//   窄行里那个灰虚环还容易与 stopped 的空心方混读成「已结束」。tab 前导点同样不画它。
+const HIDDEN_SIDEBAR_STATES: SessionState[] = ['ready', 'stopped', 'unverified'];
+const VISIBLE_SIDEBAR_STATES: SessionState[] = ['running', 'awaitingApproval', 'failed'];
 
 describe('SessionList', () => {
   beforeEach(() => {

@@ -82,10 +82,9 @@ export function renderEditorTabLeading(
 
   // 状态点：与侧栏会话行 / 单元角标同源（`SessionStatusIcon` 是状态→视觉的唯一表）。
   //
-  // **`unverified` 在 tab 上不画点**（与侧栏不同）。tab 前导点只回答「哪个 tab 需要我」——
-  // 运行中 / 等审批 / 失败都能回答，而「还没收到上报」对这个问题零信息，且它会落在**每个**
-  // 刚打开、未装 hooks 的 tab 上（一排灰虚环 = 噪声，用户实测 2026-12 反馈）。
-  // 侧栏仍画它：那里有空间放「装 hooks 可改善」这条出路，是唯一能自查的地方。
+  // **`unverified` 不画点**。前导点只回答「哪个 tab 需要我」—— 运行中 / 等审批 / 失败都能
+  // 回答，而「还没收到上报」对这个问题零信息，且它会落在**每个**刚打开、未装 hooks 的 tab 上
+  // （一排灰虚环 = 噪声，用户实测 2026-12 反馈）。侧栏会话行同一口径。
   // 判据只是「不画」，不是另编一个颜色 —— 视觉映射仍归 `SessionStatusIcon`。
   const status = session?.state && session.state !== 'unverified' ? session.state : null;
 

@@ -24,7 +24,8 @@ import { useSessionRowOverlay } from '../hooks/useSessionRowOverlay';
  *   如 `claude-code · neeko`），所以这里无条件渲染它 —— 渲染层不编兜底，否则后端缺什么
  *   就永远看不见（红线 17）。
  * - 相对时间取 `updatedAt`：terminal 全程 `running`，用「还在动」表达而不是伪造 Idle。
- * - 行尾默认显示相对时间；仅省略 ready / stopped 的状态点，其余状态仍常驻提醒。
+ * - 行尾默认显示相对时间；状态点只画「这条会话需要你」的状态（running / awaitingApproval /
+ *   failed），省略 ready / stopped 与 unverified —— 后者的虚环在窄行里是常驻噪声。
  * - hover / 聚焦 / 菜单展开时由同一位置的 `⋯` 覆盖；实底与行 hover 同色遮住长标题/元信息，不画浮块、不预留额外列。
  */
 interface SessionListRowProps {
@@ -50,8 +51,11 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
   );
   const ago = formatRelativeTime(session.updatedAt, now);
   const hasToolbar = Boolean(onRename || onDelete);
-  // 窄侧栏只省略 ready / stopped；running / awaitingApproval / failed 仍需常驻提醒。
-  const showStatus = session.state !== 'ready' && session.state !== 'stopped';
+  // 窄侧栏只画「这条会话需要你」的状态：ready / stopped 无信息量，unverified 是常驻噪声
+  // （几乎落在每个未装 hooks 的会话上，且灰虚环易与 stopped 的空心方混读）—— 一并省略。
+  // 与 tab 前导点同一口径：判据只是「不画」，视觉映射仍归 `SessionStatusIcon`。
+  const showStatus =
+    session.state !== 'ready' && session.state !== 'stopped' && session.state !== 'unverified';
   const hasMeta = Boolean(ago) || showStatus;
 
   const { showActions, setMenuOpen, handleActionsFocus, handleActionsBlur } =
