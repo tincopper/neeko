@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/utils';
-import { ArrowUp, Download, RotateCw } from '@/shared/components/icons';
+import { ArrowDown, Download, RotateCw } from '@/shared/components/icons';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/Tooltip';
 
 import { useUpdater } from '../hooks/useUpdater';
@@ -134,7 +134,7 @@ export const UpdateTitleButton: React.FC = React.memo(() => {
               aria-label={tooltipText(status)}
             >
               {status.kind === 'available' ? (
-                <ArrowUp size={15} strokeWidth={2.2} aria-hidden />
+                <ArrowDown size={15} strokeWidth={2.2} aria-hidden />
               ) : status.kind === 'downloading' ? (
                 <ProgressRing percent={percent} />
               ) : (

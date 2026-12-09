@@ -1,6 +1,6 @@
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
 import { cn } from '@/lib/utils';
-import { Download, Loader2, RotateCw, ArrowUp } from '@/shared/components/icons';
+import { Download, Loader2, RotateCw, ArrowDown } from '@/shared/components/icons';
 
 import { formatBytes, formatReleaseDate } from '../model/format';
 import type { UpdateStatus } from '../types';
@@ -120,7 +120,7 @@ export function UpdateCard({
         return (
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
-              <ArrowUp size={13} className="text-accent-blue" aria-hidden />
+              <ArrowDown size={13} className="text-accent-blue" aria-hidden />
               <span className="text-ui-md font-semibold text-text-primary">
                 Neeko v{release.version}
               </span>
