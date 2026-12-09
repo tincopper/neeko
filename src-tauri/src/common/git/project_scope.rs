@@ -170,23 +170,14 @@ fn collect_identities(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     /// 跑一条 git 命令（夹具）：与 `common/git/local/worktree.rs` 的测试辅助同形。
     ///
     /// 测试代码不受红线 1 约束（`check_command_execution` 的 `in_test_block` 豁免），
-    /// 而 `git2` 没有创建 worktree 的 API —— 夹具只能走 CLI。
+    /// 而 `git2` 没有创建 worktree 的 API —— 夹具只能走 CLI。但**配置环境必须密闭**：
+    /// 夹具走 [`crate::common::testing::git_fixture`]，不读本机的 system / global gitconfig。
     fn git_in(dir: &Path, args: &[&str]) {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .expect("git must be installed");
-        assert!(
-            output.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let _ = crate::common::testing::git_fixture(dir, args);
     }
 
     /// 真实 linked worktree 夹具：主仓（1 次提交）+ `git worktree add` 的第二工作树。
@@ -195,7 +186,7 @@ mod tests {
     fn repo_with_worktree(tmp: &Path) -> (PathBuf, PathBuf) {
         let main = tmp.join("repo");
         std::fs::create_dir_all(&main).expect("create main repo dir");
-        git_in(&main, &["init"]);
+        git_in(&main, &["init", "-q", "-b", "main"]);
         git_in(&main, &["config", "user.email", "test@test.com"]);
         git_in(&main, &["config", "user.name", "Test"]);
         std::fs::write(main.join("README.md"), "# Test\n").expect("write README");

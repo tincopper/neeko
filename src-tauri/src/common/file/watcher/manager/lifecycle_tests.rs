@@ -35,7 +35,6 @@ use crate::common::file::watcher::{wait_for_unit_event, CollectingSink};
 use crate::common::git::status_worker::{parse_porcelain, GitStatusSnapshot};
 use crate::common::git::WorkspaceRef;
 use crate::common::types::FileStatus;
-use crate::core::exec::collect_blocking;
 use crate::project::types::FileChange;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -110,13 +109,10 @@ fn worktree_unit(root: &Path, worktree: &Path) -> WorkspaceRef {
 
 /// 在 `dir` 下跑一条 git 命令，断言成功并回传 stdout。
 ///
-/// 走 `core::exec` 统一命令接口（红线 1）而非 `std::process::Command`：与生产 status
-/// 路径同一入口，夹具因此也吃到 facade 的 git 只读语义注入。
+/// 走 [`crate::common::testing::exec_git_fixture_blocking`]：生产执行 facade（红线 1）
+/// + **密闭配置环境**（不读本机的 system / global gitconfig）。
 fn git_in(dir: &Path, args: &[&str]) -> String {
-    let dir = dir.to_string_lossy().to_string();
-    let mut full = vec!["-C", dir.as_str()];
-    full.extend_from_slice(args);
-    let output = collect_blocking(&ExecTarget::Local, "git", &full).expect("spawn git");
+    let output = crate::common::testing::exec_git_fixture_blocking(dir, args);
     assert_eq!(
         output.exit_code,
         0,
@@ -1970,7 +1966,7 @@ fn external_ref_update_pushes_a_new_snapshot_without_manual_poke() {
     // bare origin + 首个提交已 push（建立 @{upstream}）
     let remote = tmp.path().join("origin.git");
     std::fs::create_dir_all(&remote).unwrap();
-    git_in(&remote, &["init", "--bare"]);
+    git_in(&remote, &["init", "--bare", "-b", "main"]);
     let main = tmp.path().join("repo");
     std::fs::create_dir_all(&main).unwrap();
     crate::common::testing::init_git_repo(&main);

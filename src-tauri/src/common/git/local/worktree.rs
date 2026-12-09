@@ -66,12 +66,9 @@ mod tests {
     use crate::core::exec::collect_blocking;
     use std::path::Path;
 
-    /// 在 `dir` 下跑一条 git 命令（走 `core::exec` 统一接口，红线 1）。
+    /// 在 `dir` 下跑一条 git 命令（夹具：密闭配置环境 + 统一执行接口，红线 1）。
     fn git_in(dir: &Path, args: &[&str]) -> String {
-        let dir = dir.to_string_lossy().to_string();
-        let mut full = vec!["-C", dir.as_str()];
-        full.extend_from_slice(args);
-        let output = collect_blocking(&ExecTarget::Local, "git", &full).expect("spawn git");
+        let output = crate::common::testing::exec_git_fixture_blocking(dir, args);
         assert_eq!(
             output.exit_code,
             0,

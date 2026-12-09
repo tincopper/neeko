@@ -11,25 +11,19 @@
 
 use super::*;
 use crate::common::git::parsers::status::parse_status_line;
+use crate::common::testing::{exec_git_fixture_blocking, git_fixture};
 use crate::common::types::FileStatus;
 use std::path::Path;
-use std::process::Command;
 
 // ── 夹具 ────────────────────────────────────────────────────────────────
 
 /// 在 `dir` 里跑 git 并返回 stdout（`-z` 输出按 NUL 保留，不做 lossy 裁剪）。
+///
+/// 委托 [`git_fixture`]：**密闭配置环境**（不读本机的 system / global gitconfig）。
+/// 直接 spawn `git` 会让夹具的形态随机器配置漂 —— `init.defaultBranch` 就曾让
+/// 「push main」在 CI 红、本地绿（v1.0.15）。
 fn git(dir: &Path, args: &[&str]) -> Vec<u8> {
-    let out = Command::new("git")
-        .args(["-C", dir.to_str().expect("tempdir path is UTF-8")])
-        .args(args)
-        .output()
-        .expect("git should be available");
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out.stdout
+    git_fixture(dir, args)
 }
 
 /// 建一个确定性的测试仓库（对齐红线 11：仓库级 `core.autocrlf=false` +
@@ -138,10 +132,7 @@ fn differential_unmerged_conflict() {
     std::fs::write(tmp.path().join("a.txt"), "main\n").expect("write");
     git(tmp.path(), &["commit", "-qam", "main"]);
     // 合并必然失败，留下 unmerged 条目
-    let _ = Command::new("git")
-        .args(["-C", tmp.path().to_str().expect("utf8"), "merge", "other"])
-        .output()
-        .expect("git should be available");
+    let _ = exec_git_fixture_blocking(tmp.path(), &["merge", "other"]);
 
     let v2_raw = git(tmp.path(), &["status", "--porcelain=v2", "-z", "--branch"]);
     let v2 = parse_work_status_v2(&v2_raw).expect("v2 must parse");
@@ -192,11 +183,21 @@ fn unborn_repo_reports_branch_name() {
 fn ahead_behind_matches_rev_list() {
     let tmp = tempfile::tempdir().expect("tempdir");
     init_repo(tmp.path());
-    // 建一个「远端」：把 main 推到一个 bare 仓库，再回退本地并新增提交
+    // 建一个「远端」：把 main 推到一个 bare 仓库，再回退本地并新增提交。
+    // bare 的 HEAD 必须显式钉到 main：`git init --bare` 的默认分支来自环境配置
+    // （macOS 的系统 gitconfig 写 `main`、CI 写 `master`），不钉就变成「clone 出一个未出生
+    // 的 master，然后 push main」—— v1.0.15 的 CI 就是这么红的。
     let bare = tmp.path().join("bare.git");
     git(
         tmp.path(),
-        &["init", "-q", "--bare", bare.to_str().expect("utf8")],
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            bare.to_str().expect("utf8"),
+        ],
     );
     git(
         tmp.path(),

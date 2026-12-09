@@ -13,16 +13,12 @@ use crate::common::executor::factory::ExecTarget;
 use crate::common::git::operations::read_conflict_stages;
 use crate::common::git::{ConflictKind, ConflictStages};
 
-/// 在测试中执行本地 git 命令并断言成功（红线上：只读/写夹具走统一执行接口）。
+/// 在测试中执行本地 git 命令并断言成功。
+///
+/// 夹具一律走 [`crate::common::testing::exec_git_fixture`]：统一执行接口（红线 1）
+/// + **密闭配置环境**（不读本机的 system / global gitconfig）。
 async fn git(dir: &Path, args: &[&str]) {
-    let out = crate::core::exec::collect(
-        &ExecTarget::Local,
-        "git",
-        args,
-        Some(&dir.to_string_lossy()),
-    )
-    .await
-    .expect("spawn git");
+    let out = crate::common::testing::exec_git_fixture(dir, args).await;
     assert!(
         out.exit_code == 0,
         "git {:?} failed: {}",
@@ -33,14 +29,7 @@ async fn git(dir: &Path, args: &[&str]) {
 
 /// 执行 git 并允许非零退出（merge 冲突是预期失败）。
 async fn git_allow_fail(dir: &Path, args: &[&str]) {
-    let _ = crate::core::exec::collect(
-        &ExecTarget::Local,
-        "git",
-        args,
-        Some(&dir.to_string_lossy()),
-    )
-    .await
-    .expect("spawn git");
+    let _ = crate::common::testing::exec_git_fixture(dir, args).await;
 }
 
 fn write(dir: &Path, rel: &str, content: &[u8]) {
@@ -388,24 +377,16 @@ async fn lazy_rename_maps_do_not_change_classification_when_repo_has_renames() {
     git_allow_fail(p, &["merge", "other"]).await;
 
     // 前提取证：本仓库的重命名映射**非空**（否则这条用例测不到「跳过 vs 计算」的差异）。
-    let base = crate::core::exec::collect(
-        &ExecTarget::Local,
-        "git",
-        &["merge-base", "HEAD", "other"],
-        Some(&work_dir(&dir)),
-    )
-    .await
-    .expect("spawn git");
+    let base =
+        crate::common::testing::exec_git_fixture(dir.path(), &["merge-base", "HEAD", "other"])
+            .await;
     assert_eq!(base.exit_code, 0);
     let base_oid = String::from_utf8_lossy(&base.stdout).trim().to_string();
-    let renamed = crate::core::exec::collect(
-        &ExecTarget::Local,
-        "git",
+    let renamed = crate::common::testing::exec_git_fixture(
+        dir.path(),
         &["diff", "--name-status", "-M", &base_oid, "HEAD"],
-        Some(&work_dir(&dir)),
     )
-    .await
-    .expect("spawn git");
+    .await;
     let renamed_text = String::from_utf8_lossy(&renamed.stdout).to_string();
     assert!(
         renamed_text.lines().any(|l| l.starts_with('R')),

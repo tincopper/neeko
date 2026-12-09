@@ -13,7 +13,6 @@ use crate::common::git::transport::{
     ErrorKind, GitExecError, GitExecOptions, GitRunHooks, GitTransport,
 };
 use crate::common::git::types::DiffLine;
-use crate::core::exec::collect;
 
 // ── resolve_worktree_path ─────────────────────────────────────────────
 
@@ -128,11 +127,12 @@ fn parse_worktree_list_drops_unnormalizable_entries() {
 use async_trait::async_trait;
 use tempfile::tempdir;
 
-/// 在测试中执行本地 git 命令（async，走统一接口）。
+/// 在测试中执行本地 git 命令（async）。
+///
+/// 夹具一律走 [`crate::common::testing::exec_git_fixture`]：统一执行接口（红线 1）
+/// + **密闭配置环境**（不读本机的 system / global gitconfig）。
 async fn git_local(path: &str, args: &[&str]) -> crate::common::executor::ExecOutput {
-    collect(&ExecTarget::Local, "git", args, Some(path))
-        .await
-        .expect("run git command")
+    crate::common::testing::exec_git_fixture(std::path::Path::new(path), args).await
 }
 
 /// 行尾无关地断言工作区文件内容（git smudge 可能把 LF 转成平台 CRLF，
@@ -151,7 +151,7 @@ async fn init_repo() -> (tempfile::TempDir, String) {
     let dir = tempdir().expect("create temp dir");
     let path = dir.path().to_string_lossy().to_string();
     let commands: Vec<Vec<&str>> = vec![
-        vec!["init", "-q"],
+        vec!["init", "-q", "-b", "main"],
         vec!["config", "user.email", "t@t"],
         vec!["config", "user.name", "t"],
         // 换行语义钉死（与 tests/unit/support.rs 的 TestRepo 同一套双保险）：
@@ -463,7 +463,7 @@ async fn discard_paths_should_delete_staged_add_in_repo_without_head() {
     // 确认无 HEAD → rm --cached + clean 删除
     let dir = tempdir().expect("create temp dir");
     let path = dir.path().to_string_lossy().to_string();
-    let out = git_local(&path, &["init", "-q"]).await;
+    let out = git_local(&path, &["init", "-q", "-b", "main"]).await;
     assert!(out.exit_code == 0, "git init failed");
     std::fs::write(dir.path().join("new.txt"), "new\n").expect("write new file");
     let out = git_local(&path, &["add", "new.txt"]).await;
@@ -1422,7 +1422,7 @@ async fn push_cancel_aborts_pre_push_hook_and_returns_promptly() {
     let (_dir, path) = init_repo().await;
     let remote_dir = tempdir().expect("remote tempdir");
     let remote = remote_dir.path().to_string_lossy().to_string();
-    let out = git_local(&remote, &["init", "--bare", "-q"]).await;
+    let out = git_local(&remote, &["init", "--bare", "-q", "-b", "main"]).await;
     assert_eq!(out.exit_code, 0, "bare init failed");
     let out = git_local(&path, &["remote", "add", "origin", &remote]).await;
     assert_eq!(out.exit_code, 0, "remote add failed");

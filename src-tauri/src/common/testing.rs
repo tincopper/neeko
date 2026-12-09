@@ -114,6 +114,98 @@ pub fn init_git_repo(dir: &std::path::Path) {
         .expect("fixture: initial commit");
 }
 
+/// 夹具专用 `git`：**密闭的配置环境**（不读本机的 system / global 配置）+ 统一执行接口。
+///
+/// # 为什么配置也要隔离
+///
+/// 测试仓的形态必须只由夹具决定，不能被「跑测试的那台机器」的 git 配置改写。两类实测
+/// 事故都出在这里：
+///
+/// - `init.defaultBranch` —— v1.0.15 的 CI：macOS 的系统 gitconfig 写着 `main`、CI 上是
+///   `master`，同一个夹具于是本地绿、CI 红（`git push origin main` ⇒ src refspec 不存在）；
+/// - `core.autocrlf` —— 红线 11 的由来（Windows 安装器的 system 配置默认 `true`）。
+///
+/// `tempdir()` 隔离文件系统，本模块隔离配置，同一套「夹具不依赖环境」的原则。
+///
+/// 只关**配置来源**，不动其它 `GIT_*` 语义：仓库自己的 `.git/config` 仍然生效 ——
+/// 夹具正是靠它钉 `user.*` / `core.autocrlf`。
+///
+/// 一律经 `core::exec` facade（红线 1），**不**直接 spawn —— 密闭环境与执行入口各只有一处。
+fn hermetic_git_env() -> Vec<(&'static str, String)> {
+    vec![
+        ("GIT_CONFIG_NOSYSTEM", "1".to_string()),
+        (
+            "GIT_CONFIG_GLOBAL",
+            hermetic_gitconfig_path().to_string_lossy().into_owned(),
+        ),
+        ("GIT_ATTR_NOSYSTEM", "1".to_string()),
+        ("GIT_TERMINAL_PROMPT", "0".to_string()),
+    ]
+}
+
+/// 走 `core::exec`（生产执行 facade）的夹具 git 命令 —— 密闭配置环境。
+///
+/// 返回原始 `ExecOutput`，**不**断言退出码：夹具常用「预期失败」的命令（merge 冲突、
+/// `config --get` 取不到值）。需要断言成功时用 [`git_fixture`]。
+pub async fn exec_git_fixture(
+    dir: &std::path::Path,
+    args: &[&str],
+) -> crate::common::executor::ExecOutput {
+    let dir = dir.to_string_lossy().into_owned();
+    let env = hermetic_git_env();
+    let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    crate::core::exec::collect_with(
+        &crate::common::executor::factory::ExecTarget::Local,
+        crate::common::executor::SpawnOptions::new("git", args)
+            .with_current_dir(&dir)
+            .with_env(&env_refs),
+    )
+    .await
+    .expect("fixture: spawn git")
+}
+
+/// [`exec_git_fixture`] 的同步形态（`#[test]` 里用；`SpawnOptions` 同一份定义）。
+pub fn exec_git_fixture_blocking(
+    dir: &std::path::Path,
+    args: &[&str],
+) -> crate::common::executor::ExecOutput {
+    let dir = dir.to_string_lossy().into_owned();
+    let env = hermetic_git_env();
+    let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    crate::core::exec::collect_blocking_with(
+        &crate::common::executor::factory::ExecTarget::Local,
+        crate::common::executor::SpawnOptions::new("git", args)
+            .with_current_dir(&dir)
+            .with_env(&env_refs),
+    )
+    .expect("fixture: spawn git")
+}
+
+/// 一个**不存在**的 global config 路径：git 把缺失的文件当成空配置。
+///
+/// 不能写 `/dev/null`（Windows 没有这个路径），也不能指向 `$HOME/.gitconfig` —— 那正是要
+/// 隔离的东西。目录用 `TempDir` 持有到进程结束，保证路径既不存在、也不会被并发测试撞上。
+fn hermetic_gitconfig_path() -> std::path::PathBuf {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| tempfile::tempdir().expect("fixture: hermetic git config dir"))
+        .path()
+        .join("gitconfig")
+}
+
+/// 在 `dir` 里跑 git（夹具专用），断言成功并返回**原始** stdout（`-z` 输出按 NUL 保留）。
+///
+/// 生产路径一律走 transport（红线 1）；本函数只用于夹具建仓 / 造状态。
+#[must_use]
+pub fn git_fixture(dir: &std::path::Path, args: &[&str]) -> Vec<u8> {
+    let out = exec_git_fixture_blocking(dir, args);
+    assert!(
+        out.exit_code == 0,
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
 /// 让脚本文件具备可执行位（Unix 语义）；无腿平台给空 stub，调用点保持无条件。
 ///
 /// 收在这里的理由与本文档头一致：同一段 9 行 chmod 原先在 `core/exec.rs`、`core/exec_env.rs`、
@@ -310,5 +402,26 @@ impl crate::common::git::transport::GitTransport for ShellLocalTransport {
         crate::common::executor::factory::ExecTarget::Local
             .run_git_script(script, work_dir)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 夹具必须**看不到**本机的 git 配置 —— 这是「夹具形态只由夹具决定」的唯一证明。
+    ///
+    /// macOS 的 Xcode 命令行工具在系统 gitconfig 里写着 `init.defaultBranch=main`：只要
+    /// 密闭环境漏掉一个配置来源，本用例就会红。v1.0.15 的 CI 事故正是这个来源漏了 ——
+    /// 同一份夹具在 macOS 上建出 `main`、在 CI 上建出 `master`，于是「push main」本地绿、CI 红。
+    #[test]
+    fn git_fixture_does_not_see_ambient_config() {
+        let tmp = tempfile::tempdir().expect("fixture: tempdir");
+        let out = exec_git_fixture_blocking(tmp.path(), &["config", "--get", "init.defaultBranch"]);
+        assert!(
+            out.exit_code != 0,
+            "夹具读到了机器的 init.defaultBranch={:?}（密闭环境失效）",
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
     }
 }
