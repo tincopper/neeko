@@ -10,10 +10,12 @@ import type { SessionState } from '@/shared/types/liveSessions';
  * `state === 'running' ? 'bg-accent-green' : …`，就多出第二张表，两处迟早颜色不一致。
  *
  * **画不画**由投影决定，**画成什么**由本表决定（两张表的分工，不要混）：
- * - 侧栏会话子行为了省窄行空间省略 ready / stopped（见 `SessionListRow`）；
- * - tab 前导点省略 `unverified`（见 `TabItemLeading`）：它只回答「哪个 tab 需要我」，
- *   而「还没收到上报」对这个问题零信息，且会落在每个刚打开 / 未装 hooks 的 tab 上。
- *   侧栏保留它 —— 那里是唯一能放「装 hooks 可改善」这条出路的地方。
+ * - 侧栏会话子行省略 ready / stopped（省窄行空间）与 `unverified`（常驻噪声，
+ *   几乎落在每个未装 hooks 的会话上），见 `SessionListRow`；
+ * - tab 前导点同样省略 `unverified`（见 `TabItemLeading`）。
+ *   两个投影都只回答「哪个会话需要我」，「还没收到上报」对这个问题零信息。
+ *   `unverified` 的条目**仍保留在本表**，是为了视觉含义唯一（类型也要求穷举），
+ *   但它不携带悬停提示：那段「装 hooks 可改善」的文案曾住在 `title` 上，已随侧栏点一起撤掉。
  *
  * 双通道表达（`<prototype.html>` 的「状态 → 视觉」）：
  * | 状态 | 形状 | 颜色 | 动 |
@@ -23,12 +25,12 @@ import type { SessionState } from '@/shared/types/liveSessions';
  * | failed | 方 | `--status-failed` | — |
  * | ready | 空心圆 | `--text-muted` | — |
  * | stopped | 空心方 | `--text-muted`（降透明） | — |
- * | unverified | 问号形（缺口圆 + 中点） | `--text-muted`（更淡） | — |
+ * | unverified | 虚线圆环 | `--text-muted`（更淡） | — |
  *
  * `unverified` 与 `stopped` 必须**形状不同**：前者是"我们还不知道"，后者是"结束了"。
  * 用同一个空心图形会让"没装 hook"看起来像"已经停了"——那是最坏的一种误读。
  *
- * 形状是**第二个通道**：色觉障碍下五个状态仍然可区分（只靠颜色就等于只做了一个）。
+ * 形状是**第二个通道**：色觉障碍下六个状态仍然可区分（只靠颜色就等于只做了一个）。
  */
 
 interface StatusVisual {
@@ -38,11 +40,6 @@ interface StatusVisual {
   inset: number;
   /** 无障碍标签（`role="img"` 的 `aria-label`）。 */
   label: string;
-  /**
-   * 悬停提示。**只为"用户能做点什么"的状态准备** —— 目前只有 `unverified`：
-   * 它是一个需要出路的提示（"装 hooks 可改善"），而不是一句描述。
-   */
-  title?: string;
 }
 
 const STATUS_VISUAL: Record<SessionState, StatusVisual> = {
@@ -63,13 +60,12 @@ const STATUS_VISUAL: Record<SessionState, StatusVisual> = {
     inset: 0,
     label: '已停止',
   },
-  // 「未知」不是错误：它是一个需要用户知道出路的提示（`title` 由消费方补），
-  // 所以视觉上保持中性（不红不黄），但**必须与 stopped 的形状区分开**。
+  // 「未知」不是错误：视觉上保持中性（不红不黄），且**必须与 stopped 的形状区分开**。
+  // 当前没有投影绘制它（两个投影都只画「需要你」的状态），条目保留只为映射表穷举完整。
   unverified: {
     className: 'rounded-full border-[1.5px] border-dashed border-text-muted opacity-60',
     inset: 0,
     label: '未知',
-    title: '没有收到 CLI 的状态上报 —— 装 hooks 后可改善',
   },
 };
 
@@ -90,7 +86,6 @@ const SessionStatusIcon: React.FC<SessionStatusIconProps> = ({ status, size = 8,
     <span
       role="img"
       aria-label={visual.label}
-      title={visual.title}
       data-session-state={status}
       className={cn('inline-block shrink-0', visual.className, className)}
       style={{ width: box, height: box }}

@@ -52,20 +52,25 @@ describe('SessionStatusIcon', () => {
     }
   });
 
-  it('unverified 与 stopped 形状不同，且只有它带「出路」提示', () => {
+  it('unverified 与 stopped 形状不同（「还不知道」不能被读成「已结束」）', () => {
     const { unmount } = render(<SessionStatusIcon status="unverified" />);
     const unknown = screen.getByRole('img');
     expect(unknown).toHaveAttribute('aria-label', '未知');
-    // 提示是给用户的**出路**（装 hooks），不是一句描述 —— 所以只有这一档有 title。
-    expect(unknown).toHaveAttribute('title', expect.stringContaining('hooks'));
     expect(unknown).toHaveClass('border-dashed');
     unmount();
 
     const { unmount: done } = render(<SessionStatusIcon status="stopped" />);
     const stopped = screen.getByRole('img');
-    expect(stopped).not.toHaveAttribute('title');
     expect(stopped).not.toHaveClass('border-dashed');
     done();
+  });
+
+  // 状态点是纯视觉标记：两个投影（侧栏会话行 / tab 前导点）都不再画 `unverified`，
+  // 「装 hooks 可改善」的悬停提示随之撤掉 —— 留在共享组件里只会让将来的投影把它重画出来。
+  it.each(ALL_STATES)('%s 不带悬停提示', (state) => {
+    const { unmount } = render(<SessionStatusIcon status={state} />);
+    expect(screen.getByRole('img')).not.toHaveAttribute('title');
+    unmount();
   });
 
   it('无状态（null / undefined）渲染 null —— 不是灰点', () => {
