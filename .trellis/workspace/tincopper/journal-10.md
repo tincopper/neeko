@@ -1515,3 +1515,45 @@ Session summary was not supplied.
 ### Next Steps
 
 - 用户确认后提交（本轮未自动提交）
+
+
+## Session 554: Popover placement collapses to one rule; branch panel reuses the shared menu
+<!-- trellis-session: v=2 fp=417e3dd4886136fb -->
+
+**Date**: 2026-12-09
+**Task**: Popover placement collapses to one rule; branch panel reuses the shared menu
+**Branch**: `main`
+
+### Summary
+
+Anchored popovers now share one placement function (flip / height cap / horizontal clamp) and one host; the branch panel drops its third menu implementation and adopts the NavRow row language.
+
+### Main Changes
+
+- src/shared/utils/popoverPosition.ts: getFloatingPanelPosition (flip + maxHeight + clamp + align)
+- src/shared/components/AnchoredPopover.tsx: portal + backdrop + measurement, observes the anchor container
+- src/shared/components/ContextMenu.tsx: disabled and action are now mutually exclusive in the item type
+- src/features/git/components/branchContextMenuItems.ts: menu entries extracted as a pure function
+- BranchStatusBarWidget / BranchInfo / ProjectSwitcherItem / PromptsStatusSection / AgentPopover: migrated to the host
+- BranchSwitcherPanel: NavRow row language, ui/Input search, combobox + listbox
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c174a484` | feat(shared): anchor popovers through one placement rule |
+| `a0998a9d` | fix(git): reuse the shared context menu in the branch panel |
+| `070000c3` | docs(spec): record the popover placement and menu contracts |
+
+### Testing
+
+- [OK] pnpm test (test_fe 546.9s / test_rust 101.7s / 870 guard self-tests) OK
+- [OK] vitest shared + git + status-bar + project: 2626 passed / 256 files
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Migrate the remaining hand-rolled popovers (LspSlotItem, useLspStatusMenus, NotificationList, agent-chat x3, TabOverflowMenu)
