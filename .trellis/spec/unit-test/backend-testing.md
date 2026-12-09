@@ -283,6 +283,19 @@ lib 侧（`operations.rs::init_repo`）用 CLI 收敛到同一套钉死（`git c
 + 写入并提交 `.gitattributes`）。断言工作区字节一律走行尾无关比较（`support::assert_content_eq` /
 `assert_worktree_eq`），或优先在 git 归一化视图（status/diff）上断言。
 
+### 辅助函数：夹具的 git 必须密闭
+
+**夹具 spawn 的 git 不得读本机的 system / global 配置** —— 否则夹具的形态随机器漂（实测：
+macOS 的系统 gitconfig 写着 `init.defaultBranch=main`，CI 上是 `master`，同一份夹具本地绿、CI 红）。
+
+| 入口（`common::testing`） | 场景 |
+| --- | --- |
+| `git_fixture(dir, args)` | 同步 + 断言成功，返回原始 stdout |
+| `exec_git_fixture(dir, args)` / `exec_git_fixture_blocking(dir, args)` | 返回原始 `ExecOutput`（预期失败的命令） |
+
+分支名不是「环境」，是夹具的输入：`git init` / `git init --bare` 一律带 `-b main`。
+完整契约与护栏见 `.trellis/spec/backend/git-domain.md` §17。
+
 ```rust
 #[cfg(test)]
 mod tests {

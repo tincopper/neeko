@@ -1389,6 +1389,60 @@ let raw = parse_worktree_porcelain(&output);
 let output = transport.run_git_script(&script, work_dir).await?;
 ```
 
+## 17. git 脚本的 shell 方言 + 夹具的配置密闭性（2026-12-09）
+
+两条契约来自同一次事故：v1.0.15 的 CI，3 条 git 用例在 ubuntu / windows 全红、macOS 红 1 条。
+两者都不是「CI 环境差」，而是**代码读了它没有声明的输入**（shell 方言 / 机器 git 配置）。
+
+### 17.1 脚本方言 = POSIX sh；没有 POSIX shell 的平台必须拒绝
+
+`GitTransport::run_git_script` 的脚本会被两种 shell 执行：Local POSIX 的 `sh -c`（Ubuntu 上是
+**dash**）与 WSL / SSH 的 `bash -lc`。因此：
+
+- **只允许 POSIX 构造**。反例：`printf '\x1e'` —— `\xHH` 是 bash 扩展，dash 会原样输出 4 个
+  字符，脚本于是「成功」却不含分隔符。正解：从解析侧的 `BLOCK_SEPARATOR` 派生 POSIX 八进制
+  `printf '\036'`（同一字符只有一处事实源，脚本侧只换编码）。
+- **没有 POSIX shell 的平台必须拒绝**（Windows Local = `cmd /C`）：`cmd` 不认 `;` / `printf`，
+  脚本会退化成一条错误命令，而退出码来自末尾的 `|| true` ⇒ 0 —— 静默的成功比失败更难查。
+  判据走平台能力查询 `platform::shell_launch::posix_sh()`，不在业务模块里写 `#[cfg]`（红线 10）。
+
+| 环境 | shell | `printf '\x1e'` | `printf '\036'` |
+| --- | --- | --- | --- |
+| Ubuntu（Local 脚本路径 / WSL） | dash | 原样输出 `\x1e`，无分隔符 | RS ✓ |
+| macOS / SSH | bash | RS ✓ | RS ✓ |
+| Windows Local | cmd | 整条脚本不可执行 | 整条脚本不可执行（`run_git_script` 已拒绝） |
+
+护栏：
+
+- `operations::info::tests::repo_layout_script_emits_a_posix_octal_separator` —— 形状判据，
+  在 macOS 开发机（`sh` = bash）上也能拦住回归；
+- `operations::info::tests::local_git2_and_script_paths_produce_the_same_layout`（`#[cfg(unix)]`）
+  —— Linux CI 上由 dash 真跑，是真正的执行级证明；
+- `operations::info::tests::local_script_path_is_refused_without_a_posix_shell`（`#[cfg(windows)]`）
+  —— 把「跳过」变成「断言契约」。
+
+### 17.2 夹具的 git 必须跑在密闭配置环境里
+
+`tempdir()` 隔离文件系统，**不隔离 git 配置**。同一份夹具在 macOS 上建出 `main`、在 CI 上建出
+`master` —— 因为 Xcode 命令行工具在系统 gitconfig 里写着 `init.defaultBranch=main`。
+
+规则：**夹具 spawn 的 git 一律经 `common::testing` 的密闭入口**：
+
+| 入口 | 场景 |
+| --- | --- |
+| `git_fixture(dir, args)` | 同步 + 断言成功，返回原始 stdout（建仓 / 造状态） |
+| `exec_git_fixture(dir, args)` / `exec_git_fixture_blocking(dir, args)` | 返回原始 `ExecOutput`（预期失败的命令：merge 冲突、`config --get` 取不到值） |
+
+密闭环境只有一处定义（`hermetic_git_env`）：`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=<不存在
+的路径>`、`GIT_ATTR_NOSYSTEM=1`、`GIT_TERMINAL_PROMPT=0`。仓库自己的 `.git/config` 仍然生效 ——
+夹具正是靠它钉 `user.*` / `core.autocrlf`（红线 11）。
+
+**仍需显式声明的**：分支名。夹具里的 `git init` / `git init --bare` 一律带 `-b main`；不传就等于
+「让 git 的内置默认值决定」，而那正是本条事故的形态。
+
+护栏：`common::testing::tests::git_fixture_does_not_see_ambient_config`（macOS 上不带密闭环境
+必然红）。
+
 ## 相关文件
 
 - `src-tauri/src/common/git/workspace_ref.rs` — Workspace身份（`WorkspaceRef` / `Checkout` / key 契约）
