@@ -120,6 +120,17 @@ pub async fn collect(
     .await
 }
 
+/// [`collect`] 的完整形态：目录 + 环境变量一次给全（async 侧对应 [`collect_blocking_with`]）。
+///
+/// 与 `collect` 是同一个实现（`collect_core`）的两个入口 —— 差别只在能不能带 `env`。
+/// 需要注入环境变量（夹具的密闭配置环境、代理变量）时用此入口，不要为此改用阻塞桥。
+pub async fn collect_with(
+    target: &ExecTarget,
+    opts: SpawnOptions<'_>,
+) -> Result<ExecOutput, ExecError> {
+    collect_core(target, opts).await
+}
+
 /// 在目标环境用**该环境的 shell** 执行一段脚本（script 形态）。
 ///
 /// 调用方只给脚本，不给 shell 程序名、不拼 `cd`/`VAR=v` 前缀：「怎么跑」由 executor
@@ -738,6 +749,69 @@ mod tests {
             "stdout should mention cwd: {stdout}"
         );
         assert!(stdout.contains("42"), "stdout should mention env: {stdout}");
+    }
+
+    /// `collect_with` 是 `collect` 的完整形态：`cwd` 与 `env` 必须送达子进程。
+    ///
+    /// 用 git 自己的 `GIT_CONFIG_COUNT` 机制读环境变量（跨平台，且不依赖 shell 语法），
+    /// 再用 `rev-parse --show-toplevel` 证明 `current_dir` 生效。
+    /// 变异验证：`collect_with` 丢掉 `opts`（退回 `SpawnOptions::new(cmd, args)`）→ 本用例红。
+    #[tokio::test]
+    async fn collect_with_applies_current_dir_and_env() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+
+        let init = collect_with(
+            &ExecTarget::Local,
+            SpawnOptions::new("git", &["init", "-q", "-b", "main"])
+                .with_current_dir(dir.path().to_str().unwrap()),
+        )
+        .await
+        .expect("collect_with: git init");
+        assert_eq!(init.exit_code, 0);
+
+        let output = collect_with(
+            &ExecTarget::Local,
+            SpawnOptions::new("git", &["rev-parse", "--show-toplevel"])
+                .with_current_dir(dir.path().to_str().unwrap())
+                .with_env(&[
+                    ("GIT_CONFIG_COUNT", "1"),
+                    ("GIT_CONFIG_KEY_0", "neeko.test.probe"),
+                    ("GIT_CONFIG_VALUE_0", "from-env"),
+                ]),
+        )
+        .await
+        .expect("collect_with");
+        assert_eq!(output.exit_code, 0);
+        let toplevel = String::from_utf8_lossy(&output.stdout).into_owned();
+        let dir_name = dir
+            .path()
+            .file_name()
+            .expect("tempdir has a name")
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            toplevel.contains(&dir_name),
+            "current_dir 必须生效（期望含 `{dir_name}`）：{toplevel}"
+        );
+
+        let probe = collect_with(
+            &ExecTarget::Local,
+            SpawnOptions::new("git", &["config", "--get", "neeko.test.probe"])
+                .with_current_dir(dir.path().to_str().unwrap())
+                .with_env(&[
+                    ("GIT_CONFIG_COUNT", "1"),
+                    ("GIT_CONFIG_KEY_0", "neeko.test.probe"),
+                    ("GIT_CONFIG_VALUE_0", "from-env"),
+                ]),
+        )
+        .await
+        .expect("collect_with: env probe");
+        assert_eq!(probe.exit_code, 0);
+        assert_eq!(
+            String::from_utf8_lossy(&probe.stdout).trim(),
+            "from-env",
+            "env 必须送达子进程"
+        );
     }
 
     /// `run_script` 成功路径：返回 trim 后的 stdout（`echo` 的换行被去掉）。
