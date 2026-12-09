@@ -145,10 +145,16 @@ export function MyFeatureItem() {
    不是某个 feature store 的布尔：可见性归 `shared/store/bottomPanelStore`，按项目记忆，
    互斥由结构保证。点击走 `togglePanel(activeProjectId, '<id>')`。详见
    `state-management.md`「底部固定面板单槽占用 + 按项目记忆」。
-5. **弹窗**：必须 portal 到 `document.body`（bar 高 `h-4`，z-index 层级
-   复杂，非 portal 必被裁剪/遮挡）；定位用
-   `getBoundingClientRect()` 上弹公式 `bottom = innerHeight - rect.top + 4`
-   （`PromptsStatusSection`/`LspStatusSection` 范本）。
+5. **弹窗**：必须 portal 到 `document.body`（bar 高 `h-4`，z-index 层级复杂，非 portal 必被
+   裁剪/遮挡），并用 `shared/components/AnchoredPopover` —— 定位规则（翻转 / 限高 / 夹紧）与
+   宿主的实现见 `component-guidelines.md`「浮层定位」，此处不复述。
+
+   **禁止**再写内联公式 `bottom = innerHeight - rect.top + 4`。这条公式曾以「规范」的身份被抄了
+   9 遍（通知 / LSP 槽位 / 提示 / agent-chat 选择器…），`ProjectSwitcherItem` 的注释写着
+   「照搬 `BranchStatusBarWidget` 的上拉模式」—— 规范写成公式就等于规范复制。
+   存量迁移按 feature 分批：已迁 `BranchStatusBarWidget` / `ProjectSwitcherItem` /
+   `PromptsStatusSection`（右簇用 `align="right"`），
+   其余（`LspSlotItem` / `useLspStatusMenus` / `NotificationList` / agent-chat 3 处）待迁。
 6. **组件声明**：函数式具名导出（不 memo——item 数量个位数，memo 无收益；
    与 `LspStatusSection` 现状一致）。
 7. **文件行数**：item ≤300 行（P10 红线）；UI 骨架大的（如下拉面板）

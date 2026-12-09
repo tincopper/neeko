@@ -1774,6 +1774,61 @@ import ConfirmDialog from '@/shared/components/ConfirmDialog';
 
 ---
 
+## 浮层菜单：复用 `shared/components/ContextMenu`
+
+### 规则
+
+**指针锚定**的菜单（右键菜单）一律用 `shared/components/ContextMenu` 的声明式 `items`，
+禁止手写 `position: fixed` + `left/top = clientX/clientY` 的菜单节点。
+
+```tsx
+<ContextMenu items={items} position={{ x, y }} onClose={() => setMenu(null)} />
+```
+
+它已经解决了手写菜单必然踩的三件事：
+
+| 能力 | 手写的后果 |
+| --- | --- |
+| 视口夹紧（下/右边界） | 在列表底部右键时菜单继续往下长，越出窗口 ⇒ 后几项点不到 |
+| `max-height` + 滚动 | 项多时溢出视口 |
+| portal 到 `body` | 被祖先 `transform` / `overflow-hidden` 裁剪 |
+
+另有一处 a11y 细节：禁用项渲染 `aria-disabled`（不只是 `pointer-events-none`）。
+
+### 浮层定位：`AnchoredPopover` + `getFloatingPanelPosition`
+
+**锚定在触发器上的浮层**（面板 / 下拉）一律用 `shared/components/AnchoredPopover`，
+定位规则收在 `shared/utils/popoverPosition.ts::getFloatingPanelPosition`：
+
+| 件 | 职责 |
+| --- | --- |
+| `AnchoredPopover` | portal 到 body + 全屏背板 + 测量面板尺寸 + `resize` 重测 |
+| `getFloatingPanelPosition` | 纯函数：**翻转**（下方放得下就下方，否则上方，都放不下选空间大的一侧）+ **限高**（该侧可用高度）+ **水平夹紧** |
+
+规则本身只有三句，但它曾以三种形态各写一遍：
+
+| 反例 | 后果 |
+| --- | --- |
+| `absolute top-[calc(100%+4px)] left-0`（Git 面板的分支下拉） | 零碰撞检测：窗口矮一点，面板下半截就在视口外 |
+| `bottom = innerHeight - rect.top + 4`（状态栏 9 处拷贝） | 永远向上、无左右夹紧、无高度上限 |
+| `getPopoverPosition` 的 `openUp`（旧 helper） | 只翻了动画原点，没有翻位置 —— 「翻到上方」的面板其实仍从锚点往下长 |
+
+**判据**：面板高度是内容相关的 ⇒ 必须**先测量再定位**（`useLayoutEffect` 里读
+`offsetWidth/offsetHeight`）；高度上限交给宿主写进 `style.maxHeight`，面板内部用
+`flex-1 min-h-0 overflow-y-auto` 收缩（否则限高只是把内容裁掉）。
+
+范本：`features/git/components/BranchStatusBarWidget.tsx`（状态栏上拉）、
+`features/git/components/BranchInfo.tsx`（Git 面板下拉）、
+`features/status-bar/items/ProjectSwitcherItem.tsx`（项目上拉）。
+
+### 事故证据（2026-12-09）
+
+状态栏分支面板的手写菜单在列表底部右键时越出窗口（用户实测：`Delete` / `Copy Name` 看不到），
+且视觉是全应用的**第三套**（`text-[12px]` / `min-w-160px` / 自带全屏背板）。换成共享组件后
+两个问题一起消失 —— 这类「新写一遍浮层」的净收益永远是负的。
+
+---
+
 ## Tabbed Shell Component 模式（合并 Dock 面板）
 
 ### 背景
