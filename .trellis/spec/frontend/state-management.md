@@ -2426,8 +2426,14 @@ failed > ready > stopped`），**无会话返回 `null` 且不渲染状态点**�
 （10s，小于最小标签粒度），把 `now` 传给每一行。
 
 **映射只有一张表**：`SessionStatusIcon` 的 `STATUS_VISUAL` 常量表是状态→视觉的唯一实现；
-`running` 额外带呼吸动画（第二个通道），其余状态不带（`SessionStatusIcon.test.tsx` 穷举五态 +
+`running` 额外带呼吸动画（第二个通道），其余状态不带（`SessionStatusIcon.test.tsx` 穷举六态 +
 空态）。
+
+**画不画由投影决定，画成什么由这张表决定**：侧栏会话行省略 `ready` / `stopped`（省窄行空间）
+与 `unverified`（几乎落在每个未装 hooks 的会话上；灰虚环在窄行里是常驻噪声，且易与 `stopped`
+的空心方混读成「已结束」），tab 前导点同样省略 `unverified`（`SessionList.test.tsx` 的
+`HIDDEN_SIDEBAR_STATES` 覆盖三档）。状态点**不携带悬停提示**：`title` 字段已随侧栏
+`unverified` 点一起删除，「装 hooks 可改善」那段文案不再随任何状态点出现（2026-12 反馈）。
 
 **标题来源（`TitleSource`）不进 UI**：它只决定「谁能覆盖谁」（后端 `title::should_upgrade`），
 界面只表达结果。展示它等于把内部优先级暴露成用户概念，且会诱导前端复刻升级规则。
