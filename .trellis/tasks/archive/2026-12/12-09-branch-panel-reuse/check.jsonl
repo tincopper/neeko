@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "收尾跑 check:quick 的门禁约定"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试判据与 renderHook/@testing-library 约定"}

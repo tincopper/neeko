@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/status-bar.md", "reason": "硬性规则 5 就是这次要改掉的「上拉公式」来源；状态栏 item 的弹窗/portal 契约"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "浮层面板背景色 token、组件行数上限、store 驱动弹窗的宿主规则"}
+{"file": ".trellis/spec/frontend/design-tokens.md", "reason": "菜单/面板必须用 token，禁止裸 hex 与裸字号"}
