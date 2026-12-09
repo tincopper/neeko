@@ -18,7 +18,7 @@ interface BranchSwitcherActionsProps {
 }
 
 const ACTION_CLASS =
-  'flex-1 flex items-center justify-center gap-1.5 py-2 text-[12px] text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors duration-100';
+  'flex-1 flex items-center justify-center gap-1.5 py-2 text-[var(--font-size)] text-text-secondary hover:text-text-primary hover:bg-bg-hover transition-colors duration-100';
 
 const BranchSwitcherActions: React.FC<BranchSwitcherActionsProps> = ({
   onNewBranch,

@@ -1,5 +1,5 @@
 import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest';
 
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
 
@@ -77,16 +77,19 @@ describe('BranchSwitcherPanel', () => {
     expect(screen.getByText('No branches found')).toBeInTheDocument();
   });
 
-  it('当前分支显示左侧蓝色色条', () => {
+  it('当前分支用选中行底色 + accent 名字标记（不再是贴边竖条）', () => {
     renderPanel();
-    const currentItem = screen.getByRole('option', { name: /☆main/ });
-    expect(currentItem).toHaveClass('border-accent-blue');
+    const currentItem = screen.getByRole('option', { name: 'main' });
+    expect(currentItem).toHaveClass('bg-bg-selected');
+    // 名字单独着色：行块底色只表示「当前」，点名靠颜色与字重。
+    expect(screen.getByText('main')).toHaveClass('text-accent-blue', 'font-semibold');
   });
 
-  it('非当前分支不显示蓝色色条', () => {
+  it('非当前分支不用选中行底色', () => {
     renderPanel();
-    const devItem = screen.getByRole('option', { name: /★dev/ });
-    expect(devItem).toHaveClass('border-transparent');
+    const devItem = screen.getByRole('option', { name: 'dev' });
+    expect(devItem).not.toHaveClass('bg-bg-selected');
+    expect(screen.getByText('dev')).not.toHaveClass('text-accent-blue');
   });
 
   it('点击分支触发 onCheckout 和 onClose', () => {
@@ -161,40 +164,41 @@ describe('BranchSwitcherPanel', () => {
   it('Escape 键触发 onClose', () => {
     const onClose = vi.fn();
     renderPanel({ onClose });
-    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('ArrowDown 和 ArrowUp 移动焦点', () => {
     renderPanel();
-    const listbox = screen.getByRole('listbox');
+    const combobox = screen.getByRole('combobox');
 
-    // 新顺序: main (index 0), dev (index 1)
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /☆main/ })).toHaveClass('bg-accent-blue/10');
+    // 新顺序: main (index 0), dev (index 1)。焦点用 ring 表达 —— 底色归「当前分支」状态，
+    // 两者互不覆盖（当前分支也能被键盘聚焦）。
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { name: 'main' })).toHaveClass('ring-1');
 
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /★dev/ })).toHaveClass('bg-accent-blue/10');
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { name: 'dev' })).toHaveClass('ring-1');
 
-    expect(screen.getByRole('option', { name: /☆main/ })).not.toHaveClass('bg-accent-blue/10');
+    expect(screen.getByRole('option', { name: 'main' })).not.toHaveClass('ring-1');
   });
 
   it('Enter 键对当前分支不触发 checkout', () => {
     const onCheckout = vi.fn();
     renderPanel({ onCheckout });
-    const listbox = screen.getByRole('listbox');
+    const combobox = screen.getByRole('combobox');
     // main 当前分支在 index 0，ArrowDown x1 到达
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
-    fireEvent.keyDown(listbox, { key: 'Enter' });
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    fireEvent.keyDown(combobox, { key: 'Enter' });
     expect(onCheckout).not.toHaveBeenCalled();
   });
 
   it('Space 键触发收藏切换', () => {
     const onToggleFavorite = vi.fn();
     renderPanel({ onToggleFavorite });
-    const listbox = screen.getByRole('listbox');
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
-    fireEvent.keyDown(listbox, { key: ' ' });
+    const combobox = screen.getByRole('combobox');
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    fireEvent.keyDown(combobox, { key: ' ' });
     expect(onToggleFavorite).toHaveBeenCalledTimes(1);
   });
 
@@ -215,7 +219,7 @@ describe('BranchSwitcherPanel', () => {
     renderPanel();
     fireEvent.contextMenu(screen.getByText('dev'));
     expect(screen.getByText('Checkout')).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
     expect(screen.queryByText('Checkout')).not.toBeInTheDocument();
   });
 
@@ -242,9 +246,9 @@ describe('BranchSwitcherPanel', () => {
     };
     renderPanel({ aheadBehind });
     // ArrowDown x2 聚焦 dev (index 1)
-    const listbox = screen.getByRole('listbox');
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
-    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    const combobox = screen.getByRole('combobox');
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
+    fireEvent.keyDown(combobox, { key: 'ArrowDown' });
     expect(screen.getByTitle('3 ahead')).toBeInTheDocument();
     expect(screen.getByTitle('1 behind')).toBeInTheDocument();
   });
@@ -256,5 +260,83 @@ describe('BranchSwitcherPanel', () => {
     renderPanel({ aheadBehind });
     // main 为当前分支，新设计显示 ahead/behind
     expect(screen.getByTitle('2 ahead')).toBeInTheDocument();
+  });
+});
+
+/**
+ * 右键菜单的**共享组件契约**（不是「某个 div 长什么样」）。
+ *
+ * 曾经的实现是手写 `fixed` + `left/top = clientX/clientY`：零视口逻辑，在列表底部右键时
+ * 菜单继续往下长、越出窗口（Delete / Copy Name 点不到）。契约收在
+ * `shared/components/ContextMenu`：视口夹紧 + 超长滚动 + portal + Escape/外部点击。
+ */
+describe('右键菜单契约', () => {
+  function setViewportHeight(height: number): void {
+    Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+  }
+
+  function menuNode(): HTMLElement {
+    return screen.getByTestId('context-menu');
+  }
+
+  afterEach(() => {
+    setViewportHeight(768);
+  });
+
+  it('列表底部右键时菜单向上夹紧，而不是继续往下长', () => {
+    setViewportHeight(800);
+    renderPanel();
+    fireEvent.contextMenu(screen.getByText('origin/feature-b'), {
+      clientX: 100,
+      clientY: 700,
+    });
+
+    const top = Number.parseFloat(getComputedStyle(menuNode()).top);
+    // 指针在 700：菜单高度放不下 ⇒ 必须被推到指针之上，且不越过视口顶。
+    expect(top).toBeLessThan(700);
+    expect(top).toBeGreaterThanOrEqual(4);
+    // 极端情况（菜单高于视口）由 max-height + 滚动兜住，而不是溢出。
+    expect(getComputedStyle(menuNode()).maxHeight).not.toBe('');
+  });
+
+  it('菜单 portal 到 body，且不再自带全屏背板', () => {
+    renderPanel();
+    fireEvent.contextMenu(screen.getByText('dev'));
+
+    // portal 到 body：菜单不在面板容器内（否则会被 `overflow-hidden` 裁剪）。
+    expect(document.body).toContainElement(menuNode());
+    expect(screen.getByRole('listbox')).not.toContainElement(menuNode());
+    // 不再自带全屏背板 —— 外部点击由共享组件的 document 监听处理。
+    expect(screen.queryByLabelText('Close context menu')).not.toBeInTheDocument();
+  });
+
+  it('未实现的菜单项是禁用的（不再是可以点的空操作）', () => {
+    renderPanel();
+    fireEvent.contextMenu(screen.getByText('dev'));
+
+    const disabled = screen
+      .getAllByRole('menuitem')
+      .filter((item) => item.getAttribute('aria-disabled') === 'true')
+      .map((item) => item.textContent);
+    expect(disabled).toEqual([
+      'Compare with Current',
+      'Merge into Current',
+      'Rebase onto Current',
+      'Delete',
+    ]);
+  });
+
+  it('Escape 先关菜单、面板仍在；再 Escape 才关面板', () => {
+    const onClose = vi.fn();
+    renderPanel({ onClose });
+    fireEvent.contextMenu(screen.getByText('dev'));
+    expect(screen.getByText('Checkout')).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    expect(screen.queryByText('Checkout')).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

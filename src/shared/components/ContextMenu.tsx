@@ -4,17 +4,25 @@ import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { LucideIcon } from '@/shared/components/icons';
 
+interface ContextMenuItemBase {
+  separator?: false;
+  label: string;
+  shortcut?: string;
+  danger?: boolean;
+  icon?: LucideIcon;
+}
+
+/**
+ * 菜单项。
+ *
+ * `disabled: true` 与 `action` 在类型上**互斥**：禁用的项不允许带动作，启用的项必须带动作。
+ * 这比「`action` 必填 + 禁用的项编一个 `() => undefined`」诚实 —— 后者把「点了没反应」
+ * 从数据层面做成了合法形态（2026-12-09 分支菜单的 `Delete` 就是这么来的）。
+ */
 export type ContextMenuItem =
   | { separator: true }
-  | {
-      separator?: false;
-      label: string;
-      action: () => void;
-      shortcut?: string;
-      danger?: boolean;
-      disabled?: boolean;
-      icon?: LucideIcon;
-    };
+  | (ContextMenuItemBase & { disabled: true; action?: never })
+  | (ContextMenuItemBase & { disabled?: false; action: () => void });
 
 interface ContextMenuProps {
   items: ContextMenuItem[];
@@ -63,6 +71,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose }) =
   return createPortal(
     <div
       ref={menuRef}
+      data-testid="context-menu"
       className="fixed bg-bg-tertiary border border-border rounded-md min-w-[200px] z-[10000] shadow-[0_4px_16px_rgba(0,0,0,0.5)] overflow-hidden py-1"
       style={{ left: pos.left, top: pos.top, maxHeight: 'calc(100vh - 8px)', overflowY: 'auto' }}
     >
@@ -74,6 +83,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose }) =
             key={idx}
             role="menuitem"
             tabIndex={-1}
+            aria-disabled={item.disabled ? true : undefined}
             className={cn(
               'flex items-center justify-between px-3.5 py-1.5 text-[0.9em] text-text-primary cursor-pointer transition-[background-color] duration-100 select-none hover:bg-bg-hover',
               item.danger && 'text-accent-red hover:bg-accent-red/15',

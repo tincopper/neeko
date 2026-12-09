@@ -30,8 +30,9 @@ const NavSection: React.FC<NavSectionProps> = ({
   ) : (
     <ChevronRight className="h-3 w-3 text-text-muted shrink-0" />
   );
+  // 字号走字体阶梯（`--text-micro`），随用户的字号设置缩放。
   const label = (
-    <span className="text-[10.5px] font-bold tracking-[0.14em] uppercase text-text-muted">
+    <span className="text-micro font-bold tracking-[0.14em] uppercase text-text-muted">
       {title}
     </span>
   );

@@ -1,8 +1,12 @@
 import { SearchIcon, ArrowUp, ArrowDown } from 'lucide-react';
 import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react';
 
+import { cn } from '@/lib/utils';
+import ContextMenu from '@/shared/components/ContextMenu';
 import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
+import { Input } from '@/ui/Input';
 
+import { buildBranchContextMenuItems } from './branchContextMenuItems';
 import BranchSwitcherActions from './BranchSwitcherActions';
 
 export interface BranchSwitcherPanelProps {
@@ -17,6 +21,22 @@ export interface BranchSwitcherPanelProps {
   onNewWorktree?: () => void;
   onClose: () => void;
 }
+
+/**
+ * 行的视觉语言与 `shared/components/nav/NavRow` 同一套（导航列表的行骨架）：
+ * 圆角行块 + `bg-bg-selected` 表示当前项 + `hover:bg-bg-hover`。
+ *
+ * 为什么不直接用 `NavRow`：本列表是 `role="listbox"`，子项必须是 `option`，而 `NavRow`
+ * 渲染的是 `<button>`（`role=button`）—— 套进来 ARIA 就错了。故只复用**类的语言**。
+ */
+const ROW_CLASS =
+  'mx-1 flex items-center gap-2 rounded-md px-2 py-1.5 text-[var(--font-size)] cursor-pointer select-none transition-colors duration-150';
+
+/** 分组标题与 `NavSection` 的标题同一语汇（`text-micro` + 加宽字距 + 大写字）。 */
+const SECTION_LABEL_CLASS = 'text-micro font-bold tracking-[0.14em] uppercase text-text-muted';
+
+const LIST_ID = 'branch-switcher-list';
+const optionId = (index: number) => `branch-switcher-option-${index}`;
 
 type SectionType = 'local' | 'remote';
 
@@ -193,28 +213,19 @@ function BranchSwitcherPanel({
     setContextMenu({ branch: branchName, x: e.clientX, y: e.clientY });
   }, []);
 
-  const handleContextAction = useCallback(
-    (action: string) => {
-      if (!contextMenu) return;
-      const { branch } = contextMenu;
-      setContextMenu(null);
-      switch (action) {
-        case 'checkout':
-          if (branch !== currentBranch) {
-            onCheckout(branch);
-            onClose();
-          }
-          break;
-        case 'delete':
-          break;
-        case 'copy-name':
-          // 静默豁免：复制失败由共享 hook 兜底 toast，调用方不额外反馈
-          void copyToClipboard(branch, 'branch name');
-          break;
-        default:
-          break;
-      }
-    },
+  // 右键菜单项是**数据**：构建规则收在纯函数里（可直测「哪些项禁用」），
+  // 定位/夹紧/portal/Escape 收在 `shared/components/ContextMenu`。
+  const contextMenuItems = useMemo(
+    () =>
+      contextMenu
+        ? buildBranchContextMenuItems({
+            branch: contextMenu.branch,
+            currentBranch,
+            onCheckout,
+            onClose,
+            onCopyName: (name) => void copyToClipboard(name, 'branch name'),
+          })
+        : [],
     [contextMenu, currentBranch, onCheckout, onClose, copyToClipboard],
   );
 
@@ -223,29 +234,40 @@ function BranchSwitcherPanel({
   let globalIdx = 0;
 
   return (
-    <div
-      className="bg-bg-secondary border border-border rounded-lg min-w-[260px] max-w-[360px] shadow-xl overflow-hidden flex flex-col"
-      onKeyDown={handleKeyDown}
-      role="listbox"
-      tabIndex={0}
-      aria-label="Branch switcher"
-    >
-      {/* Search */}
-      <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-border">
+    <div className="bg-bg-secondary border border-border rounded-lg min-w-[260px] max-w-[360px] shadow-xl overflow-hidden flex flex-col">
+      {/* Search —— 表单控件走 `ui/Input`（IME 分词空格守卫 / WebKit 关断 / 统一 focus），
+          这里只把它压平成行内形态（无边框、透明底、无内距）。 */}
+      <div className="flex items-center gap-1.5 px-3 py-2 border-b border-border focus-within:border-accent-blue/40">
         <SearchIcon size={12} className="text-text-muted shrink-0" />
-        <input
+        <Input
           ref={searchRef}
-          className="flex-1 bg-transparent border-none outline-none text-text-primary text-[var(--font-size)] placeholder:text-text-muted"
+          size="sm"
+          className="h-5 flex-1 border-0 bg-transparent px-0 py-0 font-sans text-[var(--font-size)] focus:border-transparent focus:ring-0"
           placeholder="Search branches..."
+          aria-label="Search branches"
+          // combobox + listbox：焦点留在输入框，方向键经 `aria-activedescendant` 驱动列表。
+          role="combobox"
+          aria-expanded
+          aria-autocomplete="list"
+          aria-controls={LIST_ID}
+          aria-activedescendant={focusIndex >= 0 ? optionId(focusIndex) : undefined}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={handleKeyDown}
         />
       </div>
 
       {/* Branch list */}
-      <div ref={listRef} className="max-h-[320px] overflow-y-auto py-1" role="presentation">
+      {/* `role="listbox"` 只包列表本身：搜索框不是 option，放进 listbox 里 ARIA 是错的。 */}
+      <div
+        ref={listRef}
+        className="max-h-[320px] min-h-0 flex-1 overflow-y-auto p-1"
+        id={LIST_ID}
+        role="listbox"
+        aria-label="Branches"
+      >
         {!hasItems && (
-          <div className="px-3 py-8 text-center text-[var(--font-size)] text-text-muted">
+          <div className="px-2 py-8 text-center text-[var(--font-size)] text-text-muted">
             No branches found
           </div>
         )}
@@ -253,8 +275,8 @@ function BranchSwitcherPanel({
         {sections.map((section) => (
           <div key={section.type}>
             {/* Section header */}
-            <div className="flex items-center px-3 mt-0.5">
-              <span className="text-[10px] text-text-muted/60 tracking-wider">{section.label}</span>
+            <div className="flex items-center px-2 pt-2 pb-1">
+              <span className={SECTION_LABEL_CLASS}>{section.label}</span>
             </div>
 
             {/* Section items */}
@@ -266,15 +288,20 @@ function BranchSwitcherPanel({
               return (
                 <div
                   key={item.name}
+                  id={optionId(idx)}
                   data-branch-index={idx}
                   role="option"
                   aria-selected={item.isCurrent}
                   tabIndex={-1}
-                  className={`flex items-center gap-1.5 py-1 pr-3 text-[var(--font-size)] cursor-pointer transition-colors duration-75 ${
+                  className={cn(
+                    ROW_CLASS,
                     item.isCurrent
-                      ? 'border-l-[3px] border-accent-blue pl-[5px] text-accent-blue'
-                      : 'border-l-[3px] border-transparent pl-[5px] text-text-secondary hover:text-text-primary'
-                  } ${isFocused ? 'bg-accent-blue/10' : 'hover:bg-bg-hover'}`}
+                      ? 'bg-bg-selected text-text-primary'
+                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                    // 焦点用 ring、状态用底色：两者可同时成立（当前分支也能被键盘聚焦），
+                    // 不会互相覆盖。与列表行的 `ring-inset` 约定一致。
+                    isFocused && 'ring-1 ring-inset ring-accent-blue/40',
+                  )}
                   onClick={() => {
                     if (!item.isCurrent) {
                       onCheckout(item.name);
@@ -292,25 +319,19 @@ function BranchSwitcherPanel({
                   }}
                   onContextMenu={(e) => handleContextMenu(e, item.name)}
                 >
-                  {/* Star */}
+                  {/* Star —— 纯视觉的鼠标快捷方式：`option` 里不能嵌 `role="button"`。
+                      键盘用户的等价路径是 Space（下方 `onKeyDown` 已实现并有用例）。 */}
                   <span
-                    role="button"
-                    tabIndex={-1}
-                    className={`shrink-0 w-3.5 text-center text-[11px] cursor-pointer transition-colors duration-100 ${
+                    aria-hidden
+                    className={cn(
+                      'shrink-0 w-3.5 text-center text-[11px] leading-none cursor-pointer transition-colors duration-100',
                       item.isFavorite
                         ? 'text-accent-yellow'
-                        : 'text-text-muted/20 hover:!text-text-muted'
-                    } hover:opacity-100 hover:text-accent-yellow`}
+                        : 'text-text-muted/30 hover:text-accent-yellow',
+                    )}
                     onClick={(e) => {
                       e.stopPropagation();
                       onToggleFavorite(item.name);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onToggleFavorite(item.name);
-                      }
                     }}
                     title={item.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                   >
@@ -318,11 +339,18 @@ function BranchSwitcherPanel({
                   </span>
 
                   {/* Name */}
-                  <span className="flex-1 truncate font-medium">{item.name}</span>
+                  <span
+                    className={cn(
+                      'flex-1 truncate',
+                      item.isCurrent ? 'font-semibold text-accent-blue' : 'font-medium',
+                    )}
+                  >
+                    {item.name}
+                  </span>
 
                   {/* Ahead/Behind — only on focused or active branch */}
                   {(isFocused || item.isCurrent) && ab && (ab.ahead > 0 || ab.behind > 0) && (
-                    <span className="flex items-center gap-1 shrink-0 text-[11px] text-text-muted font-sans">
+                    <span className="flex items-center gap-1 shrink-0 text-meta text-text-muted font-sans">
                       {ab.ahead > 0 && (
                         <span
                           className="flex items-center gap-0.5 text-accent-green"
@@ -357,64 +385,14 @@ function BranchSwitcherPanel({
         onClose={onClose}
       />
 
-      {/* Context Menu */}
-      {contextMenu && (
-        <>
-          <button
-            className="fixed inset-0 z-[999] w-full h-full cursor-default"
-            onClick={() => setContextMenu(null)}
-            aria-label="Close context menu"
-            type="button"
-          />
-          <div
-            className="fixed z-[1000] bg-bg-secondary border border-border rounded-lg shadow-xl py-1 min-w-[160px]"
-            style={{ left: contextMenu.x, top: contextMenu.y }}
-          >
-            <button
-              className="w-full text-left px-3 py-1.5 text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-              onClick={() => handleContextAction('checkout')}
-            >
-              Checkout
-            </button>
-            <div className="mx-2 h-px bg-border" />
-            <button
-              className="w-full text-left px-3 py-1.5 text-[12px] text-text-muted opacity-50 cursor-not-allowed"
-              disabled
-              title="Coming soon"
-            >
-              Compare with Current
-            </button>
-            <button
-              className="w-full text-left px-3 py-1.5 text-[12px] text-text-muted opacity-50 cursor-not-allowed"
-              disabled
-              title="Coming soon"
-            >
-              Merge into Current
-            </button>
-            <button
-              className="w-full text-left px-3 py-1.5 text-[12px] text-text-muted opacity-50 cursor-not-allowed"
-              disabled
-              title="Coming soon"
-            >
-              Rebase onto Current
-            </button>
-            <div className="mx-2 h-px bg-border" />
-            <button
-              className="w-full text-left px-3 py-1.5 text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-              onClick={() => handleContextAction('delete')}
-            >
-              Delete
-            </button>
-            <div className="mx-2 h-px bg-border" />
-            <button
-              className="w-full text-left px-3 py-1.5 text-[12px] text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
-              onClick={() => handleContextAction('copy-name')}
-            >
-              Copy Name
-            </button>
-          </div>
-        </>
-      )}
+      {/* Context Menu —— 共享组件：视口夹紧 + 超长滚动 + portal + Escape/外部点击 */}
+      {contextMenu ? (
+        <ContextMenu
+          items={contextMenuItems}
+          position={{ x: contextMenu.x, y: contextMenu.y }}
+          onClose={() => setContextMenu(null)}
+        />
+      ) : null}
     </div>
   );
 }
