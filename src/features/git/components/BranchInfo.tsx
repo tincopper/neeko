@@ -1,5 +1,6 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 
+import { AnchoredPopover } from '@/shared/components/AnchoredPopover';
 import {
   BranchIcon,
   GitBranch,
@@ -44,7 +45,7 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
   onCheckoutBranch,
 }) => {
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
-  const branchDropdownRef = useRef<HTMLDivElement>(null);
+  const branchChipRef = useRef<HTMLSpanElement>(null);
 
   // 分支行派生规则（displayBranch / availableBranches / aheadBehindMap / 切分支门）
   // 的唯一实现，与 `BranchStatusBarWidget` 共用 —— 见 `useBranchDisplay`。
@@ -64,18 +65,6 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
     setBranchDropdownOpen((v) => !v);
   }, [canSwitchBranch]);
 
-  // Close on outside click
-  useEffect(() => {
-    if (!branchDropdownOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (branchDropdownRef.current && !branchDropdownRef.current.contains(e.target as Node)) {
-        setBranchDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [branchDropdownOpen]);
-
   const handleCheckout = (branchName: string) => {
     onCheckoutBranch(branchName);
   };
@@ -87,9 +76,10 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
         {gitInfo ? (
           <div
-            className="relative min-w-0"
-            ref={branchDropdownRef}
+            className="min-w-0"
             role="none"
+            // 面板打开后焦点在面板里，Esc 由 `BranchSwitcherPanel` 自己处理；
+            // 这里只覆盖「焦点还在 chip 上」的那一瞬。
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 setBranchDropdownOpen(false);
@@ -98,6 +88,7 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
           >
             {/* Trigger: styled pill badge */}
             <span
+              ref={branchChipRef}
               role="button"
               tabIndex={0}
               className={`flex items-center gap-1 text-[var(--font-size)] text-accent-blue font-mono bg-accent-blue/10 border border-accent-blue/20 rounded-full px-2 py-0.5 truncate cursor-pointer transition-colors duration-150 hover:bg-accent-blue/20 hover:border-accent-blue/40 ${
@@ -118,28 +109,31 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
               {displayBranch}
             </span>
 
-            {/* Panel */}
-            {branchDropdownOpen && (
-              <div className="absolute top-[calc(100%+4px)] left-0 z-[1000]">
-                <BranchSwitcherPanel
-                  branches={availableBranches}
-                  currentBranch={currentBranch}
-                  favoriteBranches={favoriteBranches}
-                  aheadBehind={aheadBehindMap}
-                  onCheckout={handleCheckout}
-                  onToggleFavorite={toggleFavorite}
-                  onNewBranch={() => {
-                    setBranchDropdownOpen(false);
-                    onNewBranch();
-                  }}
-                  onNewWorktree={() => {
-                    setBranchDropdownOpen(false);
-                    onNewWorktree();
-                  }}
-                  onClose={handleClose}
-                />
-              </div>
-            )}
+            {/* Panel —— 定位/翻转/夹紧由共享宿主负责（窗口矮时翻到触发器上方）。 */}
+            <AnchoredPopover
+              anchorRef={branchChipRef}
+              open={branchDropdownOpen}
+              onClose={handleClose}
+              closeLabel="Close branch panel"
+            >
+              <BranchSwitcherPanel
+                branches={availableBranches}
+                currentBranch={currentBranch}
+                favoriteBranches={favoriteBranches}
+                aheadBehind={aheadBehindMap}
+                onCheckout={handleCheckout}
+                onToggleFavorite={toggleFavorite}
+                onNewBranch={() => {
+                  setBranchDropdownOpen(false);
+                  onNewBranch();
+                }}
+                onNewWorktree={() => {
+                  setBranchDropdownOpen(false);
+                  onNewWorktree();
+                }}
+                onClose={handleClose}
+              />
+            </AnchoredPopover>
           </div>
         ) : (
           <span className="text-[var(--font-size)] text-text-muted italic">Not a git repo</span>

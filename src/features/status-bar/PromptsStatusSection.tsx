@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePromptInsert } from '@/features/library';
 import { useLibraryStore } from '@/features/library/store/libraryStore';
 import { foregroundTerminalTab } from '@/features/terminal';
 import { cn } from '@/lib/utils';
+import { AnchoredPopover } from '@/shared/components/AnchoredPopover';
 import { MessageSquare } from '@/shared/components/icons';
 import { useAppContext, useTerminalInsert } from '@/shared/contexts';
 import { activeTabIdOf, useEditorStore } from '@/shared/store/editorStore';
@@ -67,9 +67,7 @@ export function PromptsStatusSection() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [dropdownStyle, setDropdownStyle] = useState<CSSProperties | undefined>(undefined);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const handleInsertPrompt = useCallback(
@@ -99,43 +97,10 @@ export function PromptsStatusSection() {
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open, prompts.length]);
 
-  // 复用 LspStatusSection 骨架：从 chip 上弹定位 + portal。
-  useEffect(() => {
-    if (open && buttonRef.current) {
-      const rect = buttonRef.current.getBoundingClientRect();
-      setDropdownStyle({
-        position: 'fixed',
-        bottom: window.innerHeight - rect.top + 4,
-        right: Math.max(8, window.innerWidth - rect.right),
-        width: 320,
-      });
-    } else {
-      setDropdownStyle(undefined);
-    }
-  }, [open]);
-
   const close = useCallback(() => {
     setOpen(false);
     setQuery('');
   }, []);
-
-  // 外部点击关闭。
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        dropdownRef.current?.contains(target) ||
-        buttonRef.current?.contains(target) ||
-        (target as Element).closest?.('[data-prompts-dropdown]')
-      ) {
-        return;
-      }
-      close();
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open, close]);
 
   // Esc 关闭。
   useEffect(() => {
@@ -199,77 +164,78 @@ export function PromptsStatusSection() {
         <span>Prompts</span>
       </button>
 
-      {open &&
-        dropdownStyle &&
-        createPortal(
-          <div
-            ref={dropdownRef}
-            data-prompts-dropdown
-            data-testid="prompts-status-dropdown"
-            className="bg-popover border border-border rounded-md shadow-lg py-1 z-50 text-xs text-text-primary"
-            style={dropdownStyle}
-          >
-            <div className="px-2 pb-1">
-              <input
-                ref={inputRef}
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setSelectedIdx(0);
-                }}
-                onKeyDown={handleSearchKeyDown}
-                placeholder="Search prompts…"
-                data-testid="prompts-status-search"
-                className={cn(
-                  'w-full h-7 px-2 text-xs rounded-md',
-                  'bg-bg-primary border border-border text-text-primary',
-                  'outline-none focus:border-accent-blue placeholder:text-text-muted',
-                )}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
-            <div
-              role="listbox"
-              aria-label="Prompts"
-              className="max-h-[min(320px,45vh)] overflow-y-auto py-1"
-            >
-              {filtered.length === 0 ? (
-                <div
-                  data-testid="prompts-status-empty"
-                  className="px-4 py-6 text-center text-text-muted"
-                >
-                  {prompts.length === 0 ? 'No prompts yet — create one in Library' : 'No matches'}
-                </div>
-              ) : (
-                filtered.map((prompt, idx) => (
-                  <button
-                    key={prompt.id}
-                    type="button"
-                    role="option"
-                    aria-selected={idx === selectedIdx}
-                    data-testid={`prompts-status-row-${prompt.id}`}
-                    title={prompt.name}
-                    onClick={() => handleRowClick(prompt)}
-                    onMouseEnter={() => setSelectedIdx(idx)}
-                    className={cn(
-                      'w-full text-left px-3 py-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-blue',
-                      idx === selectedIdx ? 'bg-bg-hover' : 'hover:bg-bg-hover',
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate">{prompt.name}</div>
-                      <div className="text-[11px] text-text-muted truncate mt-0.5">
-                        {promptDescription(prompt)}
-                      </div>
-                    </div>
-                  </button>
-                ))
+      <AnchoredPopover
+        anchorRef={buttonRef}
+        open={open}
+        onClose={close}
+        closeLabel="Close prompts"
+        align="right"
+      >
+        <div
+          data-prompts-dropdown
+          data-testid="prompts-status-dropdown"
+          className="w-80 bg-popover border border-border rounded-md shadow-lg py-1 text-xs text-text-primary"
+        >
+          <div className="px-2 pb-1">
+            <input
+              ref={inputRef}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSelectedIdx(0);
+              }}
+              onKeyDown={handleSearchKeyDown}
+              placeholder="Search prompts…"
+              data-testid="prompts-status-search"
+              className={cn(
+                'w-full h-7 px-2 text-xs rounded-md',
+                'bg-bg-primary border border-border text-text-primary',
+                'outline-none focus:border-accent-blue placeholder:text-text-muted',
               )}
-            </div>
-          </div>,
-          document.body,
-        )}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          <div
+            role="listbox"
+            aria-label="Prompts"
+            className="max-h-[min(320px,45vh)] overflow-y-auto py-1"
+          >
+            {filtered.length === 0 ? (
+              <div
+                data-testid="prompts-status-empty"
+                className="px-4 py-6 text-center text-text-muted"
+              >
+                {prompts.length === 0 ? 'No prompts yet — create one in Library' : 'No matches'}
+              </div>
+            ) : (
+              filtered.map((prompt, idx) => (
+                <button
+                  key={prompt.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === selectedIdx}
+                  data-testid={`prompts-status-row-${prompt.id}`}
+                  title={prompt.name}
+                  onClick={() => handleRowClick(prompt)}
+                  onMouseEnter={() => setSelectedIdx(idx)}
+                  className={cn(
+                    'w-full text-left px-3 py-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-blue',
+                    idx === selectedIdx ? 'bg-bg-hover' : 'hover:bg-bg-hover',
+                  )}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate">{prompt.name}</div>
+                    <div className="text-[11px] text-text-muted truncate mt-0.5">
+                      {promptDescription(prompt)}
+                    </div>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      </AnchoredPopover>
     </div>
   );
 }

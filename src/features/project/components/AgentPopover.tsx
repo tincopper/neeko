@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { AgentIcon } from '@/features/agent';
 import type { AgentConfig } from '@/shared/types';
-import { getPopoverPosition } from '@/shared/utils/popoverPosition';
+import { getFloatingPanelPosition } from '@/shared/utils/popoverPosition';
 
 interface AgentPopoverProps {
   open: boolean;
@@ -32,7 +32,13 @@ export function AgentPopover({
   maxHeight = DEFAULT_MAX_HEIGHT,
 }: AgentPopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; openUp: boolean } | null>(null);
+  const [pos, setPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    side: 'above' | 'below';
+    maxHeight: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -64,7 +70,19 @@ export function AgentPopover({
 
     const update = () => {
       if (anchorRef.current) {
-        setPos(getPopoverPosition(anchorRef.current, width, maxHeight));
+        // 高度未知时用自己的上限估计：估大只会更早翻到上方，不会把面板推出视口。
+        const next = getFloatingPanelPosition(anchorRef.current, {
+          width,
+          height: maxHeight,
+          maxHeight,
+        });
+        setPos({
+          left: next.left,
+          top: next.top,
+          bottom: next.bottom,
+          side: next.side,
+          maxHeight: next.maxHeight,
+        });
       }
     };
     update();
@@ -96,7 +114,7 @@ export function AgentPopover({
 
   if (!open || !pos) return null;
 
-  const transformOrigin = pos.openUp ? 'bottom left' : 'top left';
+  const transformOrigin = pos.side === 'above' ? 'bottom left' : 'top left';
 
   return createPortal(
     <div
@@ -106,8 +124,11 @@ export function AgentPopover({
       style={{
         left: pos.left,
         top: pos.top,
+        bottom: pos.bottom,
         width,
-        maxHeight,
+        // 用定位函数回传的上限（= min(调用方上限, 该侧可用空间)）；沿用 prop 会在翻到上方
+        // 且上方空间不足时把面板顶出视口 —— 碰撞检测只做了一半。
+        maxHeight: pos.maxHeight,
         transformOrigin,
       }}
     >

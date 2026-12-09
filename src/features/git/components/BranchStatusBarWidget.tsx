@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useShallow } from 'zustand/shallow';
 
 import { cn } from '@/lib/utils';
+import { AnchoredPopover } from '@/shared/components/AnchoredPopover';
 import { BranchIcon, ArrowDown, ArrowUp } from '@/shared/components/icons';
 import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -28,7 +28,6 @@ function BranchStatusBarWidget({
   const [panelOpen, setPanelOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const spanRef = useRef<HTMLSpanElement>(null);
-  const [panelStyle, setPanelStyle] = useState<React.CSSProperties | undefined>(undefined);
   const [isOverflowing, setIsOverflowing] = useState(false);
 
   const activeProject = useProjectStore((s) => s.activeProject);
@@ -59,19 +58,6 @@ function BranchStatusBarWidget({
     if (!canSwitchBranch) return;
     setPanelOpen((v) => !v);
   }, [canSwitchBranch]);
-
-  useEffect(() => {
-    if (panelOpen && ref.current) {
-      const rect = ref.current.getBoundingClientRect();
-      setPanelStyle({
-        position: 'fixed',
-        bottom: window.innerHeight - rect.top + 4,
-        left: rect.left,
-      });
-    } else {
-      setPanelStyle(undefined);
-    }
-  }, [panelOpen]);
 
   useEffect(() => {
     const el = spanRef.current;
@@ -123,49 +109,41 @@ function BranchStatusBarWidget({
         )}
       </button>
 
-      {panelOpen &&
-        panelStyle &&
-        createPortal(
-          <>
-            <button
-              className="fixed inset-0 z-[999] w-full h-full cursor-default"
-              onClick={() => setPanelOpen(false)}
-              aria-label="Close panel"
-              type="button"
-            />
-            <div className="fixed z-[1000]" style={panelStyle}>
-              <BranchSwitcherPanel
-                branches={availableBranches}
-                currentBranch={displayBranch}
-                favoriteBranches={favoriteBranches}
-                aheadBehind={aheadBehindMap}
-                onCheckout={(name) => {
-                  onCheckoutBranch(name);
+      <AnchoredPopover
+        anchorRef={ref}
+        open={panelOpen}
+        onClose={() => setPanelOpen(false)}
+        closeLabel="Close panel"
+      >
+        <BranchSwitcherPanel
+          branches={availableBranches}
+          currentBranch={displayBranch}
+          favoriteBranches={favoriteBranches}
+          aheadBehind={aheadBehindMap}
+          onCheckout={(name) => {
+            onCheckoutBranch(name);
+            setPanelOpen(false);
+          }}
+          onToggleFavorite={toggleFavorite}
+          onNewBranch={
+            onNewBranch
+              ? () => {
                   setPanelOpen(false);
-                }}
-                onToggleFavorite={toggleFavorite}
-                onNewBranch={
-                  onNewBranch
-                    ? () => {
-                        setPanelOpen(false);
-                        onNewBranch();
-                      }
-                    : undefined
+                  onNewBranch();
                 }
-                onNewWorktree={
-                  onNewWorktree
-                    ? () => {
-                        setPanelOpen(false);
-                        onNewWorktree();
-                      }
-                    : undefined
+              : undefined
+          }
+          onNewWorktree={
+            onNewWorktree
+              ? () => {
+                  setPanelOpen(false);
+                  onNewWorktree();
                 }
-                onClose={() => setPanelOpen(false)}
-              />
-            </div>
-          </>,
-          document.body,
-        )}
+              : undefined
+          }
+          onClose={() => setPanelOpen(false)}
+        />
+      </AnchoredPopover>
     </>
   );
 }

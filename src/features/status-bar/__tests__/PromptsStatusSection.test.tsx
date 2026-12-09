@@ -187,8 +187,10 @@ describe('PromptsStatusSection', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('prompts-status-dropdown')).not.toBeInTheDocument();
 
+    // 外部点击由 `AnchoredPopover` 的全屏背板接管（不再挂 document 监听）——
+    // 真实交互里点面板外面命中的就是这层背板。
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
-    fireEvent.mouseDown(document.body);
+    fireEvent.click(screen.getByLabelText('Close prompts'));
     expect(screen.queryByTestId('prompts-status-dropdown')).not.toBeInTheDocument();
   });
 

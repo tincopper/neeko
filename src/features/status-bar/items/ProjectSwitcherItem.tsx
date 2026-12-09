@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useProjectActionsContext } from '@/features/project';
+import { AnchoredPopover } from '@/shared/components/AnchoredPopover';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { getAvatarStyle } from '@/shared/utils/projectAvatar';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
@@ -28,7 +28,6 @@ export function ProjectSwitcherItem() {
 
   const [panelOpen, setPanelOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
 
   // Esc 关闭：面板本体无输入焦点宿主（没有搜索框），监听挂 document、关闭即摘除。
   useEffect(() => {
@@ -41,23 +40,6 @@ export function ProjectSwitcherItem() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [panelOpen]);
-
-  // 上拉定位：面板底边贴按钮顶边下 4px（与分支面板同一公式）。
-  // resize 期间按钮会随状态栏 / 侧栏宽度漂移，打开状态下的面板必须跟着重测 ——
-  // 只测一次的话，拖窗口后面板会留在旧坐标上（fixed 定位不随布局流动）。
-  useLayoutEffect(() => {
-    if (!panelOpen) return;
-    const measure = () => {
-      const rect = buttonRef.current?.getBoundingClientRect();
-      const panel = panelRef.current;
-      if (!rect || !panel) return;
-      panel.style.bottom = `${window.innerHeight - rect.top + 4}px`;
-      panel.style.left = `${rect.left}px`;
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
   }, [panelOpen]);
 
   const handleSelect = useCallback(
@@ -87,25 +69,18 @@ export function ProjectSwitcherItem() {
         <span className="truncate max-w-[120px] text-[12px]">{activeProject.name}</span>
       </button>
 
-      {panelOpen &&
-        createPortal(
-          <>
-            <button
-              className="fixed inset-0 z-[999] w-full h-full cursor-default"
-              onClick={() => setPanelOpen(false)}
-              aria-label="Close panel"
-              type="button"
-            />
-            <div ref={panelRef} className="fixed z-[1000]">
-              <ProjectSwitcherPanel
-                projects={projects}
-                activeProjectId={activeProject.id}
-                onSelect={handleSelect}
-              />
-            </div>
-          </>,
-          document.body,
-        )}
+      <AnchoredPopover
+        anchorRef={buttonRef}
+        open={panelOpen}
+        onClose={() => setPanelOpen(false)}
+        closeLabel="Close panel"
+      >
+        <ProjectSwitcherPanel
+          projects={projects}
+          activeProjectId={activeProject.id}
+          onSelect={handleSelect}
+        />
+      </AnchoredPopover>
     </>
   );
 }
