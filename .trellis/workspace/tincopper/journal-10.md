@@ -1557,3 +1557,41 @@ Anchored popovers now share one placement function (flip / height cap / horizont
 ### Next Steps
 
 - Migrate the remaining hand-rolled popovers (LspSlotItem, useLspStatusMenus, NotificationList, agent-chat x3, TabOverflowMenu)
+
+
+## Session 555: Agent Chat 会话体验优化
+<!-- trellis-session: v=2 fp=c263315e07a5c691 -->
+
+**Date**: 2026-12-10
+**Task**: Agent Chat 会话体验优化
+**Branch**: `main`
+
+### Summary
+
+Implement collapsed worked cards, sub-agent task output visibility, generation-aware session restore, and per-tab prompt queue with multi_turn capability gating.
+
+### Main Changes
+
+- Worked 卡片默认折叠；TaskCard 运行中展开输出
+- session owner generation/bind + 两阶段恢复 + pending drain + Retry
+- 视图卸载不再杀会话；live 快照恢复 streaming 指示
+- per-tab prompt 队列（tab data 快照、FIFO、暂停/失败/删除）
+- Rust multi_turn 能力位与 agent_stream continuation Conflict
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm vitest run src/features/agent-chat → 81 files / 715 tests
+- [OK] cargo test agent::chat → 376 passed
+- [OK] pnpm check:quick → 32/32 guards passed
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户审阅并提交；真实 agent 手测多轮排队与 History 恢复

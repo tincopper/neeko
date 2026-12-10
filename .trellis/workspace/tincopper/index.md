@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 554
-- **Last Active**: 2026-12-09
+- **Total Sessions**: 555
+- **Last Active**: 2026-12-10
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1559 | Active |
+| `journal-10.md` | ~1597 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 555 | 2026-12-10 | Agent Chat 会话体验优化 | - | `main` |
 | 554 | 2026-12-09 | Popover placement collapses to one rule; branch panel reuses the shared menu | `c174a484`, `a0998a9d`, `070000c3` | `main` |
 | 553 | 2026-12-08 | 侧栏会话行去掉 unverified 状态点 | - | `main` |
 | 552 | 2026-12-08 | LSP 可观测性与设置通道：审核问题修复（3 Block + 8 Warning） | `01c80a40` | `main` |

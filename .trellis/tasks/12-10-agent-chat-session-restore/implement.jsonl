@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端 feature 结构与跨域导入"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "session/tab 单源与恢复状态契约"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "hook owner、generation 与异步副作用"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "resume API wrapper 边界"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "workspace/session ownership 与恢复 transport 事实"}
+{"file": ".trellis/spec/backend/conversation-adapter.md", "reason": "conversation 分页、native id 与恢复契约"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "恢复 hook/组件竞态测试"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/queue-restore-lifecycle.md", "reason": "恢复竞态、pending drain 与两阶段提交"}

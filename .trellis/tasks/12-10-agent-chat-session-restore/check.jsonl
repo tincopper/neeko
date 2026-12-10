@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查恢复身份与状态单源"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "检查 hook generation/cleanup"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "检查 workspace/native resume"}
+{"file": ".trellis/spec/backend/conversation-adapter.md", "reason": "检查分页/恢复边界"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "检查竞态测试有效性"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/queue-restore-lifecycle.md", "reason": "检查恢复方案与回滚"}
