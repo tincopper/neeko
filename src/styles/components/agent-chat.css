@@ -33,15 +33,39 @@
   .resume-item-title { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .resume-item-meta { flex:0 0 auto; font-size:10.5px; color:var(--text-muted); }
 
+  /* 恢复中 / 恢复失败状态条：无框，靠底色与文字色分层 */
+  .restore-banner { display:flex; align-items:center; gap:8px; padding:8px 12px; margin:0 0 8px; background:var(--bg-secondary); border-radius:var(--radius); font-size:11.5px; color:var(--text-muted); }
+  .restore-banner-text { flex:1; min-width:0; }
+  .restore-banner-error { color:var(--text-primary); }
+  .restore-retry { flex:0 0 auto; background:transparent; border:none; border-radius:var(--radius-sm); color:var(--accent-blue); font-size:11.5px; padding:2px 8px; cursor:pointer; transition:background 120ms; }
+  .restore-retry:hover { background:var(--bg-hover); }
+
+  /* ── Prompt 队列（运行中排队的投递意图）─────────────────────────────── */
+  .prompt-queue { margin:0 16px 8px; padding:8px 10px; background:var(--bg-secondary); border-radius:var(--radius); display:flex; flex-direction:column; gap:6px; }
+  .prompt-queue-head { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-muted); }
+  .prompt-queue-title { flex:1; min-width:0; }
+  .prompt-queue-continue { flex:0 0 auto; border:none; border-radius:var(--radius-sm); background:transparent; color:var(--accent-blue); font-size:11.5px; padding:2px 8px; cursor:pointer; transition:background 120ms; }
+  .prompt-queue-continue:hover { background:var(--bg-hover); }
+  .prompt-queue-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
+  .prompt-queue-item { display:flex; align-items:center; gap:8px; padding:3px 6px; border-radius:var(--radius-sm); font-size:12px; color:var(--text-secondary); }
+  .prompt-queue-item:hover { background:var(--bg-hover); }
+  .prompt-queue-index { flex:0 0 auto; font-family:var(--font-mono); font-size:10px; color:var(--text-muted); font-variant-numeric:tabular-nums; }
+  .prompt-queue-text { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .prompt-queue-status { flex:0 0 auto; font-size:10px; color:var(--text-muted); }
+  .prompt-queue-item.is-failed .prompt-queue-status { color:var(--accent-red); }
+  .prompt-queue-item.is-failed .prompt-queue-error { flex:1 1 100%; min-width:0; font-size:10.5px; color:var(--accent-red); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .prompt-queue-remove { flex:0 0 auto; display:flex; align-items:center; justify-content:center; width:18px; height:18px; border:none; border-radius:4px; background:transparent; color:var(--text-muted); cursor:pointer; transition:background 120ms, color 120ms; }
+  .prompt-queue-remove:hover { background:var(--bg-tertiary); color:var(--text-primary); }
+
   /* ── 消息行 ───────────────────────────────────────────────────────────── */
-  .msg { display:flex; gap:10px; margin-bottom:14px; }
+  .msg { display:flex; gap:10px; margin-bottom:10px; }
   .msg.user { justify-content:flex-end; flex-wrap:wrap; }
   .msg.user .bubble { max-width:82%; }
   /* 用户消息底部（时间+复制）：位于气泡外下方，换行后右对齐 */
   .msg.user .msg-footer { width:100%; }
   .msg.system { justify-content:center; }
   .msg-body { flex:1; min-width:0; }
-  .msg-block { margin-bottom:8px; }
+  .msg-block { margin-bottom:4px; }
   .msg-block:last-child { margin-bottom:0; }
 
   /* 消息底部：24H 时间 + 复制按钮（右对齐，hover 显示） */
@@ -60,7 +84,7 @@
   .sys-banner .rich { display:block; }
 
   /* ── 富文本正文（MessageContent） ─────────────────────────────────────── */
-  .rich { display:flex; flex-direction:column; gap:9px; }
+  .rich { display:flex; flex-direction:column; gap:4px; }
   .rich p { margin:0; line-height:1.55; font-size:13px; color:var(--text-secondary); }
   .rich p:last-child { margin:0; }
   .rich b { font-weight:600; color:var(--text-primary); }
@@ -93,27 +117,28 @@
   .rich .hljs-symbol, .rich .hljs-bullet { color:var(--cm-variableName); }
   .rich .hljs-section { color:var(--cm-typeName); font-weight:bold; }
   .rich .hljs-tag { color:var(--cm-tag); }
-  .rich .codeblock { border-radius:var(--radius); overflow:hidden; background:var(--bg-secondary); }
-  .rich .codeblock .cb-head { padding:5px 10px; font-size:11px; color:var(--text-muted); background:var(--bg-tertiary); font-family:var(--font-mono); }
-  .rich .codeblock pre { padding:10px 12px; font-family:var(--font-mono); font-size:12px; line-height:1.6; color:var(--text-secondary); overflow-x:auto; margin:0; }
+  /* 代码块：展开后有明确边框，与消息正文分层；标题行用分隔线接上 */
+  .rich .codeblock { border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; background:var(--bg-secondary); }
+  .rich .codeblock .cb-head { padding:4px 10px; font-size:11px; color:var(--text-muted); background:var(--bg-tertiary); font-family:var(--font-mono); border-bottom:1px solid var(--border); }
+  .rich .codeblock pre { padding:8px 12px; font-family:var(--font-mono); font-size:12px; line-height:1.6; color:var(--text-secondary); overflow-x:auto; margin:0; }
   .rich .codeblock code { background:transparent; padding:0; color:inherit; }
 
-  /* 思考过程（reasoning）折叠块：无边框，展开区底色分层 */
-  .thinking-block { border-radius:var(--radius); background:var(--bg-tertiary); overflow:hidden; }
-  .thinking-summary { display:flex; align-items:center; gap:6px; padding:6px 10px; font-size:11px; color:var(--text-secondary); cursor:pointer; list-style:none; user-select:none; transition:background 120ms; }
+  /* 思考过程（reasoning）折叠块：折叠与展开都有边框，展开区用分隔线与标题接上 */
+  .thinking-block { border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-tertiary); overflow:hidden; }
+  .thinking-summary { display:flex; align-items:center; gap:6px; padding:4px 8px; font-size:11.5px; color:var(--text-secondary); cursor:pointer; list-style:none; user-select:none; transition:background 120ms; }
   .thinking-summary::-webkit-details-marker { display:none; }
   .thinking-summary:hover { background:var(--bg-hover); }
   .thinking-chevron { color:var(--text-muted); transition:transform 150ms; }
   .thinking-block[open] .thinking-chevron { transform:rotate(90deg); }
   .thinking-preview { color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .thinking-body { padding:8px 10px; font-size:12px; line-height:1.65; color:var(--text-muted); white-space:pre-wrap; word-break:break-word; background:var(--bg-secondary); }
+  .thinking-body { padding:6px 8px; font-size:12px; line-height:1.65; color:var(--text-muted); white-space:pre-wrap; word-break:break-word; background:var(--bg-secondary); border-top:1px solid var(--border); }
 
   /* ── 工具卡（ToolRow 通用行） ─────────────────────────────────────────── */
-  .work-rows { display:flex; flex-direction:column; gap:4px; }
+  .work-rows { display:flex; flex-direction:column; gap:2px; }
   .work-row { border-radius:var(--radius); background:var(--bg-tertiary); overflow:hidden; }
   .work-row.failed { background:rgba(var(--accent-red-rgb),.04); background:color-mix(in srgb, var(--accent-red) 4%, var(--bg-tertiary)); }
   .work-row.failed .w-meta { color:var(--accent-red); }
-  .work-row-head { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
+  .work-row-head { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
   .work-row-head:hover { background:var(--bg-hover); }
   .w-icon { display:flex; flex:0 0 auto; color:var(--accent-blue); }
   .work-row.failed .w-icon { color:var(--accent-red); }
@@ -129,7 +154,7 @@
   .cmd-card { border-radius:var(--radius); background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); overflow:hidden; }
   .cmd-card.failed { border-color:color-mix(in srgb, var(--accent-red) 30%, transparent); background:color-mix(in srgb, var(--accent-red) 4%, var(--bg-tertiary)); }
   .cmd-card.failed .cmd-status { color:var(--accent-red); }
-  .cmd-head, .cmd-head-btn { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; font-size:12px; color:var(--text-secondary); cursor:pointer; transition:background 120ms; }
+  .cmd-head, .cmd-head-btn { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; font-size:12px; color:var(--text-secondary); cursor:pointer; transition:background 120ms; }
   .cmd-head-btn:hover { background:var(--bg-hover); }
   .cmd-prompt { flex:0 0 auto; font-family:var(--font-mono); font-size:11px; font-weight:600; color:var(--accent-blue); }
   .cmd-text { flex:1; min-width:0; font-family:var(--font-mono); font-size:12px; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -141,14 +166,14 @@
   .cmd-head-btn:hover .chevron { opacity:1; }
   .cmd-card.open .chevron { transform:rotate(90deg); }
   .cmd-body { background:var(--bg-secondary); }
-  .cmd-full { padding:7px 12px; font-family:var(--font-mono); font-size:12px; color:var(--text-secondary); white-space:pre-wrap; word-break:break-all; }
-  .cmd-output { padding:9px 12px; font-family:var(--font-mono); font-size:11.5px; color:var(--text-muted); white-space:pre-wrap; word-break:break-word; max-height:240px; overflow-y:auto; line-height:1.7; margin:0; }
+  .cmd-full { padding:5px 10px; font-family:var(--font-mono); font-size:12px; color:var(--text-secondary); white-space:pre-wrap; word-break:break-all; }
+  .cmd-output { padding:7px 10px; font-family:var(--font-mono); font-size:11.5px; color:var(--text-muted); white-space:pre-wrap; word-break:break-word; max-height:240px; overflow-y:auto; line-height:1.7; margin:0; }
 
   /* ── ReadCard ─ 外边框对齐 bash card（蓝色淡边框） */
   .file-card { border-radius:var(--radius); background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); overflow:hidden; }
   .file-card.failed { border-color:color-mix(in srgb, var(--accent-red) 30%, transparent); background:color-mix(in srgb, var(--accent-red) 4%, var(--bg-tertiary)); }
   .file-card.failed .file-status { color:var(--accent-red); }
-  .file-head-btn { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; font-size:12px; color:var(--text-secondary); cursor:pointer; transition:background 120ms; }
+  .file-head-btn { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; font-size:12px; color:var(--text-secondary); cursor:pointer; transition:background 120ms; }
   .file-head-btn:hover { background:var(--bg-hover); }
   .file-card .chevron { color:var(--text-muted); flex:0 0 auto; transition:transform 150ms, opacity 150ms; opacity:.55; }
   .file-head-btn:hover .chevron { opacity:1; }
@@ -164,7 +189,7 @@
 
   /* ── DiffCard / FilesChangedCard ─ 外边框对齐 bash card（蓝色淡边框） */
   .diff-card { border-radius:var(--radius); overflow:hidden; background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); }
-  .diff-header { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; font-size:12px; color:var(--text-secondary); }
+  .diff-header { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; font-size:12px; color:var(--text-secondary); }
   .diff-header-btn { cursor:pointer; transition:background 120ms; }
   .diff-header-btn:hover { background:var(--bg-hover); }
   .diff-head-left { display:flex; align-items:center; gap:7px; min-width:0; flex:1; }
@@ -198,7 +223,7 @@
 
   /* ── SkillCard ─ 蓝色淡边框（对齐 bash card） */
   .skill-card { border-radius:var(--radius); background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); overflow:hidden; }
-  .skill-header { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
+  .skill-header { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
   .skill-header:hover { background:var(--bg-hover); }
   .skill-card .chevron { color:var(--text-muted); transition:transform 150ms; }
   .skill-card.open .chevron { transform:rotate(90deg); }
@@ -214,7 +239,7 @@
   .task-card { border-radius:var(--radius); background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); overflow:hidden; }
   .task-card.failed { border-color:color-mix(in srgb, var(--accent-red) 30%, transparent); background:color-mix(in srgb, var(--accent-red) 4%, var(--bg-tertiary)); }
   .task-card.failed .task-status { color:var(--accent-red); }
-  .task-header, .task-header-static { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
+  .task-header, .task-header-static { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
   .task-header:hover { background:var(--bg-hover); }
   .task-card .chevron { color:var(--text-muted); transition:transform 150ms; }
   .task-card.open .chevron { transform:rotate(90deg); }
@@ -241,11 +266,11 @@
 
   /* ── WorkedCard ───────────────────────────────────────────────────────── */
   .worked-card { border-radius:var(--radius); background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); overflow:hidden; }
-  .worked-header { display:flex; align-items:center; gap:8px; width:100%; padding:7px 10px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; font-weight:500; text-align:left; cursor:pointer; transition:background 120ms; }
+  .worked-header { display:flex; align-items:center; gap:8px; width:100%; padding:5px 8px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; font-weight:500; text-align:left; cursor:pointer; transition:background 120ms; }
   .worked-header:hover { background:var(--bg-hover); }
   .worked-card .chevron { color:var(--text-muted); transition:transform 150ms; }
   .worked-card.open .chevron { transform:rotate(90deg); }
-  .worked-body { padding:8px 10px; background:var(--bg-secondary); }
+  .worked-body { padding:6px 8px; background:var(--bg-secondary); }
   .worked-actions { display:flex; gap:6px; margin-top:8px; }
   .worked-btn { display:inline-flex; align-items:center; gap:5px; border:none; border-radius:6px; background:transparent; color:var(--text-secondary); font-size:11px; padding:4px 8px; cursor:pointer; transition:background 120ms, color 120ms; }
   .worked-btn:hover:not(:disabled) { background:var(--bg-hover); color:var(--text-primary); }
@@ -253,11 +278,11 @@
 
   /* 工具分组折叠 ─ 蓝色淡边框（对齐 bash card） */
   .tool-group { border-radius:var(--radius); background:var(--bg-tertiary); border:1px solid color-mix(in srgb, var(--accent-blue) 25%, transparent); overflow:hidden; }
-  .tool-group-header { display:flex; align-items:center; gap:8px; width:100%; padding:6px 10px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
+  .tool-group-header { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:none; background:transparent; color:var(--text-secondary); font-size:12px; text-align:left; cursor:pointer; transition:background 120ms; }
   .tool-group-header:hover { background:var(--bg-hover); }
   .tool-group .chevron { color:var(--text-muted); transition:transform 150ms; }
   .tool-group.open .chevron { transform:rotate(90deg); }
-  .tool-group-body { padding:6px 8px; display:flex; flex-direction:column; gap:4px; background:var(--bg-secondary); }
+  .tool-group-body { padding:4px 6px; display:flex; flex-direction:column; gap:2px; background:var(--bg-secondary); }
 
   /* ── 输出折叠提示 ─────────────────────────────────────────────────────── */
   .output-collapsed { display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:11px; color:var(--text-muted); background:var(--bg-tertiary); border-radius:var(--radius); }
