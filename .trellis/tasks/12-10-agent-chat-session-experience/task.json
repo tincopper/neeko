@@ -1,0 +1,30 @@
+{
+  "id": "agent-chat-session-experience",
+  "name": "agent-chat-session-experience",
+  "title": "优化 Agent Chat 会话体验",
+  "description": "优化 Agent Chat 的工作结果折叠、子 agent 查看、执行期间会话队列与会话恢复，并根据代码分析补充必要的体验修复。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-10",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-10-agent-chat-worked-subagent",
+    "12-10-agent-chat-prompt-queue",
+    "12-10-agent-chat-session-restore"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查队列 tab 状态与 workspace identity"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "检查 coordinator hook 稳定性"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "检查 multi-turn capability 与 transport"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "检查 FIFO/竞态测试"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/queue-restore-lifecycle.md", "reason": "检查队列失败/停止语义"}

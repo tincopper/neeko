@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "检查前端 feature 结构与导入边界"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "检查 session/tab 单源状态与镜像风险"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "检查 hook 稳定性与异步竞态"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "检查跨 transport 能力与 workspace 语义"}
+{"file": ".trellis/spec/backend/conversation-adapter.md", "reason": "检查恢复与分页契约"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "检查测试质量与 mock 边界"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/subagent-events.md", "reason": "检查子 agent 降级是否诚实"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/queue-restore-lifecycle.md", "reason": "检查队列/恢复竞态覆盖"}

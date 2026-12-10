@@ -63,3 +63,13 @@ catch:
 - lifecycle：deferred open 迟到 → 取消且不绑定；prepare 取消旧 session；bind 触发 pending drain；首次挂载已有 session 不 discard。
 - restore：重复点击单飞；历史失败不 resume；resume 失败清理并保留 target；成功后 messages/model/session 原子提交并清 target；token 失效不提交。
 - view：restoring 时 composer 不渲染；live 快照 running 时重挂载 streaming=true。
+
+## 恢复列表必须先扫描（2026-12 实测修正）
+
+空 Chat 的「恢复上次对话」读的是 conversation **索引**，而索引只由 `scan_conversations` 写入。
+原实现只 `list_conversations(unit)`：从未打开过 History 的项目（索引里没有该项目的行）永远是空列表，
+即使 agent 原生存储里已有会话文件（实测：`~/.pi/agent/sessions/--…tomgs-go--/` 有文件，
+`conversation-index.json` 无该项目条目）。
+
+修复：`loadResumableList` 先 `scanConversations(undefined, projectId)`（按**项目**扫全部注册根，
+list 再按单元过滤），带 5s 级节流；扫描失败**不**阻断列表（缓存里可能已有上次扫描的行）。

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "检查 feature 结构"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "检查组件、ARIA 与样式边界"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "检查测试有效性"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/subagent-events.md", "reason": "检查子 agent 证据与降级"}

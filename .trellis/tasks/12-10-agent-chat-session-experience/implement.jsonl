@@ -1,0 +1,10 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端总规范与 Agent Chat feature 边界"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "tab/session 状态单源、generation 与队列状态边界"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "hook owner、稳定回调与异步生命周期约定"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "Tauri API wrapper 与能力策略边界"}
+{"file": ".trellis/spec/backend/index.md", "reason": "Rust/Tauri 后端通用边界"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "Agent Chat transport、workspace 与 turn 生命周期事实"}
+{"file": ".trellis/spec/backend/conversation-adapter.md", "reason": "conversation 分页与 native resume 契约"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端 hook/组件/Tauri mock 测试方式"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/subagent-events.md", "reason": "子 agent transport 能力矩阵与诚实降级"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/queue-restore-lifecycle.md", "reason": "队列与恢复竞态、最小 session owner 设计"}

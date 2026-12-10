@@ -6,6 +6,8 @@
 
 ## Requirements
 
+- 空 Chat 的恢复列表必须先按项目扫描再列举（检索基准仍是单元地址）。
+
 - 恢复采用 prepare → 分页读取历史 → native resume → bind/commit 两阶段流程。
 - `useAgentSessionLifecycle` 为 session 身份唯一 owner：generation-aware，旧 silent/resume 结果不能覆盖新 session；过期后端 session 要取消。
 - 视图卸载不结束会话：关 tab 才取消；重挂载保留 tab data 的 session 并重新监听，期间丢失的流式输出记为已知限制。

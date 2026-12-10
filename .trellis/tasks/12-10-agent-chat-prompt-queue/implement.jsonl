@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端 feature 结构与导入规范"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "tab data 队列状态单源与 workspace identity"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "queue coordinator hook 与稳定回调"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "Agent Chat API wrapper 边界"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "SessionRequest::Turn 与 multi-turn transport 事实"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "队列 hook/组件/事件测试"}
+{"file": ".trellis/tasks/12-10-agent-chat-session-experience/research/queue-restore-lifecycle.md", "reason": "队列竞态、能力门控与回滚边界"}
