@@ -22,6 +22,7 @@ export { default as ConversationViewer } from './components/ConversationViewer';
 export { default as ConversationMsg } from './components/ConversationMessage';
 
 // Utils
+export { shouldAutoScan, AUTO_SCAN_THROTTLE_MS } from './utils/conversationListLoad';
 export { conversationTabTitle } from './utils/conversationTabTitle';
 
 // Utils（容器层编排）

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { listAgentModels } from '@/features/agent/api/agentApi';
 import type { ModelInfo } from '@/features/agent/api/agentApi';
+import { shouldAutoScan } from '@/features/conversation';
 import {
   getConversationMessages,
   listConversations,
+  scanConversations,
 } from '@/features/conversation/api/conversationApi';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { ConversationMeta } from '@/shared/types/session';
@@ -13,10 +15,11 @@ import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { resumeAgentChat } from '../api/agentChatApi';
 import type { ChatMessage } from '../components/messageModel';
-import { nextBlockId, nextMsgId } from '../components/messageModel';
 import { supportsChatResume } from '../utils/chatResumeSupport';
 import { convertHistory } from '../utils/historyConvert';
 import { matchModel } from '../utils/historyRestore';
+
+import type { SessionToken } from './useAgentSessionLifecycle';
 
 /**
  * 「从历史会话恢复」的一整组事实：可恢复列表、拉取、恢复执行、以及 Histor
@@ -24,15 +27,22 @@ import { matchModel } from '../utils/historyRestore';
  *
  * # 为什么整组抽出来
  *
- * 恢复与消息流只有**两个接触点**（写入 `messages`、设置 `sessionIdRef`），
- * 其余全是 conversation 域的数据操作。留在 `useAgentChat` 里让那个 hook 继续
- * 贴 ratchet 线，而且每次改恢复流程都要动主 hook。
+ * 恢复与消息流只有**两个接触点**（写入 `messages`、设置会话身份），其余全是
+ * conversation 域的数据操作。留在 `useAgentChat` 里让那个 hook 继续贴 ratchet 线，
+ * 而且每次改恢复流程都要动主 hook。
  *
- * # 两个必须由调用方提供的回调
+ * # 为什么会话身份不在这里写
  *
- * `setMessages` / `setSelectedModel` 是**状态所有权**所在（它们属于消息流与
- * composer），恢复流程只写不读，所以以回调注入而不是把整个状态搬进来 ——
- * 依赖方向仍是「恢复 → 消息流」，单向。
+ * 恢复过去直写 `sessionIdRef` + tab data，绕过了会话 owner 的暂存事件消费：
+ * resume 期间到达的 `session_start`（带模型列表 / 档位 / 模式）永远躺在 pending
+ * 里，恢复后的模型控件永久 loading。现在身份写入统一走注入的 `bindSession`。
+ *
+ * # 恢复是**两阶段提交**
+ *
+ * `历史（分页）→ 原生 resume → bind + 提交` 全部成功才算恢复：任何一步失败都
+ * 保留 tab 上的恢复目标与错误，用户可以 Retry；历史失败**不**降级成「会话建好了
+ * 但没有回放」的半成功状态。恢复期间 `restoring` 单飞：重复点击只产生一次历史
+ * 读取和一次 `agent_chat_resume`。
  */
 export interface ChatRestore {
   /** 可恢复的会话列表（历史入口）。 */
@@ -43,29 +53,39 @@ export interface ChatRestore {
   loadResumableList: () => Promise<void>;
   /** 从一条历史会话恢复为活跃 chat（对齐 agent/模型 + 渲染历史 + 建续写通道）。 */
   restoreConversation: (meta: ConversationMeta) => Promise<void>;
+  /** 恢复中（单飞锁 + UI 禁用态的事实源）。 */
+  restoring: boolean;
+  /** 恢复失败原因；成功后被清空。 */
+  restoreError: string | null;
+  /** 重试最近一次恢复目标（目标已被清除时 no-op）。 */
+  retryRestore: () => Promise<void>;
 }
 
-export function useChatRestore(params: {
-  /** 执行地址（tab 所属工作区单元）：续写通道的 cwd 由它决定。 */
-  workspace: WorkspaceSession;
-  tabKey: string;
-  tabId: string;
-  /** 当前选中 agent（会话没有记录 agentId 时兜底）。 */
-  fallbackAgentId: string;
-  /** tab data 上的 Histor 恢复目标（一次性消费）。 */
-  resumeConversationId: string | undefined;
-  resumeNativeSessionId: string | undefined;
-  /** 当前消息数：> 0 表示已有内容，不再自动恢复。 */
-  messageCount: number;
-  /** 写入消息流（所有权在调用方）。 */
-  setMessages: (updater: (prev: ChatMessage[]) => ChatMessage[]) => void;
-  /** 设置选中模型（所有权在 composer）。 */
-  setSelectedModel: (model: ModelInfo | null) => void;
-  /** 恢复出的会话 id 写回（所有权在会话生命周期）。 */
-  sessionIdRef: React.MutableRefObject<string | undefined>;
-  /** 预置 agent 基线，使切换 effect 不清掉刚恢复的会话。 */
-  primeAgentBaseline: (agentId: string) => void;
-}): ChatRestore {
+/** 会话 owner 的四个动作（由 `useAgentSessionLifecycle` 提供，见该 hook 的契约）。 */
+export interface SessionOwner {
+  prepareExternalSession: (agentId: string) => SessionToken;
+  bindSession: (sid: string, token?: SessionToken) => boolean;
+  abortExternalSession: (token: SessionToken) => void;
+  isCurrent: (token: SessionToken) => boolean;
+}
+
+export function useChatRestore(
+  params: {
+    /** 执行地址（tab 所属工作区单元）：续写通道的 cwd 由它决定。 */
+    workspace: WorkspaceSession;
+    tabKey: string;
+    tabId: string;
+    /** 当前选中 agent（会话没有记录 agentId 时兜底）。 */
+    fallbackAgentId: string;
+    /** tab data 上的 Histor 恢复目标（一次性消费）。 */
+    resumeConversationId: string | undefined;
+    resumeNativeSessionId: string | undefined;
+    /** 写入消息流（所有权在调用方）。 */
+    setMessages: (updater: (prev: ChatMessage[]) => ChatMessage[]) => void;
+    /** 设置选中模型（所有权在 composer）。 */
+    setSelectedModel: (model: ModelInfo | null) => void;
+  } & SessionOwner,
+): ChatRestore {
   const {
     workspace,
     tabKey,
@@ -73,11 +93,12 @@ export function useChatRestore(params: {
     fallbackAgentId,
     resumeConversationId,
     resumeNativeSessionId,
-    messageCount,
     setMessages,
     setSelectedModel,
-    sessionIdRef,
-    primeAgentBaseline,
+    prepareExternalSession,
+    bindSession,
+    abortExternalSession,
+    isCurrent,
   } = params;
 
   // 地址分量（而不是 `workspace` 对象本体）作为依赖：tab 每次渲染都会重新构造
@@ -86,6 +107,14 @@ export function useChatRestore(params: {
   const wsWorktreePath = workspace.worktreePath;
   const [resumableList, setResumableList] = useState<ConversationMeta[]>([]);
   const [resumableLoading, setResumableLoading] = useState(false);
+  /** 上次项目级扫描时刻（恢复列表的扫描节流，避免空会话态反复全量扫）。 */
+  const lastScanAtRef = useRef<number | undefined>(undefined);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  /** 单飞锁（ref 防重入，state 供 UI 禁用；两处都由 `restoreConversation` 写）。 */
+  const restoringRef = useRef(false);
+  /** 最近一次恢复目标：失败后 Retry 用它（成功即清空，避免成功后再恢复一次）。 */
+  const lastTargetRef = useRef<ConversationMeta | null>(null);
 
   /**
    * 拉取当前 **Workspace 单元** 的最近可恢复会话（跨 agent，由条目自带 agentId）。
@@ -102,6 +131,19 @@ export function useChatRestore(params: {
   const loadResumableList = useCallback(async () => {
     setResumableLoading(true);
     try {
+      // 恢复列表读的是 conversation 索引，而索引**只在扫描后才有新条目**。
+      // History 面板会「先按项目 scan，再列页」；这里若只 list，就只能在用户
+      // 曾经打开过 History 的项目上看到会话 —— 新项目/新会话永远是空列表
+      //（实测：pi 会话文件已在 `~/.pi/...` 写入，但索引里没有该项目的行）。
+      // 按**项目**扫（不是单元）：扫描范围是项目的全部注册根，list 再按单元过滤。
+      if (shouldAutoScan(lastScanAtRef.current, Date.now())) {
+        try {
+          await scanConversations(undefined, wsProjectId);
+          lastScanAtRef.current = Date.now();
+        } catch {
+          // 扫描失败不是空列表的理由：缓存里可能已有上一次扫描的行。
+        }
+      }
       const page = await listConversations(
         {
           kind: 'unit',
@@ -122,43 +164,50 @@ export function useChatRestore(params: {
   }, [wsProjectId, wsWorktreePath]);
 
   /**
-   * 从历史会话恢复：切 agent/模型与该会话对齐 → 拉取消息渲染为只读流 →
-   * 静默建立续写通道。之后用户输入经 agent_stream 的 sessionId 续写路径
-   * 直达同一原生会话。
+   * 从历史会话恢复：接管会话身份 → 分页历史 → 原生 resume → 原子提交。
+   *
+   * 提交顺序刻意是「先 bind 再写 messages/model」：bind 失败（代号过期）时这次
+   * 恢复整体作废，**不能**留下半套历史。
    */
   const restoreConversation = useCallback(
     async (meta: ConversationMeta) => {
-      if (!meta.nativeSessionId) return;
+      const nativeSessionId = meta.nativeSessionId;
+      if (!nativeSessionId) return;
+      // 单飞：恢复期间的重复点击 / 重复 effect 都不得再起一次历史读取与 resume。
+      if (restoringRef.current) return;
+      restoringRef.current = true;
+      setRestoring(true);
+      setRestoreError(null);
+      lastTargetRef.current = meta;
+
       const targetAgentId = meta.agentId || fallbackAgentId;
+      const token = prepareExternalSession(targetAgentId);
+      // agent 切换必须早于 resume 请求：tab 身份与 resume 请求都按目标 agent 发出，
+      // `bindSession` 的 agent 校验才会通过。失败时保留该选择（没有会话，可重试）。
+      useEditorStore.getState().updateTab(tabKey, tabId, { agentId: targetAgentId });
+
       try {
-        // 1. agent 与模型切换到会话所属配置（composer 选择器同步）。
+        // 1) 分页历史（`getConversationMessages` 内部逐页，单次 IPC 仍在载荷预算内）。
+        //    失败即整体失败 —— 不做「历史缺失但会话已恢复」的半成功。
+        const history = await getConversationMessages(meta.id);
+        if (!isCurrent(token)) {
+          abortExternalSession(token);
+          return;
+        }
+
+        // 2) 目标模型（沿用既有匹配逻辑；匹配不到 / 查不到 → 回落 agent 默认）。
         let targetModel: ModelInfo | undefined;
         if (meta.model) {
           try {
             const result = await listAgentModels(targetAgentId);
-            // 只有拿到真实列表才能按 id 匹配；其余三种（会话内可选 / 不支持 / 失败）
-            // 都没有可匹配的条目 → 回落 agent 默认模型。
             targetModel =
               result.kind === 'available' ? matchModel(result.models, meta.model) : undefined;
           } catch {
             /* 模型匹配失败 → 回落 agent 默认模型 */
           }
         }
-        useEditorStore.getState().updateTab(tabKey, tabId, { agentId: targetAgentId });
-        setSelectedModel(targetModel ?? null);
-        // 预同步基线：agent 切换 effect 不得清空下面 resume 得到的
-        // sessionId（否则恢复链路断裂）。模型不参与该判据。
-        primeAgentBaseline(targetAgentId);
 
-        // 2. 拉取历史渲染为只读流。
-        try {
-          const history = await getConversationMessages(meta.id);
-          setMessages(() => convertHistory(history));
-        } catch {
-          // 历史渲染失败不回退整个恢复流程：续写通道仍可建立，仅丢失只读回放。
-        }
-
-        // 3. 静默建立续写通道。
+        // 3) 原生 resume（建立可续写的 live 会话）。过期 sid 由 bind 收掉。
         const sid = await resumeAgentChat(
           {
             agentId: targetAgentId,
@@ -170,19 +219,25 @@ export function useChatRestore(params: {
             modelId: targetModel?.id,
             topic: meta.userTitle || meta.title || undefined,
           },
-          meta.nativeSessionId,
+          nativeSessionId,
         );
-        sessionIdRef.current = sid;
-        useEditorStore.getState().updateTab(tabKey, tabId, { sessionId: sid });
+        if (!bindSession(sid, token)) return;
+
+        // 4) 全部成功后才提交可见状态与清除恢复目标。
+        setMessages(() => convertHistory(history));
+        setSelectedModel(targetModel ?? null);
+        useEditorStore.getState().updateTab(tabKey, tabId, {
+          resumeConversationId: undefined,
+          resumeNativeSessionId: undefined,
+        } as Partial<AgentChatTabData>);
+        lastTargetRef.current = null;
       } catch (err) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: nextMsgId(),
-            role: 'system',
-            blocks: [{ kind: 'text', id: nextBlockId(), text: `⚠ 恢复会话失败: ${String(err)}` }],
-          },
-        ]);
+        // 失败保留 target（tab data 未清）→ UI 可 Retry；半初始化的会话交还后端。
+        abortExternalSession(token);
+        setRestoreError(String(err));
+      } finally {
+        restoringRef.current = false;
+        setRestoring(false);
       }
     },
     [
@@ -192,44 +247,44 @@ export function useChatRestore(params: {
       tabId,
       setSelectedModel,
       setMessages,
-      sessionIdRef,
-      primeAgentBaseline,
+      prepareExternalSession,
+      bindSession,
+      abortExternalSession,
+      isCurrent,
     ],
   );
+
+  /** 重试最近一次恢复。目标在成功提交时已被清空 → no-op（不重复恢复）。 */
+  const retryRestore = useCallback(async () => {
+    const target = lastTargetRef.current;
+    if (!target) return;
+    await restoreConversation(target);
+  }, [restoreConversation]);
 
   // ── Histor 面板入口恢复：tab data 携带 resume 目标时自动执行一次 ──────
   const doneRef = useRef(false);
   useEffect(() => {
-    if (!resumeConversationId || !resumeNativeSessionId || doneRef.current || messageCount > 0) {
-      return;
-    }
+    if (!resumeConversationId || !resumeNativeSessionId || doneRef.current) return;
     doneRef.current = true;
     void (async () => {
-      try {
-        if (await supportsChatResume(fallbackAgentId)) {
-          await restoreConversation({
-            id: resumeConversationId,
-            nativeSessionId: resumeNativeSessionId,
-          } as ConversationMeta);
-        }
-        // agent 不支持 chat resume → 跳过（入口本身已按支撑能力显隐）。
-      } finally {
-        // 一次性消费：清除 tab data 上的恢复标记，避免重挂载重复恢复。
-        useEditorStore.getState().updateTab(tabKey, tabId, {
-          resumeConversationId: undefined,
-          resumeNativeSessionId: undefined,
-        } as Partial<AgentChatTabData>);
+      if (await supportsChatResume(fallbackAgentId)) {
+        // 目标只由成功的 commit 清除；这里（以及失败路径）都**不**清，
+        // 否则用户失去重试入口。
+        await restoreConversation({
+          id: resumeConversationId,
+          nativeSessionId: resumeNativeSessionId,
+        } as ConversationMeta);
       }
     })();
-  }, [
-    resumeConversationId,
-    resumeNativeSessionId,
-    fallbackAgentId,
-    restoreConversation,
-    messageCount,
-    tabKey,
-    tabId,
-  ]);
+  }, [resumeConversationId, resumeNativeSessionId, fallbackAgentId, restoreConversation]);
 
-  return { resumableList, resumableLoading, loadResumableList, restoreConversation };
+  return {
+    resumableList,
+    resumableLoading,
+    loadResumableList,
+    restoreConversation,
+    restoring,
+    restoreError,
+    retryRestore,
+  };
 }
