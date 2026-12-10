@@ -123,12 +123,29 @@ vi.mock('@/shared/store/projectStore', () => ({
 }));
 
 // 共享 mock 对象：openAgentFile 跳转编辑器时调用 addTab/activateTab（同 handleSend 的 updateTab）。
-const editorMock = vi.hoisted(() => ({
-  tabs: {} as Record<string, unknown>,
-  updateTab: vi.fn(),
-  activateTab: vi.fn(),
-  addTab: vi.fn(),
-}));
+//
+// `updateTab` 必须是**功能性**的：prompt 队列的事实源是 tab data
+//（`AgentChatTabData.queuedPrompts`），读取走 `getState().tabs[tabKey]`。若只记调用
+// 不写回，「发送即入队 → beginNext」链路读不到任何项，一条 prompt 也发不出去
+// —— 这正是旧断言把「handleSend 直接调 startAgentChat」当成唯一路径时的盲区。
+const editorMock = vi.hoisted(() => {
+  type StoredTab = { id: string; data: Record<string, unknown> };
+  // `updateTab` 必须读 `api.tabs`（而不是闭包里的一个局部引用）：本文件有若干
+  // 用例直接 `editorMock.tabs = {}` 重置，闭包引用会指向被替换掉的旧对象 ——
+  // 于是「写进去了、读回来是空」，队列永远不发。
+  const api = {
+    tabs: {} as Record<string, { tabs: StoredTab[] }>,
+    updateTab: vi.fn((tabKey: string, tabId: string, partial: Record<string, unknown>) => {
+      const tab = api.tabs[tabKey]?.tabs.find((t) => t.id === tabId);
+      if (!tab) return;
+      if ('sessionId' in partial) tab.data.sessionId = partial.sessionId;
+      if ('queuedPrompts' in partial) tab.data.queuedPrompts = partial.queuedPrompts;
+    }),
+    activateTab: vi.fn(),
+    addTab: vi.fn(),
+  };
+  return api;
+});
 
 vi.mock('@/shared/store/editorStore', () => ({
   useEditorStore: {
@@ -188,6 +205,10 @@ function emitEvent(payload: StreamEvent) {
 /** 渲染视图并冲刷异步 promise（listen 等在途请求），避免 act 警告。 */
 async function renderView(projectId = 'test-project') {
   const session = WorkspaceSession.of(projectId, null);
+  // 队列的读写面是 tab data：为本次渲染造一条真实形状的 tab（见上方 `editorMock`）。
+  editorMock.tabs[session.key] = {
+    tabs: [{ id: 't1', data: { ...BASE_DATA } }],
+  };
   // `useChatAgents` 从 agentStore 派生 —— 每次渲染前把列表灌进去。
   useAgentStore.setState({ agents: CHAT_AGENTS as never, loading: false });
   const utils = render(
@@ -245,6 +266,52 @@ describe('AgentChatTabView', () => {
 
     expect(screen.getByTestId('agent-chat-tab')).toBeInTheDocument();
     expect(composerEls()).toHaveLength(1);
+  });
+
+  /**
+   * **恢复中不渲染 composer**：恢复是两阶段提交（历史 + 原生 resume），期间会话
+   * 身份还没建立 —— 让用户在 composer 里敲字只会发到一个还没有地址的会话上。
+   *
+   * 这里走真实接线（tab data 带恢复目标 → 自动恢复 → `agent_chat_resume` 挂起），
+   * 所以断言的是「恢复中」这个事实而不是某个 mock 的布尔值。
+   */
+  it('恢复中隐藏 composer 并显示 RestoreBanner', async () => {
+    // `agent_chat_resume` 永不兑现：恢复停在「已读历史、等 resume 返回」的阶段。
+    const resumePending = new Promise<string>(() => {});
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'agent_chat_supports_resume') return true;
+      if (cmd === 'get_conversation_messages') {
+        return { items: [], total: 0, offset: 0, limit: 0, hasMore: false };
+      }
+      if (cmd === 'agent_chat_resume') return resumePending;
+      return 's1';
+    });
+
+    const session = WorkspaceSession.of('test-project', null);
+    useAgentStore.setState({ agents: CHAT_AGENTS as never, loading: false });
+    render(
+      <AgentChatTabView
+        tabKey={session.key}
+        session={session}
+        tabId="t1"
+        projectId="test-project"
+        data={
+          {
+            ...BASE_DATA,
+            resumeConversationId: 'opencode:cv1',
+            resumeNativeSessionId: 'cv1',
+          } as typeof BASE_DATA
+        }
+      />,
+    );
+    await screen.findByTestId('agent-chat-tab');
+
+    await waitFor(() => {
+      expect(screen.getByTestId('restore-banner')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/正在恢复会话/)).toBeInTheDocument();
+    // composer 整个消失（而不是禁用）—— 它是「会话已就绪」的入口
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('系统横幅显示项目上下文', async () => {
@@ -489,6 +556,17 @@ describe('AgentChatTabView', () => {
     const card = screen.getByTestId('worked-card');
     expect(card).toBeInTheDocument();
     expect(screen.getByText(/Worked for/)).toBeInTheDocument();
+
+    // 默认折叠：只显示耗时，工具摘要与操作按钮不在 DOM 中
+    const header = within(card).getByRole('button', { name: /Worked for/ });
+    expect(header).toHaveAttribute('aria-expanded', 'false');
+    expect(card).not.toHaveClass('open');
+    expect(screen.queryByText(/Searched 1 file/)).not.toBeInTheDocument();
+
+    // 手动展开后才渲染工具摘要
+    fireEvent.click(header);
+    expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(card).toHaveClass('open');
     expect(screen.getByText(/Searched 1 file/)).toBeInTheDocument();
   });
 
@@ -511,6 +589,8 @@ describe('AgentChatTabView', () => {
     // turn_end 后消息同时含消息级 tools 与 worked 摘要，各渲染一个 read_file 行；
     // 验证 worked-card 内（透传 onOpenFile）的路径可点击。
     const workedCard = screen.getByTestId('worked-card');
+    // worked 摘要默认折叠，先展开才能看到内部工具行
+    fireEvent.click(within(workedCard).getByRole('button', { name: /Worked for/ }));
     const links = within(workedCard).getAllByTestId('file-path-link');
     expect(links).toHaveLength(1);
     fireEvent.click(links[0]);

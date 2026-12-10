@@ -30,6 +30,8 @@ const LIFECYCLE = readFileSync(
   resolve(ROOT, 'agent-chat/hooks/useAgentSessionLifecycle.ts'),
   'utf8',
 );
+/** 发送 / 排队 / 回合结算（`useAgentChat` 于 2026-12 把这一块整体搬到这里）。 */
+const COORDINATOR = readFileSync(resolve(ROOT, 'agent-chat/hooks/useQueueCoordinator.ts'), 'utf8');
 const PICKER = readFileSync(resolve(ROOT, 'agent-chat/components/AttachFilePicker.tsx'), 'utf8');
 /** 暂存事件的消费逻辑（`flushPendingEvents` 抽到了这里）。 */
 const DRAIN = readFileSync(resolve(ROOT, 'agent-chat/hooks/usePendingEventDrain.ts'), 'utf8');
@@ -86,9 +88,11 @@ describe('composer wiring', () => {
     // 视图层不再持有文件附件状态
     expect(VIEW).not.toContain('addAttachment');
     expect(VIEW).not.toContain('fileCount');
-    // 请求字段由文档投影产出，handleSend 收的是 composer 的提交物
-    expect(HOOK).toContain('submission.files');
-    expect(HOOK).not.toContain('toRequestFiles');
+    // 请求字段由文档投影产出，dispatch 收的是 composer 的提交物
+    expect(COORDINATOR).toContain('submission.files');
+    expect(COORDINATOR).not.toContain('toRequestFiles');
+    // `handleSend` 已整体搬进 coordinator（`useAgentChat` 只透传）
+    expect(HOOK).not.toContain('submission.files');
     expect(EDITOR_REGISTRY).toContain('export function insertIntoComposer');
   });
 
@@ -139,9 +143,11 @@ describe('composer wiring', () => {
    * 后两条路都调它。
    */
   it('should share one drain implementation between send and silent open', () => {
-    // handleSend 里调用
-    expect(HOOK).toContain('drainPending(sid)');
-    // 消费实现只有一份
+    // 发送路径不再自己写 session id：它走 owner 的 bindSession，drain 由 bind 内部完成
+    expect(COORDINATOR).toContain('bindSession(');
+    expect(COORDINATOR).not.toContain('drainPending');
+    // 消费实现只有一份（bind 与静默会话共用 `flushPendingEvents`）
+    expect(LIFECYCLE).toContain('flushPendingEvents?.(sid)');
     const defs = DRAIN.match(/const drain = useCallback/g) ?? [];
     expect(defs.length).toBe(1);
     // 清空动作只允许出现在 drain 内部（一次），不允许再内联一份

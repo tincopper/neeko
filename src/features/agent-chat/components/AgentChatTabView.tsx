@@ -1,4 +1,3 @@
-import { ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { useScrollbarCompensation } from '@/shared/hooks/useScrollbarCompensation';
@@ -18,15 +17,16 @@ import { useComposerSources } from '../hooks/useComposerSources';
 import { useOpenAgentFile } from '../hooks/useOpenAgentFile';
 import { usePendingPromptConsumer } from '../hooks/usePendingPromptConsumer';
 import { useWorkingStatus } from '../hooks/useWorkingStatus';
-import { envLabelOf, unitDisplayName } from '../utils/sessionContextLabel';
 
 import ApprovalPanel from './ApprovalPanel';
 import AttachFilePicker from './AttachFilePicker';
 import ChatComposer from './ChatComposer';
+import ChatStatusHeader from './ChatStatusHeader';
 import { insertIntoComposer } from './composer/editorRegistry';
 import MessageList from './MessageList';
+import PromptQueue from './PromptQueue';
 import ProposedPlanCard from './ProposedPlanCard';
-import ResumeList from './ResumeList';
+import RestoreBanner from './RestoreBanner';
 import UserInputPanel from './UserInputPanel';
 import WorkingIndicator from './WorkingIndicator';
 
@@ -69,6 +69,7 @@ export default function AgentChatTabView({
     modelAvailability,
     handleSetConfigOption,
     commandsEnabled,
+    multiTurn,
     selectedAgent,
     handleSend,
     handleApproval,
@@ -82,6 +83,12 @@ export default function AgentChatTabView({
     resumableLoading,
     loadResumableList,
     restoreConversation,
+    restoring,
+    restoreError,
+    retryRestore,
+    queueItems,
+    removeQueued,
+    continueQueue,
   } = useAgentChat({ tabKey, tabId, workspace: session, data, mockMode });
 
   // agent 消息/提及的拼根基准 = **当前视图单元的工作树根**（worktree 单元 = 工作树根）。
@@ -90,7 +97,6 @@ export default function AgentChatTabView({
     (s) => s.projects.find((p) => p.id === projectId)?.path ?? '',
   );
   const projectPath = workspaceRootOf(session.key, projectRoot);
-  const ctxEnvLabel = envLabelOf(ctxInfo?.env);
   const [attachPickerOpen, setAttachPickerOpen] = useState(false);
 
   // 补全弹层数据源（slash 命令 / @ 文件提及）与文件树加载的整体装配，
@@ -121,17 +127,6 @@ export default function AgentChatTabView({
   useEffect(() => {
     if (emptyChat) void loadResumableList();
   }, [emptyChat, loadResumableList]);
-
-  /// 「恢复上次对话」列表展开状态 —— 开关并入 wa-sys 状态栏行（右侧按钮）。
-  /// 默认折叠：新建 agent chat / 重新进入空会话态时保持收起。
-  /// 用 render 期状态调整（React 官方模式）替代 effect，避免 setState-in-effect
-  /// 级联渲染：仅在 emptyChat 由 false → true 时重置收起。
-  const [resumeOpen, setResumeOpen] = useState(false);
-  const [prevEmptyChat, setPrevEmptyChat] = useState(emptyChat);
-  if (prevEmptyChat !== emptyChat) {
-    setPrevEmptyChat(emptyChat);
-    if (emptyChat) setResumeOpen(false);
-  }
 
   // 登记本 composer 为 agent 投递的接收端（Q1=(a) · Q5=A，详见该 hook 的 docstring）。
   useAgentInputRegistration({ session, tabId });
@@ -183,51 +178,18 @@ export default function AgentChatTabView({
       {/* 右内边补偿由 useScrollbarCompensation 按实测占位调整（见该 hook 注释） */}
       <div className="wa-chat" ref={chatScrollRef}>
         <div className="wa-inner">
-          <div className="wa-sys" title={ctxInfo?.cwd ?? ''}>
-            <span className="sys-dot" />
-            <span className="wa-sys-text">
-              会话已开始 · 已注入上下文：
-              {unitDisplayName({
-                projectName: ctxInfo?.projectName,
-                projectId,
-                workspaceKey: ctxInfo?.workspaceKey,
-              })}
-              {ctxEnvLabel ? `（${ctxEnvLabel}）` : ''}
-              {ctxInfo?.cwd ? (
-                <>
-                  {' · '}
-                  <span className="wa-sys-cwd">{ctxInfo.cwd}</span>
-                </>
-              ) : null}
-              {skillCount > 0 ? ` + ${skillCount} skills` : ''}
-            </span>
-            {emptyChat && (
-              <button
-                type="button"
-                className="resume-toggle"
-                onClick={() => setResumeOpen((v) => !v)}
-                aria-expanded={resumeOpen}
-                aria-controls="resume-list"
-                title={resumeOpen ? '收起最近会话' : '展开最近会话'}
-              >
-                <ChevronRight
-                  size={12}
-                  className={`resume-toggle-chevron${resumeOpen ? ' open' : ''}`}
-                />
-                <span>恢复上次对话</span>
-              </button>
-            )}
-          </div>
+          <ChatStatusHeader
+            ctxInfo={ctxInfo}
+            projectId={projectId}
+            skillCount={skillCount}
+            emptyChat={emptyChat}
+            resumableList={resumableList}
+            resumableLoading={resumableLoading}
+            restoring={restoring}
+            onRestore={(meta) => void restoreConversation(meta)}
+          />
 
           <MessageList messages={messages} onOpenFile={openAgentFile} scrollRef={chatScrollRef} />
-
-          {emptyChat && resumeOpen && (
-            <ResumeList
-              items={resumableList}
-              loading={resumableLoading}
-              onRestore={(meta) => void restoreConversation(meta)}
-            />
-          )}
 
           {streaming && (
             <WorkingIndicator durationMs={working.durationMs} activeTool={working.activeTool} />
@@ -258,25 +220,32 @@ export default function AgentChatTabView({
 
       {proposedPlan && <ProposedPlanCard plan={proposedPlan} />}
 
-      <ChatComposer
-        legacyInput={input}
-        streaming={streaming}
-        chatAgents={chatAgents}
-        models={models}
-        sessionConfigOptions={sessionConfigOptions}
-        sessionConfigView={modelAvailability}
-        selectedModel={selectedModel}
-        selectedAgent={selectedAgent}
-        contextWindow={contextWindow}
-        tabKey={tabKey}
-        tabId={tabId}
-        sources={composerSources}
-        onSend={(submission) => void handleSend(submission)}
-        onStop={handleStop}
-        onOpenAttachDrop={openAttachDrop}
-        onModelChange={selectModel}
-        onConfigChange={handleSetConfigOption}
-      />
+      <PromptQueue items={queueItems} onRemove={removeQueued} onContinue={continueQueue} />
+
+      <RestoreBanner restoring={restoring} error={restoreError} onRetry={retryRestore} />
+
+      {!restoring && (
+        <ChatComposer
+          legacyInput={input}
+          streaming={streaming}
+          chatAgents={chatAgents}
+          models={models}
+          sessionConfigOptions={sessionConfigOptions}
+          sessionConfigView={modelAvailability}
+          selectedModel={selectedModel}
+          selectedAgent={selectedAgent}
+          contextWindow={contextWindow}
+          tabKey={tabKey}
+          tabId={tabId}
+          sources={composerSources}
+          multiTurn={multiTurn}
+          onSend={handleSend}
+          onStop={handleStop}
+          onOpenAttachDrop={openAttachDrop}
+          onModelChange={selectModel}
+          onConfigChange={handleSetConfigOption}
+        />
+      )}
       {attachPickerOpen && (
         <AttachFilePicker
           files={attachFiles}

@@ -2,19 +2,12 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AGENT_CHAT_EVENT } from '@/shared/events';
-import { useEditorStore } from '@/shared/store/editorStore';
 import type { SequencedEvent } from '@/shared/types/agentChat';
 import type { AgentChatTabData } from '@/shared/types/tab';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import {
-  approveAgentCall,
-  cancelAgentStream,
-  sendAgentInput,
-  startAgentChat,
-} from '../api/agentChatApi';
-import type { ComposerSubmission } from '../components/composer/submitComposer';
+import { approveAgentCall, sendAgentInput } from '../api/agentChatApi';
 import { loadCachedMessages } from '../components/messageCache';
 import {
   appendDelta,
@@ -23,18 +16,20 @@ import {
   type ChatMessage,
   type CtxInfo,
 } from '../components/messageModel';
-import type { PendingApproval } from '../types';
-import { formatChatTime } from '../utils/chatFormat';
+import type { PendingApproval, TurnSettlement } from '../types';
 
 import { useAgentSessionLifecycle } from './useAgentSessionLifecycle';
 import { useChatAgents } from './useChatAgents';
 import { useChatAttachments } from './useChatAttachments';
 import { useChatRestore } from './useChatRestore';
 import { useDeltaBatcher, type PendingDelta } from './useDeltaBatcher';
+import { useLiveSessionActivity } from './useLiveSessionActivity';
 import { useMessagesCacheSync } from './useMessagesCacheSync';
 import { useMockChatFeed } from './useMockChatFeed';
 import { useModelSelection } from './useModelSelection';
 import { usePendingEventDrain } from './usePendingEventDrain';
+import { useQueueCoordinator } from './useQueueCoordinator';
+import { useQueueSink } from './useQueueSink';
 import { useSelectedModel } from './useSelectedModel';
 import { useSessionConfigOptions } from './useSessionConfigOptions';
 import { useSessionLevelEvents } from './useSessionLevelEvents';
@@ -88,6 +83,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     options: sessionConfigOptions,
     availability,
     commandsEnabled,
+    multiTurn,
     replace: replaceConfigOptions,
     applySessionStart,
     setOption: setConfigOption,
@@ -122,6 +118,9 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   // 消息缓存同步 / 通知可见性事实源上报（两个单职责小 hook，见各自文件头）。
   useMessagesCacheSync(tabId, messages);
   useVisibleChatSession(data.sessionId);
+  // 视图重挂载时用**后端 live 快照**恢复「还在跑」的指示（见该 hook 的 docstring）。
+  // 卸载不再结束会话（见下），所以本地 `streaming` 归零后需要这份事实把它拉回来。
+  useLiveSessionActivity({ sessionId: data.sessionId, setStreaming });
 
   // 暂存/消费「会话 id 赋值之前到达」的事件（见该 hook 文档）。
   const { buffer: bufferPending, drain: drainPending, setApplier } = usePendingEventDrain();
@@ -130,6 +129,10 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   // 本文件贴着 ratchet 线，且那段逻辑与消息流无耦合。落定后的 agent id 必须
   // 给生命周期与模型列表（`data.agentId` 新建 tab 时为空）。
   const settled = selectedAgent.id;
+  // coordinator 的稳定动作容器：它要在 `useTurnStream` / 生命周期之后才创建（三者的
+  // 依赖是反向的），但生命周期（切 agent）与话轮流（回合终结）都必须能调到它。
+  // 写入点在下方 coordinator 创建之后的单一个 effect（不在渲染期写 ref）。
+  const queueActionsRef = useQueueSink();
   // `useCallback` 必需：lifecycle 的切换 effect 把 `onAgentChanged` 排除在依赖外
   //（「由调用方保证稳定」）。内联箭头会让那条 effect 每渲染都跑一遍。
   const handleAgentChanged = useCallback(() => {
@@ -137,8 +140,22 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     // 旧 agent 的模型 id 对新 agent 可能不存在，且会被当成 `modelId` 传给
     // `agent_chat_open`（ACP 在 create() 里预切）—— 必须一并丢掉。
     clearSelectedModel();
+    // 切 agent 会 discard 旧会话（事件不再属于当前 session）；本地「正在跑」与
+    // 待处理面板必须同时归零，否则旧会话的事件被过滤后 streaming 会永远停在 true。
+    setStreaming(false);
+    setPendingApproval(null);
+    setPendingUserInput(null);
+    // 队列项属于旧 agent：暂停（不清空 —— 用户还能看到/删除），绝不自动转投。
+    queueActionsRef.current.onSessionInvalidated();
   }, [resetConfigOptions, clearSelectedModel]);
-  const { sessionIdRef, primeAgentBaseline } = useAgentSessionLifecycle({
+  const {
+    sessionIdRef,
+    discardSession,
+    prepareExternalSession,
+    bindSession,
+    abortExternalSession,
+    isCurrent,
+  } = useAgentSessionLifecycle({
     agentId: settled,
     workspace,
     tabKey,
@@ -159,6 +176,12 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     setConfigOption,
   });
 
+  // 唯一回合结算入口 → 队列调度器（身份经 ref 固定，见 `queueActionsRef`）。
+  // 单独声明而不是内联进参数：它是一支 hook 调用，放在参数位置骗不过读者。
+  const handleTurnSettled = useCallback((reason: TurnSettlement) => {
+    queueActionsRef.current.onTurnSettled(reason);
+  }, []);
+
   const turnStream = useTurnStream({
     setMessages,
     setStreaming,
@@ -166,6 +189,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     pushDelta,
     setPendingApproval,
     sessionIdRef,
+    onTurnSettled: handleTurnSettled,
   });
 
   const applyEvent = useCallback(
@@ -249,83 +273,14 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     setStreaming,
   });
 
-  useEffect(() => {
-    return () => {
-      const sid = sessionIdRef.current;
-      if (sid) {
-        void cancelAgentStream(sid).catch(() => undefined);
-      }
-    };
-  }, []);
+  // **视图卸载不结束会话**：会话的生死由 tab（`agentChatTabCleanup` / 关 tab）与应用退出
+  //（`session_lifecycle`）决定，与「当前是否在看这个 tab」无关。卸载时 cancel 会让切 tab
+  // 变成「杀掉 agent」，回来只能新建会话（上下文全丢）。代价：视图不可见期间到达的
+  // 流式事件没有监听者，回来后无法回放（PRD 的已知限制）。
 
-  /**
-   * 发送：prompt 文本与 files 都由富文本 composer 提供。
-   *
-   * `files` 是**文档的投影**（`docToRequestFiles`：文件 chip 在文档里存在就发），
-   * 不再有第二份附件 state 可以和它分叉 —— 用户删掉 chip 就等于不再发送该文件。
-   */
-  const handleSend = useCallback(
-    async (submission: ComposerSubmission) => {
-      const text = submission.promptText.trim();
-      if (!text || streaming) return;
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextMsgId(),
-          role: 'user',
-          blocks: [{ kind: 'text' as const, id: nextBlockId(), text }],
-          ts: formatChatTime(new Date()),
-        },
-      ]);
-      setInput('');
-      setStreaming(true);
-      turnStream.reset();
-      try {
-        // files 来自文档投影（上面的 submission）；skills 仍由附件槽唯一产出点给出。
-        const skills = toRequestSkills();
-        const sid = await startAgentChat({
-          agentId: selectedAgent.id,
-          workspace,
-          prompt: text,
-          files: submission.files,
-          skills,
-          mode: 'auto',
-          sessionId: sessionIdRef.current,
-          modelId: selectedModel?.id,
-        });
-        sessionIdRef.current = sid;
-        useEditorStore.getState().updateTab(tabKey, tabId, { sessionId: sid });
-        drainPending(sid);
-      } catch (err) {
-        setStreaming(false);
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: nextMsgId(),
-            role: 'system',
-            blocks: [
-              {
-                kind: 'text' as const,
-                id: nextBlockId(),
-                text: `⚠ 启动会话失败: ${String(err)}`,
-              },
-            ],
-          },
-        ]);
-      }
-    },
-    [
-      streaming,
-      selectedAgent.id,
-      workspace,
-      // skills 的唯一读点（files 来自 handleSend 入参，不是 state）。
-      toRequestSkills,
-      tabKey,
-      tabId,
-      applyEvent,
-      selectedModel,
-    ],
-  );
+  // 发送 / 排队 / 回合结算的整块逻辑住在 coordinator（`useQueueCoordinator`）：
+  // 本 hook 只负责装配依赖并把返回值透传给视图。发送的**唯一实现**因此只有一份
+  //（即时发送与队列续发同一条 dispatch 路径）。
 
   const handleApproval = useCallback(
     async (allow: boolean) => {
@@ -368,11 +323,13 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     setPendingApproval(null);
     setPendingUserInput(null);
     setStreaming(false);
-    const sid = sessionIdRef.current;
-    if (sid) {
-      void cancelAgentStream(sid).catch(() => undefined);
-    }
-  }, []);
+    // 取消审批 / 本轮流：队列保留可见但暂停自动消费（不自动替用户发下一条）。
+    queueActionsRef.current.onSessionInvalidated();
+    // 后端 `agent_stream_cancel` 会 unregister：那条 id 之后不可续写。这里与 Stop
+    // 同语义，必须走 `discardSession`（cancel + 清 ref/tab），否则下一条 prompt
+    // 会带着死 id 去"续写"并得到 continuation conflict。
+    discardSession();
+  }, [discardSession]);
 
   const handleUserInput = useCallback(
     async (text: string) => {
@@ -403,30 +360,76 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     [pendingUserInput],
   );
 
+  /**
+   * Stop：取消当前回合，并**丢弃前端会话身份**。
+   *
+   * 后端 `agent_stream_cancel` 会 `manager.unregister`，那个 id 之后不可续写 ——
+   * 前端若继续持有它，下一条 prompt 会带着死 id 去「续写」，后端 `owns()` 失败后
+   * 静默新建会话（用户看到的是「接着上一轮」的假象）。所以 Stop 后走
+   * `discardSession`（cancel + 清 ref/tab），队列同时暂停、保留可见。
+   */
   const handleStop = useCallback(() => {
-    const sid = sessionIdRef.current;
-    if (sid) {
-      void cancelAgentStream(sid).catch(() => undefined);
-      setStreaming(false);
-    }
-  }, []);
+    queueActionsRef.current.onSessionInvalidated();
+    setStreaming(false);
+    discardSession();
+  }, [discardSession]);
 
   // ── 会话恢复（历史列表 + 恢复执行 + Histor 入口一次性恢复）─────────────
-  // 整组抽成子 hook：它与消息流只有「写 messages / 设 sessionId」两个接触点。
-  const { resumableList, resumableLoading, loadResumableList, restoreConversation } =
-    useChatRestore({
-      workspace,
-      tabKey,
-      tabId,
-      fallbackAgentId: selectedAgent.id,
-      resumeConversationId: data.resumeConversationId,
-      resumeNativeSessionId: data.resumeNativeSessionId,
-      messageCount: messages.length,
-      setMessages,
-      setSelectedModel,
-      sessionIdRef,
-      primeAgentBaseline,
-    });
+  // 整组抽成子 hook：它与消息流只有「写 messages / 请求会话身份」两个接触点；会话身份
+  // 的写入方是 lifecycle 的 `bindSession`（owner 注入，恢复不直写 `sessionIdRef`）。
+  const {
+    resumableList,
+    resumableLoading,
+    loadResumableList,
+    restoreConversation,
+    restoring,
+    restoreError,
+    retryRestore,
+  } = useChatRestore({
+    workspace,
+    tabKey,
+    tabId,
+    fallbackAgentId: selectedAgent.id,
+    resumeConversationId: data.resumeConversationId,
+    resumeNativeSessionId: data.resumeNativeSessionId,
+    setMessages,
+    setSelectedModel,
+    prepareExternalSession,
+    bindSession,
+    abortExternalSession,
+    isCurrent,
+  });
+
+  // ── 发送 / 排队 / 回合结算 ──────────────────────────────────────────
+  // 即时发送与队列续发共用同一个 dispatch（见 `useQueueCoordinator`）。
+  const queue = useQueueCoordinator({
+    tabKey,
+    tabId,
+    items: data.queuedPrompts ?? [],
+    workspace,
+    agentId: settled,
+    modelId: selectedModel?.id,
+    toRequestSkills,
+    sessionIdRef,
+    bindSession,
+    discardSession,
+    setMessages,
+    setStreaming,
+    setInput,
+    resetTurn: turnStream.reset,
+    multiTurn,
+    restoring,
+    streaming,
+  });
+
+  // 生命周期与话轮流在 coordinator 之前创建（依赖方向），通过 ref 拿到它的动作。
+  // ref 写入集中在单一个 effect（前端架构约定 3）。
+  useEffect(() => {
+    queueActionsRef.current = {
+      onTurnSettled: queue.onTurnSettled,
+      onSessionInvalidated: queue.onSessionInvalidated,
+    };
+  }, [queue.onTurnSettled, queue.onSessionInvalidated]);
 
   return {
     // 会话状态
@@ -454,18 +457,27 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     modelAvailability: availability,
     handleSetConfigOption: setConfigOption,
     commandsEnabled,
+    multiTurn,
     selectedAgent,
     // actions
-    handleSend,
+    handleSend: queue.handleSend,
     handleApproval,
     handleAllowSession,
     handleCancelTurn,
     handleUserInput,
     handleStop,
+    // 队列（运行中投递意图）
+    queueItems: queue.queueItems,
+    queuePaused: queue.queuePaused,
+    removeQueued: queue.removeQueued,
+    continueQueue: queue.continueQueue,
     // 会话恢复（方案 C+）
     resumableList,
     resumableLoading,
     loadResumableList,
     restoreConversation,
+    restoring,
+    restoreError,
+    retryRestore,
   };
 }
