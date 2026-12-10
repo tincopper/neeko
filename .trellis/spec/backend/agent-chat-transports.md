@@ -1853,3 +1853,45 @@ GET /api/info  →  200 application/json  ⇒ V2
 > 失败路径的翻译有真实抓包样本锁定
 > （`real_v2_failure_envelope_maps_to_error_turn_end`），成功路径（text/tool/execution.succeeded）
 > 目前只有 schema 级单测。**换可用 key 后需复验 AC5/AC6/AC7。**
+
+## 运行中多轮能力位与续写冲突（2026-12）
+
+### `ChatCapabilities.multi_turn`
+
+判据只有一个：`AgentSession::request_channel()` 返回 `Some`。只有它存在，`agent_stream`
+的续聊分支才能把 `SessionRequest::Turn` 投进**当前仍是 live** 的会话。
+
+| 传输 | `request_channel` | `multi_turn` |
+| --- | --- | --- |
+| ACP (`session/prompt`) | `Some` | true |
+| OpenCode serve | `Some` | true |
+| Pi RPC | `Some` | true |
+| DeepSeek harness (`stdin` 帧) | `Some` | true |
+
+**不要复用 `resume`**：`resume` 是「原生历史能否接回」，`multi_turn` 是「live 会话能否收下一轮」。
+两者在 ACP 上同时为 false，在 serve/pi 上同时为 true，但语义不同，合并会让前端在 ACP 上误开排队。
+
+投影链：`ChatCapabilities.multi_turn` → `Capabilities::from_chat_capabilities` →
+`SessionStart.capabilities.multi_turn` → TS `Capabilities.multi_turn?`。前端缺省按 `false`
+（fail-closed）；Rust 投影由 `from_chat_capabilities_projects_every_declared_field` 钉住。
+
+### 续写失效 = `Conflict`，不得静默新建
+
+`agent_stream` 收到显式 `sessionId` 时，只允许投递给 `manager.owns(sid, agent, workspace)`
+为真的 live 会话。否则返回 `AppError::Conflict`（判据纯函数 `ensure_continuable`）。
+
+为什么不能沿用「静默新建会话再返回新 id」的降级：带 `sessionId` 的请求语义是
+「把这条 turn 投给这条会话」。静默换会话会让用户以为还在原 context 里续写，而实际已经
+换了 native session；队列还会把后续每条 prompt 都投到用户没预期的会话上。
+
+调用方契约：
+- 首轮请求没有 `sessionId` → 正常创建。
+- Stop / `agent_stream_cancel` 会 `manager.unregister`；前端必须同时清掉本地 session 身份
+  （`discardSession`），否则下一条会带死 id 得到 Conflict。
+- 收到 Conflict 的前端把当前发送/队列项标失败并暂停，不得把它当成新会话成功。
+
+### `turn_end.turn_id` 是空串，结算去重必须用 `seq`
+
+OpenCode V1/V2 与 Pi RPC 的翻译层都把 `TurnEnd.turn_id` 填成空串（协议没有稳定 turn id）。
+前端「回合结束后发送队列下一条」的去重键因此只能是 `(session_id, seq)`：按 `turn_id`
+去重会让第二轮之后的所有结算都被当成重复，队列永久停住。

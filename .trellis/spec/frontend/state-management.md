@@ -3558,3 +3558,53 @@ rememberCredentials: selectedServer
 事故形态：一个本来记住凭据的服务器，只要用分组头的「+」加一个项目，新项目的凭据就在落盘时
 被降级成 `Unset` —— 下次重启要重输，且**没有任何提示**（因为运行期凭据仍在内存里，当场可用）。
 回归：`RemoteDialog.auth.test.tsx` 的「沿用记住策略」两条（记着 / 没记着各一条）。
+
+## Agent Chat 会话 owner 与 prompt 队列（2026-12）
+
+### 会话身份只有一个写入口
+
+静默开会话、普通发送、历史恢复三条异步链都会产生「当前 session id」。各自直写
+`sessionIdRef` 时，先发后到的结果会覆盖新会话（切 agent 后仍走旧会话、恢复被静默会话顶掉）。
+
+契约（`useAgentSessionLifecycle`）：
+
+- `generationRef` + `SessionToken{generation, agentId}`：每次「产生会话身份」的操作取代号；
+  跨 `await` 提交前必须仍是当前代号。
+- `bindSession(sid, token?)` 是**唯一**写入点：写 `sessionIdRef` + tab data + 调
+  `flushPendingEvents(sid)`。过期结果不写，且**取消后端会话**（只丢 id = 泄漏子进程）。
+- `prepareExternalSession(agentId)`：换代 + `discardSession()` + prime agent baseline，
+  抑制这一次 agent 变化的静默开会话，返回 token。
+- `abortExternalSession(token)`：仅当前 token 可清绑定；`isCurrent(token)` 供恢复流程每个
+  `await` 后复检。
+
+### 恢复是两阶段提交
+
+`useChatRestore` 不直接写 session 身份。流程：分页历史 → 原生 resume → `bindSession` →
+**全部成功后才**提交 messages / model / 清 tab 上的恢复目标。任一步失败：`abortExternalSession`
+清理半初始化会话，保留 target 与 `restoreError`，用户可 Retry。`restoring` 单飞；
+恢复中 composer 以 RestoreBanner 替代（草稿在 tab data，不丢）。
+
+### 视图卸载 ≠ 会话结束
+
+`AgentChatTabView` 切 tab 会卸载。卸载时取消会话会让「切走再回来」丢失原生上下文。
+会话生死由关 tab（`agentChatTabCleanup`）与应用退出决定；视图卸载只停监听。
+重挂载时 `useLiveSessionActivity` 读后端 live 快照（`SessionView.state`），
+running/awaitingApproval → `setStreaming(true)`。
+
+**已知限制**：视图不可见期间到达的流式事件没有监听者，重挂载后无法回放那段输出；
+不为此新增全局事件缓冲层。
+
+### prompt 队列（per-tab，tab data 是事实源）
+
+队列住在 `AgentChatTabData.queuedPrompts`（不是 hook `useState`）：切 tab 不丢、
+关 tab 一并带走、应用重启不重放。
+
+- 队列项是**发送时快照**：text / files / skills / agentId / modelId / workspaceKey。
+  消费时不得从当前 composer 或当前模型选择器重读。
+- `beginNext()` 同步「取走并移除」第一条 `queued`；发送失败以 `failed` 插回队首。
+- 唯一结算入口 `useTurnStream.onTurnSettled`：`completed` → FIFO 下一条；
+  `stopped|error|disconnected` → `pauseAll()`（保留可见，用户显式 Continue）。
+- 能力位 `multi_turn !== true` 时**不建自动队列**：运行中提交返回 `false`（草稿保留），
+  并在队列留一条可见 `failed` 副本，不静默丢。
+- 后端续写 `Conflict` → `discardSession()` + 当前项 failed + 队列暂停。
+- agent / workspace 变化 → `pauseAll()`，不自动转投新上下文。
