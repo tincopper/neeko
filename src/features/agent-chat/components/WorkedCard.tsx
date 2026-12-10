@@ -25,9 +25,10 @@ function segments(summary: WorkedSummary): string {
 /**
  * 话轮摘要卡片 —— 对齐原型 `agent-chat-v2.html` 的 `.worked-card`
  * （"Worked for Xs" + 工具分组 + 操作）。Undo 尚无后端支持，置灰保留视觉。
+ * 默认折叠：只露出耗时摘要，工具明细按需展开。
  */
 export default function WorkedCard({ summary, onOpenFile }: WorkedCardProps) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [groupOpen, setGroupOpen] = useState(true);
   const summaryText = segments(summary);
 

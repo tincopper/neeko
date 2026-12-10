@@ -11,9 +11,10 @@ interface TaskCardProps {
 /**
  * General Task 卡片 —— 显示任务名称和运行状态，点击展开查看输出。
  * 由 `task` 工具卡片驱动（title 格式如 "general Task: 扫描代码库"）。
+ * 运行中默认展开（已到达的输出即可见）；done/failed 默认收起，用户按需展开。
  */
 export default function TaskCard({ tool }: TaskCardProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(tool.status === 'running');
   const hasOutput = Boolean(tool.output);
 
   const statusIcon =

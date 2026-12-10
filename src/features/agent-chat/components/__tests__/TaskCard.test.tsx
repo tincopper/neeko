@@ -27,20 +27,39 @@ describe('TaskCard', () => {
     expect(screen.getByText('running')).toBeInTheDocument();
   });
 
-  it('does not show output by default (collapsed)', () => {
-    render(<TaskCard tool={makeTool({ output: 'task output content' })} />);
-    expect(screen.queryByTestId('task-body')).not.toBeInTheDocument();
-  });
-
-  it('expands to show output when header is clicked', () => {
-    render(<TaskCard tool={makeTool({ output: 'task output content' })} />);
-    fireEvent.click(screen.getByTestId('task-card-header'));
-    expect(screen.getByTestId('task-body')).toBeInTheDocument();
+  it('running 且已收到 output 时默认展开（运行中可直接查看输出）', () => {
+    render(<TaskCard tool={makeTool({ status: 'running', output: 'task output content' })} />);
+    expect(screen.getByTestId('task-card-header')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('task-body')).toHaveTextContent('task output content');
   });
 
-  it('collapses when header is clicked again', () => {
-    render(<TaskCard tool={makeTool({ output: 'task output content' })} />);
+  it('done 且已有 output 时默认折叠，点击 header 后展开', () => {
+    render(<TaskCard tool={makeTool({ status: 'done', output: 'task output content' })} />);
+    expect(screen.getByTestId('task-card-header')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('task-body')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('task-card-header'));
+    expect(screen.getByTestId('task-card-header')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('task-body')).toHaveTextContent('task output content');
+  });
+
+  it('failed 且已有 output 时默认折叠，点击 header 后展开', () => {
+    render(<TaskCard tool={makeTool({ status: 'failed', output: 'boom' })} />);
+    expect(screen.getByTestId('task-card-header')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('task-body')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('task-card-header'));
+    expect(screen.getByTestId('task-body')).toHaveTextContent('boom');
+  });
+
+  it('running 但没有 output 时不渲染 body，也不渲染可展开 header', () => {
+    render(<TaskCard tool={makeTool({ status: 'running' })} />);
+    expect(screen.queryByTestId('task-body')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('task-card-header')).not.toBeInTheDocument();
+  });
+
+  it('折叠后再点击 header 可再次收起', () => {
+    render(<TaskCard tool={makeTool({ status: 'done', output: 'task output content' })} />);
     const header = screen.getByTestId('task-card-header');
     fireEvent.click(header);
     expect(screen.getByTestId('task-body')).toBeInTheDocument();
