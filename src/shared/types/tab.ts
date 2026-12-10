@@ -211,6 +211,28 @@ export interface ComposerDocJson {
   content?: ComposerDocNode[];
 }
 
+/**
+ * 一条「用户还没发出去」的 prompt 投递意图（运行中排队）。
+ *
+ * **快照**而非引用：`files` / `skills` / `agent` / `model` / `workspace` 都在入队那一刻
+ * 捕获，回合结束后不得从「当时的 composer / 选择器」重新读取 —— 用户可能已经改了它们。
+ *
+ * `workspaceKey` 由唯一铸造点（`WorkspaceSession#key`）给出：队列项因此只属于一个
+ * 执行地址，切换 agent / workspace 时不会被自动转投到新会话。
+ */
+export interface AgentChatQueuedPrompt {
+  id: string;
+  text: string;
+  files: string[];
+  skills: string[];
+  agentId: string;
+  modelId?: string;
+  workspaceKey: string;
+  status: 'queued' | 'paused' | 'failed';
+  /** 仅 `failed` 携带：发送失败 / 能力不足 / 地址不匹配的原因。 */
+  error?: string;
+}
+
 export interface AgentChatTabData {
   kind: 'agent-chat';
   /** 当前选中的 agent ID（如 deepseek-harness、opencode）。 */
@@ -251,6 +273,14 @@ export interface AgentChatTabData {
    * 没有它 → 无影响。
    */
   pendingPrompt?: AgentChatPendingPrompt;
+  /**
+   * 本 tab 的 prompt 队列（运行中提交的投递意图，FIFO 消费）。
+   *
+   * 它是**UI 投递意图**，不是后端会话状态的镜像：会话是否还活着由后端
+   * live-sessions 快照决定。放在 tab data 是为了切 tab / 重挂载仍可见；
+   * editorStore 不持久化，因此应用重启不会重放未发送的 prompt（本迭代明确不做）。
+   */
+  queuedPrompts?: AgentChatQueuedPrompt[];
 }
 
 /** 投递给 agent-chat composer 的一次性 prompt。 */

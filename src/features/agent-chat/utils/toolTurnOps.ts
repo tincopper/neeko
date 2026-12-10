@@ -1,4 +1,4 @@
-import type { ToolCard } from '../types';
+import type { ToolCard, WorkedSummary } from '../types';
 
 import { normalizeToolName } from './toolNames';
 
@@ -37,6 +37,10 @@ export interface TurnCounts {
   searched: number;
 }
 
+export function emptyTurnCounts(): TurnCounts {
+  return { ran: 0, edited: 0, searched: 0 };
+}
+
 /**
  * 把一次 `tool_start` 记入账本。
  *
@@ -60,4 +64,32 @@ export function recordToolStart(
   const name = normalizeToolName(rawName);
   counts[bucketOfTool(rawName)] += 1;
   return { callId, name, title, status: 'running' };
+}
+
+/**
+ * `turn_end` 的话轮摘要（纯函数）。
+ *
+ * `startedAt === null` → 返回 `null`（本轮没有起算点，不应凭空造一张摘要卡）。
+ * 工具终态在返回前统一归一：只有 `failed` 保留，其余一律 `done`（回合已结束，
+ * 再挂着 `running` 就是骗人）。
+ *
+ * # 为什么抽出来
+ *
+ * `useTurnStream` 贴着 300 行红线；这段只依赖三个账本值 + 当前时刻，是纯映射，
+ * 放在 reducer 的同一层（`toolTurnOps`）还能直接被穷举测试。
+ */
+export function buildWorkedSummary(
+  startedAt: number | null,
+  counts: TurnCounts,
+  tools: ToolCard[],
+  now: number,
+): WorkedSummary | null {
+  if (startedAt == null) return null;
+  return {
+    durationMs: now - startedAt,
+    ran: counts.ran,
+    edited: counts.edited,
+    searched: counts.searched,
+    tools: tools.map((t) => ({ ...t, status: t.status === 'failed' ? 'failed' : 'done' })),
+  };
 }

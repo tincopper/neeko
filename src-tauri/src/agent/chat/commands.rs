@@ -190,6 +190,21 @@ async fn resolve_session_context(
     Ok((agent, session_id, context))
 }
 
+/// 续写目标的可用性判据（纯函数）。
+///
+/// `agent_stream` 收到显式 `sessionId` 时只允许投递给**仍被本 agent + 本 workspace
+/// 拥有**的 live 会话；不可用时返回 `Conflict`，由前端把队列项/发送标为失败，
+/// 而不是接受一个静默新建的会话。
+fn ensure_continuable(owned: bool, session_id: &str, agent_id: &str) -> Result<(), AppError> {
+    if owned {
+        return Ok(());
+    }
+    Err(AppError::Conflict(format!(
+        "agent chat session '{session_id}' is no longer live for agent '{agent_id}'; \
+         start a new session instead of continuing it"
+    )))
+}
+
 /// Start a streamed session. Events arrive on the `agent-chat://event` channel.
 ///
 /// If `req.session_id` is set, the prompt is sent as a new turn to that existing
@@ -207,36 +222,36 @@ pub async fn agent_stream(
         req.session_id
     );
     // Continue an existing session: route the new prompt to it directly — but
-    // only when the session belongs to the requested agent + project. Otherwise
-    // (agent switched, or session already gone) start a fresh session instead,
-    // so the new agent/model is actually used (not routed into the old one).
+    // **only** when the session belongs to the requested agent + workspace.
+    //
+    // 不可复用时必须报错，**不得**静默新建会话：显式带 `sessionId` 的请求语义是
+    // 「把这条 turn 投给这条会话」（队列消费 / 恢复后续写都依赖它）。静默换成
+    // 新会话会让用户以为还在原上下文里继续，而实际已经换了 native session。
+    // 首轮请求没有 `sessionId`，走下面的创建分支。
     if let Some(sid) = &req.session_id {
-        if state
-            .agent_chat_manager
-            .owns(sid, &req.agent_id, &req.workspace)
-        {
-            log::info!("[agent_stream] Continuing existing session: {}", sid);
-            let prompt = req.prompt.clone();
+        ensure_continuable(
             state
                 .agent_chat_manager
-                .send(
-                    sid,
-                    SessionRequest::Turn {
-                        prompt,
-                        model_id: req.model_id,
-                    },
-                )
-                .await?;
-            // 发送成功才翻转可见性：失败时侧栏不应出现一条「发送失败但已可见」的会话。
-            // `agent_chat_open` 的 Silent 会话正是在这里第一次获得标题与 has_user_input。
-            engage_live_session(&state.live_sessions, &app_handle, sid, &req.prompt);
-            return Ok(sid.clone());
-        }
-        log::warn!(
-            "[agent_stream] session {} not reusable for agent {} (missing or agent/project mismatch); starting fresh",
+                .owns(sid, &req.agent_id, &req.workspace),
             sid,
-            req.agent_id
-        );
+            &req.agent_id,
+        )?;
+        log::info!("[agent_stream] Continuing existing session: {}", sid);
+        let prompt = req.prompt.clone();
+        state
+            .agent_chat_manager
+            .send(
+                sid,
+                SessionRequest::Turn {
+                    prompt,
+                    model_id: req.model_id,
+                },
+            )
+            .await?;
+        // 发送成功才翻转可见性：失败时侧栏不应出现一条「发送失败但已可见」的会话。
+        // `agent_chat_open` 的 Silent 会话正是在这里第一次获得标题与 has_user_input。
+        engage_live_session(&state.live_sessions, &app_handle, sid, &req.prompt);
+        return Ok(sid.clone());
     }
 
     // Resolve agent config（数据对象：command + chat_transport 等）。
@@ -654,6 +669,27 @@ pub fn agent_chat_supports_resume(agent_id: String, state: State<'_, AppStateWra
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 续写已失效的会话必须返回 Conflict —— 不得静默新建。
+    ///
+    /// 队列与恢复的后续 prompt 都带 `sessionId` 意图续写同一条 native 会话；
+    /// 静默换会话会让用户在下一条消息里丢掉上下文，且前端无从察觉。
+    #[test]
+    fn continuation_of_a_missing_session_is_a_conflict() {
+        let err =
+            ensure_continuable(false, "ac_gone", "opencode").expect_err("失效会话续写必须报错");
+        assert!(matches!(err, AppError::Conflict(_)), "实测 {err:?}");
+        assert!(
+            err.to_string().contains("ac_gone"),
+            "错误必须携带失效会话 id，实测 {err}"
+        );
+    }
+
+    /// 仍被当前 agent + workspace 拥有的会话照常续写。
+    #[test]
+    fn continuation_of_an_owned_session_is_allowed() {
+        assert!(ensure_continuable(true, "ac_live", "opencode").is_ok());
+    }
 
     /// M1: `StreamRequest` deserializes a camelCase `modelId` string into
     /// `Option<String>` (the model-picking chain start).

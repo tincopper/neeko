@@ -51,6 +51,8 @@ impl AgentAdapter for DeepSeekHarnessAdapter {
             approvals: false,
             commands: false,
             resume: false,
+            // `SessionRequest::Turn` 会序列化为 `{"type":"turn"}` 写入 harness stdin。
+            multi_turn: true,
         }
     }
 

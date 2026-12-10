@@ -1,10 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import type { Editor } from '@tiptap/core';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ComposerDocJson } from '@/shared/types/tab';
 
 import { docToPromptText } from '../editorSchema';
-import { isComposerEmpty } from '../submitComposer';
+import { isComposerEmpty, submitComposer } from '../submitComposer';
 
 /**
  * 「内容是否为空」的**唯一判据**（`isComposerEmpty`）。
@@ -67,5 +68,54 @@ describe('isComposerEmpty', () => {
     ]) {
       expect(isComposerEmpty(doc)).toBe(docToPromptText(doc).trim().length === 0);
     }
+  });
+});
+
+/**
+ * 提交的**接受/拒绝语义**：`onSend` 返回 `false` = 未接受，草稿必须保留。
+ *
+ * 为什么重要：运行中排队能力未知时 `handleSend` 返回 false（fail-closed），
+ * 旧实现会无条件 `clearContent()` —— 用户敲的字被静默吞掉，且没有任何提示。
+ */
+describe('submitComposer', () => {
+  function stubEditor(doc: ComposerDocJson) {
+    const clearContent = vi.fn();
+    const editor = {
+      getJSON: () => doc,
+      commands: { clearContent },
+    } as unknown as Editor;
+    return { editor, clearContent };
+  }
+
+  it('accepted（true / void）时清空编辑器并返回 true', () => {
+    const { editor, clearContent } = stubEditor(para('hi'));
+    const onSend = vi.fn(() => true);
+
+    expect(submitComposer(editor, onSend)).toBe(true);
+    expect(onSend).toHaveBeenCalledWith({ promptText: 'hi', files: [] });
+    expect(clearContent).toHaveBeenCalledTimes(1);
+
+    const voidSend = vi.fn(() => undefined);
+    const second = stubEditor(para('hi'));
+    expect(submitComposer(second.editor, voidSend)).toBe(true);
+    expect(second.clearContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejected（false）时**不清空**并返回 false（草稿保留）', () => {
+    const { editor, clearContent } = stubEditor(para('hi'));
+    const onSend = vi.fn(() => false);
+
+    expect(submitComposer(editor, onSend)).toBe(false);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(clearContent).not.toHaveBeenCalled();
+  });
+
+  it('空内容既不发送也不清空', () => {
+    const { editor, clearContent } = stubEditor(para('   '));
+    const onSend = vi.fn(() => true);
+
+    expect(submitComposer(editor, onSend)).toBe(false);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(clearContent).not.toHaveBeenCalled();
   });
 });

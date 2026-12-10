@@ -525,6 +525,8 @@ impl AgentAdapter for AcpAdapter {
             commands: false,
             // `AgentAdapter::resume` 未覆写（ACP 的会话恢复不在本期范围）。
             resume: false,
+            // ACP 的 `session/prompt` 走同一条 live 会话，请求通道存在。
+            multi_turn: true,
         }
     }
 

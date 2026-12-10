@@ -41,6 +41,14 @@ export interface WorkedSummary {
   tools: ToolCard[];
 }
 
+/**
+ * 一次回合的**终态**（单一结算入口）。
+ *
+ * `turn_end` 只给 `completed | stopped | error`；`session_done` 映射成
+ * `disconnected`（会话没了，后面的 prompt 不能自动投递）。
+ */
+export type TurnSettlement = 'completed' | 'stopped' | 'error' | 'disconnected';
+
 /** 待审批项（request_approval 事件负载）。 */
 export interface PendingApproval {
   callId: string;

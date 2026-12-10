@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import type { SequencedEvent } from '@/shared/types/agentChat';
 
@@ -9,8 +9,13 @@ import {
   nextMsgId,
   type ChatMessage,
 } from '../components/messageModel';
-import type { PendingApproval, ToolCard, WorkedSummary } from '../types';
-import { recordToolStart, type TurnCounts } from '../utils/toolTurnOps';
+import type { PendingApproval, ToolCard, TurnSettlement } from '../types';
+import {
+  buildWorkedSummary,
+  emptyTurnCounts,
+  recordToolStart,
+  type TurnCounts,
+} from '../utils/toolTurnOps';
 
 import {
   appendBlock,
@@ -21,11 +26,10 @@ import {
 } from './streamReducers';
 
 /**
- * 话轮流：`turn_start` → 工具三件套 → `turn_end` / `session_done` 的归约。
+ * 话轮流归约：`turn_start` → 工具三件套 → `turn_end` / `session_done`。
  *
- * 只关心「当前这一轮跑了什么」（计时、工具计数、worked 摘要），与会话配置项、
- * 上下文 manifest 正交。`turnStart`/`turnCounts`/`turnTools` 是内部账本；
- * `autoApproveTools` 例外 —— `handleAllowSession` 要往里写，由调用方持有。
+ * 只管「这一轮跑了什么」（计时 / 工具计数 / worked 摘要），与会话配置、上下文 manifest 正交。
+ * 账本都是内部 ref；`autoApproveTools` 例外（`handleAllowSession` 写入，由调用方持有）。
  */
 export interface TurnStream {
   /** 归约一条话轮事件。返回 `true` 表示本 hook 已处理。 */
@@ -44,11 +48,6 @@ export interface TurnStream {
   };
 }
 
-/** 归零的话轮计数。**每次新建对象** —— `turnCountsRef` 的值会被就地 `+=`。 */
-function zeroCounts(): TurnCounts {
-  return { ran: 0, edited: 0, searched: 0 };
-}
-
 export function useTurnStream(params: {
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   setStreaming: (value: boolean) => void;
@@ -57,15 +56,35 @@ export function useTurnStream(params: {
   setPendingApproval: (value: PendingApproval | null) => void;
   /** 当前会话 id（自动审批要直接回写后端，绕过 UI）。 */
   sessionIdRef: React.MutableRefObject<string | undefined>;
+  /** 唯一回合结算入口（`turn_end` 带原因，`session_done` → `disconnected`）。
+   *
+   * 只给一个回调：一次结束会连续到达两条事件，各分支自消费会重发同一条 prompt。
+   * 走 ref：`handle` 的身份稳定性有硬护栏，易变回调进依赖会重演 listen 重建。
+   */
+  onTurnSettled?: (reason: TurnSettlement) => void;
 }): TurnStream {
-  const { setMessages, setStreaming, flushDeltas, pushDelta, setPendingApproval, sessionIdRef } =
-    params;
+  const {
+    setMessages,
+    setStreaming,
+    flushDeltas,
+    pushDelta,
+    setPendingApproval,
+    sessionIdRef,
+    onTurnSettled,
+  } = params;
+
+  const onTurnSettledRef = useRef(onTurnSettled);
+  useEffect(() => {
+    onTurnSettledRef.current = onTurnSettled;
+  }, [onTurnSettled]);
 
   const turnStartRef = useRef<number | null>(null);
-  const turnCountsRef = useRef<TurnCounts>(zeroCounts());
+  const turnCountsRef = useRef<TurnCounts>(emptyTurnCounts());
   const turnToolsRef = useRef<ToolCard[]>([]);
   const approvalSeqRef = useRef(0);
   const autoApproveToolsRef = useRef<Set<string>>(new Set());
+  /** 已结算事件（`session_id:seq`）。`turn_id` 在 opencode/pi 恒空，按它去重会吞掉第二轮后的所有结算。 */
+  const settledTurnRef = useRef<string | null>(null);
 
   /**
    * 开始新一轮：计时起算、计数归零、工具清空。
@@ -77,7 +96,7 @@ export function useTurnStream(params: {
    */
   const reset = useCallback(() => {
     turnStartRef.current = Date.now();
-    turnCountsRef.current = zeroCounts();
+    turnCountsRef.current = emptyTurnCounts();
     turnToolsRef.current = [];
   }, []);
 
@@ -210,19 +229,14 @@ export function useTurnStream(params: {
           // 收尾 running 工具（纯 reducer，见 `closeRunningTools`）。
           setMessages(closeRunningTools);
           if (turnStartRef.current != null) {
-            const durationMs = Date.now() - turnStartRef.current;
-            const summary: WorkedSummary = {
-              durationMs,
-              ran: turnCountsRef.current.ran,
-              edited: turnCountsRef.current.edited,
-              searched: turnCountsRef.current.searched,
-              tools: turnToolsRef.current.map((t) => ({
-                ...t,
-                status: t.status === 'failed' ? 'failed' : 'done',
-              })),
-            };
+            const summary = buildWorkedSummary(
+              turnStartRef.current,
+              turnCountsRef.current,
+              turnToolsRef.current,
+              Date.now(),
+            );
             turnStartRef.current = null;
-            if (summary.tools.length > 0) {
+            if (summary && summary.tools.length > 0) {
               // 按时序追加 worked block
               setMessages((prev) =>
                 appendBlock(prev, {
@@ -232,6 +246,10 @@ export function useTurnStream(params: {
                 }),
               );
             }
+          }
+          if (settledTurnRef.current !== `${ev.session_id}:${ev.seq}`) {
+            settledTurnRef.current = `${ev.session_id}:${ev.seq}`;
+            onTurnSettledRef.current?.(ev.reason);
           }
           return true;
         case 'session_done':
@@ -245,6 +263,8 @@ export function useTurnStream(params: {
               blocks: [{ kind: 'text', id: nextBlockId(), text: `会话已结束（${ev.reason}）` }],
             },
           ]);
+          // 会话没了：队列不能把后续 prompt 自动投到这个已结束的地址上。
+          onTurnSettledRef.current?.('disconnected');
           return true;
         default:
           return false;
@@ -253,16 +273,9 @@ export function useTurnStream(params: {
     [setMessages, setStreaming, flushDeltas, pushDelta, setPendingApproval, sessionIdRef, reset],
   );
 
-  // **必须是稳定引用**。曾直接返回对象字面量（注释说「memo 掉会掩盖 ref 才是
-  // 稳定值这层事实」）—— 那个理由只对 `refs` 成立，对整个返回值是错的：
-  //
-  //   useTurnStream 返回新对象 → useAgentChat 的 applyEvent 依赖它（useCallback
-  //   身份每渲染变）→ listen 的 useEffect 依赖 applyEvent → **每次渲染都
-  //   unlisten + listen** → 最早到达的 `session_start` 落进这个窗口 → 前端永远
-  //   收不到握手 → `handshaken` 恒 false → 模型列表永久停在
-  //   "Models appear once the session is ready"（Pi 与 opencode 同时中招）。
-  //
-  // 依赖全是稳定值（useCallback / useRef），所以 memo 只会算一次。
+  // **必须是稳定引用**：返回新对象会让 `applyEvent` 每渲染变身份 → `listen` 每次重建，
+  // 最早到达的 `session_start` 落进拆装窗口 ⇒ 模型列表永久 loading（2026-08-24 事故）。
+  // 依赖全是稳定值，memo 只算一次。
   return useMemo(
     () => ({
       handle,

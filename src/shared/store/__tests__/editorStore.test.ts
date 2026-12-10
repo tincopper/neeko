@@ -518,6 +518,34 @@ describe('editorStore.updateTab — agent-chat 字段落盘（mergeTabData 穷�
     const data = chatData();
     expect(data.kind === 'agent-chat' && data.composerDoc).toBeUndefined();
   });
+
+  /**
+   * prompt 队列住在 tab data（切 tab / 重挂载不丢）；消费完写 `undefined` 清空。
+   *
+   * 这条字段必须在白名单里：漏登记时 `updateTab` 是**静默 no-op** ——
+   * 队列写不进去，「发送即入队 → beginNext」链路永远读不到项，一条 prompt 也发不出。
+   */
+  it('queuedPrompts 写入后必须能读回，显式 undefined 清除', () => {
+    seedChatTab();
+    const queued = [
+      {
+        id: 'q1',
+        text: 'later',
+        files: [],
+        skills: [],
+        agentId: 'pi',
+        workspaceKey: SPACE,
+        status: 'queued' as const,
+      },
+    ];
+    useEditorStore.getState().updateTab(SPACE, 'tc1', { queuedPrompts: queued });
+    const written = chatData();
+    expect(written.kind === 'agent-chat' && written.queuedPrompts).toEqual(queued);
+
+    useEditorStore.getState().updateTab(SPACE, 'tc1', { queuedPrompts: undefined });
+    const cleared = chatData();
+    expect(cleared.kind === 'agent-chat' && cleared.queuedPrompts).toBeUndefined();
+  });
 });
 
 describe('editorStore.unpinTabTo — 拖拽 unpin 到指定组', () => {

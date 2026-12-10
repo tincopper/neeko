@@ -38,16 +38,18 @@ export function isComposerEmpty(doc: ComposerDocJson): boolean {
  * 于是「点按钮发的和按 Enter 发的不是同一个 prompt」。这正是本仓反复出现的
  * 「同一事实两个派生点」形态，故收敛成一个函数。
  *
- * @returns true = 已发送（编辑器已清空）；false = 内容为空，什么都没发生
- *          （空内容按 Enter 既不发送也不留空行）。
+ * @returns true = 已发送（编辑器已清空）；false = 内容为空或被 `onSend` 拒绝
+ *          （空内容按 Enter 既不发送也不留空行；被拒时**草稿保留**，
+ *          否则「当前 agent 不支持运行中排队」会把用户刚敲的字静默吞掉）。
  */
 export function submitComposer(
   editor: Editor,
-  onSend: (submission: ComposerSubmission) => void,
+  onSend: (submission: ComposerSubmission) => void | boolean,
 ): boolean {
   const doc = editor.getJSON() as ComposerDocJson;
   if (isComposerEmpty(doc)) return false;
-  onSend({ promptText: docToPromptText(doc), files: docToRequestFiles(doc) });
+  const accepted = onSend({ promptText: docToPromptText(doc), files: docToRequestFiles(doc) });
+  if (accepted === false) return false;
   editor.commands.clearContent();
   return true;
 }

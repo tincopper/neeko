@@ -978,6 +978,7 @@ mod tests {
             approvals: true,
             commands: true,
             resume: true,
+            multi_turn: true,
         }
     }
 

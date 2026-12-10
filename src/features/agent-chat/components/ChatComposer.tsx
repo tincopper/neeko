@@ -48,8 +48,15 @@ interface ChatComposerProps {
   /**
    * 发送：prompt 文本 + **由文档投影出的 files 列表**（`ComposerSubmission`）。
    * 附件不是独立 state —— 文件 chip 在文档里存在 ⇔ 该文件随消息发送。
+   *
+   * 返回 `false` 表示未接受（如运行中排队能力未知）：`submitComposer` 会保留草稿。
    */
-  onSend: (submission: ComposerSubmission) => void;
+  onSend: (submission: ComposerSubmission) => void | boolean;
+  /**
+   * 当前会话是否具备运行中多轮排队能力（`SessionStart.capabilities.multi_turn`）。
+   * false / 未知时运行中的 Send 按钮**禁用**并说明原因（fail-closed）。
+   */
+  multiTurn: boolean;
   onStop: () => void;
   onOpenAttachDrop: () => void;
   onModelChange: (model: ModelInfo) => void;
@@ -81,6 +88,7 @@ export default function ChatComposer({
   onModelChange,
   onConfigChange,
   sessionConfigView,
+  multiTurn,
   sources,
 }: ChatComposerProps) {
   // 发送按钮的可用性由编辑器派生（空内容禁发）—— 只读投影，不回写编辑器。
@@ -165,20 +173,22 @@ export default function ChatComposer({
             </button>
           </div>
           <div className="composer-right">
-            {streaming ? (
+            {streaming && (
               <button className="send-btn stop" onClick={onStop} title="Stop">
                 <Square size={14} />
               </button>
-            ) : (
-              <button
-                className="send-btn"
-                disabled={composerEmpty}
-                onClick={handleSendClick}
-                title="Send"
-              >
-                <ArrowUp size={14} />
-              </button>
             )}
+            {/* 运行中不再把发送入口整个藏掉：按 Enter 也能排队（`submitComposer` 同一路径）。
+                能力位 false / 未知时按钮存在但禁用：用户看得到「本来有这条路」，
+                而不是以为自己敲的字被吞了。 */}
+            <button
+              className="send-btn"
+              disabled={composerEmpty || (streaming && !multiTurn)}
+              onClick={handleSendClick}
+              title={streaming ? (multiTurn ? 'Queue message' : 'Queueing unavailable') : 'Send'}
+            >
+              <ArrowUp size={14} />
+            </button>
           </div>
         </div>
       </div>

@@ -81,6 +81,15 @@ pub struct ChatCapabilities {
     pub commands: bool,
     /// 是否能恢复历史会话（`resume_id` 有真实值且 `resume` 可用）。
     pub resume: bool,
+    /// 是否具备**运行中多轮排队**所需的请求通道。
+    ///
+    /// 判据是 `AgentSession::request_channel()` 返回 `Some` —— 只有它存在，
+    /// `agent_stream` 的续聊分支才能把 `SessionRequest::Turn` 投进当前会话。
+    /// 前端用它门控「运行中把新 prompt 排队」的入口；缺失（旧后端）按 `false`。
+    ///
+    /// **不要**复用 `resume`：那是「原生历史能否接回」，与 live 会话能否继续
+    /// 收下一轮是两件事（ACP 两者都为 false，serve/pi 两者都为 true，但语义不可合并）。
+    pub multi_turn: bool,
 }
 
 #[cfg(test)]
@@ -95,6 +104,7 @@ mod tests {
         assert!(!caps.approvals);
         assert!(!caps.commands);
         assert!(!caps.resume);
+        assert!(!caps.multi_turn);
     }
 
     /// 两种写入机制互斥，且 `shows_controls` 对它们都为真。
@@ -183,6 +193,7 @@ mod tests {
             approvals: true,
             commands: true,
             resume: true,
+            multi_turn: true,
         };
         let json = serde_json::to_string(&caps).unwrap();
         assert_eq!(

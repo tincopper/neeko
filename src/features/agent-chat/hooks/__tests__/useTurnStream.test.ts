@@ -10,7 +10,7 @@ vi.mock('../../api/agentChatApi', () => ({
 import type { ChatMessage } from '../../components/messageModel';
 import { useTurnStream } from '../useTurnStream';
 
-function setup() {
+function setup(onTurnSettled?: (reason: string) => void) {
   const setMessages = vi.fn();
   const setStreaming = vi.fn();
   const flushDeltas = vi.fn();
@@ -26,6 +26,7 @@ function setup() {
       pushDelta,
       setPendingApproval,
       sessionIdRef,
+      onTurnSettled,
     }),
   );
   return {
@@ -192,5 +193,65 @@ describe('useTurnStream — 审批', () => {
       } as SequencedEvent);
     });
     expect(spies.setPendingApproval).not.toHaveBeenCalled();
+  });
+});
+
+describe('useTurnStream — 回合结算（队列消费的唯一触发点）', () => {
+  /**
+   * `turn_end` 带原因上报；`session_done` 统一映射成 `disconnected`
+   *（会话已经没了，队列不能把后续 prompt 自动投到这个地址上）。
+   *
+   * 变异验证：删掉任一 `onTurnSettledRef.current?.(…)` 调用 → 本用例变红。
+   */
+  it('should report turn_end reasons and map session_done to disconnected', () => {
+    const onTurnSettled = vi.fn();
+    const { result } = setup(onTurnSettled);
+
+    act(() => {
+      result.current.handle({
+        type: 'turn_end',
+        session_id: 's',
+        turn_id: 't',
+        reason: 'completed',
+        seq: 1,
+      } as SequencedEvent);
+      result.current.handle({
+        type: 'session_done',
+        session_id: 's',
+        reason: 'completed',
+        seq: 2,
+      } as SequencedEvent);
+    });
+
+    expect(onTurnSettled.mock.calls.map((c) => c[0])).toEqual(['completed', 'disconnected']);
+  });
+
+  /**
+   * **同一 (session_id, seq) 的重放 `turn_end` 只上报一次。**
+   *
+   * 合帧 / 传输重试会重放同一事件；结算会触发「发送队列下一条」，重复上报
+   * 就是把同一条 prompt 发两遍。判据用 `seq`（事件唯一身份）：`turn_id` 在
+   * opencode / pi 上恒为空串，按它去重会把后续回合全部误判为重复。
+   */
+  it('should dedupe a replayed turn_end by (session_id, seq)', () => {
+    const onTurnSettled = vi.fn();
+    const { result } = setup(onTurnSettled);
+
+    const settleAt = (seq: number) =>
+      result.current.handle({
+        type: 'turn_end',
+        session_id: 's',
+        turn_id: '',
+        reason: 'completed',
+        seq,
+      } as SequencedEvent);
+
+    act(() => {
+      settleAt(1);
+      settleAt(1); // 同一事件重放 → 不重复结算
+      settleAt(2); // 下一轮（turn_id 仍为空串）→ 必须再次结算
+    });
+
+    expect(onTurnSettled).toHaveBeenCalledTimes(2);
   });
 });

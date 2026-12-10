@@ -66,6 +66,53 @@ describe('useSessionConfigOptions — commands 能力位（AC1）', () => {
     act(() => result.current.reset());
     expect(result.current.commandsEnabled).toBe(false);
   });
+
+  /**
+   * `multi_turn` 能力位（运行中排队）：同一份 `session_start` 快照的第三个能力位。
+   *
+   * 缺省 **false** 是契约而不是保守选择：能力未知时若默认 `true`，UI 会允许
+   * 入队，而后端每次 `owns()` 失败都在静默新建会话 —— 队列以为是续写，实际
+   * 是「一条 prompt 一个会话」。
+   */
+  it('should follow the multi_turn capability bit (fail-closed by default)', () => {
+    const { result } = setup();
+    expect(result.current.multiTurn).toBe(false);
+
+    act(() =>
+      result.current.applySessionStart(
+        {
+          approvals: true,
+          command_echo: false,
+          diff: false,
+          resume: false,
+          multi_turn: true,
+        },
+        [],
+      ),
+    );
+    expect(result.current.multiTurn).toBe(true);
+
+    // 旧后端形状（没这个字段）→ false，不凭空假定支持
+    act(() =>
+      result.current.applySessionStart(
+        { approvals: true, command_echo: false, diff: false, resume: false },
+        [],
+      ),
+    );
+    expect(result.current.multiTurn).toBe(false);
+
+    act(() =>
+      result.current.applySessionStart(
+        { approvals: true, command_echo: false, diff: false, resume: false, multi_turn: true },
+        [],
+      ),
+    );
+    expect(result.current.multiTurn).toBe(true);
+
+    // 换会话（reset）→ 回到未知，不继承上一个会话的能力
+    act(() => result.current.reset());
+    expect(result.current.multiTurn).toBe(false);
+  });
 });
 
 describe('useSessionConfigOptions — 三态（AC4）', () => {

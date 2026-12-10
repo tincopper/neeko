@@ -33,6 +33,13 @@ export interface SessionConfigState {
   availability: ModelAvailability;
   /** slash 补全入口开关（`SessionStart.capabilities.commands` 能力位，缺省 false）。 */
   commandsEnabled: boolean;
+  /**
+   * 运行中多轮排队能力（`SessionStart.capabilities.multi_turn`，缺省 **false**）。
+   *
+   * fail-closed：能力未声明 / 旧后端不传时不得创建「看起来成功」的本地队列，
+   * 否则队列会逐条向后端投递，而后端每次 `owns()` 失败都在静默新建会话。
+   */
+  multiTurn: boolean;
   /** 整体替换（`session_start` / `config_option_update` 都是全量语义）。 */
   replace: (options: SessionConfigOption[]) => void;
   /** 由 `SessionStart.capabilities.config` 设置（会话建立时调用一次）。 */
@@ -86,6 +93,13 @@ export function useSessionConfigOptions(
    * 能力位是唯一判据，不靠试查询报错）。缺省（旧后端）视为 false。
    */
   const [commandsEnabled, setCommandsEnabled] = useState(false);
+  /**
+   * 运行中排队能力（`SessionStart.capabilities.multi_turn`）。
+   *
+   * 与 `commands` 同住一份会话快照：它们都是 `session_start` 的下发能力位，
+   * 分开持状态就会出现两个消费点各自判断、其中一处忘记 `reset`。
+   */
+  const [multiTurn, setMultiTurn] = useState(false);
 
   const replace = useCallback((next: SessionConfigOption[]) => {
     // 协议要求整体替换：换模型可能连带改变 thought_level 的可选项，
@@ -109,6 +123,7 @@ export function useSessionConfigOptions(
       // （ACP 是主力传输）不能因一次字段新增而全部消失。
       setCapabilityState(caps?.config ?? 'session_config');
       setCommandsEnabled(caps?.commands === true);
+      setMultiTurn(caps?.multi_turn === true);
       // 协议要求整体替换：换模型可能连带改变 thought_level 的可选项，
       // 局部合并会留下与真实状态不符的陈旧选项。
       setOptions(nextOptions ?? []);
@@ -139,6 +154,8 @@ export function useSessionConfigOptions(
     setCapabilityState('session_config');
     // 能力位同样归「未知」：新会话的 session_start 到达前不亮 `/` 入口。
     setCommandsEnabled(false);
+    // 新会话还没声明排队能力 —— 归 false（fail-closed），不继承上个会话的值。
+    setMultiTurn(false);
   }, []);
 
   // 握手已完成 ⟺ `session_start` 到过，或选项已经来了（`config_option_update`
@@ -151,6 +168,8 @@ export function useSessionConfigOptions(
     availability,
     /** slash 补全入口开关（capabilities.commands 能力位）。 */
     commandsEnabled,
+    /** 运行中排队能力（capabilities.multi_turn 能力位）。 */
+    multiTurn,
     replace,
     setCapability,
     applySessionStart,

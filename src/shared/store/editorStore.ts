@@ -119,6 +119,9 @@ const AGENT_CHAT_DATA_FIELDS: Record<Exclude<keyof AgentChatTabData, 'kind'>, Me
   resumeNativeSessionId: 'clear',
   composerDoc: 'clear',
   pendingPrompt: 'clear',
+  // 队列项全部消费 / 删除后写 `undefined`：留空数组会让 tab data 带上一个
+  // 无意义字段，也让「有没有队列」这件事有两个表示。
+  queuedPrompts: 'clear',
 };
 
 /**

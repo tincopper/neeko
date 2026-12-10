@@ -121,6 +121,8 @@ impl AgentAdapter for PiRpcAdapter {
             approvals: true,
             commands: true,
             resume: true,
+            // `request_channel()` 返回 `Some`（见 `PiSession`），续聊靠它投递 Turn。
+            multi_turn: true,
         }
     }
 

@@ -38,6 +38,12 @@ export interface Capabilities {
    */
   commands?: boolean;
   /**
+   * 是否具备运行中多轮排队所需的请求通道（后端 `request_channel` 存在）。
+   *
+   * 缺省视为 `false`（fail-closed）：能力未知时不创建「看似成功」的本地队列。
+   */
+  multi_turn?: boolean;
+  /**
    * 会话配置项的读写机制。
    *
    * `session_config` = 可发 `set_config_option`；`per_turn` = 只能随每轮请求带

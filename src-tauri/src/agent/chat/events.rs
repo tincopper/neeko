@@ -39,6 +39,12 @@ pub struct Capabilities {
     /// 是否能列出 slash 命令（前端 `/` 补全入口的**唯一**判据）。
     #[serde(default)]
     pub commands: bool,
+    /// 是否具备运行中多轮排队所需的请求通道（`request_channel` 存在）。
+    ///
+    /// 前端只在 true 时允许「当前回合运行中把新 prompt 排队」；缺省 false
+    ///（旧后端 / 未声明）—— 能力未知时不创建假队列。
+    #[serde(default)]
+    pub multi_turn: bool,
     /// 会话配置项的读写机制（`session_config` / `per_turn` / `none`）。
     ///
     /// 前端据此决定「配置项控件是否可见」与「写入走哪条通道」——
@@ -65,6 +71,7 @@ impl Capabilities {
             diff,
             resume: caps.resume,
             commands: caps.commands,
+            multi_turn: caps.multi_turn,
             config: caps.config,
         }
     }
@@ -450,6 +457,7 @@ mod tests {
                 diff: true,
                 resume: true,
                 commands: true,
+                multi_turn: true,
             },
         };
         let json = serde_json::to_string(&ev).expect("serialize");
@@ -483,6 +491,10 @@ mod tests {
         assert_eq!(
             projected.commands, caps.commands,
             "commands 必须投影到会话事件"
+        );
+        assert_eq!(
+            projected.multi_turn, caps.multi_turn,
+            "multi_turn 必须投影到会话事件（否则前端永远无法门控运行中排队）"
         );
     }
 
