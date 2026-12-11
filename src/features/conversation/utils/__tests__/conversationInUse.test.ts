@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  conversationLiveChatTabRefs,
   conversationViewerTabRefs,
   flattenTabSpaces,
   isConversationLiveInChat,
@@ -22,6 +23,7 @@ function chatTab(data: {
   sessionId?: string;
   resumeConversationId?: string;
   resumeNativeSessionId?: string;
+  conversationId?: string;
 }): Tab {
   return {
     id: 'tab-chat',
@@ -75,9 +77,39 @@ describe('isConversationLiveInChat', () => {
     expect(isConversationLiveInChat([chatTab({ sessionId: 'zzz' })], meta)).toBe(false);
   });
 
+  /**
+   * 恢复成功后 `resumeConversationId` 被清掉（一次性目标）。若没有持久 `conversationId`，
+   * 这条 tab 就再也认不出自己来自哪条历史会话：删除不被阻断、侧栏再点一次又开新页。
+   *
+   * 变异验证：删掉 `conversationId` 分支 → 本用例红。
+   */
+  it('keeps detecting a restored chat tab through the durable conversation id', () => {
+    expect(isConversationLiveInChat([chatTab({ conversationId: 'pi:abc123' })], meta)).toBe(true);
+    expect(isConversationLiveInChat([chatTab({ conversationId: 'pi:other' })], meta)).toBe(false);
+  });
+
   it('ignores unrelated tab kinds and empty tab lists', () => {
     expect(isConversationLiveInChat([], meta)).toBe(false);
     expect(isConversationLiveInChat([terminalTab()], meta)).toBe(false);
+  });
+});
+
+describe('conversationLiveChatTabRefs', () => {
+  /** 删除时同样要能找到恢复完成后的 tab（持久 `conversationId`），否则删完留下一个死聊天。 */
+  it('locates restored chat tabs across spaces through the durable conversation id', () => {
+    const refs = conversationLiveChatTabRefs(
+      {
+        workspaceA: { tabs: [chatTab({ conversationId: 'pi:abc123' })] },
+        workspaceB: { tabs: [chatTab({ resumeNativeSessionId: 'abc123' })] },
+        workspaceC: { tabs: [chatTab({ conversationId: 'pi:other' })] },
+      },
+      meta,
+    );
+
+    expect(refs).toEqual([
+      { spaceKey: 'workspaceA', tabId: 'tab-chat' },
+      { spaceKey: 'workspaceB', tabId: 'tab-chat' },
+    ]);
   });
 });
 

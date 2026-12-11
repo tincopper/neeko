@@ -23,6 +23,7 @@ function session(overrides: Partial<SessionView> = {}): SessionView {
     updatedAt: '2026-11-02T10:00:00.000Z',
     turnCount: 1,
     hasUserInput: true,
+    nativeSessionId: null,
     ...overrides,
   };
 }
@@ -110,6 +111,95 @@ describe('planSessionActivation', () => {
     expect(planSessionActivation({ session: chatSession, tabs: [chatTab] })).toEqual({
       kind: 'activate',
       tabId: 'c1',
+    });
+  });
+
+  /**
+   * 会话已结束 ⇒ 重建出来的是空 chat tab（还没有 `sessionId`）。再点同一行必须回到它，
+   * 而不是再建一条；来源标记只认**本行**（`sourceSessionId`），不认别的空 chat。
+   *
+   * 变异验证：删掉 `sourceSessionId` 匹配 → 本用例红。
+   */
+  it('chat 已结束且无原生 id：由同一行重建的空 tab 再次点击只激活，不重复新建', () => {
+    const chatSession = session({ sessionId: 'chat-1', kind: 'chat', agentId: 'pi' });
+    const recreated: Tab = {
+      id: 'c2',
+      scope: { kind: 'workspace', session: WS },
+      title: 'Agent Chat',
+      data: { kind: 'agent-chat', agentId: 'pi', sourceSessionId: 'chat-1' },
+    };
+    expect(planSessionActivation({ session: chatSession, tabs: [recreated] })).toEqual({
+      kind: 'activate',
+      tabId: 'c2',
+    });
+  });
+
+  /**
+   * 旧版本（或本次修复前点过）留下的空 tab 只有 `sourceSessionId`，可能还绑着一条
+   * 无关的 silent 会话 id。直接激活只会得到白纸 —— 必须升级成恢复目标。
+   * 这是「点了还是没内容」的真机形态。
+   *
+   * 变异验证：把 restore 分支改回 activate → 本用例红。
+   */
+  it('旧版空白重建 tab ⇒ 升级为恢复，而不是激活白纸', () => {
+    const chatSession = session({
+      sessionId: 'chat-1',
+      kind: 'chat',
+      agentId: 'pi',
+      nativeSessionId: 'native-1',
+    });
+    const legacy: Tab = {
+      id: 'c2',
+      scope: { kind: 'workspace', session: WS },
+      title: 'Agent Chat',
+      data: {
+        kind: 'agent-chat',
+        agentId: 'pi',
+        sourceSessionId: 'chat-1',
+        sessionId: 'ac_stale',
+      },
+    };
+    expect(planSessionActivation({ session: chatSession, tabs: [legacy] })).toEqual({
+      kind: 'restore',
+      tabId: 'c2',
+    });
+  });
+
+  it('已携带恢复目标的 tab ⇒ 激活（不重复升级）', () => {
+    const chatSession = session({
+      sessionId: 'chat-1',
+      kind: 'chat',
+      agentId: 'pi',
+      nativeSessionId: 'native-1',
+    });
+    const restoring: Tab = {
+      id: 'c2',
+      scope: { kind: 'workspace', session: WS },
+      title: 'Agent Chat',
+      data: {
+        kind: 'agent-chat',
+        agentId: 'pi',
+        sourceSessionId: 'chat-1',
+        resumeConversationId: 'pi:native-1',
+        resumeNativeSessionId: 'native-1',
+      },
+    };
+    expect(planSessionActivation({ session: chatSession, tabs: [restoring] })).toEqual({
+      kind: 'activate',
+      tabId: 'c2',
+    });
+  });
+
+  it('chat 会话已结束：别的会话行重建出来的空 tab 不认领', () => {
+    const chatSession = session({ sessionId: 'chat-1', kind: 'chat', agentId: 'pi' });
+    const other: Tab = {
+      id: 'c2',
+      scope: { kind: 'workspace', session: WS },
+      title: 'Agent Chat',
+      data: { kind: 'agent-chat', agentId: 'pi', sourceSessionId: 'chat-2' },
+    };
+    expect(planSessionActivation({ session: chatSession, tabs: [other] })).toEqual({
+      kind: 'recreate',
     });
   });
 

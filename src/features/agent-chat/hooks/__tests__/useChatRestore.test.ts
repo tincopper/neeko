@@ -316,6 +316,8 @@ describe('useChatRestore.restoreConversation', () => {
     modelsMock.mockReset();
     editorMock.updateTab.mockReset();
     supportsMock.mockReset();
+    scanConversationsMock.mockReset();
+    scanConversationsMock.mockResolvedValue([]);
     modelsMock.mockResolvedValue({ kind: 'unavailable' });
   });
 
@@ -364,6 +366,46 @@ describe('useChatRestore.restoreConversation', () => {
     expect(result.current.restoreError).toContain('page boom');
     expect(result.current.restoring).toBe(false);
     // target 未被清除（成功提交才清）
+    expect(targetCleared()).toBe(false);
+  });
+
+  /**
+   * 侧栏会话行可能来自**从未被 History 扫过**的项目：索引里没有该 id 时
+   * `getConversationMessages` 报 "not found in cache"。此时必须先补扫再读一次，
+   * 否则「点回来」永远只会得到 Retry 横幅。
+   *
+   * 变异验证：删掉 catch 里的 scan + 重试 → 本用例红（restoreError 非空、未 bind）。
+   */
+  it('scans the project and retries history when the conversation index misses the id', async () => {
+    historyMock.mockRejectedValueOnce(new Error('Conversation not found in cache'));
+    historyMock.mockResolvedValueOnce([]);
+    resumeMock.mockResolvedValue('sid-1');
+
+    const { result, owner } = renderRestore();
+    await act(async () => {
+      await result.current.restoreConversation(conv('pi', 'n1'));
+    });
+
+    expect(scanConversationsMock).toHaveBeenCalledWith('pi', 'p1');
+    expect(historyMock).toHaveBeenCalledTimes(2);
+    expect(owner.bindSession).toHaveBeenCalledWith('sid-1', { generation: 1, agentId: 'pi' });
+    expect(result.current.restoreError).toBeNull();
+    expect(targetCleared()).toBe(true);
+  });
+
+  /** 补扫后仍读不到 ⇒ 按历史读取失败处理（不 resume、不 bind、target 保留）。 */
+  it('still fails when the retried history read fails', async () => {
+    historyMock.mockRejectedValue(new Error('cannot parse transcript'));
+    resumeMock.mockResolvedValue('sid-1');
+
+    const { result, owner } = renderRestore();
+    await act(async () => {
+      await result.current.restoreConversation(conv('pi', 'n1'));
+    });
+
+    expect(resumeMock).not.toHaveBeenCalled();
+    expect(owner.bindSession).not.toHaveBeenCalled();
+    expect(result.current.restoreError).toContain('cannot parse transcript');
     expect(targetCleared()).toBe(false);
   });
 

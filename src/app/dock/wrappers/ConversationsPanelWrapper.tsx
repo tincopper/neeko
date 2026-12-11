@@ -15,9 +15,11 @@ import { deleteConversation } from '@/features/conversation/api/conversationApi'
 import { createTaskTerminal } from '@/features/terminal';
 import { useAppContext } from '@/shared/contexts';
 import { isViewVisible, panelView } from '@/shared/dock';
+import { isLiveSession } from '@/shared/selectors/liveSessionSelectors';
 import { confirmAction } from '@/shared/store/confirmStore';
 import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
+import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession, useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
@@ -112,12 +114,44 @@ const ConversationsPanelWrapper: React.FC = React.memo(() => {
   const handleChatResumeConversation = useCallback(
     (meta: ConversationMeta) => {
       if (!currentProjectId || !tabKey || !meta.nativeSessionId) return;
+
+      // 幂等：这条会话已经在本单元某个 Agent Chat tab 里就只切过去，不再建第二条。
+      //
+      // 复用条件必须区分「还活着」与「跨重启残留」：
+      // - 恢复中 / 恢复失败待重试 ⇒ `resumeConversationId` 命中（同一目标不可能并行恢复）；
+      // - 恢复完成 ⇒ 只剩持久 `conversationId`，还要求它绑定的 chat 会话仍在 live 快照里。
+      //   只看持久字段会误判重启前留下的旧 tab：那个 `sessionId` 已失效，激活后既没有
+      //   历史也不能续写 —— 那种情况仍应新建并重新走恢复目标。
+      const store = useEditorStore.getState();
+      const liveChatSessionIds = new Set(
+        useLiveSessionsStore
+          .getState()
+          .sessions.filter((s) => s.kind === 'chat' && isLiveSession(s))
+          .map((s) => s.sessionId),
+      );
+      const existing = (store.tabs[tabKey]?.tabs ?? []).find((tab) => {
+        const data = tab.data;
+        if (data.kind !== 'agent-chat') return false;
+        if (data.resumeConversationId === meta.id) return true;
+        return (
+          data.conversationId === meta.id &&
+          !!data.sessionId &&
+          liveChatSessionIds.has(data.sessionId)
+        );
+      });
+      if (existing) {
+        store.activateTab(tabKey, existing.id);
+        return;
+      }
+
       // id / 激活 / 落组在端口内；`resume*` 是 agent-chat 域的 data 语义。
       openAgentChatTab(activeWorkspaceSession(currentProjectId), {
         agentId: meta.agentId,
         title: `${meta.userTitle ?? meta.title ?? 'Agent Chat'}`,
         data: {
           sessionId: undefined,
+          // 持久来源：成功恢复后 `resume*` 会被清掉，这一条留给去重与删除保护。
+          conversationId: meta.id,
           resumeConversationId: meta.id,
           resumeNativeSessionId: meta.nativeSessionId,
         },
@@ -174,8 +208,17 @@ const ConversationsPanelWrapper: React.FC = React.memo(() => {
 
   const handleOpenConversationTab = useCallback(
     (meta: ConversationMeta) => {
-      if (!currentProjectId) return; // 无项目身份不开 tab（原 `?? tabKey ?? 'conversation'` 隐患已根除）
+      if (!currentProjectId || !tabKey) return; // 无项目身份不开 tab（原 `?? tabKey ?? 'conversation'` 隐患已根除）
       const editorState = useEditorStore.getState();
+      // 幂等：同一会话在本单元已有一个查看器 tab 就切过去，不再堆一份副本。
+      // 每一次点击都新建，会让「点 A → 点 B → 再点 A」得到三份 A（用户说的「不能切换」）。
+      const existingViewer = conversationViewerTabRefs(editorState.tabs, meta).find(
+        (ref) => ref.spaceKey === tabKey,
+      );
+      if (existingViewer) {
+        editorState.activateTab(existingViewer.spaceKey, existingViewer.tabId);
+        return;
+      }
       const tabId = `tab_${crypto.randomUUID()}`;
       const tab: Tab = {
         id: tabId,

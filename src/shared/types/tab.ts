@@ -260,6 +260,24 @@ export interface AgentChatTabData {
   /** Histor 恢复目标：agent 原生会话 id（agent_chat_resume 接续写入）。 */
   resumeNativeSessionId?: string;
   /**
+   * 这条 chat 所代表的 **conversation 域会话 id**（`ConversationMeta.id`，形如 `pi:abc123`）。
+   *
+   * 与 `resumeConversationId` 的区别：后者是**一次性恢复目标**，绑定成功后必须清空
+   *（否则重挂载会再恢复一次）；本字段是**持久来源**，创建即写入、永不清理。
+   *
+   * 少了它，恢复完成的 tab 就再也认不出自己来自哪条历史会话：侧栏每点一次
+   *「Open in Agent Chat」都新建一条（2026-12 回归），删除时也认不出那条正在跑的会话。
+   */
+  conversationId?: string;
+  /**
+   * 侧栏会话行**重建**时写入的来源 id（`SessionView.sessionId`）。
+   *
+   * 会话进程已结束时，点侧栏那一行会新建一个空 Agent Chat tab。没有这个标记，
+   * 重建出来的 tab 在首轮消息前没有 `sessionId`，再点同一行就又建一个 —— 连点 N 次
+   * 得到 N 个空聊天页。它只用于点击去重，**不参与**续写 / 恢复身份。
+   */
+  sourceSessionId?: string;
+  /**
    * Composer 富文本草稿（Tiptap 文档 JSON，含 chip token）。mount / 切 tab 时
    * `setContent` 恢复一次；`onUpdate` 只出不进（受控回环单向闸门，composer 任务
    * design §4）。显式写 `undefined` = 清空草稿。

@@ -1,12 +1,36 @@
 import { openAgentChatTab } from '@/features/agent-chat/api/openChatTab';
+import { conversationIdOf } from '@/features/conversation';
 import { createTerminalTabIn } from '@/features/terminal/api/taskTerminal';
-import { isLiveSession } from '@/shared/selectors/liveSessionSelectors';
+import { isBusySession, isLiveSession } from '@/shared/selectors/liveSessionSelectors';
 import { resolveAgent } from '@/shared/store/agentStore';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { buildResumeTaskCommand } from '@/shared/utils/agentCommand';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { liveSessionResumeCommand } from '../api/liveSessionsApi';
+
+/** 会话 → Agent Chat 的历史/续写目标（三字段必须同时写，语义见 `useChatRestore`）。 */
+export interface ChatRestoreIdentity {
+  conversationId: string;
+  resumeConversationId: string;
+  resumeNativeSessionId: string;
+}
+
+/**
+ * 为一条 chat 会话铸造恢复目标；缺 agent 或原生 id 时返回 `null`（无从恢复）。
+ *
+ * 与 `recreateSessionTab` 之外的第二个调用点（升级旧空 tab）共用同一铸造点：
+ * `conversationIdOf` 是 agentId:nativeId 的唯一入口，禁止调用侧手拼。
+ */
+export function chatRestoreIdentity(session: SessionView): ChatRestoreIdentity | null {
+  if (!session.agentId || !session.nativeSessionId) return null;
+  const conversationId = conversationIdOf(session.agentId, session.nativeSessionId);
+  return {
+    conversationId,
+    resumeConversationId: conversationId,
+    resumeNativeSessionId: session.nativeSessionId,
+  };
+}
 
 /**
  * 「按会话重建一条 tab」的执行侧（无 React）。
@@ -25,8 +49,26 @@ export async function recreateSessionTab(
   workspace: WorkspaceSession,
 ): Promise<void> {
   if (session.kind === 'chat') {
-    // chat 会话没有「接回进程」这回事：永远是一条新的空会话 tab（历史归 Histor）。
-    openAgentChatTab(workspace, { agentId: session.agentId ?? undefined });
+    // 侧栏点回来 = **回到那次对话**，不是给一张白纸。
+    //
+    // - 进程还活着（ready / running / awaitingApproval）：接回同一个 Neeko 会话
+    //   （写 `sessionId` 即可，`useAgentChat` 见到已有身份不会另开静默会话）；
+    // - 已结束 / 状态未知：带上 History 的恢复目标，新 tab 自动拉历史 + 原生 resume，
+    //   内容与点击前看到的那条会话一致；
+    // - 没有原生会话 id（CLI 没装 hook / 未上报）：无从恢复，保持空 tab。
+    //
+    // `sourceSessionId` 只用于「连点同一行」的去重（空 tab 在首轮消息前没有 `sessionId`）。
+    const attachable = session.state === 'ready' || isBusySession(session);
+    const resumeTarget = chatRestoreIdentity(session);
+
+    openAgentChatTab(workspace, {
+      agentId: session.agentId ?? undefined,
+      title: session.title || undefined,
+      data: {
+        sourceSessionId: session.sessionId,
+        ...(attachable ? { sessionId: session.sessionId } : (resumeTarget ?? {})),
+      },
+    });
     return;
   }
 

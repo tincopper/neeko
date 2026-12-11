@@ -7,7 +7,7 @@ import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { activateUnit } from '../utils/activateUnit';
 import { planSessionActivation } from '../utils/sessionActivationPlan';
-import { recreateSessionTab } from '../utils/sessionTabFactory';
+import { chatRestoreIdentity, recreateSessionTab } from '../utils/sessionTabFactory';
 
 /**
  * 侧栏会话行 → 对应的 tab，找不到就**按会话重建**。
@@ -63,6 +63,17 @@ export function useActivateSession(selectProject: SelectProject): (session: Sess
           editor.updateTab(session.workspaceKey, plan.tabId, { ptySessionId: session.sessionId });
           editor.activateTab(session.workspaceKey, plan.tabId);
           return;
+        }
+
+        if (plan.kind === 'restore') {
+          // 旧版本的空重建 tab：直接激活是白纸。把恢复目标补进那条 tab，
+          // `useChatRestore` 的自动恢复 effect 立刻拿到目标并拉历史 + resume。
+          const restore = chatRestoreIdentity(session);
+          if (restore) {
+            editor.updateTab(session.workspaceKey, plan.tabId, restore);
+            editor.activateTab(session.workspaceKey, plan.tabId);
+            return;
+          }
         }
 
         // 重建要等后端解析原生恢复命令（一次 IPC），但点击本身已经生效（tab 稍后出现）。

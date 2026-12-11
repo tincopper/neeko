@@ -3,11 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAgentModels } from '@/features/agent/api/agentApi';
 import type { ModelInfo } from '@/features/agent/api/agentApi';
 import { shouldAutoScan } from '@/features/conversation';
-import {
-  getConversationMessages,
-  listConversations,
-  scanConversations,
-} from '@/features/conversation/api/conversationApi';
+import { listConversations, scanConversations } from '@/features/conversation/api/conversationApi';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { ConversationMeta } from '@/shared/types/session';
 import type { AgentChatTabData } from '@/shared/types/tab';
@@ -17,7 +13,7 @@ import { resumeAgentChat } from '../api/agentChatApi';
 import type { ChatMessage } from '../components/messageModel';
 import { supportsChatResume } from '../utils/chatResumeSupport';
 import { convertHistory } from '../utils/historyConvert';
-import { matchModel } from '../utils/historyRestore';
+import { loadConversationHistory, matchModel } from '../utils/historyRestore';
 
 import type { SessionToken } from './useAgentSessionLifecycle';
 
@@ -189,7 +185,8 @@ export function useChatRestore(
       try {
         // 1) 分页历史（`getConversationMessages` 内部逐页，单次 IPC 仍在载荷预算内）。
         //    失败即整体失败 —— 不做「历史缺失但会话已恢复」的半成功。
-        const history = await getConversationMessages(meta.id);
+        //    索引未命中（侧栏入口可能从未扫描过）时，`loadConversationHistory` 会补扫一次再读。
+        const history = await loadConversationHistory(meta.id, targetAgentId, wsProjectId);
         if (!isCurrent(token)) {
           abortExternalSession(token);
           return;
@@ -243,6 +240,7 @@ export function useChatRestore(
     [
       fallbackAgentId,
       workspace,
+      wsProjectId,
       tabKey,
       tabId,
       setSelectedModel,

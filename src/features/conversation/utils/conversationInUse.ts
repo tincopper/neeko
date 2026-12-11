@@ -1,9 +1,26 @@
 import type { Tab } from '@/shared/types';
+import type { AgentChatTabData } from '@/shared/types/tab';
 
 /** 判定「使用中」所需的最小会话身份（`ConversationMeta` 的子集）。 */
 export interface ConversationIdentity {
   id: string;
   nativeSessionId: string;
+}
+
+/**
+ * 一个 agent-chat tab 是否绑定着这条会话。
+ *
+ * 四个字段回答同一件事的不同阶段：`resume*` = 正在恢复 / 恢复失败待重试；
+ * `conversationId` = 恢复成功后仍保留的持久来源；`sessionId` = 早期把原生 id
+ * 直接写进 tab 的历史形态（保留以兼容旧持久化数据）。
+ */
+function bindsConversation(data: AgentChatTabData, meta: ConversationIdentity): boolean {
+  return (
+    data.resumeConversationId === meta.id ||
+    data.resumeNativeSessionId === meta.nativeSessionId ||
+    data.conversationId === meta.id ||
+    data.sessionId === meta.nativeSessionId
+  );
 }
 
 /**
@@ -29,12 +46,7 @@ export function isConversationLiveInChat(
   return tabs.some((tab) => {
     const { data } = tab;
     if (data.kind !== 'agent-chat') return false;
-    if (data.resumeConversationId && data.resumeConversationId === meta.id) return true;
-    if (data.resumeNativeSessionId && data.resumeNativeSessionId === meta.nativeSessionId) {
-      return true;
-    }
-    if (data.sessionId && data.sessionId === meta.nativeSessionId) return true;
-    return false;
+    return bindsConversation(data, meta);
   });
 }
 
@@ -59,11 +71,7 @@ export function conversationLiveChatTabRefs(
     for (const tab of space?.tabs ?? []) {
       const { data } = tab;
       if (data.kind !== 'agent-chat') continue;
-      const hit =
-        (data.resumeConversationId && data.resumeConversationId === meta.id) ||
-        (data.resumeNativeSessionId && data.resumeNativeSessionId === meta.nativeSessionId) ||
-        (data.sessionId && data.sessionId === meta.nativeSessionId);
-      if (hit) refs.push({ spaceKey, tabId: tab.id });
+      if (bindsConversation(data, meta)) refs.push({ spaceKey, tabId: tab.id });
     }
   }
   return refs;

@@ -8,6 +8,8 @@ import type { Tab } from '@/shared/types/tab';
  * - `activate`：tab 还在、映射键命中 —— 正常情况（绝大多数点击）。
  * - `bind`：tab 还在，但它的 `ptySessionId` 没写成功，于是映射键找不到它。
  *   **唯一候选**时把会话 id 补写回去，顺带修好这条存量 tab。
+ * - `restore`：命中了这条会话的重建 tab，但它是旧版本留下的空 tab（没有恢复目标 /
+ *   绑的是另一条 silent 会话）。调用方把恢复目标补写进那条 tab，而不是再建一条。
  * - `recreate`：没有任何可用 tab —— 按会话重建（「点击恢复」的兜底）。
  *
  * # 为什么需要 `bind` 而不是一律 `recreate`
@@ -25,6 +27,7 @@ import type { Tab } from '@/shared/types/tab';
 export type SessionActivationPlan =
   | { kind: 'activate'; tabId: string }
   | { kind: 'bind'; tabId: string }
+  | { kind: 'restore'; tabId: string }
   | { kind: 'recreate' };
 
 export function planSessionActivation(args: {
@@ -34,6 +37,31 @@ export function planSessionActivation(args: {
   const matched = sessionTab(args.session, args.tabs);
   if (matched) {
     return { kind: 'activate', tabId: matched.id };
+  }
+  // chat 会话进程结束后，重建出来的是一个还没有 `sessionId` 的空 tab —— 映射键要等
+  // 首轮消息才写入。若不留来源标记，同一行每点一次就再建一个空聊天页（2026-12 回归）。
+  // 这里只认「由这条会话行重建」的 tab：别的空 chat 是用户主动开的，不能在列。
+  if (args.session.kind === 'chat') {
+    const recreated = args.tabs.find(
+      (tab) =>
+        tab.data.kind === 'agent-chat' && tab.data.sourceSessionId === args.session.sessionId,
+    );
+    if (recreated && recreated.data.kind === 'agent-chat') {
+      const data = recreated.data;
+      // 已经绑定到这条来源：恢复中 / 恢复完成（持久 conversationId）/ 接回了同一个
+      // live 会话（sessionId === 来源 id）。激活即可。
+      const bound =
+        Boolean(data.resumeConversationId) ||
+        Boolean(data.conversationId) ||
+        data.sessionId === args.session.sessionId;
+      if (bound) return { kind: 'activate', tabId: recreated.id };
+      // 旧版本的「重建」只写了 sourceSessionId（有的还绑了一条无关的 silent 会话 id）。
+      // 直接激活 = 白纸；有原生 id 时升级成恢复目标，让内容真正回来。
+      if (args.session.agentId && args.session.nativeSessionId) {
+        return { kind: 'restore', tabId: recreated.id };
+      }
+    }
+    if (recreated) return { kind: 'activate', tabId: recreated.id };
   }
   const orphans = args.tabs.filter((tab) => isOrphanCandidate(tab, args.session));
   if (orphans.length === 1) {

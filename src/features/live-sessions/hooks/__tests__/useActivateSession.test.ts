@@ -1,162 +1,127 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const activateUnitMock = vi.hoisted(() => vi.fn());
+
+vi.mock('../../utils/activateUnit', () => ({ activateUnit: activateUnitMock }));
+
 import { useEditorStore } from '@/shared/store/editorStore';
-import { selectActiveTabId } from '@/shared/store/editorTabSelectors';
-import { useProjectStore } from '@/shared/store/projectStore';
-import { useWorkspaceStore } from '@/shared/store/workspaceStore';
+import { selectActiveTab } from '@/shared/store/editorTabSelectors';
 import type { SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
-import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
+import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useActivateSession } from '../useActivateSession';
 
-/**
- * 侧栏**会话行**点击 = 该行的**项目**与**单元**都成为当前。
- *
- * 缺陷形态：只切单元不切项目 ⇒ tab 在 B 的 tab 空间里被激活、单元状态也切了，中心视图仍停在
- * A，用户看到的是「点了没反应」。这里钉两件事：
- *
- * 1. 跨项目 ⇒ 必须在**切换序列结算之后**才落单元并激活 tab（顺序断言）；
- * 2. 同项目 ⇒ 那条序列**零调用**（它会清空各项目单元 + 回主仓，对已激活项目是纯破坏）。
- */
-const P1 = 'p1' as ProjectId;
-const P2 = 'p2' as ProjectId;
-const WT_B = '/repo/wt-b';
-const UNIT_B = WorkspaceSession.of(P2, WT_B);
+const WS = WorkspaceSession.of('p1', '/proj-wt');
 
-const originalSetActiveWorkspace = useWorkspaceStore.getState().setActiveWorkspace;
-
-function terminalTab(session: WorkspaceSession, id: string, ptySessionId: string): Tab {
+function chatSession(overrides: Partial<SessionView> = {}): SessionView {
   return {
-    id,
-    scope: { kind: 'workspace', session },
-    title: 'B 会话',
-    data: { kind: 'terminal', agentId: 'claude-code', ptySessionId },
-  };
-}
-
-function sessionOf(unit: WorkspaceSession): SessionView {
-  return {
-    sessionId: 'pty-b',
-    kind: 'terminal',
+    sessionId: 'chat-1',
+    kind: 'chat',
     attribution: { kind: 'user' },
-    agentId: 'claude-code',
-    workspaceKey: unit.key,
-    title: 'B 会话',
+    agentId: 'pi',
+    workspaceKey: WS.key,
+    title: '旧会话',
     titleSource: 'prompt',
-    state: 'ready',
-    startedAt: '2026-11-02T10:00:00.000Z',
-    updatedAt: '2026-11-02T10:00:00.000Z',
+    state: 'stopped',
+    startedAt: '2026-12-10T10:00:00.000Z',
+    updatedAt: '2026-12-10T10:00:00.000Z',
     turnCount: 1,
     hasUserInput: true,
+    nativeSessionId: 'native-1',
+    ...overrides,
   };
 }
 
-function recordUnits(order: string[]): void {
-  useWorkspaceStore.setState({
-    setActiveWorkspace: (projectId, path, branch) => {
-      order.push(`unit:${projectId}@${path ?? 'main'}`);
-      originalSetActiveWorkspace(projectId, path, branch);
-    },
-  });
+function seedChatTab(data: Tab['data']): Tab {
+  const tab: Tab = {
+    id: 'c2',
+    scope: { kind: 'workspace', session: WS },
+    title: 'Agent Chat',
+    data,
+  };
+  useEditorStore.getState().addTab(tab);
+  return tab;
 }
 
-beforeEach(() => {
-  useEditorStore.setState({ tabs: {}, editorLayout: {} });
-  useWorkspaceStore.setState({ byProject: {}, setActiveWorkspace: originalSetActiveWorkspace });
-  useProjectStore.setState({ activeProjectId: P1, activeProject: null });
-  // 两条 tab，`addTab` 激活后一条 ⇒ 「激活 tab」这个动作在断言里可观测。
-  useEditorStore.getState().addTab(terminalTab(UNIT_B, 'tab-b', 'pty-b'));
-  useEditorStore.getState().addTab(terminalTab(UNIT_B, 'tab-x', 'pty-x'));
-});
-
-describe('useActivateSession — 跨项目会话行', () => {
-  it('先切项目（等序列结算）、再落单元、最后激活 tab', async () => {
-    const order: string[] = [];
-    recordUnits(order);
-    const activateTab = useEditorStore.getState().activateTab;
-    useEditorStore.setState({
-      activateTab: (key, id) => {
-        order.push('activate-tab');
-        activateTab(key, id);
-      },
-    });
-    // 序列内部有真正的 await（type widening 的理由：实现本来就是 async）
-    const onSelectProject = vi.fn(async (projectId: ProjectId) => {
-      await Promise.resolve();
-      order.push(`select:${projectId}`);
-      useProjectStore.setState({ activeProjectId: projectId });
-    });
-
-    // 不包 Provider：本 hook 也被组合根（`useDockBarOpenTab`）在 Provider 树**之外**调用，
-    // 能力是入参（`selectProject`），不是 `useContext`。
-    const { result } = renderHook(() => useActivateSession(onSelectProject));
-
-    await act(async () => {
-      result.current(sessionOf(UNIT_B));
-    });
-
-    expect(onSelectProject).toHaveBeenCalledWith(P2);
-    expect(order).toEqual(['select:p2', 'unit:p2@/repo/wt-b', 'activate-tab']);
-    // 点击之后：项目与单元都是该行所属
-    expect(useProjectStore.getState().activeProjectId).toBe(P2);
-    expect(useWorkspaceStore.getState().byProject[P2]?.activePath).toBe(WT_B);
-    expect(selectActiveTabId(useEditorStore.getState(), UNIT_B.key)).toBe('tab-b');
+describe('useActivateSession — chat 会话点回来', () => {
+  beforeEach(() => {
+    activateUnitMock.mockReset();
+    activateUnitMock.mockResolvedValue(undefined);
+    useEditorStore.setState({ tabs: {}, editorLayout: {}, lastTabActivation: null });
   });
 
-  it('切换序列在途时单元/ tab 都不动（不自己擦掉刚点的单元）', async () => {
-    const order: string[] = [];
-    recordUnits(order);
-    useProjectStore.setState({ activeProjectId: P1 });
-
-    let settle!: () => void;
-    const onSelectProject = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          settle = () => {
-            useProjectStore.setState({ activeProjectId: P2 });
-            resolve();
-          };
-        }),
-    );
-
-    // 不包 Provider：本 hook 也被组合根（`useDockBarOpenTab`）在 Provider 树**之外**调用，
-    // 能力是入参（`selectProject`），不是 `useContext`。
-    const { result } = renderHook(() => useActivateSession(onSelectProject));
+  /**
+   * 旧版本（或修复前点过）留下的空 tab 只有 `sourceSessionId`，甚至绑着一条无关的
+   * silent 会话 id。直接激活它 = 白纸 —— 真机表现就是「点了还是没内容」。
+   * 必须把恢复目标补进同一条 tab（不新建、不丢草稿）。
+   *
+   * 变异验证：把 restore 分支去掉（落到 recreate / activate）→ 本用例红。
+   */
+  it('legacy blank tab is upgraded in place with the restore target and activated', async () => {
+    const legacy = seedChatTab({
+      kind: 'agent-chat',
+      agentId: 'pi',
+      sourceSessionId: 'chat-1',
+      sessionId: 'ac_stale',
+    });
+    const selectProject = vi.fn();
+    const { result } = renderHook(() => useActivateSession(selectProject as never));
 
     act(() => {
-      result.current(sessionOf(UNIT_B));
+      result.current(chatSession());
     });
-    await Promise.resolve();
-
-    expect(order).toEqual([]);
-    expect(selectActiveTabId(useEditorStore.getState(), UNIT_B.key)).toBe('tab-x');
-
     await act(async () => {
-      settle();
+      await flushMicrotasks(8);
     });
 
-    expect(order).toEqual(['unit:p2@/repo/wt-b']);
-    expect(selectActiveTabId(useEditorStore.getState(), UNIT_B.key)).toBe('tab-b');
+    const state = useEditorStore.getState();
+    const tabs = state.tabs[WS.key]?.tabs ?? [];
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0].id).toBe(legacy.id);
+    expect(tabs[0].data).toMatchObject({
+      kind: 'agent-chat',
+      sourceSessionId: 'chat-1',
+      conversationId: 'pi:native-1',
+      resumeConversationId: 'pi:native-1',
+      resumeNativeSessionId: 'native-1',
+    });
+    expect(selectActiveTab(state, WS.key)?.id).toBe(legacy.id);
+    expect(activateUnitMock).toHaveBeenCalledWith(
+      expect.objectContaining({ selectProject }),
+      'p1',
+      '/proj-wt',
+    );
   });
-});
 
-describe('useActivateSession — 当前项目内的会话行（零回归）', () => {
-  it('不调 onSelectProject，只落单元并激活 tab', async () => {
-    useProjectStore.setState({ activeProjectId: P2 });
-    const onSelectProject = vi.fn();
+  /** 已带恢复目标的 tab：再点只激活，不改写目标（避免把恢复中的目标重置）。 */
+  it('a tab that already carries a restore target is only activated', async () => {
+    const restoring = seedChatTab({
+      kind: 'agent-chat',
+      agentId: 'pi',
+      sourceSessionId: 'chat-1',
+      conversationId: 'pi:native-1',
+      resumeConversationId: 'pi:native-1',
+      resumeNativeSessionId: 'native-1',
+    });
+    const selectProject = vi.fn();
+    const { result } = renderHook(() => useActivateSession(selectProject as never));
 
-    // 不包 Provider：本 hook 也被组合根（`useDockBarOpenTab`）在 Provider 树**之外**调用，
-    // 能力是入参（`selectProject`），不是 `useContext`。
-    const { result } = renderHook(() => useActivateSession(onSelectProject));
-
+    act(() => {
+      result.current(chatSession());
+    });
     await act(async () => {
-      result.current(sessionOf(UNIT_B));
+      await flushMicrotasks(8);
     });
 
-    expect(onSelectProject).not.toHaveBeenCalled();
-    expect(useWorkspaceStore.getState().byProject[P2]?.activePath).toBe(WT_B);
-    expect(selectActiveTabId(useEditorStore.getState(), UNIT_B.key)).toBe('tab-b');
+    const state = useEditorStore.getState();
+    expect(state.tabs[WS.key]?.tabs).toHaveLength(1);
+    expect(selectActiveTab(state, WS.key)?.id).toBe(restoring.id);
+    // 目标保持原样（没有第二次写入 / 没有新建）。
+    expect(state.tabs[WS.key]?.tabs[0].data).toMatchObject({
+      resumeConversationId: 'pi:native-1',
+    });
   });
 });
