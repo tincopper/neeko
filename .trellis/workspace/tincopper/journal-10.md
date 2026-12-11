@@ -1595,3 +1595,25 @@ Implement collapsed worked cards, sub-agent task output visibility, generation-a
 ### Next Steps
 
 - 用户审阅并提交；真实 agent 手测多轮排队与 History 恢复
+
+
+## Session 556: Fix Agent Chat session restore, selection and focus
+<!-- trellis-session: v=2 fp=791a2b91fb0e7f13 -->
+
+**Date**: 2026-12-11
+**Task**: Fix Agent Chat session restore, selection and focus
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `56a9565` | chore(task): archive the agent chat session experience tasks |
+
+### Status
+
+[OK] **Completed**
