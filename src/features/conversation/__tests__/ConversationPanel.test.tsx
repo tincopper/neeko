@@ -100,6 +100,38 @@ describe('ConversationPanel', () => {
     expect(titleEls.length).toBeGreaterThan(0);
   });
 
+  /**
+   * 「Open in Agent Chat」是行内动作，必须先标选中再交给容器层。
+   * 旧实现只让整行点击（`handleView`）更新 `activeId`，点行尾图标时那一行不亮 ——
+   * 用户看到的是「会话没有选中状态」（2026-12 反馈）。
+   *
+   * 变异验证：去掉 handleChatResume 里的 setActiveId → 本用例红。
+   */
+  it('marks the row selected when opening it in Agent Chat', async () => {
+    const onChatResumeConversation = vi.fn();
+    render(
+      <ConversationPanel
+        projectId="p1"
+        agents={agents}
+        isActive
+        showToast={vi.fn()}
+        onOpenConversationTab={vi.fn()}
+        onResumeConversation={vi.fn()}
+        onChatResumeConversation={onChatResumeConversation}
+        canChatResume={() => true}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Auth refactor')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getAllByTitle('Open in Agent Chat')[0]);
+    expect(onChatResumeConversation).toHaveBeenCalledTimes(1);
+    const row = screen.getByRole('button', { name: /Auth refactor/ });
+    expect(row).toHaveClass('bg-bg-selected');
+  });
+
   it('filters list by agent chip', async () => {
     render(
       <ConversationPanel

@@ -12,6 +12,7 @@ import { Button } from '@/ui/Button';
 import { useConversationDeleteAction } from '../hooks/useConversationDeleteAction';
 import { useConversationList } from '../hooks/useConversationList';
 import { useConversationResume } from '../hooks/useConversationResume';
+import { useConversationResumeAction } from '../hooks/useConversationResumeAction';
 import { useFilterRowOverflow } from '../hooks/useFilterRowOverflow';
 import type { ConversationMeta } from '../types';
 import { buildAgentOptions, countByAgent, filterConversations } from '../utils/conversationFilters';
@@ -119,23 +120,23 @@ const ConversationPanel: React.FC<ConversationPanelProps> = React.memo(
       onDeleted: (id) => setActiveId((prev) => (prev === id ? null : prev)),
     });
 
-    const handleResume = useCallback(
-      async (meta: ConversationMeta) => {
-        if (isResuming) return;
-        try {
-          showToast(`Starting ${meta.agentId}...`, 'info');
-          await onResumeConversation(meta);
-          showToast('Resuming conversation...', 'info');
-          // 延迟刷新，等 Agent 更新完 session 文件
-          setTimeout(() => {
-            void forceRefresh();
-          }, 2000);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Failed to resume conversation';
-          showToast(msg, 'error');
-        }
+    // 行内 Resume：选中态与动作同源（只让 row 点击更新 activeId 会漏掉行内入口）。
+    const handleResume = useConversationResumeAction({
+      isResuming,
+      showToast,
+      onResumeConversation,
+      forceRefresh,
+      onSelect: setActiveId,
+    });
+
+    // 「Open in Agent Chat」：先标选中，再交给容器层（打开 / 复用 chat tab）。
+    // 组件不自发 IPC；tab 是否存在由容器层判断（唯一编排点）。
+    const handleChatResume = useCallback(
+      (meta: ConversationMeta) => {
+        setActiveId(meta.id);
+        onChatResumeConversation?.(meta);
       },
-      [isResuming, showToast, onResumeConversation, forceRefresh],
+      [onChatResumeConversation],
     );
 
     // 折叠态筛选行是否溢出单行（测量逻辑见 useFilterRowOverflow）。
@@ -323,7 +324,7 @@ const ConversationPanel: React.FC<ConversationPanelProps> = React.memo(
               highlightQuery={searchQuery}
               onView={handleView}
               onResume={handleResume}
-              onChatResume={onChatResumeConversation}
+              onChatResume={handleChatResume}
               canChatResume={canChatResume}
               onDelete={onDeleteConversation ? handleDelete : undefined}
             />
