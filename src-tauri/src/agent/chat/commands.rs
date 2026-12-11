@@ -432,6 +432,9 @@ pub(crate) fn spawn_session_pipeline(
     let is_chat_channel = event_name == AGENT_CHAT_EVENT;
     let live = state.live_sessions.clone();
     if is_chat_channel {
+        // `resume_id()` 必须在会话被移交给事件泵**之前**取：那是 adapter 声明的
+        // 原生会话 id，侧栏行靠它铸 conversation 定位键；之后 session 已被 move 走。
+        let native_session_id = session.resume_id();
         register_live_session(
             &live,
             app_handle,
@@ -442,6 +445,7 @@ pub(crate) fn spawn_session_pipeline(
                 cwd,
                 topic: req.topic.as_deref(),
                 prompt: &req.prompt,
+                native_session_id: native_session_id.as_deref(),
                 kind,
             },
         );

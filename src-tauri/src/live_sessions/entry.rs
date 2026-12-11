@@ -237,6 +237,14 @@ impl SessionEntry {
         self
     }
 
+    /// 登记时带上 agent 原生会话 id（chat：adapter 握手/创建即已知，见
+    /// `wiring::chat::ChatRegistration::native_session_id`）。
+    #[must_use]
+    pub fn with_native_session_id(mut self, native_session_id: Option<String>) -> Self {
+        self.native_session_id = native_session_id;
+        self
+    }
+
     /// 登记时的初始可见性（chat 的三种启动形态各不相同，见
     /// `wiring::chat::ChatRegistrationKind`）。
     #[must_use]

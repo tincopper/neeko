@@ -158,6 +158,7 @@ fn silent_session_becomes_visible_on_the_first_turn() {
         cwd: "/proj",
         topic: None,
         prompt,
+        native_session_id: None,
         kind,
     };
 
@@ -199,6 +200,7 @@ fn first_engagement_titles_only_once() {
             cwd: "/proj",
             topic: None,
             prompt: "",
+            native_session_id: None,
             kind: ChatRegistrationKind::Silent,
         },
     ));
@@ -229,6 +231,7 @@ fn follow_up_turn_keeps_the_first_title_and_visibility() {
             cwd: "/proj",
             topic: None,
             prompt: "first message",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     ));
@@ -252,6 +255,7 @@ fn follow_up_turn_keeps_the_first_title_and_visibility() {
             cwd: "/proj",
             topic: None,
             prompt: "second message",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     );
@@ -277,6 +281,7 @@ fn content_events_drive_running_without_turn_start() {
             cwd: "/proj",
             topic: None,
             prompt: "fix the parser",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     );
@@ -329,6 +334,7 @@ fn register_prefers_native_title_then_prompt_then_leaves_it_empty() {
             cwd: "/proj",
             topic: Some("Native title"),
             prompt: "fix the parser",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     );
@@ -346,6 +352,7 @@ fn register_prefers_native_title_then_prompt_then_leaves_it_empty() {
             cwd: "/proj",
             topic: None,
             prompt: "fix the parser",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     );
@@ -365,6 +372,7 @@ fn register_prefers_native_title_then_prompt_then_leaves_it_empty() {
             cwd: "/proj",
             topic: None,
             prompt: "",
+            native_session_id: None,
             kind: ChatRegistrationKind::Silent,
         },
     );
@@ -388,6 +396,7 @@ fn observe_drives_the_state_sequence() {
             cwd: "/proj",
             topic: None,
             prompt: "hello",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     );
@@ -492,6 +501,7 @@ async fn bridge_batches_reach_the_registry() {
             cwd: "/proj",
             topic: None,
             prompt: "hello",
+            native_session_id: None,
             kind: ChatRegistrationKind::Turn,
         },
     );
@@ -512,4 +522,35 @@ async fn bridge_batches_reach_the_registry() {
     // SessionDone → Exited → Stopped（回合结束先回 Ready，再被 Exited 落 Stopped）。
     assert_eq!(registry.snapshot()[0].state, SessionState::Stopped);
     assert_eq!(registry.snapshot()[0].turn_count, 1);
+}
+
+/// chat 会话登记时必须带上 adapter 的原生会话 id。
+///
+/// 侧栏行靠它铸 `conversationIdOf(agentId, nativeSessionId)` —— 「点回来」恢复历史的唯一
+/// 地址。旧实现 chat 行恒为 `None`，于是点任何一条 chat 行都只能得到一张白纸（2026-12 真机）。
+///
+/// 变异验证：把 `ChatRegistration::entry()` 里的 `with_native_session_id` 删掉 → 本用例红。
+#[test]
+fn chat_registration_carries_the_native_session_id() {
+    let registry = fresh_registry();
+    let ws = WorkspaceSession::main("p1");
+    assert!(register_or_engage(
+        &registry,
+        ChatRegistration {
+            session_id: "s1",
+            agent_id: "pi",
+            workspace: &ws,
+            cwd: "/proj",
+            topic: None,
+            prompt: "hello",
+            native_session_id: Some("native-1"),
+            kind: ChatRegistrationKind::Turn,
+        },
+    ));
+
+    assert_eq!(
+        registry.snapshot()[0].native_session_id.as_deref(),
+        Some("native-1"),
+        "chat 行必须携带原生会话 id，否则侧栏无法恢复历史"
+    );
 }

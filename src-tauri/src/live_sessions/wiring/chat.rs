@@ -36,6 +36,12 @@ pub(crate) struct ChatRegistration<'a> {
     pub topic: Option<&'a str>,
     /// 首轮 prompt（新会话的标题素材）。
     pub prompt: &'a str,
+    /// agent 自己的会话 id（adapter 的 `resume_id()`）。
+    ///
+    /// chat 与 terminal 一样需要它：侧栏行给出的 conversation 定位键
+    /// （`conversationIdOf(agentId, nativeSessionId)`）是「点回来恢复历史」的唯一地址。
+    /// 以前 chat 行恒为 `None`，于是那一行只能开一张白纸（2026-12 真机）。
+    pub native_session_id: Option<&'a str>,
     /// 启动形态（登记时的初始可见性 + 已登记会话是否补做 Engage，见 [`ChatRegistrationKind`]）。
     pub kind: ChatRegistrationKind,
 }
@@ -132,6 +138,7 @@ impl ChatRegistration<'_> {
             self.cwd,
         )
         .with_user_input(self.kind.has_user_input())
+        .with_native_session_id(self.native_session_id.map(str::to_string))
     }
 }
 
