@@ -1617,3 +1617,27 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 557: Unify refresh button feedback
+<!-- trellis-session: v=2 fp=08bcab6cffd04c54 -->
+
+**Date**: 2026-12-11
+**Task**: Unify refresh button feedback
+**Branch**: `main`
+
+### Summary
+
+Unified refresh icon buttons through shared RefreshIconButton, added minimum visible feedback leases for fast refreshes, covered Team and Tasks manual refresh paths, and added reuse guard/spec coverage. Full frontend, Rust, and guard test suites passed.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `03cfca9b` | fix(ui): unify refresh button feedback |
+| `010dc494` | chore(guards): enforce shared refresh button usage |
+| `cc7aa5b5` | chore(task): record refresh button implementation plan |
+
+### Status
+
+[OK] **Completed**

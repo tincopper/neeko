@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 556
+- **Total Sessions**: 557
 - **Last Active**: 2026-12-11
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1619 | Active |
+| `journal-10.md` | ~1643 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 557 | 2026-12-11 | Unify refresh button feedback | `03cfca9b`, `010dc494`, `cc7aa5b5` | `main` |
 | 556 | 2026-12-11 | Fix Agent Chat session restore, selection and focus | `56a9565` | `main` |
 | 555 | 2026-12-10 | Agent Chat 会话体验优化 | - | `main` |
 | 554 | 2026-12-09 | Popover placement collapses to one rule; branch panel reuses the shared menu | `c174a484`, `a0998a9d`, `070000c3` | `main` |
