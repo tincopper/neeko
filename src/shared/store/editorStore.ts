@@ -117,6 +117,9 @@ const AGENT_CHAT_DATA_FIELDS: Record<Exclude<keyof AgentChatTabData, 'kind'>, Me
   modelId: 'clear',
   resumeConversationId: 'clear',
   resumeNativeSessionId: 'clear',
+  // 持久来源：恢复成功后仍要保留（否则侧栏重复开页 / 删除认不出活会话）。
+  conversationId: 'keep',
+  sourceSessionId: 'keep',
   composerDoc: 'clear',
   pendingPrompt: 'clear',
   // 队列项全部消费 / 删除后写 `undefined`：留空数组会让 tab data 带上一个
@@ -459,6 +462,12 @@ interface EditorStoreState {
   editorLayout: Record<string, EditorSplitLayout>;
   cursorPosition: { line: number; col: number } | null;
   navigateGoal: NavigateGoal | null;
+  /**
+   * 最近一次主动激活的 tab（键 = tab 空间）。只服务侧栏「当前会话」的仲裁顺序：
+   * 中心与 dock 同时有会话时，被用户点中的那条优先（见 `selectActiveSessionRefs`）。
+   * **不持久化、不保存业务状态快照** —— 布局仍是前台的唯一真源，这里只记「谁刚被点」。
+   */
+  lastTabActivation: { tabKey: string; tabId: string } | null;
 
   /**
    * 新增 tab（构造律 P3）：store 键由 `tab.scope` 内部推导（`tabSpaceKeyOf`），调用方
@@ -612,6 +621,7 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
   editorLayout: {},
   cursorPosition: null,
   navigateGoal: null,
+  lastTabActivation: null,
 
   addTab: (tab, targetGroup) =>
     set((state) => {
@@ -903,6 +913,7 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
 
       if (!existing.tabs.some((t) => t.id === tabId)) return state;
 
+      const activated = { tabKey: projectId, tabId };
       let newEditorLayout = state.editorLayout;
       const layout = state.editorLayout[projectId];
       if (layout) {
@@ -984,7 +995,8 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
       });
 
       // 激活 = 写布局（组激活 / pinned 两分支不变）；空间级与顶层投影字段已删除。
-      return { editorLayout: newEditorLayout };
+      // 同时记下「谁刚被点」—— 侧栏在中心与 dock 都有会话时据此决定高亮哪一行。
+      return { editorLayout: newEditorLayout, lastTabActivation: activated };
     }),
 
   updateTab: (projectId, tabId, partial) =>
@@ -1433,9 +1445,12 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
         activeGroupId: groupId,
       };
 
+      const activatedTabId = newLayout.groups[groupId].activeTabId;
       return {
         // 换 pane 即改「前台」：投影必须跟上，否则仲裁/Cmd+W 仍指向上一个 pane 的 tab。
         editorLayout: { ...state.editorLayout, [tabKey]: newLayout },
+        // 点了另一个 pane = 用户把「当前」转向它的前台 tab（侧栏高亮跟着换）。
+        lastTabActivation: activatedTabId ? { tabKey, tabId: activatedTabId } : null,
       };
     }),
 

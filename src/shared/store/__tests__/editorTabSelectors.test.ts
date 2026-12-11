@@ -372,6 +372,36 @@ describe('selectActiveSessionRefs — 只派生「指定单元」的前台会话
     ]);
   });
 
+  /**
+   * 从侧栏会话行「点回来」的 chat tab 带 `sourceSessionId`（被点的那一行）。
+   * 恢复期间 `sessionId` 还不存在、恢复完成后它又是另一条 Neeko id —— 少这条 ref，
+   * 侧栏那一行永远不会显示选中态。source 放在前面：优先亮用户刚点的那一行。
+   */
+  it('侧栏点回来的 chat tab：sourceSessionId 也计入，且排在 sessionId 之前', () => {
+    const state = stateWithActive({
+      kind: 'agent-chat',
+      agentId: 'pi',
+      sourceSessionId: 'chat-old',
+      sessionId: 'ac-new',
+    });
+    expect(selectActiveSessionRefs(state, SPACE)).toEqual([
+      { workspaceKey: SPACE, kind: 'chat', sessionId: 'chat-old' },
+      { workspaceKey: SPACE, kind: 'chat', sessionId: 'ac-new' },
+    ]);
+  });
+
+  it('接回同一 live 会话（source === sessionId）⇒ 不重复产出', () => {
+    const state = stateWithActive({
+      kind: 'agent-chat',
+      agentId: 'pi',
+      sourceSessionId: 'chat-1',
+      sessionId: 'chat-1',
+    });
+    expect(selectActiveSessionRefs(state, SPACE)).toEqual([
+      { workspaceKey: SPACE, kind: 'chat', sessionId: 'chat-1' },
+    ]);
+  });
+
   it('会话 tab 但还没铸造 id（PTY 未创建）⇒ 不计入（子行也没被高亮）', () => {
     expect(
       selectActiveSessionRefs(stateWithActive({ kind: 'terminal', agentId: null }), SPACE),
@@ -381,6 +411,40 @@ describe('selectActiveSessionRefs — 只派生「指定单元」的前台会话
 
   it('前台是文件 tab ⇒ 不计入（父行保留自己的选中底色）', () => {
     expect(selectActiveSessionRefs(stateWithActive(mkTab('f').data), SPACE)).toEqual([]);
+  });
+
+  /**
+   * 中心与 dock 各有一条会话时（终端在中心、Agent Chat 停靠右栏），
+   * 「刚被点中的那条」才是用户眼里的当前 —— 固定中心优先会让 chat 行永远不亮。
+   *
+   * 变异验证：删掉 `lastTabActivation` 重排 → 本用例红（仍返回中心在前）。
+   */
+  it('最近主动激活的 dock 前台排在中心之前', () => {
+    const layout = createDefaultEditorLayout();
+    const center: Tab = {
+      id: 'term-center',
+      scope: { kind: 'app' },
+      title: 't',
+      data: { kind: 'terminal', agentId: null, ptySessionId: 'pty-center' },
+    };
+    const docked: Tab = {
+      id: 'chat-docked',
+      scope: { kind: 'app' },
+      title: 'c',
+      data: { kind: 'agent-chat', sessionId: 'chat-1' },
+    };
+    layout.groups.left = { tabIds: [center.id], activeTabId: center.id };
+    layout.docked.right = { tabIds: [docked.id], activeTabId: docked.id };
+    const state: EditorTabSpaceState = {
+      tabs: { [SPACE]: { tabs: [center, docked] } },
+      editorLayout: { [SPACE]: layout },
+      lastTabActivation: { tabKey: SPACE, tabId: docked.id },
+    };
+
+    expect(selectActiveSessionRefs(state, SPACE).map((ref) => ref.sessionId)).toEqual([
+      'chat-1',
+      'pty-center',
+    ]);
   });
 
   it('停靠在 dock 宿主前台的会话仍计入（停靠不改「当前会话」这一事实）', () => {

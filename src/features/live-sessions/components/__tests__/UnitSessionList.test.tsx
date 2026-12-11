@@ -68,7 +68,7 @@ beforeEach(() => {
   vi.mocked(liveSessionResumeCommand).mockReset();
   vi.mocked(liveSessionResumeCommand).mockResolvedValue(null);
   __resetTeamListStoreForTests();
-  useEditorStore.setState({ tabs: {}, editorLayout: {} });
+  useEditorStore.setState({ tabs: {}, editorLayout: {}, lastTabActivation: null });
   useWorkspaceStore.setState({ byProject: {} });
   useProjectStore.setState({ activeProjectId: null });
   useLiveSessionsStore.setState({ version: 0, sessions: [], hydratedAt: null });
@@ -243,6 +243,46 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
 
     expect(currentRows().rowA).not.toHaveClass('row-current');
     expect(currentRows().rowB).toHaveClass('row-current');
+  });
+
+  /**
+   * 终端在中心、Agent Chat 停靠右栏：点右栏的 chat tab 后，chat 行必须亮
+   * （固定中心优先会让它永远不亮 —— 2026-12 反馈）。
+   *
+   * 变异验证：让 `activateTab` 不写 `lastTabActivation` → 本用例红。
+   */
+  it('dock 里的 chat 被主动激活 ⇒ 高亮 chat 行，而不是中心的终端行', () => {
+    const layout = createDefaultEditorLayout();
+    const center = terminalTab('tab-center', 'pty-center');
+    const chat: Tab = {
+      id: 'tab-chat',
+      scope: { kind: 'workspace', session: WS },
+      title: 'Agent Chat',
+      data: { kind: 'agent-chat', agentId: 'pi', sessionId: 'chat-1' },
+    };
+    layout.groups.left = { tabIds: [center.id], activeTabId: center.id };
+    layout.docked.right = { tabIds: [chat.id], activeTabId: chat.id };
+    useEditorStore.setState({
+      tabs: { [KEY]: { tabs: [center, chat] } },
+      editorLayout: { [KEY]: layout },
+    });
+    useWorkspaceStore.getState().setActiveWorkspace(WS.projectId, WS.worktreePath, 'dev');
+    useProjectStore.setState({ activeProjectId: WS.projectId });
+    seedSessions(
+      session({ sessionId: 'pty-center', title: '中心会话' }),
+      session({ kind: 'chat', agentId: 'pi', sessionId: 'chat-1', title: '聊天会话' }),
+    );
+
+    renderList(KEY);
+    act(() => {
+      useEditorStore.getState().activateTab(KEY, chat.id);
+    });
+
+    const rows = screen.getAllByRole('listitem');
+    const chatRow = rows.find((row) => within(row).queryByText('聊天会话'));
+    const termRow = rows.find((row) => within(row).queryByText('中心会话'));
+    expect(chatRow).toHaveClass('row-current');
+    expect(termRow).not.toHaveClass('row-current');
   });
 
   it('中心前台与 dock 前台是两条会话时，高亮中心那条（refs 顺序即优先级）', () => {

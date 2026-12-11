@@ -22,6 +22,14 @@ import type { WorkspaceKey } from '@/shared/utils/workspaceRef';
 export interface EditorTabSpaceState {
   tabs: Record<string, ProjectTabs>;
   editorLayout: Record<string, EditorSplitLayout>;
+  /**
+   * 最近一次被用户**主动激活**的 tab（`editorStore.activateTab` / `setActiveGroup` 写入）。
+   *
+   * 为什么需要：中心与 dock 可以同时展示两条会话（终端在中心、Agent Chat 停靠右栏）。
+   * 只看固定顺序（中心优先）会让「刚点在右栏的 chat」永远不亮，而用户眼里它才是当前。
+   * 缺省（旧快照 / 测试）保持中心优先的既有语义。
+   */
+  lastTabActivation?: { tabKey: string; tabId: string } | null;
 }
 
 /**
@@ -216,12 +224,31 @@ export function selectActiveSessionRefs(
   for (const slot of DOCK_SLOTS) {
     candidates.push(selectDockedActiveTab(tabs, layout, slot));
   }
+  // 用户刚刚主动激活的那条排最前（中心 ↔ 右栏切换时，被点的那条才是「当前」）。
+  // 找不到（tab 已关 / 属于别的单元）⇒ 保持稳定的中心优先顺序。
+  const last = state.lastTabActivation;
+  if (last?.tabKey === tabKey) {
+    const index = candidates.findIndex((tab) => tab?.id === last.tabId);
+    if (index > 0) {
+      const [activated] = candidates.splice(index, 1);
+      candidates.unshift(activated);
+    }
+  }
   const refs: SessionRef[] = [];
   for (const tab of candidates) {
     if (!tab) continue;
     const data = tab.data;
-    if (data.kind === 'agent-chat' && data.sessionId) {
-      refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sessionId });
+    if (data.kind === 'agent-chat') {
+      // 从侧栏会话行「点回来」的 tab 携带 `sourceSessionId`（被点的那一行）。
+      // 恢复期间 / 恢复完成后，它才是用户认的「当前会话」—— 少了这条 ref，
+      // 侧栏那一行永远不会亮（选中态消失）。放在 sessionId 之前：同一 tab 上
+      // 两者都命中时，优先亮用户刚点的那一行。
+      if (data.sourceSessionId && data.sourceSessionId !== data.sessionId) {
+        refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sourceSessionId });
+      }
+      if (data.sessionId) {
+        refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sessionId });
+      }
     } else if (data.kind === 'terminal' && data.ptySessionId) {
       refs.push({ workspaceKey: tabKey, kind: 'terminal', sessionId: data.ptySessionId });
     }
