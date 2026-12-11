@@ -806,6 +806,34 @@ expect(relation & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 按钮名是 `New`，调用点的 `getByRole('button', { name: '+ New' })` 必须同步改。
 （本域文案已于 2026-11-03 全部英文化，`新建` → `New`、`撤销` → `Undo`、`删除` → `Delete`。）
 
+#### 刷新按钮：**RefreshIconButton + owner 的 refreshing**
+
+图标式的读刷新入口统一使用 `src/shared/components/RefreshIconButton.tsx`。
+它收敛按钮几何、lucide `RefreshCw`、无障碍名称、禁用态与 `animate-spin`；调用点只负责把
+持有刷新动作的 hook / store 的真实 `loading` / `refreshing` 传给**必填**的 `refreshing` prop。
+组件本身不维护「我是否正在刷新」的 `useState`，避免按钮与数据 owner 出现两份事实（红线 17）。
+
+```tsx
+<RefreshIconButton
+  size="sm"
+  label="Refresh file tree"
+  onRefresh={handleRefresh}
+  refreshing={refreshing}
+/>
+```
+
+- `refreshing` 必填：没有现成状态时，在动作 owner 内使用 `useRefreshAction`；禁止在展示组件
+  里再造一份 busy 状态，也禁止用 `refreshing={false}` 掩盖尚未接线的异步动作。
+- 快速完成的手动刷新仍需有可见反馈：owner 的真实 `loading` 继续负责数据状态；手动点击的
+  `useRefreshAction` 只提供最小可见租约，两者用 OR 合并传入 `refreshing`。不要把租约当成
+  数据完成状态，也不要把它塞回共享展示组件。
+- `label` 是图标按钮的可访问名称；图标自身 `aria-hidden`，`title` 默认复用 `label`。
+  共享组件提供 `xs` / `sm` / `md` 三档几何，调用点不再手写 `RefreshCw` 与按钮 padding。
+- 只统一「重新读取当前视图数据」：`refresh` / `reload` / `retry` 都可接入；写操作
+  `sync` / `re-sync`、进程或服务器 `restart`、带可见文字的按钮、菜单项不接入。
+- 护栏 `check_refresh_button_reuse` 扫描生产 TSX，防止图标式刷新入口重新直接渲染
+  `RefreshCw` / `RotateCw`。它不判 sync / restart，因为那两种语义刻意不属于刷新组件。
+
 #### 列头：**圆点 + 名字 + 数字 pill**
 
 参考图是「● 待开始 10」。三元素分工：圆点=扫视锚点（列头是一行小字，纯文字扫得很慢）、

@@ -794,6 +794,29 @@
         }
       ],
       "red_line": null
+    },
+    {
+      "id": "refresh-icon-button-single-source",
+      "title": "图标式读刷新入口统一复用 RefreshIconButton",
+      "tier": "guard",
+      "enforcement": [
+        {
+          "kind": "guard",
+          "ref": "check_refresh_button_reuse",
+          "note": "生产 TSX 中带 Refresh/Reload 命名的 button/Button 不得直接渲染 RefreshCw/RotateCw；sync / restart / 文字按钮刻意排除"
+        },
+        {
+          "kind": "test",
+          "ref": "tools/guards/tests/test_check_refresh_button_reuse.py",
+          "note": "正例、手搓 RefreshCw/RotateCw 反例、sync/restart 排除、空扫描集 ERROR"
+        },
+        {
+          "kind": "type",
+          "ref": "src/shared/components/RefreshIconButton.tsx",
+          "note": "共享入口的 refreshing / onRefresh / label 均为必填，调用点不能省略在飞状态"
+        }
+      ],
+      "red_line": null
     }
   ]
 }
