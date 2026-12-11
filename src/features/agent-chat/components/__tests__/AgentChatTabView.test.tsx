@@ -148,9 +148,11 @@ const editorMock = vi.hoisted(() => {
 });
 
 vi.mock('@/shared/store/editorStore', () => ({
-  useEditorStore: {
+  // Composer 用 `useEditorStore((s) => s.lastTabActivation)` 订阅激活焦点；
+  // 本文件只注入 `getState` 是不够的 —— 返回 null = 未激活，聚焦逻辑不介入。
+  useEditorStore: Object.assign(() => null, {
     getState: vi.fn(() => editorMock),
-  },
+  }),
 }));
 
 // 捕获 listen 注册的 handler，用于向组件注入 StreamEvent。

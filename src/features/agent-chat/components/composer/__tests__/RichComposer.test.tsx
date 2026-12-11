@@ -64,7 +64,7 @@ function pressEnter(init: Partial<KeyboardEvent> = {}) {
 
 describe('RichComposer', () => {
   beforeEach(() => {
-    useEditorStore.setState({ tabs: {}, editorLayout: {} });
+    useEditorStore.setState({ tabs: {}, editorLayout: {}, lastTabActivation: null });
   });
 
   it('输入文本写入 tab data（真 store 读回）', () => {
@@ -75,6 +75,32 @@ describe('RichComposer', () => {
     const content = composerDocOf()?.content?.[0]?.content;
     expect(content?.[0]?.type).toBe('text');
     expect(content?.[0]?.text).toBe('hello');
+  });
+
+  /**
+   * 切到本 tab（`lastTabActivation` 命中）必须把键盘焦点交给 composer：
+   * 否则终端 ↔ chat 切换后要先点一下输入框才能打字。
+   *
+   * 变异验证：删掉 RichComposer 里的 focus effect → 本用例红。
+   */
+  it('activates the composer caret when this tab is the active one', async () => {
+    seedChatTab();
+    useEditorStore.setState({ lastTabActivation: { tabKey: SPACE, tabId: 'tc1' } });
+    renderComposer();
+
+    await vi.waitFor(() => {
+      expect(screen.getByRole('textbox')).toHaveFocus();
+    });
+  });
+
+  /** 激活的是别的 tab（或 pinned 面板常驻）时不得抢焦点。 */
+  it('does not steal focus when another tab is active', async () => {
+    seedChatTab();
+    useEditorStore.setState({ lastTabActivation: { tabKey: SPACE, tabId: 'other' } });
+    renderComposer();
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole('textbox')).not.toHaveFocus();
   });
 
   it('Enter 发送序列化文本并清空编辑器', () => {

@@ -138,6 +138,22 @@ function TerminalView({ paneId, tabSpaceKey, remoteConfig }: TerminalViewProps) 
     } as Partial<TerminalTabData>);
   }, [tabSpaceKey, activeTabId]);
 
+  /**
+   * 切到本终端 tab 时把键盘焦点（光标）交给 xterm —— 与 composer 的激活聚焦对称。
+   *
+   * 已经挂在屏幕上的终端（分屏 / pinned / 中心与右栏同时可见）不会走 attach 的首次
+   * `term.focus()`；少了这条，「从 chat 切回终端」时光标还留在 composer 里，要再点一下
+   * 终端才能输入。
+   */
+  const lastTabActivation = useEditorStore((s) => s.lastTabActivation);
+  useEffect(() => {
+    if (!strategy || !tabSpaceKey || !activeTabId) return;
+    if (lastTabActivation?.tabKey !== tabSpaceKey || lastTabActivation.tabId !== activeTabId) {
+      return;
+    }
+    strategy.cache.get(strategy.cacheKey)?.term.focus();
+  }, [activeTabId, lastTabActivation, strategy, tabSpaceKey]);
+
   if (!strategy) return null;
 
   return (

@@ -169,6 +169,22 @@ function RichComposer({
     }
   }, [editor, tabKey, tabId, legacyInput]);
 
+  /**
+   * 切到本 tab 时把键盘焦点（光标）交给 composer —— 与终端 tab 的 `term.focus()`
+   * 对齐：不然从左栏点回来 / 从终端 tab 切过来，键盘还留在原处，得先点一下输入框
+   * 才能打字。只认 `lastTabActivation`（用户真正点了这条 tab），pinned 面板常驻挂载，
+   * 不能因为「一直在屏幕上」就抢走终端里的输入。
+   */
+  const lastTabActivation = useEditorStore((s) => s.lastTabActivation);
+  useEffect(() => {
+    if (!editor) return;
+    if (lastTabActivation?.tabKey !== tabKey || lastTabActivation.tabId !== tabId) return;
+    const raf = requestAnimationFrame(() => {
+      if (!editor.isDestroyed) editor.commands.focus('end');
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editor, lastTabActivation, tabKey, tabId]);
+
   // 草稿按 tab 持久化：只出不进。这里永不 setContent —— 回环测试断言
   // 「恢复之后 setContent 全程调用次数 = 1」钉住该不变量。
   useEffect(() => {
