@@ -2709,8 +2709,8 @@ useStagePlan(): { plan; loading }
 
 | 规则 | 语义 | 使用者 |
 | --- | --- | --- |
-| `keep` | `undefined` 读作「这次不更新」 | `terminal`（挂载键 / 恢复标记） |
-| `clear` | 显式 `undefined` 也是写入（清除） | `agent-chat`（切 agent 丢模型、恢复标记一次性消费） |
+| `keep` | `undefined` 读作「这次不更新」 | `terminal`（挂载键 / 恢复标记）；`agent-chat` 的**持久来源** `conversationId` / `sourceSessionId` |
+| `clear` | 显式 `undefined` 也是写入（清除） | `agent-chat`（切 agent 丢模型、`resume*` 恢复标记一次性消费） |
 
 `file` 混用两种规则（必填字段 keep、可选字段 clear），尚未纳入字段表 —— 改它要逐字段给 rule。
 
@@ -3593,6 +3593,69 @@ running/awaitingApproval → `setStreaming(true)`。
 
 **已知限制**：视图不可见期间到达的流式事件没有监听者，重挂载后无法回放那段输出；
 不为此新增全局事件缓冲层。
+
+### 打开历史会话是幂等的（2026-12）
+
+`resumeConversationId` / `resumeNativeSessionId` 是**一次性恢复目标**，绑定成功后必须清空
+（否则重挂载会再恢复一次）。因此「这条历史会话已经开着」不能只看它们，否则恢复完成后再点
+一次侧栏就又建一页、同一原生会话被 resume 多次。
+
+两个**持久来源**字段（均为 `keep`，永不清理）：
+
+| 字段 | 写入点 | 用途 |
+| --- | --- | --- |
+| `AgentChatTabData.conversationId` | 历史会话 → Agent Chat 的入口（`openAgentChatTab` 的 data 补丁） | 恢复完成后仍能认出来源：点击去重 + 删除保护 |
+| `AgentChatTabData.sourceSessionId` | 侧栏会话行 `recreateSessionTab`（chat 已结束 ⇒ 新空 tab） | 空 tab 在首轮消息前没有 `sessionId`，靠它让下一次点击回到同一页 |
+
+契约：
+
+-「Open in Agent Chat」先在**当前 tab 空间**找可复用的 tab，命中就 `activateTab`，不新建；
+  找不到才创建（创建时同时写 `conversationId` 与 `resume*`）。复用条件两条：
+  ① `resumeConversationId` 命中（恢复中 / 待重试）；② 持久 `conversationId` 命中**且**
+  该 tab 的 `sessionId` 仍在 live 快照里（`kind:'chat'` + `isLiveSession`）。
+  只看持久字段会把重启前残留的旧 tab 当成「还开着」—— 它既没有历史也不能续写，
+  那种情况必须新建并重新走恢复目标。
+- chat 会话已结束 → `planSessionActivation` 优先匹配 `sourceSessionId`（仅本行），
+  再 `recreate`；`sourceSessionId` **不参与**续写身份（空 tab 的新会话仍由后端铸造 id）。
+- **前提：chat 行必须带 `nativeSessionId`**（后端契约见
+  `backend/agent-chat-transports.md`「chat 会话同样必须在登记时携带原生 id」）。没有它，
+  `chatRestoreIdentity` 返回 `null`，前端只能开白纸 —— 旧版落库的 chat 行无法回填，
+  这是能力边界（新会话开始即带 id）。
+- 左栏会话行**重建 = 回到那次对话**（2026-12）：`recreateSessionTab` 对已结束 / 未知
+  状态的 chat 写 `conversationId + resumeConversationId + resumeNativeSessionId`
+  （`conversationIdOf(agentId, nativeSessionId)`），由 `useChatRestore` 自动拉历史 + resume；
+  进程仍活着（`ready` / `isBusySession`）则写 `sessionId` 接回同一会话，不另开、不 resume。
+  没有 `nativeSessionId` 时才退回空 tab。
+- **旧空 tab 要原地升级，不是再建一条**：修复前留下的重建 tab 只有 `sourceSessionId`
+  （有的还绑着一条无关的 silent 会话 id）。`planSessionActivation` 对它返回 `restore`，
+  `useActivateSession` 把恢复目标补写进**同一条** tab 再激活（不新建、不丢草稿）。
+  只有「已绑定来源」——有 `resume*` / 持久 `conversationId` / `sessionId === 来源 id`——
+  才直接 `activate`。
+- **选中态看 `sourceSessionId`**：`selectActiveSessionRefs` 对带来源标记的 chat tab 额外产出
+  一条 ref（排在 `sessionId` 之前，两者相等时去重）。少了它，恢复期间（尚无 `sessionId`）
+  与恢复完成后（`sessionId` 是新的 Neeko id）侧栏被点的那一行都不会亮。
+- **高亮取「最近主动激活」的 tab**：中心与 dock 可同时展示两条会话（默认布局就是终端在中心、
+  Agent Chat 停靠右栏）。固定「中心优先」会让刚点在右栏的 chat 永不点亮。
+  `editorStore.lastTabActivation`（`activateTab` / `setActiveGroup` 写入，不持久化）让
+  `selectActiveSessionRefs` 把被点的那条排到最前；缺省（旧快照）仍是中心优先。
+- **焦点跟随激活**：`lastTabActivation` 也是「光标跟过去」的唯一信号 ——
+  terminal 在被激活时 `term.focus()`（已挂载的分屏 / pinned 终端不会走 attach 的首次聚焦），
+  Agent Chat 在被激活时 `composer.focus('end')`。pinned 面板常驻挂载，**只在它是激活目标时**
+  聚焦，不得因为「一直在屏幕上」抢走另一侧的输入焦点。
+- **History 行也是幂等的**：整行点击（只读查看器）按
+  `conversationViewerTabRefs` 在当前空间复用同一条 tab；每次点击都新建会让
+  「点 A → 点 B → 再点 A」得到三份 A（用户说的「不能切换」）。行内
+  「Open in Agent Chat」/ Resume 也必须先把 `activeId` 指向该行，否则入口点了没有选中态。
+- **索引未命中要补扫一次**：左栏入口的会话可能从未被 History 扫描过，
+  `getConversationMessages` 会报 not found in cache。`useChatRestore.restoreConversation`
+  在历史读取失败时先 `scanConversations(agentId, projectId)` 再重试一次；第二次仍失败
+  才上报原错误（不 resume、不 bind、target 保留）。
+- `conversationInUse` 的四条匹配（`resumeConversationId` / `resumeNativeSessionId` /
+  `conversationId` / `sessionId`）必须同源：删除保护与关闭 tab 用同一判据。
+
+回归：`ConversationsPanelWrapper.wiring.test.tsx`（连点两次仍只有一条 tab）、
+`sessionActivationPlan.test.ts`（重建 tab 再点只激活 / 别的行不认领）、
+`sessionTabFactory.test.ts`（重建写入来源标记）、`conversationInUse.test.ts`（持久来源参与判定）。
 
 ### prompt 队列（per-tab，tab data 是事实源）
 

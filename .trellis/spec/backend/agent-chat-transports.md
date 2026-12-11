@@ -414,6 +414,24 @@ live_session_resume_command(session_id)   ← 前端点击时调一次
 4. **`taskCommand` 是完整命令行**：一旦设置，`TerminalViewBase` 会跳过自动拉起 agent
    直接执行它（`if (tabAgentId && !taskCommand)`）。
 
+#### chat 会话同样必须在登记时携带原生 id（2026-12）
+
+`wiring::chat::ChatRegistration` 以前只登记标题与可见性，`native_session_id` 恒为 `None`。
+后果是侧栏的 **chat 行无法铸出 conversation 定位键**（`conversationIdOf(agentId, nativeId)`）：
+点它只能开一张白纸，既拉不到历史也不能续写。前端再多的恢复逻辑都救不回来 —— 地址后端没给。
+
+契约：
+
+- adapter 的 `resume_id()` 在握手/创建后即已知（pi = `get_state.sessionId`；opencode / acp /
+  deepseek = 各自 resume 句柄）。`spawn_session_pipeline` 必须在把 `session` **移交给事件泵
+  之前**取一次，随 `ChatRegistration` 一起写进 `SessionEntry`。
+- `ChatRegistration::entry()` 的 `with_native_session_id` 是 chat 行 native id 的**唯一写入点**；
+  空 id 不写（与 hook 路径的「不知道 ≠ 不支持」同口径）。
+- 登录路径仍然只认「确定答案」：`None` 表示这条 chat 行没有可恢复地址，前端按空 tab 处理，
+  不得用标题 / 时间做模糊匹配。
+- 历史遗留的 chat 行（本修复前落库）没有 native id，也**无法回填**（transcript 里没有 Neeko
+  session id）—— 这是一个真实的能力边界，不是可修的 bug。新会话开始即带 id。
+
 #### OSC 标题来源：恢复，因为判据补上了
 
 `term.onTitleChange`（OSC 0/2）曾因 `π`（pi 的品牌字形）覆盖用户首条输入而**整条来源被删**。
