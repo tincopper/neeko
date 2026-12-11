@@ -1,6 +1,6 @@
-import { RefreshCw } from 'lucide-react';
 import React, { useCallback } from 'react';
 
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import type { TeamList, TeamRef } from '@/shared/types/team';
 
 import ErrorNotice from './ErrorNotice';
@@ -47,8 +47,12 @@ interface TeamListSectionProps {
    * 删失败要靠用户改主意（先关闭 / 换一个队）。
    */
   deleteError: string | null;
-  /** 重拉一次（错误块里的「重试」与右上角的「刷新」是同一个动作）。 */
+  /** 错误块里的重试，使用数据 owner 的原始动作。 */
   onRetry: () => void;
+  /** 右上角手动刷新入口，带最小可见反馈租约。 */
+  onRefresh: () => void;
+  /** owner loading 或手动反馈租约任一在飞。 */
+  refreshing: boolean;
   /** 打开 / 只读查看某个团队。 */
   onOpen: (teamId: string) => void;
   /** 请求关闭某个团队（二次确认由宿主弹）。 */
@@ -68,6 +72,8 @@ const TeamListSection: React.FC<TeamListSectionProps> = React.memo(
     error,
     deleteError,
     onRetry,
+    onRefresh,
+    refreshing,
     onOpen,
     onRequestClose,
     onRequestDelete,
@@ -98,15 +104,12 @@ const TeamListSection: React.FC<TeamListSectionProps> = React.memo(
                 已经挤着「N total」的窄表头里要占 50px 以上，而它是最低频的入口。几何与
                 `TeamBoardCenterView` 头部的刷新键同一套（`grid size-7` + 13px 图标），
                 可访问名仍由 `aria-label` 给出 —— 图标按钮**必须**有它，否则读屏只剩「按钮」。 */}
-            <button
-              type="button"
-              onClick={retry}
-              aria-label="Reload team list"
-              title="Reload team list"
-              className="grid size-7 shrink-0 place-items-center rounded-md text-text-secondary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-            >
-              <RefreshCw size={13} aria-hidden="true" />
-            </button>
+            <RefreshIconButton
+              size="md"
+              label="Reload team list"
+              onRefresh={onRefresh}
+              refreshing={refreshing}
+            />
           </div>
         </header>
 

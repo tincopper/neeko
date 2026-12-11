@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { readFileContent } from '@/features/file/api/fileApi';
 import { useFileChangedEvent } from '@/features/git';
 import { Globe, RefreshCw } from '@/shared/components/icons';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { FileChangedEvent } from '@/shared/types';
@@ -157,13 +158,12 @@ function HtmlPreview({ projectId, filePath, fileName }: HtmlPreviewProps) {
           <Globe size={12} className="text-text-secondary" />
           <span className="text-[var(--font-size)] text-text-secondary truncate">{fileName}</span>
           <div className="flex-1" />
-          <button
-            className="px-2 py-1 text-[var(--font-size)] rounded hover:bg-bg-hover text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1"
-            onClick={handleRefresh}
-            title="Refresh preview"
-          >
-            <RefreshCw size={12} />
-          </button>
+          <RefreshIconButton
+            size="sm"
+            label="Refresh preview"
+            onRefresh={handleRefresh}
+            refreshing={isLoading}
+          />
         </div>
         <div className="flex-1 flex items-center justify-center">
           <div className="text-center text-text-secondary">
@@ -192,13 +192,12 @@ function HtmlPreview({ projectId, filePath, fileName }: HtmlPreviewProps) {
         <span className="text-[var(--font-size)] text-text-secondary truncate">{fileName}</span>
         {isLoading && <RefreshCw size={10} className="animate-spin text-text-secondary" />}
         <div className="flex-1" />
-        <button
-          className="px-2 py-1 text-[var(--font-size)] rounded hover:bg-bg-hover text-text-secondary hover:text-text-primary transition-colors flex items-center gap-1"
-          onClick={handleRefresh}
-          title="Refresh preview"
-        >
-          <RefreshCw size={12} />
-        </button>
+        <RefreshIconButton
+          size="sm"
+          label="Refresh preview"
+          onRefresh={handleRefresh}
+          refreshing={isLoading}
+        />
       </div>
 
       {/* Preview iframe */}

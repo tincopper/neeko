@@ -32,6 +32,7 @@ const BASE_PROPS: React.ComponentProps<typeof TasksPanelHeader> = {
   search: '',
   onSearchChange: vi.fn(),
   onRefresh: vi.fn(),
+  refreshing: false,
   onNew: vi.fn(),
   githubEnabled: false,
   githubAvailability: 'ready',

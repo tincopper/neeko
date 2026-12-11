@@ -120,6 +120,7 @@ const baseProps = {
   activeFilePath: null,
   onSelectFile: vi.fn(),
   onRefresh: vi.fn(),
+  refreshing: false,
   owner: OWNER,
   // 默认 loader：动态从注入的 fab 读（各用例覆写 state 前先 seedDirs）
   makeDirLoader: (dirPath: string) => () =>

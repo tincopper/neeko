@@ -6,10 +6,10 @@ import {
   GitBranch,
   ArrowDown,
   ArrowUp,
-  RefreshCw,
   FolderGit2,
   CloudDownload,
 } from '@/shared/components/icons';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import type { GitInfo, AheadBehind } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -208,14 +208,7 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
       </div>
 
       <div className="flex items-center gap-0.5 shrink-0">
-        <button
-          className="p-1 rounded text-text-muted hover:text-accent-blue hover:bg-bg-hover transition-colors duration-100"
-          title="Refresh"
-          onClick={onRefresh}
-          disabled={loading}
-        >
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-        </button>
+        <RefreshIconButton size="sm" label="Refresh" onRefresh={onRefresh} refreshing={loading} />
       </div>
     </div>
   );

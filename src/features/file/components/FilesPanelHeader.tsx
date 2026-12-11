@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { ChevronsDownUp, Crosshair } from '@/shared/components/icons';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 
 interface FilesPanelHeaderProps {
   projectName: string | null;
@@ -15,6 +16,7 @@ interface FilesPanelHeaderProps {
   /** 是否有可折叠的已展开目录 */
   canCollapse: boolean;
   onRefresh: () => void;
+  refreshing: boolean;
   /** 定位当前编辑器 file tab 到文件树（刷新按钮左侧）。未提供则不渲染。 */
   onLocateFile?: () => void;
   /** 当前是否有 file tab 打开（无则按钮置灰） */
@@ -37,6 +39,7 @@ function FilesPanelHeader({
   onCollapseAll,
   canCollapse,
   onRefresh,
+  refreshing,
   onLocateFile,
   canLocateFile = false,
 }: FilesPanelHeaderProps) {
@@ -114,27 +117,12 @@ function FilesPanelHeader({
               <Crosshair size={14} />
             </button>
           )}
-          <button
-            className="p-1 rounded hover:bg-bg-hover text-text-secondary hover:text-text-primary transition-colors"
-            onClick={onRefresh}
-            title="Refresh file tree"
-          >
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21.5 2v6h-6" />
-              <path d="M2.5 22v-6h6" />
-              <path d="M2 11.5a10 10 0 0 1 18.8-4.3" />
-              <path d="M22 12.5a10 10 0 0 1-18.8 4.2" />
-            </svg>
-          </button>
+          <RefreshIconButton
+            size="sm"
+            label="Refresh file tree"
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+          />
         </div>
       </div>
       {/* 路径独占一行，避免被按钮遮挡 */}

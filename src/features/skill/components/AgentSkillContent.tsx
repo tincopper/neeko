@@ -8,7 +8,6 @@ import {
   List,
   Loader2,
   Plus,
-  RefreshCw,
   Search,
   Store,
   Terminal,
@@ -27,6 +26,7 @@ import {
 import { useSkillStore } from '@/features/skill/store';
 import { cn } from '@/lib/utils';
 import DeleteConfirmDialog from '@/shared/components/DeleteConfirmDialog';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { AgentDiskSkill, ManagedSkillDto } from '@/shared/types';
 import { Button } from '@/ui';
@@ -515,16 +515,12 @@ const AgentSkillContent: React.FC<AgentSkillContentProps> = React.memo(({ setDia
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0 ml-auto">
-            <button
-              type="button"
-              onClick={() => void reload({ silent: true })}
-              disabled={refreshing}
-              title="Refresh"
-              aria-label="Refresh agent skills"
-              className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover disabled:opacity-50"
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
-            </button>
+            <RefreshIconButton
+              size="sm"
+              label="Refresh agent skills"
+              onRefresh={() => void reload({ silent: true })}
+              refreshing={refreshing}
+            />
             <button
               type="button"
               onClick={() => setViewMode('grid')}

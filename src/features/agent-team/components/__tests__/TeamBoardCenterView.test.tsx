@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -17,6 +17,8 @@ import TeamBoardCenterView from '../TeamBoardCenterView';
  * 2. **缩放单一持有者**：`zoom` + `onZoomChange` 一起传给图，于是 wheel 与 `+/-/重置` 按钮
  *    写的是同一个 zoom state。只断言「传了 prop」会漏掉「传了但没接上」的静默退化。
  */
+const teamStore = vi.hoisted(() => ({ openTeam: vi.fn(), refresh: vi.fn() }));
+
 vi.mock('../../hooks/useTeamPanel', () => ({
   useTeamPanel: () => ({
     teamId: 'tm_1',
@@ -26,8 +28,7 @@ vi.mock('../../hooks/useTeamPanel', () => ({
   }),
 }));
 vi.mock('../../store/teamStore', () => ({
-  useTeamStore: (selector: (s: unknown) => unknown) =>
-    selector({ openTeam: vi.fn(), refresh: vi.fn() }),
+  useTeamStore: (selector: (s: unknown) => unknown) => selector(teamStore),
 }));
 vi.mock('../../hooks/useTeamTaskTab', () => ({
   useTeamTaskTab: () => ({ openTaskTab: vi.fn() }),
@@ -56,6 +57,39 @@ function isFlowRendered(): boolean {
 }
 
 describe('TeamBoardCenterView — 分配图缩放接线', () => {
+  beforeEach(() => {
+    teamStore.openTeam.mockReset();
+    teamStore.refresh.mockReset();
+  });
+
+  it('手动刷新在快速完成后保持 300ms 的按钮反馈租约', async () => {
+    teamStore.refresh.mockResolvedValue(undefined);
+    vi.useFakeTimers();
+    try {
+      renderTab('board');
+      const button = screen.getByRole('button', { name: 'Reload team snapshot' });
+      fireEvent.click(button);
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('refresh-icon')).toHaveClass('animate-spin');
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('refresh-icon')).toHaveClass('animate-spin');
+
+      vi.advanceTimersByTime(299);
+      expect(button).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(button).toBeEnabled();
+      expect(within(button).getByTestId('refresh-icon')).not.toHaveClass('animate-spin');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('wheel 上滚经 onZoomChange 更新百分比（受控，非图内部另存一份）', () => {
     renderTab('flow');
     expect(screen.getByText('100%')).toBeInTheDocument();

@@ -84,6 +84,7 @@ const WorkItemRunList: React.FC<WorkItemRunListProps> = React.memo(
               tabOpen={record.ref.kind === 'session' && openTabIds.has(record.ref.id)}
               teamTarget={teamTargets[record.id]?.target ?? null}
               now={now}
+              refreshing={loading}
               onRefresh={onRefresh}
               onOpen={onOpen}
               onOpenTeam={onOpenTeam}

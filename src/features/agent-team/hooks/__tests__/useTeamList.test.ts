@@ -135,14 +135,30 @@ describe('useTeamList — 列表的失效源', () => {
     expect(countCalls('team_list')).toBe(2);
   });
 
-  it('手动刷新（列表页的「刷新」按钮）随时可重取，不依赖错误状态', async () => {
+  it('公开 reload 保持同步 void 契约，同时仍会触发手动刷新', async () => {
     const { result } = renderHook(() => useTeamList());
     await flush(0);
 
-    act(() => result.current.reload());
+    let returnValue: void;
+    act(() => {
+      returnValue = result.current.reload();
+    });
+    expect(returnValue).toBeUndefined();
     await flush(0);
 
     expect(countCalls('team_list')).toBe(2);
+  });
+
+  it('reloadAsync 可等待手动刷新完成', async () => {
+    const { result } = renderHook(() => useTeamList());
+    await flush(0);
+
+    await act(async () => {
+      await result.current.reloadAsync();
+    });
+
+    expect(countCalls('team_list')).toBe(2);
+    expect(result.current.loading).toBe(false);
   });
 
   it('卸载后不再重取（闩：卸载时排队中的窗口也不会落地）', async () => {

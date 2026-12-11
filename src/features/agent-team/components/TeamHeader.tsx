@@ -83,6 +83,7 @@ interface TeamHeaderProps {
    */
   onRenameTeam?: (name: string) => void;
   onRefresh: () => void;
+  refreshing: boolean;
   /** 回列表视图（**不清** store）。 */
   onBack: () => void;
   onRequestClose: () => void;
@@ -97,6 +98,7 @@ const TeamHeader: React.FC<TeamHeaderProps> = React.memo(
     onResumeTeam,
     onRenameTeam,
     onRefresh,
+    refreshing,
     onBack,
     onRequestClose,
   }) => {
@@ -164,6 +166,7 @@ const TeamHeader: React.FC<TeamHeaderProps> = React.memo(
             // 「改名」与双击共用**同一个** handler（不产生第二个编辑态来源）
             onRename={onRenameTeam === undefined ? undefined : handleStartRename}
             onRefresh={onRefresh}
+            refreshing={refreshing}
             onResumeTeam={onResumeTeam}
             onRequestClose={onRequestClose}
           />

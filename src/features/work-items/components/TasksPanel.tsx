@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 
+import { useRefreshAction } from '@/shared/hooks/useRefreshAction';
 import { useToast } from '@/shared/hooks/useToast';
 import { Island } from '@/ui/Island';
 
@@ -100,6 +101,9 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
       linear,
     } = useTaskFeed(projectId, repoLabel, isGitlabWorkspace);
     const { plan, loading: planLoading } = useStagePlan();
+    const { busy: manualRefreshBusy, onRefresh: refreshManually } = useRefreshAction(async () =>
+      refreshFeed(),
+    );
     const { toast, showToast } = useToast();
 
     // 视图的初值来自持久化的偏好（读不到 / 存储不可用时 `viewPreference` 自己回落 `board`）。
@@ -195,7 +199,8 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
             onSelectView={handleSelectView}
             search={search}
             onSearchChange={setSearch}
-            onRefresh={refreshFeed}
+            onRefresh={refreshManually}
+            refreshing={loading || manualRefreshBusy}
             onNew={handleNew}
             githubEnabled={github.enabled}
             githubAvailability={github.availability}

@@ -29,6 +29,7 @@ function renderHeader(overrides: Partial<React.ComponentProps<typeof TeamHeader>
     resuming: false,
     onRenameTeam,
     onRefresh: vi.fn(),
+    refreshing: false,
     onBack: vi.fn(),
     onRequestClose: vi.fn(),
     ...overrides,

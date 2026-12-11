@@ -1,4 +1,4 @@
-import { LayoutGrid, List, Plus, RefreshCw, Search } from 'lucide-react';
+import { LayoutGrid, List, Plus, Search } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -8,6 +8,7 @@ import {
 } from '@/features/library/api/libraryApi';
 import { useMcpStore } from '@/features/library/store/mcpStore';
 import { cn } from '@/lib/utils';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useScrollMemory } from '@/shared/hooks/useScrollMemory';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -55,7 +56,6 @@ const McpAgentContent: React.FC<McpAgentContentProps> = React.memo(({ agentId })
       setLoading(false);
     }
   }, [agentId, activeProjectId]);
-
   useEffect(() => {
     void refreshDeployed();
   }, [refreshDeployed]);
@@ -156,14 +156,12 @@ const McpAgentContent: React.FC<McpAgentContentProps> = React.memo(({ agentId })
           />
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => void refreshDeployed()}
-            className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover"
-            title="Refresh"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
+          <RefreshIconButton
+            size="sm"
+            label="Refresh"
+            onRefresh={() => void refreshDeployed()}
+            refreshing={loading}
+          />
           <button
             type="button"
             onClick={() => setViewMode('grid')}

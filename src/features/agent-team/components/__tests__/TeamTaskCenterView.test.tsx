@@ -1,5 +1,5 @@
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -131,6 +131,48 @@ describe('TeamTaskCenterView — 线上载荷', () => {
     renderView();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+  });
+
+  it('手动重新读取在快速完成后保持 300ms 的按钮反馈租约', async () => {
+    let detailLoads = 0;
+    let resolveReload!: (detail: TaskDetail) => void;
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd !== 'team_task_detail') return undefined;
+      detailLoads += 1;
+      if (detailLoads === 1) return wireTaskDetail() as unknown as TaskDetail;
+      return new Promise((resolve) => {
+        resolveReload = resolve;
+      });
+    });
+    renderView();
+    await screen.findByRole('heading', { name: '派活正文' });
+
+    vi.useFakeTimers();
+    try {
+      const button = screen.getByRole('button', { name: 'Reload task details' });
+      fireEvent.click(button);
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('refresh-icon')).toHaveClass('animate-spin');
+
+      await act(async () => {
+        resolveReload(wireTaskDetail() as unknown as TaskDetail);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('refresh-icon')).toHaveClass('animate-spin');
+
+      act(() => vi.advanceTimersByTime(299));
+      expect(button).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(button).toBeEnabled();
+      expect(within(button).getByTestId('refresh-icon')).not.toHaveClass('animate-spin');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('重新读取：再发一次 team_task_detail（错误路径也能重试成功）', async () => {

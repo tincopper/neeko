@@ -16,6 +16,7 @@ function renderHeader(props: Partial<React.ComponentProps<typeof FilesPanelHeade
       onCollapseAll={() => {}}
       canCollapse={false}
       onRefresh={() => {}}
+      refreshing={false}
       {...props}
     />,
   );

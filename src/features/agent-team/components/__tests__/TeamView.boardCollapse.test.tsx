@@ -43,6 +43,7 @@ function renderView(snapshot = SNAPSHOT): void {
       closing={false}
       resuming={false}
       onRefresh={vi.fn()}
+      refreshing={false}
       onBack={vi.fn()}
       onRequestClose={vi.fn()}
       onOpenTerminal={vi.fn()}

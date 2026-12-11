@@ -1,6 +1,6 @@
-import { RefreshCw } from 'lucide-react';
 import React, { useCallback, useMemo, useState } from 'react';
 
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useActiveWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
@@ -232,16 +232,12 @@ const WorkItemRunsSection: React.FC<WorkItemRunsSectionProps> = React.memo(
               <span className="ml-1 font-normal text-text-muted">({displayRuns.length})</span>
             )}
           </h4>
-          <button
-            type="button"
-            onClick={handleReload}
-            aria-label="Refresh runs"
-            // 图标用 lucide（不是字符 `↻`）：字符图标不跟字号、部分字体下渲染成方块，
-            // 且全仓其余刷新按钮都是 `RefreshCw`。尺寸与 `TasksPanelHeader` 同档。
-            className="inline-flex size-6 items-center justify-center rounded text-meta text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-          >
-            <RefreshCw aria-hidden="true" className="size-3" />
-          </button>
+          <RefreshIconButton
+            size="sm"
+            label="Refresh runs"
+            onRefresh={handleReload}
+            refreshing={loading}
+          />
         </header>
 
         {/* 一次性提示：hooks 关着且没问过时，解释「为什么读不到会话」并给一次选择。 */}

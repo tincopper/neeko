@@ -1,7 +1,7 @@
 import React from 'react';
 
-import { cn } from '@/lib/utils';
-import { SearchIcon, RefreshCw } from '@/shared/components/icons';
+import { SearchIcon } from '@/shared/components/icons';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 
 interface LogToolbarProps {
   searchQuery: string;
@@ -40,18 +40,7 @@ const LogToolbar: React.FC<LogToolbarProps> = ({
           ✕
         </button>
       ) : null}
-      <button
-        type="button"
-        className={cn(
-          'p-0.5 rounded text-text-muted hover:text-accent-blue hover:bg-bg-hover transition-colors duration-100',
-          loading && 'animate-spin',
-        )}
-        title="Refresh"
-        onClick={onRefresh}
-        disabled={loading}
-      >
-        <RefreshCw size={12} />
-      </button>
+      <RefreshIconButton size="xs" label="Refresh" onRefresh={onRefresh} refreshing={loading} />
     </div>
   );
 };

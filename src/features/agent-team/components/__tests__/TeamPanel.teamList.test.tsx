@@ -326,6 +326,52 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
     expect(countCalls('team_list')).toBe(2);
   });
 
+  it('列表手动刷新在请求期间禁用，并在快速完成后保持 300ms 可见', async () => {
+    let refreshPending = false;
+    let resolveRefresh!: () => void;
+    mockInvoke.mockImplementation(async (cmd) => {
+      if (cmd === 'team_role_list') return { roles: [], truncated: false };
+      if (cmd === 'team_list') {
+        if (!refreshPending) return createTeamList({ teams: [] });
+        return new Promise((resolve) => {
+          resolveRefresh = () => resolve(createTeamList({ teams: [] }));
+        });
+      }
+      return emptyLaunchSurface(cmd);
+    });
+
+    render(<TeamPanel />);
+    await screen.findByText('No teams yet — start one as the lead');
+
+    vi.useFakeTimers();
+    try {
+      refreshPending = true;
+      const button = screen.getByRole('button', { name: 'Reload team list' });
+      fireEvent.click(button);
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('refresh-icon')).toHaveClass('animate-spin');
+
+      await act(async () => {
+        resolveRefresh();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('refresh-icon')).toHaveClass('animate-spin');
+
+      act(() => vi.advanceTimersByTime(299));
+      expect(button).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(button).toBeEnabled();
+      expect(within(button).getByTestId('refresh-icon')).not.toHaveClass('animate-spin');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('列表页有明确的「刷新」按钮（不只在出错时才有）', async () => {
     mockInvoke.mockImplementation(async (cmd) => {
       if (cmd === 'team_role_list') return { roles: [], truncated: false }; // 角色库（v19）：面板挂载时拉一次

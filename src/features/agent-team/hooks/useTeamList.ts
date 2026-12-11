@@ -52,6 +52,8 @@ export interface TeamListState {
   error: string | null;
   /** 重新拉取（失败重试 / 列表页的「刷新」/ 关闭团队之后）。 */
   reload: () => void;
+  /** 可等待的重新拉取，供需要等待数据落地的手动反馈租约使用。 */
+  reloadAsync: () => Promise<void>;
 }
 
 /**
@@ -72,10 +74,12 @@ export function useTeamList(): TeamListState {
   const loading = useTeamListStore((s) => s.loading);
   const error = useTeamListStore((s) => s.error);
 
-  const reload = useCallback(() => {
-    // 按钮 / 宿主的入口只要「开始拉」，不关心落地（`onSettled` 之类的回调链不 await 它）。
-    void useTeamListStore.getState().refresh();
+  const reloadAsync = useCallback(() => {
+    return useTeamListStore.getState().refresh();
   }, []);
+  const reload = useCallback(() => {
+    void reloadAsync();
+  }, [reloadAsync]);
 
   /**
    * 拉取与失效引擎与侧栏**同一份实现**（`useTeamListBootstrap`）。
@@ -91,5 +95,5 @@ export function useTeamList(): TeamListState {
 
   const scoped = useMemo(() => scopeToList(list, projectId), [list, projectId]);
 
-  return { list: scoped, loading, error, reload };
+  return { list: scoped, loading, error, reload, reloadAsync };
 }

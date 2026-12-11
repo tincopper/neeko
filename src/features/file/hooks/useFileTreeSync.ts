@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { readDirTree } from '@/features/file/api/fileApi';
 import { fileTreeOwner, useFileStore } from '@/features/file/store';
 import { FILE_TREE_CHANGED_EVENT } from '@/shared/events';
+import { useRefreshAction } from '@/shared/hooks/useRefreshAction';
 import { activeWorkspaceSession, activeWorkspaceKeyOf } from '@/shared/store/workspaceStore';
 import type { ProjectView, FileTreeChangedEvent } from '@/shared/types';
 import { DEFAULT_TREE_DEPTH } from '@/shared/types/file';
@@ -126,13 +127,14 @@ export function useFileTreeSync({
 
   // 手动刷新：三端一致走 store.refreshTree（重载根 + 已展开目录，失败保留旧内容
   // + error 态，不置空）。不再按项目类型分流到 context。
-  const handleRefresh = useCallback(() => {
+  const refreshTree = useCallback(async () => {
     if (!treeProjectId || !fileRootPath) return;
     const owner = fileTreeOwner(treeProjectId, fileRootPath);
-    void useFileStore
+    await useFileStore
       .getState()
       .refreshTree(owner, (dirPath) => makeLoader(treeProjectId, dirPath));
   }, [treeProjectId, fileRootPath, makeLoader]);
+  const { busy: refreshing, onRefresh: handleRefresh } = useRefreshAction(refreshTree);
 
   // 本面板视图的**单一寻址面**：项目身份（`treeProjectId`）、owner 与目录 loader
   // 同源（同一 project/root 解析），供上层（useDirExpansion / FilesPanel / Wrapper）
@@ -157,5 +159,5 @@ export function useFileTreeSync({
     [treeProjectId, makeLoader, project, fileRootPath],
   );
 
-  return { handleRefresh, treeOwner, treeProjectId, makeDirLoader };
+  return { handleRefresh, refreshing, treeOwner, treeProjectId, makeDirLoader };
 }

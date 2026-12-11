@@ -1,4 +1,3 @@
-import { RefreshCw as RefreshCwIcon } from 'lucide-react';
 import React, { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
 
 import {
@@ -9,6 +8,7 @@ import {
   ExternalLink,
   MousePointerClick,
 } from '@/shared/components/icons';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 
 interface BrowserToolbarProps {
   url: string;
@@ -108,9 +108,13 @@ const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
       </button>
 
       {/* 刷新 */}
-      <button onClick={onRefresh} disabled={isLoading || !url} className={BTN} title="Refresh">
-        <RefreshCwIcon size={12} className={isLoading ? 'animate-spin' : ''} />
-      </button>
+      <RefreshIconButton
+        size="sm"
+        label="Refresh"
+        onRefresh={onRefresh}
+        refreshing={isLoading}
+        disabled={!url}
+      />
 
       {/* 地址栏:有标题时显示标题 + favicon,否则降级显示 URL */}
       <div

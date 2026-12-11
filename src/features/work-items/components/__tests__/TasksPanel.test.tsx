@@ -14,7 +14,7 @@
  * 5. 快捷键：按键 → 对应的Actions被调（判据本身由 `utils/__tests__/shortcuts.test.ts` 钉）；
  * 6. 滚动只对本面板发起的 create 生效（延迟提交失败的回魂不算新建）。
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -160,6 +160,47 @@ beforeEach(() => {
 });
 
 describe('TasksPanel — 视图', () => {
+  it('手动刷新在快速完成后保持 300ms 的按钮反馈租约', async () => {
+    api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '已有的')]);
+    render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });
+    await screen.findByRole('region', { name: 'Backlog column' });
+
+    let resolveRefresh!: (items: ReturnType<typeof item>[]) => void;
+    api.listWorkItems.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+
+    vi.useFakeTimers();
+    try {
+      const button = screen.getByRole('button', { name: 'Refresh work items' });
+      fireEvent.click(button);
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('icon-refresh')).toHaveClass('animate-spin');
+
+      await act(async () => {
+        resolveRefresh([item('wi_1', 'Backlog', '已有的')]);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(button).toBeDisabled();
+      expect(within(button).getByTestId('icon-refresh')).toHaveClass('animate-spin');
+
+      act(() => vi.advanceTimersByTime(299));
+      expect(button).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(button).toBeEnabled();
+      expect(within(button).getByTestId('icon-refresh')).not.toHaveClass('animate-spin');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('默认是 Board：列来自 plan，View 分段控件的选中档对得上', async () => {
     api.listWorkItems.mockResolvedValue([item('wi_1', 'Backlog', '修复登录')]);
     render(<TasksPanel projectId="p1" />, { wrapper: createAppProviderWrapper() });

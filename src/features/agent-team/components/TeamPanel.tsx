@@ -8,6 +8,7 @@ import { useTeamCrossDomainCallbacks } from '../hooks/useTeamCrossDomainCallback
 import { useTeamDestructives } from '../hooks/useTeamDestructives';
 import { useTeamList } from '../hooks/useTeamList';
 import { useTeamPanel } from '../hooks/useTeamPanel';
+import { useTeamRefreshActions } from '../hooks/useTeamRefreshActions';
 import { useTeamRename } from '../hooks/useTeamRename';
 import { useTeamResumePanel } from '../hooks/useTeamResumePanel';
 import { useTeamStore } from '../store/teamStore';
@@ -147,15 +148,16 @@ const TeamPanel: React.FC<TeamPanelProps> = React.memo(
     const refresh = useTeamStore((s) => s.refresh);
     const openTeam = useTeamStore((s) => s.openTeam);
 
-    const { list, loading: listLoading, error: listError, reload: reloadList } = useTeamList();
+    const {
+      list,
+      loading: listLoading,
+      error: listError,
+      reload: reloadList,
+      reloadAsync: reloadListAsync,
+    } = useTeamList();
+    const { refreshList, refreshSnapshot, manualListRefreshBusy, manualSnapshotRefreshBusy } =
+      useTeamRefreshActions({ reloadList: reloadListAsync, refreshSnapshot: refresh });
 
-    /**
-     * 导航状态（就近管理，不进 store）：
-     *
-     * - `browsingFrom`：用户按了「返回列表」的那个队 —— 视图由「当前队」与它**派生**
-     *   （另存一个 `showList` 布尔会多出一帧不一致）；
-     * - `creating`：列表态里**推入的创建流**（建队是一次性动作，不该永久占着首屏）。
-     */
     const [browsingFrom, setBrowsingFrom] = useState<string | null>(null);
     const [creating, setCreating] = useState(false);
 
@@ -178,8 +180,6 @@ const TeamPanel: React.FC<TeamPanelProps> = React.memo(
 
     const showingTeamId = teamId !== null && browsingFrom !== teamId ? teamId : null;
 
-    // 跨域回调的绑定层（项目落键 / 历史会话三参→四参）：四个落键点同口径，见 hook 文档。
-    // 它必须比恢复的组合早定义一步：恢复成功后的落点就是它里面的 `onOpenTerminal`。
     const crossDomain = useTeamCrossDomainCallbacks({
       showingTeamId,
       snapshot,
@@ -228,10 +228,6 @@ const TeamPanel: React.FC<TeamPanelProps> = React.memo(
       setCreating(false);
     }, [teamId]);
 
-    const handleRefresh = useCallback(() => {
-      void refresh();
-    }, [refresh]);
-
     /** 创建流的「退栈」：只切视图，不清草稿（返回是导航）。 */
     const handleCancelCreate = useCallback(() => {
       setCreating(false);
@@ -251,7 +247,8 @@ const TeamPanel: React.FC<TeamPanelProps> = React.memo(
             error={error}
             closing={closing}
             resuming={resuming}
-            onRefresh={handleRefresh}
+            onRefresh={refreshSnapshot}
+            refreshing={loading || manualSnapshotRefreshBusy}
             onBack={handleBackToList}
             onRequestClose={handleRequestClose}
             onOpenTerminal={crossDomain.onOpenTerminal}
@@ -277,6 +274,8 @@ const TeamPanel: React.FC<TeamPanelProps> = React.memo(
             listError={listError}
             deleteError={deleteError}
             onRetryList={reloadList}
+            onRefreshList={refreshList}
+            refreshingList={listLoading || manualListRefreshBusy}
             onOpenTeam={handleOpenTeam}
             onRequestClose={handleRequestClose}
             onRequestDelete={handleRequestDelete}

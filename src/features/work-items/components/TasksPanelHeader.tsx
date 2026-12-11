@@ -1,7 +1,8 @@
-import { Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import React, { useCallback } from 'react';
 
 import { cn } from '@/lib/utils';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { Button } from '@/ui/Button';
 import { Input } from '@/ui/Input';
 import { ToggleGroup, ToggleGroupItem } from '@/ui/ToggleGroup';
@@ -86,6 +87,7 @@ interface TasksPanelHeaderProps {
   onSearchChange: (value: string) => void;
   /** 调 `workItemsStore.load(projectId)`（同项目在飞会被复用）+ 已启用的 provider 重拉。 */
   onRefresh: () => void;
+  refreshing: boolean;
   onNew: () => void;
   /** GitHub PR provider 的开关状态（design §8.3，默认关闭）。 */
   githubEnabled: boolean;
@@ -103,6 +105,7 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
     search,
     onSearchChange,
     onRefresh,
+    refreshing,
     onNew,
     githubEnabled,
     githubAvailability,
@@ -240,15 +243,13 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
             <Plus aria-hidden="true" data-testid="icon-new" className="size-3.5" />
             New
           </Button>
-          <button
-            type="button"
-            onClick={onRefresh}
-            aria-label="Refresh work items"
-            // 图标按钮：`size-7` 与全仓工具栏图标按钮同档
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-meta text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-          >
-            <RefreshCw aria-hidden="true" data-testid="icon-refresh" className="size-3.5" />
-          </button>
+          <RefreshIconButton
+            size="md"
+            label="Refresh work items"
+            data-testid="icon-refresh"
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+          />
         </div>
       </header>
     );

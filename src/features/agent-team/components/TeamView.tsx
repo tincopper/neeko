@@ -53,6 +53,7 @@ interface TeamViewProps {
    */
   resuming: boolean;
   onRefresh: () => void;
+  refreshing: boolean;
   /** 回列表视图（**不清** store）。 */
   onBack: () => void;
   /** 请求关闭（二次确认由宿主弹）。 */
@@ -98,6 +99,7 @@ const TeamView: React.FC<TeamViewProps> = React.memo(
     closing,
     resuming,
     onRefresh,
+    refreshing,
     onBack,
     onRequestClose,
     onOpenTerminal,
@@ -160,6 +162,7 @@ const TeamView: React.FC<TeamViewProps> = React.memo(
           onResumeTeam={onResumeTeam}
           onRenameTeam={onRenameTeam === undefined ? undefined : handleRenameTeam}
           onRefresh={onRefresh}
+          refreshing={refreshing}
           onBack={onBack}
           onRequestClose={handleRequestClose}
         />

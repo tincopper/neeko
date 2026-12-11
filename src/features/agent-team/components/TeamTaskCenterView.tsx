@@ -1,9 +1,11 @@
-import { RefreshCw, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import React from 'react';
 
 import { cn } from '@/lib/utils';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useConfig } from '@/shared/contexts';
 import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
+import { useRefreshAction } from '@/shared/hooks/useRefreshAction';
 import type { MemberEventView, TaskDetail } from '@/shared/types/team';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import { MarkdownPreview } from '@/ui/MarkdownPreview';
@@ -66,7 +68,7 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
     const mine = ++loadSeq.current;
     setLoading(true);
     setError(null);
-    fetchTaskDetail(teamId, taskId)
+    return fetchTaskDetail(teamId, taskId)
       .then((next) => {
         if (mine !== loadSeq.current) return;
         setDetail(next);
@@ -90,11 +92,10 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
     };
   }, [load]);
 
-  const reload = React.useCallback(() => {
-    load();
-  }, [load]);
+  const reload = React.useCallback(() => load(), [load]);
+  const { busy: manualRefreshBusy, onRefresh: refreshManually } = useRefreshAction(reload);
 
-  // R6：产物路径点击复制（交接改引用制 —— 路径就是要被下一个成员使用的实体）。
+  // R6:产物路径点击复制(交接改引用制 -- 路径就是要被下一个成员使用的实体)。
   const copy = useCopyToClipboard();
 
   /**
@@ -161,14 +162,12 @@ const TeamTaskCenterView: React.FC<TeamTaskCenterViewProps> = React.memo(({ team
             Retry
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={reload}
-          aria-label="Reload task details"
-          className="grid size-7 place-items-center rounded-md text-text-secondary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-        >
-          <RefreshCw size={13} aria-hidden="true" />
-        </button>
+        <RefreshIconButton
+          size="md"
+          label="Reload task details"
+          onRefresh={refreshManually}
+          refreshing={loading || manualRefreshBusy}
+        />
       </header>
       {retryError ? (
         <p

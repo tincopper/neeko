@@ -52,6 +52,7 @@ interface TeamHeaderMenuProps {
   /** `undefined` = 宿主未注入改名连线（入口不渲染）。 */
   onRename?: () => void;
   onRefresh: () => void;
+  refreshing: boolean;
   /** `undefined` = 宿主未注入整队恢复（入口不渲染）。 */
   onResumeTeam?: () => void;
   onRequestClose: () => void;
@@ -69,6 +70,7 @@ const TeamHeaderMenu: React.FC<TeamHeaderMenuProps> = React.memo(
     resuming,
     onRename,
     onRefresh,
+    refreshing,
     onResumeTeam,
     onRequestClose,
   }) => {
@@ -135,8 +137,12 @@ const TeamHeaderMenu: React.FC<TeamHeaderMenuProps> = React.memo(
               Rename
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem className={ITEM_CLASS} onSelect={() => onRefresh()}>
-            Refresh snapshot
+          <DropdownMenuItem
+            className={ITEM_CLASS}
+            disabled={refreshing}
+            onSelect={() => onRefresh()}
+          >
+            {refreshing ? 'Refreshing…' : 'Refresh snapshot'}
           </DropdownMenuItem>
           {canResume ? (
             <DropdownMenuItem

@@ -15,6 +15,8 @@ interface TeamListPageProps {
   listError: string | null;
   deleteError: string | null;
   onRetryList: () => void;
+  onRefreshList: () => void;
+  refreshingList: boolean;
   onOpenTeam: (teamId: string) => void;
   onRequestClose: React.ComponentProps<typeof TeamListSection>['onRequestClose'];
   onRequestDelete: React.ComponentProps<typeof TeamListSection>['onRequestDelete'];
@@ -30,6 +32,8 @@ const TeamListPage: React.FC<TeamListPageProps> = React.memo(
     listError,
     deleteError,
     onRetryList,
+    onRefreshList,
+    refreshingList,
     onOpenTeam,
     onRequestClose,
     onRequestDelete,
@@ -45,6 +49,8 @@ const TeamListPage: React.FC<TeamListPageProps> = React.memo(
         error={listError}
         deleteError={deleteError}
         onRetry={onRetryList}
+        onRefresh={onRefreshList}
+        refreshing={refreshingList}
         onOpen={onOpenTeam}
         onRequestClose={onRequestClose}
         onRequestDelete={onRequestDelete}

@@ -138,6 +138,7 @@ interface WorkItemRunRowProps {
   /** 陈旧度的「现在」：由宿主在挂载与手动刷新两个瞬间读一次（design §4.6 不轮询）。 */
   now: number;
   /** 刷新这条记录的快照（宿主按一次详情刷新处理，避免行组件各自发 IPC）。 */
+  refreshing: boolean;
   onRefresh: () => void;
   /** 点 [↗]：宿主负责 `activateTab`（tabKey 的铸造点不在本组件）。 */
   onOpen: (tabId: string) => void;
@@ -168,6 +169,7 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
     teamTarget,
     state,
     now,
+    refreshing,
     onRefresh,
     onOpen,
     onOpenTeam,
@@ -207,6 +209,7 @@ const WorkItemRunRow: React.FC<WorkItemRunRowProps> = React.memo(
           tabOpen={tabOpen}
           teamTarget={teamTarget}
           transcript={transcript}
+          refreshing={refreshing}
           onRefresh={onRefresh}
           onOpen={onOpen}
           onOpenTeam={onOpenTeam}

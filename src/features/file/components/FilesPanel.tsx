@@ -27,6 +27,7 @@ interface FilesPanelProps {
   activeFilePath: string | null;
   onSelectFile: (filePath: string) => void;
   onRefresh: () => void;
+  refreshing: boolean;
   /**
    * 数据归属 `${projectId}:${rootPath}`（[`fileTreeOwner`] 铸造）。
    * 展开态与目录缓存同存于此坐标系，切项目/worktree 时一起作废。
@@ -67,6 +68,7 @@ function FilesPanel({
   activeFilePath,
   onSelectFile,
   onRefresh,
+  refreshing,
   owner,
   makeDirLoader,
   projectType,
@@ -218,6 +220,7 @@ function FilesPanel({
         onCollapseAll={state.collapseAll}
         canCollapse={state.canCollapse}
         onRefresh={state.handleRefresh}
+        refreshing={refreshing}
         onLocateFile={handleLocateFile}
         canLocateFile={canLocateFile}
       />

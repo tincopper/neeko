@@ -1,7 +1,9 @@
-import { Columns3, GitBranch, Minus, Plus, RefreshCw, RotateCcw } from 'lucide-react';
+import { Columns3, GitBranch, Minus, Plus, RotateCcw } from 'lucide-react';
 import React, { useCallback, useEffect } from 'react';
 
 import { cn } from '@/lib/utils';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
+import { useRefreshAction } from '@/shared/hooks/useRefreshAction';
 import type { TaskCard, TeamSnapshot } from '@/shared/types/team';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -71,6 +73,7 @@ const TeamBoardCenterView: React.FC<TeamBoardCenterViewProps> = React.memo(
     const { teamId: storeTeamId, snapshot, loading, error } = useTeamPanel();
     const openTeam = useTeamStore((s) => s.openTeam);
     const refresh = useTeamStore((s) => s.refresh);
+    const { busy: manualRefreshBusy, onRefresh: refreshManually } = useRefreshAction(refresh);
     const [zoom, setZoom] = React.useState(1);
     const { openTaskTab } = useTeamTaskTab();
     // 看板卡片上的「重试」：判据在 canRetry（卡片内部判），这里只接动作与错误可见面。
@@ -148,14 +151,12 @@ const TeamBoardCenterView: React.FC<TeamBoardCenterViewProps> = React.memo(
             </button>
           </div>
           {active ? (
-            <button
-              type="button"
-              onClick={() => refresh()}
-              aria-label="Reload team snapshot"
-              className="grid size-7 place-items-center rounded-md text-text-secondary hover:bg-bg-hover focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-            >
-              <RefreshCw size={13} aria-hidden="true" />
-            </button>
+            <RefreshIconButton
+              size="md"
+              label="Reload team snapshot"
+              onRefresh={refreshManually}
+              refreshing={loading || manualRefreshBusy}
+            />
           ) : null}
         </header>
 

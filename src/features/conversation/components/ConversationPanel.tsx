@@ -1,13 +1,13 @@
-import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { AgentIcon } from '@/features/agent';
 import type { AgentConfig } from '@/features/agent/types';
 import { cn } from '@/lib/utils';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useScrollMemory } from '@/shared/hooks/useScrollMemory';
 import { buildScrollKey } from '@/shared/utils/scrollMemory';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
-import { Button } from '@/ui/Button';
 
 import { useConversationDeleteAction } from '../hooks/useConversationDeleteAction';
 import { useConversationList } from '../hooks/useConversationList';
@@ -167,16 +167,12 @@ const ConversationPanel: React.FC<ConversationPanelProps> = React.memo(
               </span>
             ) : null}
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="w-7 h-7"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            title="Refresh conversations"
-          >
-            <RefreshCw className={cn('w-4 h-4', refreshing ? 'animate-spin' : '')} />
-          </Button>
+          <RefreshIconButton
+            size="md"
+            label="Refresh conversations"
+            onRefresh={handleRefresh}
+            refreshing={refreshing}
+          />
         </div>
 
         {/* Search + filters toolbar */}

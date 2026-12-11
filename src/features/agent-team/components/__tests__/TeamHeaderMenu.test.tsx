@@ -24,6 +24,7 @@ function mountMenu(overrides: Partial<React.ComponentProps<typeof TeamHeaderMenu
     closing: false,
     resuming: false,
     onRefresh: vi.fn(),
+    refreshing: false,
     onRequestClose: vi.fn(),
     ...overrides,
   };
@@ -85,6 +86,14 @@ describe('TeamHeaderMenu — 只转发给宿主', () => {
     const handlers = mountMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Refresh snapshot' }));
     expect(handlers.onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('刷新在飞时菜单项显示反馈并置灰', () => {
+    mountMenu({ refreshing: true });
+    expect(screen.getByRole('menuitem', { name: 'Refreshing…' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 
   it('点「改名」调 onRename（同一个 handleStartRename，与双击入口一条路径）', async () => {

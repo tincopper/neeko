@@ -1,6 +1,7 @@
-import { ArrowUpRight, RefreshCw, ScrollText, Users } from 'lucide-react';
+import { ArrowUpRight, ScrollText, Users } from 'lucide-react';
 import React from 'react';
 
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { Button } from '@/ui/Button';
 
 import type { TeamRunTarget, WorkItemRun } from '../types';
@@ -54,6 +55,7 @@ interface RunRowActionsProps {
   teamTarget: TeamRunTarget | null;
   /** 原始 transcript 的可用性（六种结果，判定在 `transcriptAvailabilityOf`）。 */
   transcript: TranscriptAvailability;
+  refreshing: boolean;
   onRefresh: () => void;
   onOpen: (tabId: string) => void;
   onOpenTeam?: (target: TeamRunTarget) => void;
@@ -67,6 +69,7 @@ const RunRowActions: React.FC<RunRowActionsProps> = React.memo(
     tabOpen,
     teamTarget,
     transcript,
+    refreshing,
     onRefresh,
     onOpen,
     onOpenTeam,
@@ -152,16 +155,13 @@ const RunRowActions: React.FC<RunRowActionsProps> = React.memo(
     return (
       <span data-testid="run-actions" className="flex shrink-0 items-center gap-0.5">
         {stale ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            className="size-6 shrink-0 px-1"
-            aria-label="Refresh run snapshot"
+          <RefreshIconButton
+            size="sm"
+            label="Refresh run snapshot"
             title="Refresh run snapshot"
-            onClick={onRefresh}
-          >
-            <RefreshCw aria-hidden="true" className="size-3" />
-          </Button>
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+          />
         ) : null}
         {transcriptAction}
         {open}

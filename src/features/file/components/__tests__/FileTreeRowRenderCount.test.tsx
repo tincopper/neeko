@@ -134,6 +134,7 @@ const baseProps = {
   activeFilePath: null as string | null,
   onSelectFile: vi.fn(),
   onRefresh: vi.fn(),
+  refreshing: false,
   owner: OWNER,
   makeDirLoader: (dirPath: string) => () =>
     Promise.resolve<DirTreeResult>({

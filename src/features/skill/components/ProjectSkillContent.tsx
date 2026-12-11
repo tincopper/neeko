@@ -12,7 +12,6 @@ import {
   Loader2,
   Plus,
   Power,
-  RefreshCw,
   Search,
   Store,
   Trash2,
@@ -34,6 +33,7 @@ import { useSkillStore } from '@/features/skill/store';
 import { bindProjectTagGroups } from '@/features/skill/utils/bindProjectTagGroups';
 import { cn } from '@/lib/utils';
 import DeleteConfirmDialog from '@/shared/components/DeleteConfirmDialog';
+import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useAgentStore } from '@/shared/store/agentStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -222,7 +222,7 @@ const ProjectSkillContent: React.FC<ProjectSkillContentProps> = React.memo(({ se
         ),
       )
       .catch(() => setAgents([]));
-  }, [refreshSkills, refreshTagGroups]);
+  }, [ensureAgents, refreshSkills, refreshTagGroups]);
 
   useEffect(() => {
     setSearchQuery('');
@@ -1062,16 +1062,12 @@ const ProjectSkillContent: React.FC<ProjectSkillContentProps> = React.memo(({ se
         ) : null}
 
         <div className="flex items-center gap-0.5 shrink-0 ml-auto">
-          <button
-            type="button"
-            onClick={() => void reload({ silent: true })}
-            disabled={refreshing || loading}
-            title="Refresh"
-            aria-label="Refresh project skills"
-            className="p-1.5 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-hover disabled:opacity-50"
-          >
-            <RefreshCw className={cn('h-3.5 w-3.5', refreshing && 'animate-spin')} />
-          </button>
+          <RefreshIconButton
+            size="sm"
+            label="Refresh project skills"
+            onRefresh={() => void reload({ silent: true })}
+            refreshing={refreshing || loading}
+          />
           <button
             type="button"
             onClick={() => setViewMode('grid')}

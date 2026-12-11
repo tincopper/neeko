@@ -55,7 +55,7 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
   // 目录加载 / file-tree-changed 事件刷新 / 手动刷新 / 懒加载展开（feature hook）
   // treeProjectId 同时是本面板的项目身份（拖拽 / CRUD 寻址）与树的寻求地址 ——
   // 「Local 取 activeProjectId、其余取 project.id」只在这里派生一次。
-  const { handleRefresh, treeOwner, treeProjectId, makeDirLoader } = useFileTreeSync({
+  const { handleRefresh, refreshing, treeOwner, treeProjectId, makeDirLoader } = useFileTreeSync({
     project,
     activeProjectId,
     fileRootPath,
@@ -155,6 +155,7 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       activeFilePath={locateTargetPath}
       onSelectFile={onFileSelect}
       onRefresh={handleRefresh}
+      refreshing={refreshing}
       owner={treeOwner}
       makeDirLoader={makeDirLoader}
       projectType={project?.type ?? null}
