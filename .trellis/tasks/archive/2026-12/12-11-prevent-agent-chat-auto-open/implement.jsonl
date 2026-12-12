@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Workspace-scoped tab identity and active workspace single-source rules; the fix must distinguish workspace projection changes from same-workspace tab arrivals."}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "Frontend testing and check:quick requirements for the app-level regression and final verification."}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "React hook testing patterns and store mocking rules for useDockTabHostReveal regression coverage."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer data-flow guidance for project selection, editor layout projection, and dock host reveal."}
