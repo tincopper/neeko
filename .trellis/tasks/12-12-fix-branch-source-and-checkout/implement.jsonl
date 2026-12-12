@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/git-domain.md","reason":"Git ref namespaces, branch read snapshots, transport parity, and Git operation semantics."}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"Rust-to-TypeScript discriminated union contracts and IPC type migration rules."}
+{"file":".trellis/spec/frontend/state-management.md","reason":"Single-source branch identity, workspace-scoped Git state, and no shadow representations."}
+{"file":".trellis/spec/unit-test/backend-testing.md","reason":"Temporary repository fixtures and Rust Git operation test constraints."}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"React component/hook regression patterns and deterministic frontend test seams."}

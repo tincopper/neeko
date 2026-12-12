@@ -19,7 +19,7 @@
 | `settings.ts` | `AppConfig`、`DiffMode` |
 | `project.ts` | `Project`、`TerminalEntry` |
 | `agent.ts` | `AgentConfig` |
-| `git.ts` | `FileChange`、`GitInfo`、`Worktree`、`GitStatusSnapshot` |
+| `git.ts` | `FileChange`、`GitBranchRef`、`GitInfo`、`Worktree`、`GitStatusSnapshot` |
 | `connection.ts` | `WSLProject` / `RemoteProject`、`WSLEntrySession` / `RemoteEntrySession`、`AuthMethod` |
 | `file.ts` | 文件树与文件变更事件 |
 | `session.ts` | `SessionStore` 等持久化模型 |
@@ -171,11 +171,13 @@ type WorktreeStateMap = Record<string, WorktreeState>;
 | Rust（snake_case） | TypeScript（snake_case） | 说明 |
 |-------------------|------------------------|------|
 | `current_branch: String` | `current_branch: string` | TS 通过 serde 镜像 Rust 命名 |
-| `branches: Vec<String>` | `branches: string[]` | |
+| `branches: Vec<GitBranchRef>` | `branches: GitBranchRef[]` | 分支 ref 来源必须保留；`/` 只是 name 数据，不能作为 local/remote 判据 |
 | `worktrees: Vec<Worktree>` | `worktrees: Worktree[]` | |
 | `truncated: bool` | `truncated: boolean` | |
 
 注意：TypeScript 接口使用 **snake_case** 字段名（匹配 Rust serde 输出），而非 camelCase。
+
+`GitBranchRef` 是与 Rust tagged union 对齐的 discriminated union：local 与 remote 分支从 IPC 到选择器、收藏、React key 和 checkout target 都使用同一个结构化值。`remote/name` 只用于显示或构造 Git start point，禁止把显示字符串传回 checkout API。
 
 ---
 

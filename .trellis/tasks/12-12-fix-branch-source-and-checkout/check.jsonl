@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/git-domain.md","reason":"Check ref-source preservation, remote tracking checkout, and local/shell parity."}
+{"file":".trellis/spec/frontend/type-safety.md","reason":"Check the structured branch IPC contract and complete consumer migration."}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"Check import boundaries, React stability, lint, type-check, and final check:quick evidence."}
+{"file":".trellis/spec/unit-test/backend-testing.md","reason":"Check temp repository coverage for branch checkout behavior."}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"Check meaningful UI/hook tests and mutation-resistant regression coverage."}

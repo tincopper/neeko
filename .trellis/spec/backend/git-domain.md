@@ -41,6 +41,24 @@
 - `stash` 属于用户自有状态，**必须保留**为 Stash 分类，与其它工具私有 refs 区别对待。
 - `RefKind` serde 序列化为小写字符串（`branch`/`remote`/`tag`/`stash`），与前端 `ParsedRefKind` 对齐。
 
+## 2b. 分支目录与 checkout 目标必须保留 ref 来源
+
+分支切换面板消费的 `GitInfo.branches` / `GitBranchInfo.branches` 是一个来源保留的 tagged union，不能压扁为字符串后再由前端猜测：
+
+```rust
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum GitBranchRef {
+    Local { name: String },
+    Remote { remote: String, name: String },
+}
+```
+
+- `refs/heads/feature/login` 必须是 `Local { name: "feature/login" }`；`/` 是分支名数据，不是 remote 判据。
+- `refs/remotes/origin/feature/login` 必须是 `Remote { remote: "origin", name: "feature/login" }`；远程名与分支名都要保留，`*/HEAD` symbolic ref 丢弃。
+- Local git2 与 WSL/SSH shell 两条读取路径共用同一个纯构造函数，保留 local/remote 同名的完整事实；UI 可以在投影层隐藏重复候选，但后端不能丢 ref。
+- checkout 命令接收 `GitBranchRef`。Local 目标执行 `git checkout <name>`；Remote 目标执行 `git checkout --track -b <name> <remote>/<name>`，所有字段作为独立 argv 传给 `GitTransport`，禁止把显示标签当命令目标。
+- 远程 checkout 只使用现有 remote-tracking ref，不自动 fetch；本地同名分支或缺失 ref 的失败必须上浮，禁止降级为 detached HEAD。
+
 ## 3. `CommitEntry` 的 refs 语义
 
 - `refs: String`：**仅含可展示类别的过滤后 decorate 子串**（如 `main, origin/main, v1.0.4`），
