@@ -1854,11 +1854,11 @@ export function activeTabIdOf(tabKey: string): string | null;
       - **判据是条数而不是布尔**（P6-2b 转正）：布尔只有「假 → 真」一次跃迁，漏掉最常见的一击 ——
         槽已折叠且已非空（1 条）时再自动停靠一条（2 条），没有跃迁可观测，那次点击静默无反应。
         计数与可见性判据读的是**同一个事实**（`countDockedTabs`），不要同时维护布尔与计数两份。
-      - 两条**已拍板**的伴随行为（有意保留，不得在本 hook 里加特判）：
-        1. **切工作区构成到达**：计数按当前单元重算（键是 `useActiveWorkspaceKey`），新单元条数高于
-           旧单元 ⇒ 揭示把该槽前置（该单元的内容刚刚变得可渲染）；
-        2. **揭示会退出 Library**：`dockStore.activateView` 的既有语义（打开任何 dock 面板即退出全宽
-           中心视图）不变。要改就改 `activateView` 的语义，不得在这条路径上加分支。
+      - **workspace 边界不构成到达**：内容事实同时携带当前 `WorkspaceKey`。workspace key 变化时，
+        `useDockTabHostReveal` 只更新上一帧基线，不调用 `activateView`；目标单元已有 docked tab 是
+        内容投影变化，不代表用户刚打开了该 tab。切换后同一 workspace 内的计数增加仍正常揭示。
+      - **揭示会退出 Library**：`dockStore.activateView` 的既有语义（打开任何 dock 面板即退出全宽
+        中心视图）不变。要改就改 `activateView` 的语义，不得在这条路径上加分支。
       - **为什么不在宿主组件里**：`DockTabHost` 只在「槽展开 ∧ 自己是前台」时挂载（`DockZone` 对收起的
         槽 `return null`）—— 写在宿主 effect 里的揭示在槽收起时永远不执行。宿主因此只读布局、渲染内容，
         **不写任何布局**。
