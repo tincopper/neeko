@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 558
+- **Total Sessions**: 559
 - **Last Active**: 2026-12-12
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1680 | Active |
+| `journal-10.md` | ~1719 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 559 | 2026-12-12 | Fix local and remote branch semantics | `a80714e6`, `396d9751`, `bd84a1d0` | `main` |
 | 558 | 2026-12-12 | Prevent Agent Chat auto-open | `3a1cbb64`, `6cf34031`, `d253b4e9` | `main` |
 | 557 | 2026-12-11 | Unify refresh button feedback | `03cfca9b`, `010dc494`, `cc7aa5b5` | `main` |
 | 556 | 2026-12-11 | Fix Agent Chat session restore, selection and focus | `56a9565` | `main` |

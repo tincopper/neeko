@@ -1678,3 +1678,42 @@ Prevented dock hosts from auto-opening across workspace switches, restored expli
 ### Next Steps
 
 - Continue with the next active task.
+
+
+## Session 559: Fix local and remote branch semantics
+<!-- trellis-session: v=2 fp=38095c86e671a7c7 -->
+
+**Date**: 2026-12-12
+**Task**: Fix local and remote branch semantics
+**Branch**: `main`
+
+### Summary
+
+Replaced string branch lists with source-preserving GitBranchRef values, grouped local and remote branches from ref facts, and made remote checkout create a local tracking branch. Full pnpm test and final pnpm check:quick passed.
+
+### Main Changes
+
+- Added structured local/remote branch refs with Local and shell transport parity.
+- Migrated branch UI, favorites, worktree suggestions, and checkout callers to structured identities; removed the unused slash-based branch dropdown.
+- Documented the ref-source and tracking checkout contract.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a80714e6` | fix(git): preserve branch ref sources across transports |
+| `396d9751` | fix(git-ui): group branches by ref source |
+| `bd84a1d0` | docs(git): document structured branch checkout contract |
+
+### Testing
+
+- [OK] pnpm check:quick
+- [OK] pnpm test
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Continue with the next active task.
