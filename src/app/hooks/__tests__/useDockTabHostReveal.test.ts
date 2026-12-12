@@ -24,9 +24,9 @@ import { useDockTabHostReveal } from '../useDockTabHostReveal';
  * 自动停靠（Action Menu / 侧栏点会话 / history 恢复 —— 它们只经 `addTab` 问种类策略，
  * 不经过 `moveTabToSlot`）在**槽收起时永远等不到那次 effect**：tab 建好了但看不见。
  *
- * 判据就是 P5 已经算好的同一个事实（该槽宿主有几条可渲染 tab），所以本 hook 只吃
- * `useDockTabHostContent()` 的返回值，不另造判据。**判据是条数而不是布尔**：
- * 布尔会把 1 → 2（已折叠且已非空的槽再来一条）抹平成「不变」⇒ 那次点击没有反应。
+ * 判据就是 P5 已经算好的同一个事实（当前 workspace 与每槽宿主可渲染 tab 数），所以本 hook 只吃
+ * `useDockTabHostContent()` 的返回值，不另造判据。workspace 切换只建立基线；同一 workspace 内
+ * 仍然使用条数而不是布尔：布尔会把 1 → 2（已折叠且已非空的槽再来一条）抹平成「不变」⇒ 那次点击没有反应。
  *
  * 只测 hook、不用 Provider 包（同 `useDockBarMove.test.ts`）：本 hook 挂在骨架
  * `AppShell` 上，只允许依赖域 store —— 一旦偷偷抓 Context，真机首帧就会崩，而包了
@@ -196,6 +196,49 @@ describe('useDockTabHostReveal — 到达（条数增加）即前置该槽', () 
       'chat-1',
       'chat-2',
     ]);
+    expect(zone('right')).toEqual({ expanded: true, activeView: tabHostView('right') });
+  });
+
+  it('切换到已有 docked tab 的 workspace 只建立基线，不自动展开宿主', () => {
+    const projectB = createProject({ id: 'p2' });
+    const workspaceB = WorkspaceSession.of('p2', null);
+    useProjectStore.setState({ projects: [createProject({ id: 'p1' }), projectB] });
+    useEditorStore.getState().addTab({
+      ...chatTab('chat-b'),
+      scope: { kind: 'workspace', session: workspaceB },
+    });
+    useEditorStore.getState().dockTab(workspaceB.key, 'chat-b', 'right');
+
+    renderReveal();
+    expect(zone('right').expanded).toBe(false);
+
+    act(() => {
+      useProjectStore.setState({ activeProjectId: 'p2', activeProject: projectB });
+    });
+
+    expect(zone('right').expanded).toBe(false);
+    expect(zone('right').activeView).not.toBe(tabHostView('right'));
+  });
+
+  it('切换 workspace 后新增加的 docked tab 仍然揭示宿主', () => {
+    const projectB = createProject({ id: 'p2' });
+    const workspaceB = WorkspaceSession.of('p2', null);
+    useProjectStore.setState({ projects: [createProject({ id: 'p1' }), projectB] });
+    renderReveal();
+
+    act(() => {
+      useProjectStore.setState({ activeProjectId: 'p2', activeProject: projectB });
+    });
+    expect(zone('right').expanded).toBe(false);
+
+    act(() => {
+      useEditorStore.getState().addTab({
+        ...chatTab('chat-b'),
+        scope: { kind: 'workspace', session: workspaceB },
+      });
+      useEditorStore.getState().dockTab(workspaceB.key, 'chat-b', 'right');
+    });
+
     expect(zone('right')).toEqual({ expanded: true, activeView: tabHostView('right') });
   });
 

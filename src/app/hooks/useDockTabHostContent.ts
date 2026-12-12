@@ -5,12 +5,17 @@ import { useEditorStore } from '@/shared/store/editorStore';
 import { countDockedTabs } from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
+import type { WorkspaceKey } from '@/shared/utils/workspaceRef';
 
 /**
- * 每个槽的槽位宿主里**可渲染 tab 的条数**（`isZoneRenderable` 的 `hostTabCount`，
- * 同时是「到达 = 条数增加」揭示（`useDockTabHostReveal`）的输入）。
+ * 当前 workspace 的身份与每个槽宿主里**可渲染 tab 的条数**（`isZoneRenderable` 的
+ * `hostTabCount`，同时是「到达 = 条数增加」揭示（`useDockTabHostReveal`）的输入）。
+ * workspace 身份与计数一起传递，揭示协调器可区分 workspace 投影切换与同一单元的新 tab 到达。
  */
-export type DockTabHostContent = Record<DockSlot, number>;
+export interface DockTabHostContent {
+  workspaceKey: WorkspaceKey | null;
+  counts: Record<DockSlot, number>;
+}
 
 /**
  * zone 可见性的**内容事实**注入端口（P5：可见性从内容派生）。
@@ -43,5 +48,5 @@ export function useDockTabHostContent(): DockTabHostContent {
   const left = useEditorStore((s) => countDockedTabs(s, tabKey, 'left'));
   const right = useEditorStore((s) => countDockedTabs(s, tabKey, 'right'));
 
-  return useMemo(() => ({ left, right }), [left, right]);
+  return useMemo(() => ({ workspaceKey: tabKey, counts: { left, right } }), [tabKey, left, right]);
 }

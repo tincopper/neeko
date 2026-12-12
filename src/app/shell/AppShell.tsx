@@ -69,7 +69,7 @@ function AppShell({
           leftBarItems={leftBarItems}
           rightBarItems={rightBarItems}
           onMoveView={onMoveView}
-          tabHostTabCounts={tabHostCounts}
+          tabHostTabCounts={tabHostCounts.counts}
         >
           <AppCenter />
         </DockLayout>

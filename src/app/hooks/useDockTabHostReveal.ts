@@ -32,25 +32,27 @@ import type { DockTabHostContent } from './useDockTabHostContent';
  *
  * 两条已经拍板的行为（不特判，有意如此）：
  *
- * 1. **切工作区构成到达**：计数按**当前单元**重算（`useDockTabHostContent` 的键是
- *    `useActiveWorkspaceKey`），所以新单元的条数高于旧单元时同样算到达，揭示会执行。
- *    这与「内容到达即前置」自洽 —— 该单元的内容刚刚变得可渲染。
- * 2. **揭示会退出 Library**：`dockStore.activateView` 的既有语义就是「打开任何 dock 面板
+ * 1. **切工作区不构成到达**：workspace key 变化只建立新基线；目标单元已有内容是投影变化，
+ *    不是用户刚打开的 tab，因此不自动揭示宿主。
+ * 2. **同一 workspace 的到达仍揭示**：新单元完成基线后，后续条数增加仍按同一规则处理。
+ * 3. **揭示会退出 Library**：`dockStore.activateView` 的既有语义就是「打开任何 dock 面板
  *    即退出全宽中心视图」（中心视图互斥），不变。要改这一点应该改 `activateView` 的语义，
  *    不得在这条路径上加特判。
  */
-export function useDockTabHostReveal(counts: DockTabHostContent): void {
-  const prevRef = useRef(counts);
+export function useDockTabHostReveal(content: DockTabHostContent): void {
+  const prevRef = useRef(content);
 
   useEffect(() => {
     const prev = prevRef.current;
-    prevRef.current = counts;
+    prevRef.current = content;
+    // 切 workspace 只切换内容投影：目标单元已有 tab 不等于用户刚打开了它。
+    if (content.workspaceKey !== prev.workspaceKey) return;
     // 两槽同一规则（不特判）：槽位身份来自 `DOCK_SLOTS`，新增槽位自动被覆盖。
     for (const slot of DOCK_SLOTS) {
-      if (counts[slot] <= prev[slot]) continue;
+      if (content.counts[slot] <= prev.counts[slot]) continue;
       // `activateView` 自身幂等（前台已是该宿主且展开时直接早退），所以「揭示」与
       // `moveTabToSlot` 里那次显式展开重叠时不会产生第二次写入。
       useDockStore.getState().activateView(tabHostView(slot));
     }
-  }, [counts]);
+  }, [content]);
 }

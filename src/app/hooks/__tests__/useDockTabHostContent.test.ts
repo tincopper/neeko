@@ -51,7 +51,7 @@ beforeEach(() => {
 describe('useDockTabHostContent — 各槽宿主里可渲染 tab 的条数', () => {
   it('没有停靠 tab → 两槽皆 0', () => {
     const { result } = renderHook(() => useDockTabHostContent());
-    expect(result.current).toEqual({ left: 0, right: 0 });
+    expect(result.current).toEqual({ workspaceKey: MAIN_SPACE, counts: { left: 0, right: 0 } });
   });
 
   it('右槽有 1 条停靠 tab → right 为 1，left 仍为 0（按槽投影，不串味）', () => {
@@ -62,7 +62,7 @@ describe('useDockTabHostContent — 各槽宿主里可渲染 tab 的条数', () 
       useEditorStore.getState().dockTab(MAIN_SPACE, 't1', 'right');
     });
 
-    expect(result.current).toEqual({ left: 0, right: 1 });
+    expect(result.current).toEqual({ workspaceKey: MAIN_SPACE, counts: { left: 0, right: 1 } });
   });
 
   it('右槽再停一条 → right 为 2（计数而非布尔：1 → 2 是揭示判据要看见的到达）', () => {
@@ -77,7 +77,7 @@ describe('useDockTabHostContent — 各槽宿主里可渲染 tab 的条数', () 
       useEditorStore.getState().dockTab(MAIN_SPACE, 't2', 'right');
     });
 
-    expect(result.current).toEqual({ left: 0, right: 2 });
+    expect(result.current).toEqual({ workspaceKey: MAIN_SPACE, counts: { left: 0, right: 2 } });
   });
 
   it('没有激活项目（tabKey=null）→ 两槽皆 0（不凭空占位）', () => {
@@ -86,7 +86,7 @@ describe('useDockTabHostContent — 各槽宿主里可渲染 tab 的条数', () 
     useEditorStore.getState().dockTab(MAIN_SPACE, 't1', 'right');
 
     const { result } = renderHook(() => useDockTabHostContent());
-    expect(result.current).toEqual({ left: 0, right: 0 });
+    expect(result.current).toEqual({ workspaceKey: null, counts: { left: 0, right: 0 } });
   });
 
   it('键跟随**当前 workspace**：切到 worktree 后只认 worktree 的停靠 tab', () => {
@@ -95,19 +95,19 @@ describe('useDockTabHostContent — 各槽宿主里可渲染 tab 的条数', () 
     useEditorStore.getState().dockTab(MAIN_SPACE, 't1', 'right');
 
     const { result } = renderHook(() => useDockTabHostContent());
-    expect(result.current.right).toBe(1);
+    expect(result.current.counts.right).toBe(1);
 
     act(() => {
       useWorkspaceStore.getState().setActiveWorkspace('p1', '/repo/wt');
     });
     // 切到 worktree：那一格 tab 空间是空的（不是「主仓有就算有」）
-    expect(result.current).toEqual({ left: 0, right: 0 });
+    expect(result.current).toEqual({ workspaceKey: WORKTREE_SPACE, counts: { left: 0, right: 0 } });
 
     act(() => {
       useEditorStore.getState().addTab(makeTab('t2', WorkspaceSession.of('p1', '/repo/wt')));
       useEditorStore.getState().dockTab(WORKTREE_SPACE, 't2', 'left');
     });
-    expect(result.current).toEqual({ left: 1, right: 0 });
+    expect(result.current).toEqual({ workspaceKey: WORKTREE_SPACE, counts: { left: 1, right: 0 } });
   });
 
   it('状态不变时重复渲染返回同一引用（不击穿 DockLayout 的 memo）', () => {
