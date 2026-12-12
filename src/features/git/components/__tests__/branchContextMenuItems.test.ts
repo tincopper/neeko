@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ContextMenuItem } from '@/shared/components/ContextMenu';
+import type { GitBranchRef } from '@/shared/types';
 
 import { buildBranchContextMenuItems } from '../branchContextMenuItems';
 
@@ -17,9 +18,11 @@ function entry(items: ContextMenuItem[], label: string) {
   return found;
 }
 
+const devBranch: GitBranchRef = { kind: 'local', name: 'dev' };
+
 function context(overrides: Partial<Parameters<typeof buildBranchContextMenuItems>[0]> = {}) {
   return {
-    branch: 'dev',
+    branch: devBranch,
     currentBranch: 'main',
     onCheckout: vi.fn(),
     onClose: vi.fn(),
@@ -35,12 +38,15 @@ describe('buildBranchContextMenuItems', () => {
 
     expect(checkout.disabled).toBeFalsy();
     checkout.action();
-    expect(ctx.onCheckout).toHaveBeenCalledWith('dev');
+    expect(ctx.onCheckout).toHaveBeenCalledWith(devBranch);
     expect(ctx.onClose).toHaveBeenCalledTimes(1);
   });
 
   it('disables Checkout on the current branch without inventing an action', () => {
-    const checkout = entry(buildBranchContextMenuItems(context({ branch: 'main' })), 'Checkout');
+    const checkout = entry(
+      buildBranchContextMenuItems(context({ branch: { kind: 'local', name: 'main' } })),
+      'Checkout',
+    );
 
     expect(checkout.disabled).toBe(true);
     // 类型层面 `disabled: true` 就不允许带 action —— 不再有「点了没反应」的合法形态。

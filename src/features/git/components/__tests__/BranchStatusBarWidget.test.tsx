@@ -30,7 +30,12 @@ function seed(projectId: string, activeCheckoutPath: string | null) {
     activeProjectId: projectId,
     activeProject: {
       id: projectId,
-      git_info: { current_branch: 'main', branches: [], worktrees: [], git_provider: '' },
+      git_info: {
+        current_branch: 'main',
+        branches: [],
+        worktrees: [],
+        git_provider: '',
+      },
     } as never,
   });
   useWorkspaceStore.setState({

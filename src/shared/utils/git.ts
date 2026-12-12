@@ -1,8 +1,24 @@
-import type { Worktree } from '@/shared/types';
+import type { GitBranchRef, Worktree } from '@/shared/types';
 
-export function filterWorktreeBranches(branches: string[], worktrees: Worktree[]): string[] {
+export function filterWorktreeBranches(
+  branches: GitBranchRef[],
+  worktrees: Worktree[],
+): GitBranchRef[] {
   const excluded = new Set(worktrees.map((wt) => wt.branch));
-  return branches.filter((b) => !excluded.has(b));
+  return branches.filter((branch) => branch.kind === 'remote' || !excluded.has(branch.name));
+}
+
+export function withoutRemoteBranchesWithLocalCounterpart(
+  branches: GitBranchRef[],
+): GitBranchRef[] {
+  const localNames = new Set(
+    branches.filter((branch) => branch.kind === 'local').map((branch) => branch.name),
+  );
+  return branches.filter((branch) => branch.kind === 'local' || !localNames.has(branch.name));
+}
+
+export function localBranchNames(branches: GitBranchRef[]): string[] {
+  return branches.filter((branch) => branch.kind === 'local').map((branch) => branch.name);
 }
 
 /**

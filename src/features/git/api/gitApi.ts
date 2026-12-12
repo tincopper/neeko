@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import type {
+  GitBranchRef,
   GitInfo,
   GitBranchInfo,
   FileDiffStats,
@@ -167,8 +168,8 @@ export function createTag(
 
 // ─── Branching ───────────────────────────────────────────────────────────────
 
-export function checkoutBranch(workspace: WorkspaceSession, branchName: string): Promise<void> {
-  return invoke<void>('checkout_branch', { workspace, branchName });
+export function checkoutBranch(workspace: WorkspaceSession, branch: GitBranchRef): Promise<void> {
+  return invoke<void>('checkout_branch', { workspace, branch });
 }
 
 export function createBranch(

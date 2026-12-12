@@ -37,7 +37,10 @@ const fc = (path: string): FileChange => ({
 /** per-project 元数据（**没有** changed_files / is_clean —— 那是 per-workspace 事实） */
 const gitInfo = (overrides: Partial<GitInfo> = {}): GitInfo => ({
   current_branch: 'main',
-  branches: ['main', 'dev'],
+  branches: [
+    { kind: 'local', name: 'main' },
+    { kind: 'local', name: 'dev' },
+  ],
   worktrees: [],
   git_provider: 'GitHub',
   ...overrides,

@@ -2,6 +2,7 @@ export type {
   FileChange,
   Worktree,
   GitBranchInfo,
+  GitBranchRef,
   GitInfo,
   CommitEntry,
   CommitDetail,

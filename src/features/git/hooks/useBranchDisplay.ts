@@ -3,8 +3,15 @@ import { useShallow } from 'zustand/shallow';
 
 import { useGitStore } from '@/shared/store/gitStore';
 import { useActiveCheckoutBranch, useActiveCheckoutPath } from '@/shared/store/workspaceStore';
-import type { AheadBehind, GitInfo } from '@/shared/types';
-import { filterWorktreeBranches, isActiveWorktree } from '@/shared/utils';
+import type { AheadBehind, GitBranchRef, GitInfo } from '@/shared/types';
+import {
+  branchRefKey,
+  branchRefLabel,
+  filterWorktreeBranches,
+  isActiveWorktree,
+  localBranchNames,
+  withoutRemoteBranchesWithLocalCounterpart,
+} from '@/shared/utils';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 /**
@@ -30,14 +37,16 @@ export interface BranchDisplay {
   currentBranch: string;
   /** 应展示的分支名：worktree 单元取其 HEAD，主仓取项目当前分支。 */
   displayBranch: string;
-  /** 排除已被其它工作树占用的分支（`git checkout` 会失败的那些）。 */
-  availableBranches: string[];
-  /** `BranchSwitcherPanel` 需要的「分支 → 领先/落后」表。 */
+  /** 排除已被其它工作树占用及已存在同名 local 的 remote 候选。 */
+  availableBranches: GitBranchRef[];
+  /** 新建 worktree 的 local-only 分支建议。 */
+  localBranchNames: string[];
+  /** `BranchSwitcherPanel` 需要的「分支身份 → 领先/落后」表。 */
   aheadBehindMap: Record<string, { ahead: number; behind: number }>;
-  /** 收藏分支（按 projectId）。 */
+  /** 收藏分支身份（按 projectId）。 */
   favoriteBranches: string[];
   /** 切换收藏态（已绑定 projectId）。 */
-  toggleFavorite: (branchName: string) => void;
+  toggleFavorite: (branch: GitBranchRef) => void;
   /** 打开分支选择器的统一门：worktree 单元下一律拒绝。 */
   canSwitchBranch: boolean;
 }
@@ -57,23 +66,49 @@ export function useBranchDisplay(
   const favoriteBranches = useGitStore(
     useShallow((s) => (projectId ? (s.favoriteBranches[projectId] ?? []) : [])),
   );
-  const rawToggleFavorite = useGitStore((s) => s.toggleFavorite);
   const toggleFavorite = useCallback(
-    (branchName: string) => {
+    (branch: GitBranchRef) => {
       if (!projectId) return;
-      rawToggleFavorite(projectId, branchName);
+      const key = branchRefKey(branch);
+      const legacyLabel = branchRefLabel(branch);
+      const current = useGitStore.getState().favoriteBranches[projectId] ?? [];
+      const wasFavorite = current.includes(key) || current.includes(legacyLabel);
+      const withoutAliases = current.filter(
+        (favorite) => favorite !== key && favorite !== legacyLabel,
+      );
+      useGitStore
+        .getState()
+        .setFavoriteBranches(projectId, wasFavorite ? withoutAliases : [...withoutAliases, key]);
     },
-    [projectId, rawToggleFavorite],
+    [projectId],
   );
 
-  const availableBranches = useMemo(
-    () => filterWorktreeBranches(gitInfo?.branches ?? [], gitInfo?.worktrees ?? []),
+  const availableBranches = useMemo(() => {
+    const refs = withoutRemoteBranchesWithLocalCounterpart(gitInfo?.branches ?? []);
+    return filterWorktreeBranches(refs, gitInfo?.worktrees ?? []);
+  }, [gitInfo?.branches, gitInfo?.worktrees]);
+  const worktreeBranchNames = useMemo(
+    () =>
+      localBranchNames(filterWorktreeBranches(gitInfo?.branches ?? [], gitInfo?.worktrees ?? [])),
     [gitInfo?.branches, gitInfo?.worktrees],
   );
+  const availableFavoriteKeys = useMemo(() => {
+    const favorites = new Set(favoriteBranches);
+    return availableBranches
+      .filter(
+        (branch) => favorites.has(branchRefKey(branch)) || favorites.has(branchRefLabel(branch)),
+      )
+      .map(branchRefKey);
+  }, [availableBranches, favoriteBranches]);
 
   const aheadBehindMap = useMemo(() => {
     if (!aheadBehind || !displayBranch) return {};
-    return { [displayBranch]: { ahead: aheadBehind.ahead, behind: aheadBehind.behind } };
+    return {
+      [branchRefKey({ kind: 'local', name: displayBranch })]: {
+        ahead: aheadBehind.ahead,
+        behind: aheadBehind.behind,
+      },
+    };
   }, [aheadBehind, displayBranch]);
 
   return useMemo(
@@ -82,8 +117,9 @@ export function useBranchDisplay(
       currentBranch,
       displayBranch,
       availableBranches,
+      localBranchNames: worktreeBranchNames,
       aheadBehindMap,
-      favoriteBranches,
+      favoriteBranches: availableFavoriteKeys,
       toggleFavorite,
       canSwitchBranch: !isWorktreeActive,
     }),
@@ -92,8 +128,9 @@ export function useBranchDisplay(
       currentBranch,
       displayBranch,
       availableBranches,
+      worktreeBranchNames,
       aheadBehindMap,
-      favoriteBranches,
+      availableFavoriteKeys,
       toggleFavorite,
     ],
   );

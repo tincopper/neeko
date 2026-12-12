@@ -23,7 +23,7 @@ function makeGitInfo(overrides?: Partial<GitInfo>): GitInfo {
   // 「改了哪些文件、是否干净」是 per 工作树 的事实，随 GitStatusSnapshot 走。
   return {
     current_branch: 'main',
-    branches: ['main'],
+    branches: [{ kind: 'local', name: 'main' }],
     worktrees: [],
     git_provider: 'git',
     ...overrides,
@@ -76,7 +76,14 @@ function makeView(overrides?: Partial<ProjectView>): ProjectView {
 
 function makeCommands(overrides?: Partial<ProjectCommands>): ProjectCommands {
   return {
-    refreshGitInfo: vi.fn().mockResolvedValue(makeGitInfo({ branches: ['main', 'dev'] })),
+    refreshGitInfo: vi.fn().mockResolvedValue(
+      makeGitInfo({
+        branches: [
+          { kind: 'local', name: 'main' },
+          { kind: 'local', name: 'dev' },
+        ],
+      }),
+    ),
     refreshWorkspaceStatus: vi.fn().mockResolvedValue(makeSnapshot()),
     getAheadBehind: vi.fn().mockResolvedValue({ ahead: 1, behind: 2 }),
     ...overrides,
@@ -105,7 +112,10 @@ describe('useRefreshGitInfo', () => {
 
     expect(commands.refreshGitInfo).toHaveBeenCalledTimes(1);
     // 分支清单 = per-project 元数据
-    expect(useProjectStore.getState().projects[0]?.git_info?.branches).toEqual(['main', 'dev']);
+    expect(useProjectStore.getState().projects[0]?.git_info?.branches).toEqual([
+      { kind: 'local', name: 'main' },
+      { kind: 'local', name: 'dev' },
+    ]);
     // current_branch = **主仓单元**快照的 branch 投影（唯一写者是 applyStatus）
     expect(useProjectStore.getState().projects[0]?.git_info?.current_branch).toBe('dev');
     expect(useProjectStore.getState().activeProject?.git_info?.current_branch).toBe('dev');
@@ -186,7 +196,7 @@ describe('useRefreshGitInfo', () => {
     const commands = makeCommands({
       refreshGitInfo: vi.fn().mockResolvedValue(
         makeGitInfo({
-          branches: ['main'],
+          branches: [{ kind: 'local', name: 'main' }],
           worktrees: [{ path: '/test/wt', branch: 'wt-branch', head: 'abc' }],
         }),
       ),

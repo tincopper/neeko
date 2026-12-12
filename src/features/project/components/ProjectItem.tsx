@@ -9,6 +9,7 @@ import type { DialogType } from '@/shared/components/GitDialog';
 import { MoreVerticalIcon } from '@/shared/components/icons';
 import ProjectGroup from '@/shared/components/ProjectGroup';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { localBranchNames } from '@/shared/utils';
 import { getIdeIconByCommand } from '@/shared/utils/idePresets';
 import { sortableCardStyle } from '@/shared/utils/sortableCardStyle';
 
@@ -104,7 +105,7 @@ const ProjectItem: React.FC<ProjectItemProps & ProjectItemViewExtras> = ({
     onOpenDialog({
       type,
       projectId: project.id,
-      branches: project.git_info?.branches ?? [],
+      branches: localBranchNames(project.git_info?.branches ?? []),
       ...(type === 'new-worktree' ? { projectPath: project.path } : {}),
     });
   };
@@ -158,7 +159,7 @@ const ProjectItem: React.FC<ProjectItemProps & ProjectItemViewExtras> = ({
                 onOpenDialog({
                   type: 'new-worktree',
                   projectId: project.id,
-                  branches: project.git_info?.branches ?? [],
+                  branches: localBranchNames(project.git_info?.branches ?? []),
                   projectPath: project.path,
                 })
             : undefined,

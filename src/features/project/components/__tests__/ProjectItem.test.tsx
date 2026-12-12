@@ -13,7 +13,10 @@ function createProject(overrides: Partial<Project> = {}): Project {
     path: '/tmp/neeko',
     git_info: {
       current_branch: 'main',
-      branches: ['main', 'feature/a'],
+      branches: [
+        { kind: 'local', name: 'main' },
+        { kind: 'local', name: 'feature/a' },
+      ],
       worktrees: [
         {
           path: '/tmp/neeko-worktrees/feature-a',

@@ -54,7 +54,11 @@ const project = {
   id: 'p1',
   name: 'P1',
   path: '/repo/p1',
-  gitInfo: { current_branch: 'main', branches: ['main'], worktrees: [] },
+  gitInfo: {
+    current_branch: 'main',
+    branches: [{ kind: 'local', name: 'main' }],
+    worktrees: [],
+  },
   selectedAgent: [],
   selectedIde: null,
 } as never;

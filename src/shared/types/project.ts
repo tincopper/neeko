@@ -7,6 +7,7 @@ import type {
   CommitFileChange,
   CommitResult,
   DiffResult,
+  GitBranchRef,
   GitInfo,
   GitStatusSnapshot,
   PushOutcome,
@@ -171,7 +172,7 @@ export interface ProjectCommands {
     password: string,
     consoleRunId?: string | null,
   ): Promise<PushOutcome>;
-  checkoutBranch(branchName: string): Promise<void>;
+  checkoutBranch(branch: GitBranchRef): Promise<void>;
   createBranch(branchName: string, startPoint?: string): Promise<void>;
   deleteBranch(branchName: string): Promise<void>;
   getCommitLog(count: number, skip?: number): Promise<CommitEntry[]>;

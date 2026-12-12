@@ -21,6 +21,8 @@ vi.mock('@/features/terminal/components/terminalCache', () => ({
 
 const mockInvoke = vi.mocked(invoke);
 const mockOpen = vi.mocked(open);
+const mainBranch = { kind: 'local' as const, name: 'main' };
+const featureBranch = { kind: 'local' as const, name: 'feature-a' };
 
 describe('useLocalProjects', () => {
   beforeEach(() => {
@@ -404,7 +406,7 @@ describe('useLocalProjects', () => {
         id,
         git_info: {
           current_branch: 'main',
-          branches: ['main'],
+          branches: [mainBranch],
           worktrees: [{ path: WT_A, branch: 'feature-a', head: 'abc' }],
           git_provider: '',
         },
@@ -432,7 +434,7 @@ describe('useLocalProjects', () => {
         const worktreePath = ws.worktreePath ?? null;
         if (cmd === 'get_workspace_status') return snapshotFor(projectId, worktreePath);
         if (cmd === 'get_git_branch_info') {
-          return { current_branch: 'main', branches: ['main'], worktrees: [] };
+          return { current_branch: 'main', branches: [mainBranch], worktrees: [] };
         }
         return undefined;
       });
@@ -543,7 +545,7 @@ describe('useLocalProjects', () => {
         if (cmd === 'get_git_branch_info') {
           return {
             current_branch: 'feature-a',
-            branches: ['main', 'feature-a'],
+            branches: [mainBranch, featureBranch],
             worktrees: [{ path: WT_A, branch: 'feature-a', head: 'abc' }],
           };
         }
@@ -558,7 +560,7 @@ describe('useLocalProjects', () => {
       // 不得被 worktree 的分支覆盖（旧实现就是这么写的 ⇒ 卡片分支名随视图抖动）。
       expect(p1?.git_info?.current_branch).toBe('main');
       // per-project 元数据仍然被刷新
-      expect(p1?.git_info?.branches).toEqual(['main', 'feature-a']);
+      expect(p1?.git_info?.branches).toEqual([mainBranch, featureBranch]);
       expect(p1?.git_info?.worktrees).toEqual([{ path: WT_A, branch: 'feature-a', head: 'abc' }]);
       // worktree 单元 HEAD 进自己的槽位，不进 git_info
       expect(
@@ -574,7 +576,7 @@ describe('useLocalProjects', () => {
       mockInvoke.mockImplementation(async (cmd: string) => {
         if (cmd === 'get_workspace_status') throw new Error('backend unavailable');
         if (cmd === 'get_git_branch_info') {
-          return { current_branch: 'main', branches: ['main'], worktrees: [] };
+          return { current_branch: 'main', branches: [mainBranch], worktrees: [] };
         }
         if (cmd === 'get_ahead_behind') return { ahead: 0, behind: 0 };
         return undefined;

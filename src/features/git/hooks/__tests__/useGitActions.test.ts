@@ -109,11 +109,12 @@ describe('useGitActions — checkout 与 untracked 目录展开', () => {
     } as unknown as ProjectCommands;
     const { result, onRefreshGit } = setup({ commands });
 
+    const branch = { kind: 'local' as const, name: 'main' };
     await act(async () => {
-      await result.current.handleCheckoutBranch('main');
+      await result.current.handleCheckoutBranch(branch);
     });
 
-    expect(commands.checkoutBranch).toHaveBeenCalledWith('main');
+    expect(commands.checkoutBranch).toHaveBeenCalledWith(branch);
     expect(onRefreshGit).toHaveBeenCalled();
   });
 
@@ -124,7 +125,7 @@ describe('useGitActions — checkout 与 untracked 目录展开', () => {
     const { result, onRefreshGit, onShowToast } = setup({ commands });
 
     await act(async () => {
-      await result.current.handleCheckoutBranch('main');
+      await result.current.handleCheckoutBranch({ kind: 'local', name: 'main' });
     });
 
     expect(onRefreshGit).not.toHaveBeenCalled();

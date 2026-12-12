@@ -3,6 +3,7 @@ import { useCallback } from 'react';
 import { BranchStatusBarWidget } from '@/features/git';
 import { useActiveProject } from '@/features/project';
 import { useProjectStore } from '@/shared/store/projectStore';
+import type { GitBranchRef } from '@/shared/types';
 
 /** 左簇常驻项：分支切换（无 activeProjectId 时隐藏）。 */
 export function BranchItem() {
@@ -10,9 +11,9 @@ export function BranchItem() {
   const { commands } = useActiveProject();
 
   const handleStatusBarCheckout = useCallback(
-    async (branchName: string) => {
+    async (branch: GitBranchRef) => {
       try {
-        await commands?.checkoutBranch(branchName);
+        await commands?.checkoutBranch(branch);
         // Refresh git info after checkout
         if (activeProjectId) {
           await commands?.refreshGitInfo();

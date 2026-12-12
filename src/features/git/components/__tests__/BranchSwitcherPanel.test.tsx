@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest';
 
+import type { GitBranchRef } from '@/shared/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
 
 import BranchSwitcherPanel from '../BranchSwitcherPanel';
@@ -17,8 +18,20 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
+const local = (name: string): GitBranchRef => ({ kind: 'local', name });
+const remote = (remoteName: string, name: string): GitBranchRef => ({
+  kind: 'remote',
+  remote: remoteName,
+  name,
+});
+
+const MAIN = local('main');
+const DEV = local('dev');
+const ORIGIN_FEATURE_A = remote('origin', 'feature-a');
+const ORIGIN_FEATURE_B = remote('origin', 'feature-b');
+
 const defaultProps = {
-  branches: ['main', 'dev', 'origin/feature-a', 'origin/feature-b'],
+  branches: [MAIN, DEV, ORIGIN_FEATURE_A, ORIGIN_FEATURE_B],
   currentBranch: 'main',
   favoriteBranches: ['dev'],
   aheadBehind: {},
@@ -97,7 +110,7 @@ describe('BranchSwitcherPanel', () => {
     const onClose = vi.fn();
     renderPanel({ onCheckout, onClose });
     fireEvent.click(screen.getByText('dev'));
-    expect(onCheckout).toHaveBeenCalledWith('dev');
+    expect(onCheckout).toHaveBeenCalledWith(DEV);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -134,6 +147,17 @@ describe('BranchSwitcherPanel', () => {
     renderPanel();
     expect(screen.getByText('Local')).toBeInTheDocument();
     expect(screen.getByText('Remote (origin)')).toBeInTheDocument();
+    expect(screen.queryByText('Remote (upstream)')).not.toBeInTheDocument();
+  });
+
+  it('按真实 remote 名称建立独立分区', () => {
+    renderPanel({
+      branches: [MAIN, remote('origin', 'feature-a'), remote('upstream', 'release/v2')],
+    });
+
+    expect(screen.getByText('Remote (origin)')).toBeInTheDocument();
+    expect(screen.getByText('Remote (upstream)')).toBeInTheDocument();
+    expect(screen.getByText('upstream/release/v2')).toBeInTheDocument();
   });
 
   it('各分区显示分支', () => {
@@ -211,7 +235,7 @@ describe('BranchSwitcherPanel', () => {
     expect(screen.getByText('Delete')).toBeInTheDocument();
     expect(screen.getByText('Copy Name')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Checkout'));
-    expect(onCheckout).toHaveBeenCalledWith('dev');
+    expect(onCheckout).toHaveBeenCalledWith(DEV);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -242,7 +266,7 @@ describe('BranchSwitcherPanel', () => {
 
   it('显示 ahead/behind 指示器（焦点行可见）', () => {
     const aheadBehind = {
-      dev: { ahead: 3, behind: 1 },
+      'local:dev': { ahead: 3, behind: 1 },
     };
     renderPanel({ aheadBehind });
     // ArrowDown x2 聚焦 dev (index 1)
@@ -255,7 +279,7 @@ describe('BranchSwitcherPanel', () => {
 
   it('当前分支显示 ahead/behind', () => {
     const aheadBehind = {
-      main: { ahead: 2, behind: 0 },
+      'local:main': { ahead: 2, behind: 0 },
     };
     renderPanel({ aheadBehind });
     // main 为当前分支，新设计显示 ahead/behind

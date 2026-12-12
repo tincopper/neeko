@@ -1,9 +1,15 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
-import type { Worktree } from '@/shared/types';
+import type { GitBranchRef, Worktree } from '@/shared/types';
 
-import { filterWorktreeBranches, isActiveWorktree } from '../git';
+import { branchRefKey, branchRefLabel, isCurrentBranch } from '../branchRef';
+import {
+  filterWorktreeBranches,
+  isActiveWorktree,
+  localBranchNames,
+  withoutRemoteBranchesWithLocalCounterpart,
+} from '../git';
 import { WorkspaceSession, isMainCheckout } from '../workspaceRef';
 
 /**
@@ -18,32 +24,80 @@ import { WorkspaceSession, isMainCheckout } from '../workspaceRef';
  */
 
 const wt = (path: string, branch: string): Worktree => ({ path, branch, head: 'abc1234' });
+const local = (name: string): GitBranchRef => ({ kind: 'local', name });
+const remote = (remoteName: string, name: string): GitBranchRef => ({
+  kind: 'remote',
+  remote: remoteName,
+  name,
+});
 
 describe('filterWorktreeBranches — 分支下拉须排除被 worktree 占用的分支', () => {
   it('剔除已被某个 worktree checkout 的分支，其余原序保留', () => {
-    const branches = ['main', 'feat-a', 'feat-b', 'release'];
+    const branches = [local('main'), local('feat-a'), local('feat-b'), local('release')];
     const worktrees = [wt('/wt/a', 'feat-a'), wt('/wt/b', 'feat-b')];
 
-    expect(filterWorktreeBranches(branches, worktrees)).toEqual(['main', 'release']);
+    expect(filterWorktreeBranches(branches, worktrees)).toEqual([local('main'), local('release')]);
   });
 
   it('无 worktree 时原样返回（主仓独占所有分支）', () => {
-    const branches = ['main', 'dev'];
-    expect(filterWorktreeBranches(branches, [])).toEqual(['main', 'dev']);
+    const branches = [local('main'), local('dev')];
+    expect(filterWorktreeBranches(branches, [])).toEqual(branches);
   });
 
   it('worktree 分支不在本地分支清单里也不报错（外部 worktree / 刚删分支）', () => {
-    expect(filterWorktreeBranches(['main'], [wt('/wt/x', 'gone')])).toEqual(['main']);
+    expect(filterWorktreeBranches([local('main')], [wt('/wt/x', 'gone')])).toEqual([local('main')]);
   });
 
   it('同分支重复出现在清单中时一并剔除（不会漏一个）', () => {
-    expect(filterWorktreeBranches(['main', 'main', 'dev'], [wt('/wt/a', 'main')])).toEqual(['dev']);
+    expect(
+      filterWorktreeBranches([local('main'), local('main'), local('dev')], [wt('/wt/a', 'main')]),
+    ).toEqual([local('dev')]);
   });
 
   it('detached worktree 条目的空分支名只会剔除同样为空的项', () => {
     // `git worktree list --porcelain` 的 detached 条目 branch 为空串；
     // 分支清单里的空串同样无意义（detached HEAD 的展示形态），一并剔除是期望行为。
-    expect(filterWorktreeBranches(['', 'main'], [wt('/wt/detached', '')])).toEqual(['main']);
+    expect(filterWorktreeBranches([local(''), local('main')], [wt('/wt/detached', '')])).toEqual([
+      local('main'),
+    ]);
+  });
+});
+
+describe('branch ref projections', () => {
+  it('keeps source in the display label and collision-free key', () => {
+    expect(branchRefLabel(local('origin/foo'))).toBe('origin/foo');
+    expect(branchRefLabel(remote('origin', 'foo'))).toBe('origin/foo');
+    expect(branchRefKey(local('origin/foo'))).toBe('local:origin/foo');
+    expect(branchRefKey(remote('origin', 'foo'))).toBe('remote:origin:foo');
+  });
+
+  it('current branch only matches local refs', () => {
+    expect(isCurrentBranch(local('feature/login'), 'feature/login')).toBe(true);
+    expect(isCurrentBranch(remote('origin', 'feature/login'), 'feature/login')).toBe(false);
+  });
+
+  it('filters worktree occupancy only from local refs', () => {
+    expect(
+      filterWorktreeBranches(
+        [local('feature/login'), remote('origin', 'feature/login')],
+        [wt('/wt/login', 'feature/login')],
+      ),
+    ).toEqual([remote('origin', 'feature/login')]);
+  });
+
+  it('hides remote candidates when a local branch with the same name exists', () => {
+    expect(
+      withoutRemoteBranchesWithLocalCounterpart([
+        local('feature/x'),
+        remote('origin', 'feature/x'),
+        remote('upstream', 'feature/x'),
+        remote('origin', 'release/v2'),
+      ]),
+    ).toEqual([local('feature/x'), remote('origin', 'release/v2')]);
+  });
+
+  it('extracts local-only names for worktree suggestions', () => {
+    expect(localBranchNames([local('main'), remote('origin', 'feature/x')])).toEqual(['main']);
   });
 });
 

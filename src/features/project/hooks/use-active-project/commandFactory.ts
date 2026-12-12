@@ -71,7 +71,7 @@ export function createProjectCommands(workspace: WorkspaceSession): ProjectComma
       pullWithCredentials(workspace, username, password, consoleRunId),
     pushWithCredentials: (setUpstream, username, password, consoleRunId) =>
       pushWithCredentials(workspace, setUpstream, username, password, consoleRunId),
-    checkoutBranch: (branchName) => checkoutBranch(workspace, branchName),
+    checkoutBranch: (branch) => checkoutBranch(workspace, branch),
     createBranch: (branchName, startPoint) =>
       createBranch(workspace, branchName, startPoint ?? null),
     deleteBranch: (branchName) => deleteBranch(workspace, branchName),

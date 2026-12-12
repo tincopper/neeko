@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import type { CommitResult, FileChange, PushOutcome } from '@/shared/types';
+import type { CommitResult, FileChange, GitBranchRef, PushOutcome } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
 import { withTimeout } from '@/shared/utils/withTimeout';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
@@ -204,9 +204,9 @@ export function useGitActions({
   );
 
   const handleCheckoutBranch = useCallback(
-    async (branchName: string) => {
+    async (branch: GitBranchRef) => {
       try {
-        await commands.checkoutBranch(branchName);
+        await commands.checkoutBranch(branch);
         await onRefreshGit();
       } catch (e: unknown) {
         onShowToast?.(String(e), 'error');

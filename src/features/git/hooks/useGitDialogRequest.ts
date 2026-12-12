@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 
 import type { DialogState } from '@/shared/components/GitDialog';
 import type { ProjectView } from '@/shared/types/activeProject';
+import { localBranchNames } from '@/shared/utils';
 
 interface UseGitDialogRequestParams {
   project: ProjectView;
@@ -26,7 +27,7 @@ export function useGitDialogRequest({ project, onOpenDialog }: UseGitDialogReque
       setDialog({
         type,
         projectId: project.id,
-        branches: project.gitInfo?.branches ?? [],
+        branches: localBranchNames(project.gitInfo?.branches ?? []),
         projectPath: project.path,
       });
     },

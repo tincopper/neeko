@@ -36,15 +36,19 @@ export interface Worktree {
   head: string;
 }
 
+export type GitBranchRef =
+  | { kind: 'local'; name: string }
+  | { kind: 'remote'; remote: string; name: string };
+
 export interface GitBranchInfo {
   current_branch: string;
-  branches: string[];
+  branches: GitBranchRef[];
   worktrees: Worktree[];
 }
 
 export interface GitInfo {
   current_branch: string;
-  branches: string[];
+  branches: GitBranchRef[];
   worktrees: Worktree[];
   git_provider: string;
   /**

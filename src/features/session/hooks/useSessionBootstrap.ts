@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 
 import { useProjectStore, selectHasStatus } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
-import type { Worktree } from '@/shared/types';
+import type { GitBranchRef, Worktree } from '@/shared/types';
 import { reportFrontendError } from '@/shared/utils/errorReporting';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -44,7 +44,7 @@ export function useSessionBootstrap(deps: {
         const projects = await listProjects();
         const defaultGitInfo = {
           current_branch: '',
-          branches: [] as string[],
+          branches: [] as GitBranchRef[],
           worktrees: [] as Worktree[],
           git_provider: '',
         };
@@ -125,7 +125,7 @@ export function useSessionBootstrap(deps: {
             // 触发 git info 刷新，确保 commit panel 立即展示数据
             const defaultGitInfo = {
               current_branch: '',
-              branches: [] as string[],
+              branches: [] as GitBranchRef[],
               worktrees: [] as Worktree[],
               git_provider: '',
             };

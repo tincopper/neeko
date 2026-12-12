@@ -1,12 +1,14 @@
 import type { ContextMenuItem } from '@/shared/components/ContextMenu';
+import type { GitBranchRef } from '@/shared/types';
+import { branchRefLabel, isCurrentBranch } from '@/shared/utils';
 
 /** 构建分支右键菜单所需的数据与回调（纯数据，不读 store、不发请求）。 */
 export interface BranchContextMenuContext {
-  /** 右键点中的分支。 */
-  branch: string;
-  /** 当前 checkout 的分支（决定 `Checkout` 是否可点）。 */
+  /** 右键点中的结构化分支 ref。 */
+  branch: GitBranchRef;
+  /** 当前 checkout 的 local 分支名（决定 `Checkout` 是否可点）。 */
   currentBranch: string;
-  onCheckout: (branch: string) => void;
+  onCheckout: (branch: GitBranchRef) => void;
   onClose: () => void;
   /**
    * 复制分支名。复制失败由 `useCopyToClipboard` 兜底 toast，调用方不额外反馈
@@ -28,8 +30,9 @@ export interface BranchContextMenuContext {
  */
 export function buildBranchContextMenuItems(ctx: BranchContextMenuContext): ContextMenuItem[] {
   const { branch, currentBranch, onCheckout, onClose, onCopyName } = ctx;
+  const label = branchRefLabel(branch);
   return [
-    branch === currentBranch
+    isCurrentBranch(branch, currentBranch)
       ? { label: 'Checkout', disabled: true }
       : {
           label: 'Checkout',
@@ -45,6 +48,6 @@ export function buildBranchContextMenuItems(ctx: BranchContextMenuContext): Cont
     { separator: true },
     { label: 'Delete', disabled: true },
     { separator: true },
-    { label: 'Copy Name', action: () => onCopyName(branch) },
+    { label: 'Copy Name', action: () => onCopyName(label) },
   ];
 }

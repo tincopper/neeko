@@ -260,8 +260,8 @@ const GitDialog: React.FC<GitDialogProps> = ({
                   list={`branches-${dialog.projectId}`}
                 />
                 <datalist id={`branches-${dialog.projectId}`}>
-                  {dialog.branches.map((b) => (
-                    <option key={b} value={b} />
+                  {dialog.branches.map((branch) => (
+                    <option key={branch} value={branch} />
                   ))}
                 </datalist>
                 <div className="mt-2.5">

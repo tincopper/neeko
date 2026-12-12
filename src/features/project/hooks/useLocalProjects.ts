@@ -14,7 +14,7 @@ import {
   selectActiveCheckoutPath,
   useWorkspaceStore,
 } from '@/shared/store/workspaceStore';
-import type { Project, AgentConfig, Tab, Worktree } from '@/shared/types';
+import type { Project, AgentConfig, GitBranchRef, Tab, Worktree } from '@/shared/types';
 import { applyStateAction } from '@/shared/utils/entryUpdates';
 import { getMacAppNameByCommand, resolveIdeLaunchCommand } from '@/shared/utils/idePresets';
 import { randomAvatarColor } from '@/shared/utils/projectAvatar';
@@ -227,7 +227,7 @@ export function useLocalProjects() {
     bumpGitRefresh(projectId);
     const defaultGitInfo = {
       current_branch: '',
-      branches: [] as string[],
+      branches: [] as GitBranchRef[],
       worktrees: [] as Worktree[],
       git_provider: '',
     };

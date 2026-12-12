@@ -57,6 +57,7 @@ import { useSessionBootstrap } from '../useSessionBootstrap';
 
 const MAIN_KEY = WorkspaceSession.of('p1', null).key;
 const WT_KEY = WorkspaceSession.of('p1', '/repo/wt/Test').key;
+const MAIN_BRANCH = { kind: 'local' as const, name: 'master' };
 
 /** 从 listen mock 中取出指定事件的 handler。 */
 function captureHandler(eventName: string) {
@@ -74,7 +75,7 @@ function setup() {
         path: '/repo/p1',
         // git 项目（git_info 非 null）：这些用例验证 git-changed 的**寻址**，
         // 非 git 项目会在守卫处直接返回（另一条用例覆盖）。
-        git_info: { current_branch: 'master', branches: ['master'], worktrees: [] },
+        git_info: { current_branch: 'master', branches: [MAIN_BRANCH], worktrees: [] },
       } as never,
     ],
     activeProjectId: 'p1',
@@ -114,7 +115,7 @@ beforeEach(() => {
   });
   mockGetGitBranchInfo.mockResolvedValue({
     current_branch: 'master',
-    branches: ['master'],
+    branches: [MAIN_BRANCH],
     worktrees: [],
   });
   mockGetAheadBehind.mockResolvedValue({ ahead: 0, behind: 0 });
@@ -197,7 +198,7 @@ describe('useSessionBootstrap — 启动恢复 session 激活 worktree', () => {
     });
     mockGetGitBranchInfo.mockResolvedValue({
       current_branch: 'master',
-      branches: ['master'],
+      branches: [MAIN_BRANCH],
       worktrees: [{ path: '/repo/wt/Test', branch: 'Test' }],
     });
 
@@ -222,7 +223,7 @@ describe('useSessionBootstrap — 启动恢复 session 激活 worktree', () => {
     });
     mockGetGitBranchInfo.mockResolvedValue({
       current_branch: 'master',
-      branches: ['master'],
+      branches: [MAIN_BRANCH],
       worktrees: [{ path: '/repo/wt/Test', branch: 'Test' }],
     });
 
@@ -241,7 +242,7 @@ describe('useSessionBootstrap — 启动恢复 session 激活 worktree', () => {
     });
     mockGetGitBranchInfo.mockResolvedValue({
       current_branch: 'master',
-      branches: ['master'],
+      branches: [MAIN_BRANCH],
       worktrees: [{ path: '/private/tmp/repo/wt/Test', branch: 'Test' }],
     });
     // 后端是路径身份的唯一归一点：/tmp 与 /private/tmp 指的是同一个目录

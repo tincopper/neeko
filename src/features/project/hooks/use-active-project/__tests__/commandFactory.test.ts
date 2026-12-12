@@ -123,11 +123,12 @@ describe('createProjectCommands (Local)', () => {
     });
   });
 
-  it('checkoutBranch should call checkout_branch', async () => {
-    await commands.checkoutBranch('main');
+  it('checkoutBranch should call checkout_branch with a structured target', async () => {
+    const branch = { kind: 'remote' as const, remote: 'origin', name: 'feature/login' };
+    await commands.checkoutBranch(branch);
     expect(mockInvoke).toHaveBeenCalledWith('checkout_branch', {
       ...payload(),
-      branchName: 'main',
+      branch,
     });
   });
 

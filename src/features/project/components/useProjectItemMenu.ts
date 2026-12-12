@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import type { DialogState } from '@/shared/components/GitDialog';
 import { FolderGitIcon, GitLogoIcon } from '@/shared/components/icons';
 import type { Project } from '@/shared/types';
+import { localBranchNames } from '@/shared/utils';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import type { ContextMenuItem } from './ContextMenu';
@@ -98,7 +99,7 @@ export function useProjectItemMenu({
           onOpenDialog({
             type: 'new-branch',
             projectId: project.id,
-            branches: gitInfo.branches,
+            branches: localBranchNames(gitInfo.branches),
           });
         },
       });
@@ -110,7 +111,7 @@ export function useProjectItemMenu({
           onOpenDialog({
             type: 'new-worktree',
             projectId: project.id,
-            branches: gitInfo.branches,
+            branches: localBranchNames(gitInfo.branches),
             projectPath: project.path,
           });
         },

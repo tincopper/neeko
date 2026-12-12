@@ -44,7 +44,7 @@ function makeWslProject(overrides: Partial<WSLProject> = {}): WSLProject {
     selected_ide: null,
     git_info: {
       current_branch: 'main',
-      branches: ['main'],
+      branches: [{ kind: 'local', name: 'main' }],
       worktrees: [
         {
           path: '/home/user/wts/feature-x',

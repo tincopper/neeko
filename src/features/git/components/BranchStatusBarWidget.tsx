@@ -7,7 +7,7 @@ import { BranchIcon, ArrowDown, ArrowUp } from '@/shared/components/icons';
 import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
-import type { GitInfo } from '@/shared/types';
+import type { GitBranchRef, GitInfo } from '@/shared/types';
 
 import { useBranchDisplay } from '../hooks/useBranchDisplay';
 
@@ -17,7 +17,7 @@ interface BranchStatusBarWidgetProps {
   /** 不传 = 状态栏无弹窗宿主（见 `BranchItem`）→ 对应入口不渲染。 */
   onNewBranch?: () => void;
   onNewWorktree?: () => void;
-  onCheckoutBranch: (branchName: string) => void;
+  onCheckoutBranch: (branch: GitBranchRef) => void;
 }
 
 function BranchStatusBarWidget({
@@ -120,8 +120,8 @@ function BranchStatusBarWidget({
           currentBranch={displayBranch}
           favoriteBranches={favoriteBranches}
           aheadBehind={aheadBehindMap}
-          onCheckout={(name) => {
-            onCheckoutBranch(name);
+          onCheckout={(branch) => {
+            onCheckoutBranch(branch);
             setPanelOpen(false);
           }}
           onToggleFavorite={toggleFavorite}

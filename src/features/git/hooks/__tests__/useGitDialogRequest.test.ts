@@ -8,7 +8,13 @@ import { useGitDialogRequest } from '../useGitDialogRequest';
 const project = {
   id: 'p1',
   path: '/repo/main',
-  gitInfo: { branches: ['main', 'dev'], current_branch: 'main' },
+  gitInfo: {
+    branches: [
+      { kind: 'local', name: 'main' },
+      { kind: 'remote', remote: 'origin', name: 'dev' },
+    ],
+    current_branch: 'main',
+  },
 } as unknown as ProjectView;
 
 describe('useGitDialogRequest — 分支/worktree 对话开关', () => {
@@ -30,7 +36,7 @@ describe('useGitDialogRequest — 分支/worktree 对话开关', () => {
     expect(result.current.dialog).toEqual({
       type: 'new-worktree',
       projectId: 'p1',
-      branches: ['main', 'dev'],
+      branches: ['main'],
       projectPath: '/repo/main',
     });
   });

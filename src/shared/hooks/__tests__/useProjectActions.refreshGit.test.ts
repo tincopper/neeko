@@ -107,7 +107,7 @@ describe('useProjectActions · refreshGit', () => {
   it('拿到仓库信息时写进唯一投影 projectStore.projects', async () => {
     const gitInfo = {
       current_branch: 'master',
-      branches: ['master'],
+      branches: [{ kind: 'local', name: 'master' }],
       worktrees: [],
       git_provider: 'Unknown',
     };

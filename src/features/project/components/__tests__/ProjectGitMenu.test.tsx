@@ -12,7 +12,7 @@ describe('ProjectGitMenu', () => {
     name: 'demo',
     git_info: {
       current_branch: 'main',
-      branches: ['main'],
+      branches: [{ kind: 'local', name: 'main' }],
       worktrees: [],
       git_provider: '',
     },

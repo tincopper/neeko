@@ -4,18 +4,20 @@ import React, { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import { cn } from '@/lib/utils';
 import ContextMenu from '@/shared/components/ContextMenu';
 import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
+import type { GitBranchRef } from '@/shared/types';
+import { branchRefKey, branchRefLabel, isCurrentBranch } from '@/shared/utils';
 import { Input } from '@/ui/Input';
 
 import { buildBranchContextMenuItems } from './branchContextMenuItems';
 import BranchSwitcherActions from './BranchSwitcherActions';
 
 export interface BranchSwitcherPanelProps {
-  branches: string[];
+  branches: GitBranchRef[];
   currentBranch: string;
   favoriteBranches: string[];
   aheadBehind: Record<string, { ahead: number; behind: number }>;
-  onCheckout: (branchName: string) => void;
-  onToggleFavorite: (branchName: string) => void;
+  onCheckout: (branch: GitBranchRef) => void;
+  onToggleFavorite: (branch: GitBranchRef) => void;
   /** 不传 = 当前宿主无此能力（如状态栏无弹窗宿主）→ 底部动作栏不渲染，不摆死按钮。 */
   onNewBranch?: () => void;
   onNewWorktree?: () => void;
@@ -38,19 +40,18 @@ const SECTION_LABEL_CLASS = 'text-micro font-bold tracking-[0.14em] uppercase te
 const LIST_ID = 'branch-switcher-list';
 const optionId = (index: number) => `branch-switcher-option-${index}`;
 
-type SectionType = 'local' | 'remote';
-
 interface BranchItem {
-  name: string;
-  isRemote: boolean;
+  branch: GitBranchRef;
+  label: string;
+  key: string;
   isFavorite: boolean;
   isCurrent: boolean;
-  section: SectionType;
 }
 
-function getSection(branchName: string): SectionType {
-  if (branchName.includes('/')) return 'remote';
-  return 'local';
+interface BranchSection {
+  key: string;
+  label: string;
+  items: BranchItem[];
 }
 
 function BranchSwitcherPanel({
@@ -69,7 +70,7 @@ function BranchSwitcherPanel({
   const [searchQuery, setSearchQuery] = useState('');
   const [focusIndex, setFocusIndex] = useState(-1);
   const [contextMenu, setContextMenu] = useState<{
-    branch: string;
+    branch: GitBranchRef;
     x: number;
     y: number;
   } | null>(null);
@@ -79,44 +80,37 @@ function BranchSwitcherPanel({
     searchRef.current?.focus();
   }, []);
 
-  const allItems = useMemo<BranchItem[]>(() => {
-    const items: BranchItem[] = [];
-    for (const name of branches) {
-      const section = getSection(name);
-      items.push({
-        name,
-        isRemote: name.includes('/'),
-        isFavorite: favoriteBranches.includes(name),
-        isCurrent: name === currentBranch,
-        section,
-      });
-    }
-    return items;
-  }, [branches, favoriteBranches, currentBranch]);
+  const allItems = useMemo<BranchItem[]>(
+    () =>
+      branches.map((branch) => ({
+        branch,
+        label: branchRefLabel(branch),
+        key: branchRefKey(branch),
+        isFavorite:
+          favoriteBranches.includes(branchRefKey(branch)) ||
+          favoriteBranches.includes(branchRefLabel(branch)),
+        isCurrent: isCurrentBranch(branch, currentBranch),
+      })),
+    [branches, favoriteBranches, currentBranch],
+  );
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return allItems;
-    return allItems.filter((item) => item.name.toLowerCase().includes(q));
+    return allItems.filter((item) => item.label.toLowerCase().includes(q));
   }, [allItems, searchQuery]);
 
-  const local = useMemo(() => filteredItems.filter((i) => i.section === 'local'), [filteredItems]);
-  const remote = useMemo(
-    () => filteredItems.filter((i) => i.section === 'remote'),
-    [filteredItems],
-  );
-
-  const sections = useMemo(() => {
-    const s: { type: SectionType; label: string; items: BranchItem[] }[] = [];
-    if (local.length > 0) s.push({ type: 'local', label: 'Local', items: local });
-    if (remote.length > 0)
-      s.push({
-        type: 'remote',
-        label: 'Remote (origin)',
-        items: remote,
-      });
-    return s;
-  }, [local, remote]);
+  const sections = useMemo<BranchSection[]>(() => {
+    const grouped = new Map<string, BranchSection>();
+    for (const item of filteredItems) {
+      const key = item.branch.kind === 'local' ? 'local' : `remote:${item.branch.remote}`;
+      const label = item.branch.kind === 'local' ? 'Local' : `Remote (${item.branch.remote})`;
+      const section = grouped.get(key) ?? { key, label, items: [] };
+      section.items.push(item);
+      grouped.set(key, section);
+    }
+    return [...grouped.values()];
+  }, [filteredItems]);
 
   const totalItems = sections.reduce((sum, s) => sum + s.items.length, 0);
 
@@ -151,7 +145,7 @@ function BranchSwitcherPanel({
         case 'Enter': {
           e.preventDefault();
           if (searchQuery && filteredItems.length === 1 && !filteredItems[0].isCurrent) {
-            onCheckout(filteredItems[0].name);
+            onCheckout(filteredItems[0].branch);
             onClose();
           } else if (focusIndex >= 0 && focusIndex < totalItems) {
             let idx = 0;
@@ -159,7 +153,7 @@ function BranchSwitcherPanel({
               for (const item of section.items) {
                 if (idx === focusIndex) {
                   if (!item.isCurrent) {
-                    onCheckout(item.name);
+                    onCheckout(item.branch);
                     onClose();
                   }
                   return;
@@ -177,7 +171,7 @@ function BranchSwitcherPanel({
             for (const section of sections) {
               for (const item of section.items) {
                 if (idx === focusIndex) {
-                  onToggleFavorite(item.name);
+                  onToggleFavorite(item.branch);
                   return;
                 }
                 idx++;
@@ -208,9 +202,9 @@ function BranchSwitcherPanel({
     }
   }, [focusIndex]);
 
-  const handleContextMenu = useCallback((e: React.MouseEvent, branchName: string) => {
+  const handleContextMenu = useCallback((e: React.MouseEvent, branch: GitBranchRef) => {
     e.preventDefault();
-    setContextMenu({ branch: branchName, x: e.clientX, y: e.clientY });
+    setContextMenu({ branch, x: e.clientX, y: e.clientY });
   }, []);
 
   // 右键菜单项是**数据**：构建规则收在纯函数里（可直测「哪些项禁用」），
@@ -273,7 +267,7 @@ function BranchSwitcherPanel({
         )}
 
         {sections.map((section) => (
-          <div key={section.type}>
+          <div key={section.key}>
             {/* Section header */}
             <div className="flex items-center px-2 pt-2 pb-1">
               <span className={SECTION_LABEL_CLASS}>{section.label}</span>
@@ -282,12 +276,12 @@ function BranchSwitcherPanel({
             {/* Section items */}
             {section.items.map((item) => {
               const idx = globalIdx++;
-              const ab = aheadBehind[item.name] ?? null;
+              const ab = aheadBehind[item.key] ?? null;
               const isFocused = focusIndex === idx;
 
               return (
                 <div
-                  key={item.name}
+                  key={item.key}
                   id={optionId(idx)}
                   data-branch-index={idx}
                   role="option"
@@ -304,7 +298,7 @@ function BranchSwitcherPanel({
                   )}
                   onClick={() => {
                     if (!item.isCurrent) {
-                      onCheckout(item.name);
+                      onCheckout(item.branch);
                       onClose();
                     }
                   }}
@@ -312,12 +306,12 @@ function BranchSwitcherPanel({
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       if (!item.isCurrent) {
-                        onCheckout(item.name);
+                        onCheckout(item.branch);
                         onClose();
                       }
                     }
                   }}
-                  onContextMenu={(e) => handleContextMenu(e, item.name)}
+                  onContextMenu={(e) => handleContextMenu(e, item.branch)}
                 >
                   {/* Star —— 纯视觉的鼠标快捷方式：`option` 里不能嵌 `role="button"`。
                       键盘用户的等价路径是 Space（下方 `onKeyDown` 已实现并有用例）。 */}
@@ -331,7 +325,7 @@ function BranchSwitcherPanel({
                     )}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onToggleFavorite(item.name);
+                      onToggleFavorite(item.branch);
                     }}
                     title={item.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                   >
@@ -345,7 +339,7 @@ function BranchSwitcherPanel({
                       item.isCurrent ? 'font-semibold text-accent-blue' : 'font-medium',
                     )}
                   >
-                    {item.name}
+                    {item.label}
                   </span>
 
                   {/* Ahead/Behind — only on focused or active branch */}

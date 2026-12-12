@@ -18,7 +18,10 @@ beforeAll(() => {
  */
 const gitInfo: GitInfo = {
   current_branch: 'main',
-  branches: ['main', 'dev'],
+  branches: [
+    { kind: 'local', name: 'main' },
+    { kind: 'local', name: 'dev' },
+  ],
   worktrees: [],
   git_provider: '',
 };

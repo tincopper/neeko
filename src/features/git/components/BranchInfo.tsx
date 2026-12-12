@@ -10,7 +10,7 @@ import {
   CloudDownload,
 } from '@/shared/components/icons';
 import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
-import type { GitInfo, AheadBehind } from '@/shared/types';
+import type { GitBranchRef, GitInfo, AheadBehind } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useBranchDisplay } from '../hooks/useBranchDisplay';
@@ -28,7 +28,7 @@ interface BranchInfoProps {
   onRefresh: () => void;
   onNewBranch: () => void;
   onNewWorktree: () => void;
-  onCheckoutBranch: (branchName: string) => void;
+  onCheckoutBranch: (branch: GitBranchRef) => void;
 }
 
 const BranchInfo: React.FC<BranchInfoProps> = ({
@@ -65,8 +65,8 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
     setBranchDropdownOpen((v) => !v);
   }, [canSwitchBranch]);
 
-  const handleCheckout = (branchName: string) => {
-    onCheckoutBranch(branchName);
+  const handleCheckout = (branch: GitBranchRef) => {
+    onCheckoutBranch(branch);
   };
 
   const handleClose = () => setBranchDropdownOpen(false);

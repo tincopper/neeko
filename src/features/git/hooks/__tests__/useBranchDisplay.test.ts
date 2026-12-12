@@ -5,7 +5,7 @@ import { useBranchDisplay } from '@/features/git/hooks/useBranchDisplay';
 import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
-import type { GitInfo } from '@/shared/types';
+import type { GitBranchRef, GitInfo } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 const P1 = 'p1' as ProjectId;
@@ -19,7 +19,11 @@ const WT = '/repo/.worktrees/dev';
 function gitInfo(overrides: Partial<GitInfo> = {}): GitInfo {
   return {
     current_branch: 'main',
-    branches: ['main', 'feature/x', 'feature/y'],
+    branches: [
+      { kind: 'local', name: 'main' },
+      { kind: 'local', name: 'feature/x' },
+      { kind: 'local', name: 'feature/y' },
+    ] satisfies GitBranchRef[],
     worktrees: [{ path: WT, branch: 'feature/x', head: 'abc' }],
     git_provider: 'GitHub',
     ...overrides,
@@ -63,14 +67,17 @@ describe('useBranchDisplay — 分支行派生规则的唯一实现', () => {
     seed(null);
     const { result } = renderHook(() => useBranchDisplay(P1, gitInfo(), null));
     // feature/x 已被 WT 占用 ⇒ 只剩 main / feature/y
-    expect(result.current.availableBranches).toEqual(['main', 'feature/y']);
+    expect(result.current.availableBranches).toEqual([
+      { kind: 'local', name: 'main' },
+      { kind: 'local', name: 'feature/y' },
+    ]);
   });
 
   it('aheadBehindMap 按 displayBranch 作键（worktree 下不是 main）', () => {
     seed(WT, 'feature/x');
     const { result } = renderHook(() => useBranchDisplay(P1, gitInfo(), { ahead: 3, behind: 1 }));
     expect(result.current.aheadBehindMap).toEqual({
-      'feature/x': { ahead: 3, behind: 1 },
+      'local:feature/x': { ahead: 3, behind: 1 },
     });
   });
 
@@ -89,19 +96,19 @@ describe('useBranchDisplay — 分支行派生规则的唯一实现', () => {
 
   it('favoriteBranches 按 projectId 取，toggleFavorite 已绑定 projectId', () => {
     seed(null);
-    useGitStore.setState({ favoriteBranches: { [P1]: ['main'] } });
+    useGitStore.setState({ favoriteBranches: { [P1]: ['local:main'] } });
     const { result } = renderHook(() => useBranchDisplay(P1, gitInfo(), null));
-    expect(result.current.favoriteBranches).toEqual(['main']);
+    expect(result.current.favoriteBranches).toEqual(['local:main']);
 
-    act(() => result.current.toggleFavorite('feature/y'));
-    expect(useGitStore.getState().favoriteBranches[P1]).toEqual(['main', 'feature/y']);
+    act(() => result.current.toggleFavorite({ kind: 'local', name: 'feature/y' }));
+    expect(useGitStore.getState().favoriteBranches[P1]).toEqual(['local:main', 'local:feature/y']);
   });
 
   it('projectId 为 null 时 toggleFavorite 是安全 no-op（不写任何键）', () => {
     seed(null);
     const { result } = renderHook(() => useBranchDisplay(null, gitInfo(), null));
     expect(result.current.favoriteBranches).toEqual([]);
-    act(() => result.current.toggleFavorite('main'));
+    act(() => result.current.toggleFavorite({ kind: 'local', name: 'main' }));
     expect(useGitStore.getState().favoriteBranches).toEqual({});
   });
 
