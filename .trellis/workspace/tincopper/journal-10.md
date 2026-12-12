@@ -1641,3 +1641,40 @@ Unified refresh icon buttons through shared RefreshIconButton, added minimum vis
 ### Status
 
 [OK] **Completed**
+
+
+## Session 558: Prevent Agent Chat auto-open
+<!-- trellis-session: v=2 fp=aa9bc8d4955aa142 -->
+
+**Date**: 2026-12-12
+**Task**: Prevent Agent Chat auto-open
+**Branch**: `main`
+
+### Summary
+
+Prevented dock hosts from auto-opening across workspace switches, restored explicit Agent Chat session activation, and returned focus to the composer after prompt insertion. Full pnpm test passed with 875 frontend tests, Rust tests, and local guards.
+
+### Main Changes
+
+- Added workspace-key baselines to dock host reveal coordination.
+- Restored explicit dock host activation for existing Agent Chat tabs and composer focus after prompt insertion.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3a1cbb64` | fix(dock): preserve host visibility across workspace switches |
+| `6cf34031` | fix(agent-chat): restore explicit activation and composer focus |
+| `d253b4e9` | docs(state): document workspace dock reveal boundaries |
+
+### Testing
+
+- [OK] pnpm test
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Continue with the next active task.
