@@ -13,6 +13,7 @@ use crate::common::git::transport::{
     ErrorKind, GitExecError, GitExecOptions, GitRunHooks, GitTransport,
 };
 use crate::common::git::types::DiffLine;
+use crate::common::types::GitBranchRef;
 
 // ── resolve_worktree_path ─────────────────────────────────────────────
 
@@ -1200,12 +1201,108 @@ async fn create_branch_then_checkout_switches_head() {
     create_branch(&transport, &path, "feature-1", None)
         .await
         .expect("create branch");
-    checkout_branch(&transport, &path, "feature-1")
-        .await
-        .expect("checkout branch");
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "feature-1".to_string(),
+        },
+    )
+    .await
+    .expect("checkout branch");
 
     let out = git_local(&path, &["rev-parse", "--abbrev-ref", "HEAD"]).await;
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "feature-1");
+}
+
+#[tokio::test]
+async fn checkout_remote_branch_creates_local_tracking_branch_with_nested_name() {
+    let (_dir, path) = init_repo().await;
+    let transport = ExecTarget::Local;
+    let remote_url = format!("{}/origin.git", path);
+    let out = git_local(&path, &["remote", "add", "origin", remote_url.as_str()]).await;
+    assert_eq!(out.exit_code, 0, "git remote add failed");
+
+    let out = git_local(&path, &["rev-parse", "main"]).await;
+    assert_eq!(out.exit_code, 0, "git rev-parse failed");
+    let main_commit = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let out = git_local(
+        &path,
+        &[
+            "update-ref",
+            "refs/remotes/origin/feature/login",
+            main_commit.as_str(),
+        ],
+    )
+    .await;
+    assert_eq!(out.exit_code, 0, "git update-ref failed");
+
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Remote {
+            remote: "origin".to_string(),
+            name: "feature/login".to_string(),
+        },
+    )
+    .await
+    .expect("remote checkout must create a local tracking branch");
+
+    let out = git_local(&path, &["symbolic-ref", "--short", "HEAD"]).await;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "feature/login",
+        "remote checkout must leave HEAD attached to the local branch"
+    );
+    let out = git_local(&path, &["config", "--get", "branch.feature/login.remote"]).await;
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "origin");
+    let out = git_local(&path, &["config", "--get", "branch.feature/login.merge"]).await;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "refs/heads/feature/login"
+    );
+}
+
+#[tokio::test]
+async fn checkout_remote_branch_fails_when_local_branch_already_exists() {
+    let (_dir, path) = init_repo().await;
+    let transport = ExecTarget::Local;
+    create_branch(&transport, &path, "feature/login", None)
+        .await
+        .expect("create conflicting local branch");
+    let out = git_local(&path, &["rev-parse", "main"]).await;
+    let main_commit = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let out = git_local(
+        &path,
+        &[
+            "update-ref",
+            "refs/remotes/upstream/feature/login",
+            main_commit.as_str(),
+        ],
+    )
+    .await;
+    assert_eq!(out.exit_code, 0, "git update-ref failed");
+
+    let error = checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Remote {
+            remote: "upstream".to_string(),
+            name: "feature/login".to_string(),
+        },
+    )
+    .await;
+    assert!(
+        error.is_err(),
+        "existing local branch must not be overwritten"
+    );
+
+    let out = git_local(&path, &["symbolic-ref", "--short", "HEAD"]).await;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "main",
+        "failed remote checkout must not move HEAD"
+    );
 }
 
 #[tokio::test]
@@ -1237,9 +1334,15 @@ async fn create_branch_from_start_point() {
 async fn checkout_nonexistent_branch_fails() {
     let (_dir, path) = init_repo().await;
     let transport = ExecTarget::Local;
-    assert!(checkout_branch(&transport, &path, "nonexistent")
-        .await
-        .is_err());
+    assert!(checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "nonexistent".to_string(),
+        },
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]
@@ -1556,7 +1659,14 @@ async fn a_remote_work_tree_is_not_judged_by_the_host_filesystem() {
     assert_eq!(info.current_branch, "main");
     assert_eq!(
         info.branches,
-        vec!["main".to_string(), "feature".to_string()]
+        vec![
+            crate::common::types::GitBranchRef::Local {
+                name: "main".to_string(),
+            },
+            crate::common::types::GitBranchRef::Local {
+                name: "feature".to_string(),
+            },
+        ]
     );
 }
 

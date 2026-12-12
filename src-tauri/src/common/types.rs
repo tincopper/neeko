@@ -113,13 +113,31 @@ pub struct Worktree {
     pub head: String,
 }
 
-/// Git branch information including local branches and worktrees.
+/// A branch ref with its namespace preserved across the IPC boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GitBranchRef {
+    /// A local branch under `refs/heads`.
+    Local {
+        /// Branch name without the `refs/heads/` prefix.
+        name: String,
+    },
+    /// A remote-tracking branch under `refs/remotes`.
+    Remote {
+        /// Remote name such as `origin` or `upstream`.
+        remote: String,
+        /// Branch name without the `<remote>/` prefix.
+        name: String,
+    },
+}
+
+/// Git branch information including local and remote-tracking branches and worktrees.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitBranchInfo {
     /// Name of the currently checked-out branch.
     pub current_branch: String,
-    /// List of all local branch names.
-    pub branches: Vec<String>,
+    /// Local and remote-tracking branch refs with their source preserved.
+    pub branches: Vec<GitBranchRef>,
     /// All registered worktrees.
     pub worktrees: Vec<Worktree>,
 }
@@ -142,8 +160,8 @@ pub enum GitProvider {
 pub struct GitInfo {
     /// Currently checked-out branch.
     pub current_branch: String,
-    /// All local branches.
-    pub branches: Vec<String>,
+    /// Local and remote-tracking branch refs with their source preserved.
+    pub branches: Vec<GitBranchRef>,
     /// Registered worktrees（每个都是一条独立的Workspace，见 `git::WorkspaceRef`）。
     pub worktrees: Vec<Worktree>,
     /// Detected git hosting provider.

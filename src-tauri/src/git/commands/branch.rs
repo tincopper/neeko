@@ -1,5 +1,6 @@
 use crate::common::git::operations;
 use crate::common::git::WorkspaceSession;
+use crate::common::types::GitBranchRef;
 use crate::AppError;
 use crate::AppStateWrapper;
 use tauri::State;
@@ -8,11 +9,11 @@ use tauri::State;
 #[tauri::command]
 pub async fn checkout_branch(
     workspace: WorkspaceSession,
-    branch_name: String,
+    branch: GitBranchRef,
     state: State<'_, AppStateWrapper>,
 ) -> Result<(), AppError> {
     let (t, repo) = state.resolve_workspace_target(&workspace).await?;
-    operations::checkout_branch(&t, repo.root(), &branch_name)
+    operations::checkout_branch(&t, repo.root(), &branch)
         .await
         .map_err(AppError::from)?;
     // checkout 改 HEAD 与工作树 ⇒ 戳**被写入的那个单元**（§10：写命令按 Workspace 收口）。

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::common::executor::factory::ExecTarget;
+use crate::common::types::GitBranchRef;
 
 /// WSL/SSH 的路径归一是**词法**的（不碰宿主 `std::path`），所以测试可以用远端 target。
 fn remote_target() -> ExecTarget {
@@ -16,45 +17,114 @@ fn remote_target() -> ExecTarget {
     }
 }
 
-// ── 分支清单去重（原先 shell / git2 各写一份，逐字重复）─────────────────
+// ── 分支 ref 来源保留（Local / shell 共用同一解析规则）──────────────────
 
 #[test]
-fn remote_branch_with_same_name_as_local_is_skipped() {
-    let local = vec!["main".to_string(), "feature".to_string()];
-    let remote = vec!["origin/main".to_string(), "origin/feature".to_string()];
+fn branch_ref_serde_preserves_namespace_and_name() {
+    let local = GitBranchRef::Local {
+        name: "feature/login".to_string(),
+    };
+    let remote = GitBranchRef::Remote {
+        remote: "upstream".to_string(),
+        name: "release/v2".to_string(),
+    };
+
     assert_eq!(
-        merge_branch_lists(&local, &remote),
-        vec!["main", "feature"],
-        "本地已有同名分支时，远程那条不得重复加入"
+        serde_json::to_value(local).expect("local branch serializes"),
+        serde_json::json!({ "kind": "local", "name": "feature/login" })
+    );
+    assert_eq!(
+        serde_json::to_value(remote).expect("remote branch serializes"),
+        serde_json::json!({ "kind": "remote", "remote": "upstream", "name": "release/v2" })
     );
 }
 
 #[test]
-fn remote_only_branch_is_kept_without_remote_prefix() {
-    let local = vec!["main".to_string()];
-    let remote = vec!["origin/feature/x".to_string()];
+fn local_nested_branch_remains_local() {
+    let local = vec!["main".to_string(), "feature/login".to_string()];
+    let remote = Vec::new();
+
     assert_eq!(
-        merge_branch_lists(&local, &remote),
-        vec!["main", "origin/feature/x"],
-        "本地没有的分支保留原样（含 remote 前缀，与改造前一致）"
+        merge_branch_refs(&local, &remote),
+        vec![
+            GitBranchRef::Local {
+                name: "main".to_string(),
+            },
+            GitBranchRef::Local {
+                name: "feature/login".to_string(),
+            },
+        ]
     );
 }
 
 #[test]
-fn remote_head_symref_is_skipped() {
+fn remote_branch_preserves_remote_and_nested_name() {
     let local = vec!["main".to_string()];
-    let remote = vec!["origin/HEAD".to_string(), "origin/dev".to_string()];
-    let merged = merge_branch_lists(&local, &remote);
-    assert!(!merged.iter().any(|b| b.ends_with("/HEAD")));
-    assert!(merged.iter().any(|b| b == "origin/dev"));
+    let remote = vec![
+        "origin/feature/login".to_string(),
+        "upstream/release/v2".to_string(),
+    ];
+
+    assert_eq!(
+        merge_branch_refs(&local, &remote),
+        vec![
+            GitBranchRef::Local {
+                name: "main".to_string(),
+            },
+            GitBranchRef::Remote {
+                remote: "origin".to_string(),
+                name: "feature/login".to_string(),
+            },
+            GitBranchRef::Remote {
+                remote: "upstream".to_string(),
+                name: "release/v2".to_string(),
+            },
+        ]
+    );
 }
 
 #[test]
-fn nested_branch_name_dedupes_on_the_full_tail() {
-    // origin/feature/x → feature/x，与本地 feature/x 同名 ⇒ 跳过
+fn remote_head_symrefs_are_skipped_without_dropping_nested_head_branch() {
+    let local = Vec::new();
+    let remote = vec![
+        "origin/HEAD".to_string(),
+        "origin/feature/HEAD".to_string(),
+        "origin/dev".to_string(),
+    ];
+
+    let merged = merge_branch_refs(&local, &remote);
+    assert_eq!(
+        merged,
+        vec![
+            GitBranchRef::Remote {
+                remote: "origin".to_string(),
+                name: "feature/HEAD".to_string(),
+            },
+            GitBranchRef::Remote {
+                remote: "origin".to_string(),
+                name: "dev".to_string(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn same_name_local_and_remote_refs_are_both_preserved() {
     let local = vec!["feature/x".to_string()];
     let remote = vec!["origin/feature/x".to_string()];
-    assert_eq!(merge_branch_lists(&local, &remote), vec!["feature/x"]);
+
+    assert_eq!(
+        merge_branch_refs(&local, &remote),
+        vec![
+            GitBranchRef::Local {
+                name: "feature/x".to_string(),
+            },
+            GitBranchRef::Remote {
+                remote: "origin".to_string(),
+                name: "feature/x".to_string(),
+            },
+        ]
+    );
 }
 
 // ── for-each-ref 解析 ───────────────────────────────────────────────────
@@ -64,7 +134,21 @@ fn for_each_ref_picks_current_branch_from_star_marker() {
     let block = " |refs/heads/feat\n*|refs/heads/main\n |refs/remotes/origin/main\n";
     let (current, branches) = parse_for_each_ref(block);
     assert_eq!(current, "main");
-    assert_eq!(branches, vec!["feat", "main"]);
+    assert_eq!(
+        branches,
+        vec![
+            GitBranchRef::Local {
+                name: "feat".to_string(),
+            },
+            GitBranchRef::Local {
+                name: "main".to_string(),
+            },
+            GitBranchRef::Remote {
+                remote: "origin".to_string(),
+                name: "main".to_string(),
+            },
+        ]
+    );
 }
 
 #[test]
@@ -131,7 +215,7 @@ fn detached_worktree_branch_is_normalized() {
 #[test]
 fn script_blocks_split_on_record_separator() {
     let script_output = format!(
-        " |refs/heads/feat\n*|refs/heads/main\n{sep}\
+        " |refs/heads/feat\n*|refs/heads/main\n |refs/remotes/origin/main\n{sep}\
          worktree /repo/main\nHEAD aaa\nbranch refs/heads/main\n\n\
          worktree /repo/linked\nHEAD bbb\nbranch refs/heads/feat\n{sep}\
          git@github.com:o/r.git\n",
@@ -139,7 +223,21 @@ fn script_blocks_split_on_record_separator() {
     );
     let layout = parse_repo_layout_script(&script_output, &remote_target()).expect("must parse");
     assert_eq!(layout.current_branch, "main");
-    assert_eq!(layout.branches, vec!["feat", "main"]);
+    assert_eq!(
+        layout.branches,
+        vec![
+            GitBranchRef::Local {
+                name: "feat".to_string(),
+            },
+            GitBranchRef::Local {
+                name: "main".to_string(),
+            },
+            GitBranchRef::Remote {
+                remote: "origin".to_string(),
+                name: "main".to_string(),
+            },
+        ]
+    );
     assert_eq!(layout.worktrees.len(), 1);
     assert_eq!(layout.provider, GitProvider::GitHub);
 }

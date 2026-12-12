@@ -8,10 +8,10 @@ use git2::Repository;
 ///
 /// # 去重规则不在这里
 ///
-/// 「本地 + 远程跟踪分支怎么合并去重」的**唯一实现**是
-/// [`crate::common::git::parsers::layout::merge_branch_lists`]：本函数与 shell 侧
-/// （`operations/info.rs` 的脚本路径）都调它。改造前两边各写一份逐字相同的循环 ——
-/// 同一个 `origin/x → x` 去重规则维护两遍，改一处必漏另一处。
+/// 「本地 + 远程跟踪分支如何保留来源」的**唯一实现**是
+/// [`crate::common::git::parsers::layout::merge_branch_refs`]：本函数与 shell 侧
+/// （`operations/info.rs` 的脚本路径）都调它。两条路径必须共享同一 ref namespace 解析，
+/// 不能在各自实现 `origin/x → x` 的字符串去重。
 ///
 /// 当前分支的 detached 归一同样走
 /// [`crate::common::git::parsers::branch_name::normalize_current_branch`]。
@@ -36,7 +36,7 @@ pub fn get_git_branch_info_from_repo(repo: &Repository) -> Result<GitBranchInfo>
 
     Ok(GitBranchInfo {
         current_branch,
-        branches: crate::common::git::parsers::layout::merge_branch_lists(&local, &remote),
+        branches: crate::common::git::parsers::layout::merge_branch_refs(&local, &remote),
         worktrees: get_worktrees(repo),
     })
 }

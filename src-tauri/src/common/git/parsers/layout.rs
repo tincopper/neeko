@@ -29,7 +29,7 @@
 //! Local 侧走 git2 取数（零进程，比任何脚本都快），两条路径的**解析与去重规则共用本模块**。
 
 use crate::common::git::parsers::branch_name::normalize_current_branch;
-use crate::common::types::{GitProvider, Worktree};
+use crate::common::types::{GitBranchRef, GitProvider, Worktree};
 
 /// 块分隔符（ASCII RS）。见模块文档「为什么不用换行分隔」。
 pub const BLOCK_SEPARATOR: char = '\u{1e}';
@@ -39,8 +39,8 @@ pub const BLOCK_SEPARATOR: char = '\u{1e}';
 pub struct RepoLayout {
     /// 当前分支，已归一（detached ⇒ `"HEAD"`）。
     pub current_branch: String,
-    /// 本地 + 远程跟踪分支的去重清单（规则见 [`merge_branch_lists`]）。
-    pub branches: Vec<String>,
+    /// 本地 + 远程跟踪分支的来源保留清单（规则见 [`merge_branch_refs`]）。
+    pub branches: Vec<GitBranchRef>,
     /// linked worktree 清单（**已剔除主工作树**）。
     pub worktrees: Vec<Worktree>,
     /// 远端 url 检测出的平台。
@@ -83,7 +83,7 @@ pub fn parse_repo_layout_script(
 /// - `refs/heads/*` ⇒ 本地分支；
 /// - `refs/remotes/*` ⇒ 远程跟踪分支。
 #[must_use]
-pub fn parse_for_each_ref(block: &str) -> (String, Vec<String>) {
+pub fn parse_for_each_ref(block: &str) -> (String, Vec<GitBranchRef>) {
     let mut current = String::new();
     let mut local: Vec<String> = Vec::new();
     let mut remote: Vec<String> = Vec::new();
@@ -103,34 +103,38 @@ pub fn parse_for_each_ref(block: &str) -> (String, Vec<String>) {
         }
     }
 
-    let branches = merge_branch_lists(&local, &remote);
+    let branches = merge_branch_refs(&local, &remote);
     let current_branch = normalize_current_branch(&current);
     (current_branch, branches)
 }
 
-/// 本地 + 远程跟踪分支的**唯一去重规则**（原先 shell 与 git2 各写一份，逐字重复）。
+/// Build the source-preserving branch ref list shared by git2 and shell discovery.
 ///
-/// 规则：
-///
-/// - 本地分支全部保留（保持 git 的输出顺序）；
-/// - 远程分支剥掉 `<remote>/` 前缀（`origin/feature/x` → `feature/x`）后，
-///   **只在本地没有同名分支时**才加入（否则同一分支会出现两次，前端分支面板重复列出）；
-/// - 跳过 `<remote>/HEAD`（`origin/HEAD` 是指向默认分支的符号引用，不是真分支）。
+/// The backend keeps both local and remote refs even when their short names match. UI
+/// projections may hide duplicate choices, but the read contract must not discard facts.
 #[must_use]
-pub fn merge_branch_lists(local: &[String], remote: &[String]) -> Vec<String> {
-    let mut branches: Vec<String> = local.to_vec();
+pub fn merge_branch_refs(local: &[String], remote: &[String]) -> Vec<GitBranchRef> {
+    let mut branches = local
+        .iter()
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .map(|name| GitBranchRef::Local { name })
+        .collect::<Vec<_>>();
+
     for name in remote {
         let name = name.trim();
-        if name.is_empty() || name.ends_with("/HEAD") {
+        let Some((remote_name, branch_name)) = name.split_once('/') else {
+            continue;
+        };
+        if remote_name.is_empty() || branch_name.is_empty() || branch_name == "HEAD" {
             continue;
         }
-        // 剥掉远程名（`origin/`）后的分支名；名字本身可以含 `/`（feature/x）
-        let local_name = name.split_once('/').map_or(name, |(_, rest)| rest);
-        if !local_name.is_empty() && branches.iter().any(|b| b == local_name) {
-            continue;
-        }
-        branches.push(name.to_string());
+        branches.push(GitBranchRef::Remote {
+            remote: remote_name.to_string(),
+            name: branch_name.to_string(),
+        });
     }
+
     branches
 }
 

@@ -2,17 +2,29 @@
 
 use super::invalidate_caches;
 use crate::common::git::transport::GitTransport;
+use crate::common::types::GitBranchRef;
 use anyhow::Result;
 
 /// 切换到指定分支（工作区随之更新）。
 pub async fn checkout_branch(
     transport: &dyn GitTransport,
     work_dir: &str,
-    branch_name: &str,
+    branch: &GitBranchRef,
 ) -> Result<()> {
-    transport
-        .run_git(&["checkout", branch_name], work_dir)
-        .await?;
+    match branch {
+        GitBranchRef::Local { name } => {
+            transport.run_git(&["checkout", name], work_dir).await?;
+        }
+        GitBranchRef::Remote { remote, name } => {
+            let remote_ref = format!("{remote}/{name}");
+            transport
+                .run_git(
+                    &["checkout", "--track", "-b", name, remote_ref.as_str()],
+                    work_dir,
+                )
+                .await?;
+        }
+    }
     invalidate_caches(work_dir);
     Ok(())
 }
