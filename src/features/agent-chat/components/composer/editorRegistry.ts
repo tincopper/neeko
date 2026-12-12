@@ -64,5 +64,8 @@ export function insertIntoComposer(tabKey: string, tabId: string, text: string):
   if (!editor || editor.isDestroyed) return false;
   // 纯文本插入：不解析 HTML（投递内容是路径/提示词，`<b>` 之类必须字面保留）。
   editor.chain().focus().insertContent(`${text} `).run();
+  requestAnimationFrame(() => {
+    if (!editor.isDestroyed) editor.commands.focus('end');
+  });
   return true;
 }

@@ -185,6 +185,19 @@ export function selectActiveTab(state: EditorTabSpaceState, tabKey: string): Tab
  * 收 `tabs` / `layout` 而不是 `(state, tabKey)`：本函数的调用方已把这两块结构解开
  * （app 层的纯函数衍生座与 `selectActiveSessionRefs` 都是这个粒度）。
  */
+/** 返回 tab 当前所在的 dock 槽；中心组 / pinned / 缺失 tab 返回 null。 */
+export function selectDockSlotOfTab(
+  tabs: ProjectTabs | undefined,
+  layout: EditorSplitLayout | undefined,
+  tabId: string,
+): DockSlot | null {
+  if (!layout || !(tabs?.tabs ?? []).some((tab) => tab.id === tabId)) return null;
+  for (const slot of DOCK_SLOTS) {
+    if (layout.docked[slot].tabIds.includes(tabId)) return slot;
+  }
+  return null;
+}
+
 export function selectDockedActiveTab(
   tabs: ProjectTabs | undefined,
   layout: EditorSplitLayout | undefined,

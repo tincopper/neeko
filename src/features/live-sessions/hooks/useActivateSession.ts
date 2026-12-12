@@ -1,7 +1,10 @@
 import { useCallback } from 'react';
 
 import type { SelectProject } from '@/shared/contexts/ProjectActionsContext';
+import { tabHostView } from '@/shared/dock';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
+import { selectDockSlotOfTab } from '@/shared/store/editorTabSelectors';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -42,6 +45,12 @@ import { chatRestoreIdentity, recreateSessionTab } from '../utils/sessionTabFact
  *
  * 入参**必填、无默认值**：静默降级成「只切单元」正是本任务要修的缺陷形态。
  */
+function revealActivatedTab(tabKey: string, tabId: string): void {
+  const editor = useEditorStore.getState();
+  const slot = selectDockSlotOfTab(editor.tabs[tabKey], editor.editorLayout[tabKey], tabId);
+  if (slot !== null) useDockStore.getState().activateView(tabHostView(slot));
+}
+
 export function useActivateSession(selectProject: SelectProject): (session: SessionView) => void {
   return useCallback(
     (session: SessionView) => {
@@ -55,6 +64,7 @@ export function useActivateSession(selectProject: SelectProject): (session: Sess
 
         if (plan.kind === 'activate') {
           editor.activateTab(session.workspaceKey, plan.tabId);
+          revealActivatedTab(session.workspaceKey, plan.tabId);
           return;
         }
 
@@ -62,6 +72,7 @@ export function useActivateSession(selectProject: SelectProject): (session: Sess
           // 映射键补写：这条 tab 之后就能被正常命中（含「哪一行是前台」的派生）。
           editor.updateTab(session.workspaceKey, plan.tabId, { ptySessionId: session.sessionId });
           editor.activateTab(session.workspaceKey, plan.tabId);
+          revealActivatedTab(session.workspaceKey, plan.tabId);
           return;
         }
 
@@ -72,6 +83,7 @@ export function useActivateSession(selectProject: SelectProject): (session: Sess
           if (restore) {
             editor.updateTab(session.workspaceKey, plan.tabId, restore);
             editor.activateTab(session.workspaceKey, plan.tabId);
+            revealActivatedTab(session.workspaceKey, plan.tabId);
             return;
           }
         }

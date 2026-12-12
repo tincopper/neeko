@@ -5,8 +5,11 @@ const activateUnitMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../utils/activateUnit', () => ({ activateUnit: activateUnitMock }));
 
+import { tabHostView } from '@/shared/dock';
+import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
-import { selectActiveTab } from '@/shared/store/editorTabSelectors';
+import { selectActiveTab, selectDockedActiveTab } from '@/shared/store/editorTabSelectors';
+import { useProjectStore } from '@/shared/store/projectStore';
 import type { SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
@@ -51,6 +54,8 @@ describe('useActivateSession — chat 会话点回来', () => {
     activateUnitMock.mockReset();
     activateUnitMock.mockResolvedValue(undefined);
     useEditorStore.setState({ tabs: {}, editorLayout: {}, lastTabActivation: null });
+    useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+    useProjectStore.setState({ activeProjectId: 'p1' });
   });
 
   /**
@@ -93,6 +98,34 @@ describe('useActivateSession — chat 会话点回来', () => {
       expect.objectContaining({ selectProject }),
       'p1',
       '/proj-wt',
+    );
+  });
+
+  it('clicking a docked chat session reveals its host before activating the tab', async () => {
+    const chat = seedChatTab({
+      kind: 'agent-chat',
+      agentId: 'pi',
+      sessionId: 'chat-1',
+    });
+    useEditorStore.getState().dockTab(WS.key, chat.id, 'right');
+
+    const selectProject = vi.fn();
+    const { result } = renderHook(() => useActivateSession(selectProject as never));
+
+    act(() => {
+      result.current(chatSession());
+    });
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    expect(useDockStore.getState().zones.right).toEqual({
+      expanded: true,
+      activeView: tabHostView('right'),
+    });
+    const state = useEditorStore.getState();
+    expect(selectDockedActiveTab(state.tabs[WS.key], state.editorLayout[WS.key], 'right')?.id).toBe(
+      chat.id,
     );
   });
 
