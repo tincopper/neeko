@@ -19,6 +19,11 @@
 import { StateEffect, type Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 
+import {
+  isEditorCompositionActive,
+  isEditorCompositionUpdate,
+  onEditorCompositionSettled,
+} from '@/features/editor/api/editorComposition';
 import { isRunnableFile } from '@/features/runner';
 import {
   statusForCase,
@@ -153,10 +158,17 @@ export function createTestStatusCore(options: TestStatusContributionOptions): Ex
     class {
       private lastVersion = useTestResultsStore.getState().versions[key] ?? 0;
       private scheduled = false;
+      private pendingInvalidate = false;
       private unsub: () => void;
+      private unsubSettle: () => void;
 
       constructor(readonly view: EditorView) {
         const v = view;
+        this.unsubSettle = onEditorCompositionSettled(view, () => {
+          if (!this.pendingInvalidate) return;
+          this.pendingInvalidate = false;
+          this.invalidate();
+        });
         this.unsub = useTestResultsStore.subscribe((state) => {
           const version = state.versions[key] ?? 0;
           if (version === this.lastVersion) return;
@@ -179,13 +191,23 @@ export function createTestStatusCore(options: TestStatusContributionOptions): Ex
       update(update: ViewUpdate): void {
         // 文件编辑 → 状态失效（文档一变，旧用例状态即过期）。同步写 store；
         // 订阅回调随后排微任务 dispatch 刷新（本 update 的 gutter 已错过重读窗口）。
-        if (update.docChanged) {
-          useTestResultsStore.getState().invalidateFile(options.projectId, options.filePath);
+        if (!update.docChanged) return;
+        // 组字期间每个事务都失效只会把 store 版本刷成噪声（gutter 反复重建）：
+        // 未确认文本的用例状态本来就没有意义，settle 后失效一次即可。
+        if (isEditorCompositionActive(update.view) || isEditorCompositionUpdate(update)) {
+          this.pendingInvalidate = true;
+          return;
         }
+        this.invalidate();
+      }
+
+      private invalidate(): void {
+        useTestResultsStore.getState().invalidateFile(options.projectId, options.filePath);
       }
 
       destroy(): void {
         this.unsub();
+        this.unsubSettle();
       }
     },
   );

@@ -23,6 +23,11 @@
 import type { Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 
+import {
+  isEditorCompositionActive,
+  isEditorCompositionUpdate,
+  onEditorCompositionSettled,
+} from '@/features/editor/api/editorComposition';
 import type { HierarchyDirection, HierarchyResult } from '@/features/lsp';
 import { flattenDocumentSymbols } from '@/features/symbol-nav';
 
@@ -120,6 +125,9 @@ class HierarchyLensScheduler {
 
   private runId = 0;
 
+  /** 组字中攒下的重排意图：settle 后补跑一轮（不在组字事务里发查询）。 */
+  private compositionPending = false;
+
   /** 文档代：docChanged 时自增，作为两级缓存的失效键。 */
   private docGen = 0;
 
@@ -143,7 +151,20 @@ class HierarchyLensScheduler {
       tr.effects.some((e) => e.is(wakeHierarchyLensEffect)),
     );
     if (!update.docChanged && !update.viewportChanged && !update.selectionSet && !woke) return;
+    // IME 组字：文本未确认，documentSymbol / implementation 查询没有稳定语义；
+    // 只记意图，settle 后仍走原来的 400ms 防抖。
+    if (isEditorCompositionActive(update.view) || isEditorCompositionUpdate(update)) {
+      this.compositionPending = true;
+      return;
+    }
     this.schedule();
+  }
+
+  /** settle 回调取走「组字期间攒下的重排意图」（一次性）。 */
+  takeCompositionPending(): boolean {
+    if (!this.compositionPending) return false;
+    this.compositionPending = false;
+    return true;
   }
 
   schedule(): void {
@@ -264,8 +285,13 @@ export function createHierarchyLensLoader(config: HierarchyLensConfig): Extensio
 
         private readonly unsubscribe: () => void;
 
+        private readonly unsubscribeSettle: () => void;
+
         constructor(readonly view: EditorView) {
           this.scheduler = new HierarchyLensScheduler(view, config);
+          this.unsubscribeSettle = onEditorCompositionSettled(view, () => {
+            if (this.scheduler.takeCompositionPending()) this.scheduler.schedule();
+          });
           // 构造期只排异步任务，不派发（CM 更新周期内禁止 dispatch）。
           this.scheduler.schedule();
           // 变静默即补跑一轮（冷启动期间打开的文件否则要等用户操作才出图标）。
@@ -279,6 +305,7 @@ export function createHierarchyLensLoader(config: HierarchyLensConfig): Extensio
 
         destroy(): void {
           this.unsubscribe();
+          this.unsubscribeSettle();
           this.scheduler.destroy();
         }
       },

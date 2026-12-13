@@ -9,15 +9,21 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { editorCompositionGate } from '@/features/editor/api/editorComposition';
+
 import { DEFAULT_REFRESH_DEBOUNCE_MS, debouncedRefresh, syntaxTreeGrew } from '../debouncedRefresh';
 
-function makeView(shouldSchedule: Parameters<typeof debouncedRefresh>[0], run: () => void) {
+function makeView(
+  shouldSchedule: Parameters<typeof debouncedRefresh>[0],
+  run: () => void,
+  extra: unknown[] = [],
+) {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
   const view = new EditorView({
     state: EditorState.create({
       doc: 'a\nb',
-      extensions: [debouncedRefresh(shouldSchedule, run)],
+      extensions: [...(extra as never[]), debouncedRefresh(shouldSchedule, run)],
     }),
     parent,
   });
@@ -111,6 +117,22 @@ describe('syntaxTreeGrew', () => {
     view.dispatch({ changes: { from: 0, insert: 'x' } });
 
     expect(seen).toEqual([false]);
+    view.destroy();
+  });
+
+  it('组字期间不重建；settle 后仍只跑一次', async () => {
+    const run = vi.fn();
+    const view = makeView((u) => u.docChanged, run, [editorCompositionGate]);
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    view.dispatch({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type.compose' });
+
+    vi.advanceTimersByTime(DEFAULT_REFRESH_DEBOUNCE_MS * 3);
+    expect(run).not.toHaveBeenCalled();
+
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(32);
+    await vi.advanceTimersByTimeAsync(DEFAULT_REFRESH_DEBOUNCE_MS);
+    expect(run).toHaveBeenCalledTimes(1);
     view.destroy();
   });
 });

@@ -2,6 +2,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView, lineNumbers, type BlockInfo } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { editorCompositionGate } from '@/features/editor/api/editorComposition';
 import type { HierarchyResult } from '@/features/lsp';
 
 import {
@@ -387,7 +388,11 @@ describe('调度与门控（2.2）', () => {
     const view = new EditorView({
       state: EditorState.create({
         doc: DOC,
-        extensions: [createHierarchyLensLoader(config), hierarchyOverlayField],
+        extensions: [
+          editorCompositionGate,
+          createHierarchyLensLoader(config),
+          hierarchyOverlayField,
+        ],
       }),
       parent,
     });
@@ -424,6 +429,27 @@ describe('调度与门控（2.2）', () => {
     await vi.advanceTimersByTimeAsync(600);
     expect(symbolLoads).not.toHaveBeenCalled();
     expect(requests).toEqual([]);
+    view.destroy();
+  });
+
+  it('组字期间零查询；settle 后补跑一轮', async () => {
+    const symbolLoads = vi.fn(async () => SYMBOLS);
+    const view = makeLensView({ loadSymbols: symbolLoads });
+    // 先完成挂载那一轮，清空计数。
+    await vi.advanceTimersByTimeAsync(600);
+    symbolLoads.mockClear();
+    requests.length = 0;
+
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    view.dispatch({ changes: { from: 0, insert: 'x' }, userEvent: 'input.type.compose' });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(symbolLoads).not.toHaveBeenCalled();
+    expect(requests).toEqual([]);
+
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(32);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(symbolLoads).toHaveBeenCalledTimes(1);
     view.destroy();
   });
 

@@ -2,6 +2,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { editorCompositionGate } from '@/features/editor/api/editorComposition';
 import { createUnifiedGutterExtension } from '@/features/editor/gutter/registry';
 import {
   createRunCodelensCore,
@@ -25,6 +26,7 @@ function makeView(projectId = 'p1', filePath = 'src/lib.rs') {
     state: EditorState.create({
       doc: RUST_DOC,
       extensions: [
+        editorCompositionGate,
         createRunCodelensCore({ fileName: filePath, onRun, onMenuRequest }),
         createTestStatusCore({ projectId, filePath }),
         createUnifiedGutterExtension({
@@ -214,6 +216,25 @@ describe('testStatusContribution', () => {
     // 首个 doc 变更（装配 nudges 也算）→ invalidateFile 清空该文件状态
     view.dispatch({ changes: { from: 0, insert: ' ' } });
 
+    expect(statusForCase('p1', 'src/lib.rs', 'parse_simple')).toBeNull();
+    view.destroy();
+  });
+
+  it('组字期间不逐事务失效；settle 后失效一次', async () => {
+    useTestResultsStore
+      .getState()
+      .applyResults('p1', 'src/lib.rs', [{ caseName: 'parse_simple', status: 'passed' }]);
+    const { view } = makeView();
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    view.dispatch({
+      changes: { from: 0, insert: ' ' },
+      userEvent: 'input.type.compose',
+    });
+    // 未确认文本不改变用例状态的语义：组字中保持旧结果。
+    expect(statusForCase('p1', 'src/lib.rs', 'parse_simple')).toEqual({ status: 'passed' });
+
+    view.contentDOM.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
     expect(statusForCase('p1', 'src/lib.rs', 'parse_simple')).toBeNull();
     view.destroy();
   });
