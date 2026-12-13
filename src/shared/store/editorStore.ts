@@ -40,7 +40,21 @@ import { resolveTabSurface } from './tabSurfacePolicy';
  * `closeTab` / `clearProjectTabs` 在移除 tab 后调用对应 handler。
  * 以此避免 feature 间（terminal ↔ browser）互相导入造成的循环依赖。
  */
-type TabCleanupFn = (tabKey: string, tab: Tab) => void;
+/**
+ * tab 关闭前所在的 surface（`closeTab` 在移除 tab 之前读一次，交给 cleanup handler）。
+ *
+ * 为什么需要它：同一个 kind 的关闭语义随 surface 不同 —— 中心 tab 是「收起视图」
+ * （会话留着，侧栏那一行仍是「点回来」的入口），dock tab 是「辅助面板关掉」
+ * （会话随面板一起结束）。handler 拿到 tab 对象时已经看不到布局归属，
+ * 所以判定必须在 store 移除 tab **之前**做一次。
+ */
+export type TabCleanupSurface = 'center' | 'docked-left' | 'docked-right' | 'pinned';
+
+export interface TabCleanupContext {
+  surface: TabCleanupSurface;
+}
+
+type TabCleanupFn = (tabKey: string, tab: Tab, context: TabCleanupContext) => void;
 const tabCleanupRegistry = new Map<TabKind, TabCleanupFn>();
 
 export function registerTabCleanup(kind: TabKind, fn: TabCleanupFn): void {
@@ -51,9 +65,9 @@ export function unregisterTabCleanup(kind: TabKind): void {
   tabCleanupRegistry.delete(kind);
 }
 
-function runTabCleanup(tabKey: string, tab: Tab): void {
+function runTabCleanup(tabKey: string, tab: Tab, context: TabCleanupContext): void {
   try {
-    tabCleanupRegistry.get(tab.data.kind)?.(tabKey, tab);
+    tabCleanupRegistry.get(tab.data.kind)?.(tabKey, tab, context);
   } catch (err) {
     // 清理 handler 异常不得外溢：到此处 store 的移除变更已提交，异常不再有恢复
     // 意义，只会破坏调用方后续流程（closeTab 的事件流 / clearProjectTabs 的多键
@@ -61,6 +75,15 @@ function runTabCleanup(tabKey: string, tab: Tab): void {
     // 隔离属于分发点职责。
     console.error(`[editorStore] tab cleanup failed (kind=${tab.data.kind}, tabId=${tab.id})`, err);
   }
+}
+
+/** 布局里一条 tab 的 surface；布局缺失（未建布局的旧快照）按中心区处理。 */
+function cleanupSurfaceOf(layout: EditorSplitLayout | undefined, tabId: string): TabCleanupSurface {
+  if (!layout) return 'center';
+  if (layout.pinnedTabIds.includes(tabId)) return 'pinned';
+  if (layout.docked.left.tabIds.includes(tabId)) return 'docked-left';
+  if (layout.docked.right.tabIds.includes(tabId)) return 'docked-right';
+  return 'center';
 }
 
 function ensureLayout(
@@ -737,6 +760,8 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
     const current = useEditorStore.getState();
     const removed = current.tabs[projectId]?.tabs.find((t) => t.id === tabId);
     const pinned = current.editorLayout[projectId]?.pinnedTabIds.includes(tabId) ?? false;
+    // surface 必须在移除前读：handler 拿到的 tab 对象已经不带布局归属。
+    const surface = cleanupSurfaceOf(current.editorLayout[projectId], tabId);
 
     set((state) => {
       const existing = state.tabs[projectId];
@@ -903,7 +928,7 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
       };
     });
 
-    if (removed && !pinned) runTabCleanup(projectId, removed);
+    if (removed && !pinned) runTabCleanup(projectId, removed, { surface });
   },
 
   activateTab: (projectId, tabId) =>
@@ -1163,7 +1188,10 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
 
     if (existing) {
       for (const tab of existing.tabs) {
-        runTabCleanup(projectId, tab);
+        // 整片 tab 空间被拆除：surface 已不存在（布局随空间一起移除）。按中心区
+        // 处理 = **保留**会话，由调用方（删单元 / 删项目）按自己的顺序结束进程；
+        // 反向（在此结束）会破坏「先关 tab，再删条目」的唯一顺序。
+        runTabCleanup(projectId, tab, { surface: 'center' });
       }
     }
   },

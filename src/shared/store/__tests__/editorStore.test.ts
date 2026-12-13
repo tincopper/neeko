@@ -12,6 +12,7 @@ import {
   registerTabCleanup,
   unregisterTabCleanup,
   useEditorStore,
+  type TabCleanupContext,
 } from '../editorStore';
 import { selectActiveTabId, selectOrderedTabIds } from '../editorTabSelectors';
 
@@ -957,6 +958,64 @@ describe('editorStore.tabCleanup — handler 异常在分发点隔离', () => {
     expect(() => useEditorStore.getState().closeTab(SPACE, 'A')).not.toThrow();
 
     expect(useEditorStore.getState().tabs[SPACE].tabs.map((t) => t.id)).toEqual(['B']);
+  });
+});
+
+describe('editorStore.tabCleanup — 关闭前的 surface 交给 handler', () => {
+  // 同一个 kind 的关闭语义随 surface 不同（中心 = 收起视图，dock = 辅助面板关掉），
+  // 而 handler 拿到 tab 时布局归属已经不可见 ⇒ store 必须在移除前算一次。
+  let surfaces: string[] = [];
+  const handler = (_key: string, _tab: Tab, context: TabCleanupContext) => {
+    surfaces.push(context.surface);
+  };
+
+  beforeEach(() => {
+    useEditorStore.setState({ tabs: {}, editorLayout: {}, navigateGoal: null });
+    surfaces = [];
+    registerTabCleanup('file', handler);
+  });
+
+  afterEach(() => {
+    unregisterTabCleanup('file');
+  });
+
+  function seedOne(place: 'center' | 'docked-left' | 'docked-right'): void {
+    const layout = createDefaultEditorLayout();
+    if (place === 'center') {
+      layout.groups.left = { tabIds: ['A'], activeTabId: 'A' };
+    } else if (place === 'docked-left') {
+      layout.docked.left = { tabIds: ['A'], activeTabId: 'A' };
+    } else {
+      layout.docked.right = { tabIds: ['A'], activeTabId: 'A' };
+    }
+    useEditorStore.setState({
+      tabs: { [SPACE]: { tabs: [makeTab('A')] } },
+      editorLayout: { [SPACE]: layout },
+    });
+  }
+
+  it('中心组 ⇒ center', () => {
+    seedOne('center');
+    useEditorStore.getState().closeTab(SPACE, 'A');
+    expect(surfaces).toEqual(['center']);
+  });
+
+  it('左 dock ⇒ docked-left', () => {
+    seedOne('docked-left');
+    useEditorStore.getState().closeTab(SPACE, 'A');
+    expect(surfaces).toEqual(['docked-left']);
+  });
+
+  it('右 dock ⇒ docked-right', () => {
+    seedOne('docked-right');
+    useEditorStore.getState().closeTab(SPACE, 'A');
+    expect(surfaces).toEqual(['docked-right']);
+  });
+
+  it('整片 tab 空间被拆除 ⇒ 按中心区上报（会话留给调用方结束）', () => {
+    seedOne('docked-right');
+    useEditorStore.getState().clearProjectTabs(SPACE);
+    expect(surfaces).toEqual(['center']);
   });
 });
 

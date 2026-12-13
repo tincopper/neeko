@@ -17,6 +17,7 @@
  */
 import { registerNewTabDockPolicy } from '@/app/dock/registerNewTabDockPolicy';
 import { registerGlobalErrorHandlers } from '@/app/registerGlobalErrorHandlers';
+import { registerAgentChatTabCleanup } from '@/features/agent-chat/utils/agentChatTabCleanup';
 import { startQuickOpenActivityTracking } from '@/features/quick-open';
 import { initScrollAutoHide } from '@/shared/utils/scrollAutoHide';
 import { preloadRendererAddons } from '@/shared/utils/terminal';
@@ -51,6 +52,9 @@ export const GLOBAL_OWNERS = [
   { id: 'webkitInputGuard', phase: 'preRender', start: () => installWebKitInputGuard(document) },
   { id: 'rendererAddons', phase: 'preRender', start: preloadRendererAddons },
   { id: 'newTabDockPolicy', phase: 'preRender', start: registerNewTabDockPolicy },
+  // Agent Chat 的关闭清理（按 surface 分流）：必须在任何 tab 关闭之前装好，
+  // 否则「右侧辅助会话随面板结束」的语义会依赖 chat 视图是否已被懒加载过。
+  { id: 'agentChatTabCleanup', phase: 'preRender', start: registerAgentChatTabCleanup },
   { id: 'themeHint', phase: 'preRender', start: applyThemeHintBeforeRender },
   { id: 'quickOpenTracking', phase: 'preRender', start: startQuickOpenActivityTracking },
   { id: 'scrollAutoHide', phase: 'preRender', start: () => initScrollAutoHide() },
