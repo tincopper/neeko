@@ -36,6 +36,19 @@
 - 保存、关闭与 preview 对 store 快照的既有语义必须保留；任何异步等待都要覆盖取消、视图卸载及重复保存竞态。
 - 先用 profile 识别真正有显著同步成本的 decoration/gutter，再针对性优化；不做无证据的全量重写。
 
+## 结论（2026-12-12 实机确认）
+
+用户实机复测后确认卡顿消失。决定性热点**不是** LSP completion，而是：
+
+1. `useEditorViewSnapshot` 的 update listener 在**每个** `docChanged`（组字时 = 每个拼音字符）
+   调用 `saveEditorSnapshot()` → 读 `scrollDOM.scrollTop`，**强制同步布局**；
+2. 同一 listener 写全局 `cursorPosition`（zustand 通知全部订阅者 + 状态栏重渲），
+   选区变化还 `coordsAtPos`（又一次布局读取）。
+
+这会把合成文本绘制与输入法候选窗排到主线程任务之后——正是「字还没显示完 / 候选列表不出现」。
+修法：`hooks/viewStatePublisher.ts` 组字期只记 pending，settle 后一次发布；`setCursorPosition`
+等值短路。LSP sync/completion 门控与快照回写延后是并行的必要保护，但不是主要体感来源。
+
 ## 相关历史
 
 - `.trellis/tasks/archive/2026-12/12-03-editor-typing-feel/prd.md`：父任务与三阶段输入延迟治理，2026-12-04 用户手测当时已消除普通键入延迟。

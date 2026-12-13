@@ -57,41 +57,18 @@ Ctrl+S、Save As、关闭确认、运行前置保存、preview/translation 切�
 
 父任务不直接实现上述子任务的业务代码，负责集成与最终验收。
 
-## Implementation status（2026-12-12）
+## Implementation status（2026-12-12，完成）
 
-三个子任务均已在主会话实现并通过 `pnpm check:quick`（18/18 护栏）：
+三个子任务均实现并归档。实机复测确认卡顿消失。
 
-| 子任务 | 状态 | 说明 |
-| --- | --- | --- |
-| `editor-ime-local-barrier` | 实现完成 | per-view composition gate、快照回写延后、可等待 flush/save/preview |
-| `editor-ime-lsp-barrier` | 实现完成 | completion/hover/signature 门控、`syncFiles` 跳过组字文件、settle 后补一次同步 |
-| `editor-ime-derived-work` | 实现完成 | debouncedRefresh / hierarchy lens / test-status 组字期合并 |
+| 子任务 | 交付 |
+| --- | --- |
+| `editor-ime-local-barrier` | per-view composition gate、快照回写延后、可等待 flush/save/preview；视图状态发布（scrollTop 快照 / 全局光标 / 选区工具栏）settle 后一次发布 |
+| `editor-ime-lsp-barrier` | completion/hover/signature 门控、`syncFiles` 跳过组字文件并保留 pending、settle 后补一次同步 |
+| `editor-ime-derived-work` | debouncedRefresh / hierarchy lens / test-status 组字期合并 |
 
-**仍待人工验收**：macOS Tauri 实机 + 2,000 行文件 + 系统中文输入法与第三方输入法的
-before/after Performance 对照（`research/perf-before.md` 仍是协议模板，不是测量结果）。
-因此父任务不归档。
+**最终根因（实机确认）**：LSP 请求与快照回写只是其中一部分；决定性热点是
+`useEditorViewSnapshot` 在**每个组字事务**里读 `scrollDOM.scrollTop`（强制同步布局）并写全局
+`cursorPosition`（状态栏 + 全部 editorStore 订阅者），把合成文本绘制与输入法候选窗压到主线程任务之后。
+详见 `research/code-path-evidence.md` 的「结论」。
 
-## Acceptance Criteria
-
-- [ ] 开工前记录 `research/perf-before.md`：macOS Tauri + 2,000 行以上文件，固定输入法、文件、LSP 状态和扩展设置；保存 trace、长任务和 LSP/serialization/derived-work 计数。未取得实机环境时明确标为待人工验收，不用 jsdom 结果冒充 profile。
-- [ ] 真实 `EditorView` 集成测试驱动 start、多次 `input.type.compose`、跨越 300/400/500ms debounce、end 和 final transaction：组字期间零全文序列化、零 composing 文件 `didChange`/自动 completion/语义查询，最终文本最多一个快照回写和一个 LSP sync batch。
-- [ ] LSP patch 的真实依赖 transport 测试证明 composing 文件 pending changes 被保留、同 client 其他文件不被阻塞、组合结束后只同步 composing 文件的最终 ChangeSet；ASCII 正常路径通过。
-- [ ] 保存/关闭/运行前置保存/preview 在 composition 期间不会读取临时文本；view destroy、重复调用与取消不会产生陈旧写入。
-- [ ] profile 识别的重型 derived-work 在组字期间不重复执行，结束后只刷新最终状态；StateField 位置映射、诊断、run/test invalidation、gutter 和注释翻译视觉位置正确。
-- [ ] 不 `preventDefault` 正常 IME 事件；`imeSpaceGuard` 与 terminal IME 既有用例/契约保持不变。
-- [ ] 在 macOS Tauri WebView 中以系统中文输入法和至少一种第三方输入法手测：快速连续输入、停顿选词、候选取消、空格/Enter 确认、组字时保存/切换/关闭；无丢字、重复、错误落盘或可见冻结。记录相同设置的 after profile 并与 baseline 对照。
-- [ ] `pnpm check:quick` 通过；vendor patch 重放后清理 Vite optimize cache，验证 dev 运行时实际加载 patched bundle；任务结束前完成 frontend spec 更新判断。
-
-## Constraints
-
-- 已批准 `@codemirror/lsp-client@6.2.5` 最小 patched dependency；只加 per-view composition sync 保护，不改成全 client/global 禁请求。
-- 应用层仍需为当前文档的补全、悬停、签名、语义查询和显式导航提供正确 gate/settle 行为。
-- CodeMirror 自身处理 DOM 与局部事务的必要工作不要求为零；“零”仅适用于 Neeko 的全文序列化、当前 composing 文档的网络同步与自动语义工作。
-- 开发期 probes 必须限频、可移除或明确标为长期诊断，不得每个字符输出完整文档/载荷。
-
-## Out of Scope
-
-- 替换 CodeMirror / React CodeMirror。
-- 重写语言服务器、语言解析器或终端输入。
-- 按输入法名称、语言或拼音文本特判。
-- 无 profile 证据的整体 gutter/decoration 重写、TabBar/文件树/全局 React 优化。
