@@ -156,6 +156,24 @@ lens 用 `useLspImplementation.findBackground`（通用 `lspRequest`），**不�
 顺序契约（`useEditorExtensions` 硬编码）：`Git 变更条 → 统一 gutter（断点/运行）→ 行号 →
 层级列 → 折叠列 → 其余`。要换位置只能改这一处，不要在 gutter 扩展里自己决定出现在哪一侧。
 
+### 列显隐：文件级粘性（2026-12-05 用户反馈）
+
+「文件里根本没有 Implementation/Overriding 也恒占 20px」→ 现在**无条目时整列收起**。
+判据是 `hierarchySeenField`（`hierarchyOverlay.ts`）语义：**本视图曾经**出现过层级条目。
+
+- 为什么不用 `overlay.size > 0`：overlay 是**视口级**的（`linesInViewport`）。按当前视口
+  有没有决定列宽，用户滚过无层级区域时正文会左右跳 20px —— 正是固定 20px 当初要避免的事。
+  粘性 = 一旦出现就保留（滚出视口、编辑清空 overlay 都不收回），只在**视图重建**时重来
+  （宿主 `key={tab.id}`，换 tab / 换文件 = 新 `EditorState`）。
+- 落地方式：`EditorView.editorAttributes.compute([hierarchySeenField])` 在**编辑器根节点**
+  挂 `cm-hierarchy-column-hidden`，主题规则 `&.cm-hierarchy-column-hidden .cm-hierarchy-gutter`
+  → `display:none`。不用 ViewPlugin 去 `querySelector` 改 gutter DOM（要赌插件顺序与
+  gutter 元素已渲染）。
+- 只读 tab 恒隐：`editable === false` 时 `markers` 返回空，于是这一列对它是纯留白。
+- 代价（已知的、可接受的）：文件首次查到条目的那一瞬，正文会左/右移 20px（一次性）。
+- 护栏：`hierarchyContribution.test.ts` 的「列显隐（文件级粘性）」四个用例 + 一条
+  「隐藏类 → `display:none` 规则存在」的样式断言（jsdom 不做完整层叠，只钉规则与类）。
+
 ## 已知局限：无反向策略的语言只有「接口侧」语义
 
 角色判据是「`SymbolKind.Interface` → 接口侧（↓），其余先问反向」。对**没有反向通道**的
@@ -198,3 +216,6 @@ lens 用 `useLspImplementation.findBackground`（通用 `lspRequest`），**不�
    一次探测；会话状态变化 = 新键 ⇒ 自动重探，不需要失效钩子；上限 32 FIFO，失败不缓存）。
 7. **后台查询不经 `hierarchyCache`**：那个 3s TTL 缓存归**跳转通道**（键位连按两次）。lens 的
    行级缓存按文档代自持（§3.2）—— 两套缓存混用会得到「编辑后 3 秒内的假图标」。
+8. **列显隐用粘性 `seen`，不要用 `overlay.size`**：overlay 视口级、`docChanged` 即清空，
+   拿它控制列宽 = 滚动与打字时正文反复横跳。新增「显示条件」时先问「它会不会随滚动/
+   光标变化」—— 会，就必须走粘性状态或干脆进装配门控。

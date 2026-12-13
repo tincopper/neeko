@@ -17,7 +17,10 @@ import {
   breakpointContributionExtensions,
 } from '../breakpointContribution';
 import type { GutterContribution } from '../contribution';
-import { hierarchyGutterColumn } from '../hierarchy/hierarchyGutterColumn';
+import {
+  HIERARCHY_COLUMN_HIDDEN_CLASS,
+  hierarchyGutterColumn,
+} from '../hierarchy/hierarchyGutterColumn';
 import { hierarchyGlyph, hierarchyTitle } from '../hierarchy/hierarchyLabels';
 import {
   HIERARCHY_LENS_CONCURRENCY,
@@ -282,6 +285,78 @@ describe('G5 — 未注册贡献时 gutter 与今天逐字一致', () => {
 
     // 只读 tab 不给跳转入口：列仍在（保持横向布局稳定），但不出图标。
     expect(hierarchyMarkers(view)).toHaveLength(0);
+    view.destroy();
+  });
+});
+
+describe('列显隐（文件级粘性，A 方案）', () => {
+  /** 根节点隐藏类的有无（`display:none` 由主题按该类收起整列）。 */
+  const columnHidden = (view: EditorView): boolean =>
+    view.dom.classList.contains(HIERARCHY_COLUMN_HIDDEN_CLASS);
+
+  it('should_hide_column_while_file_has_no_hierarchy_entries', () => {
+    const { view } = makeView();
+    drawGutter(view);
+
+    // 本文件从未查到 Implementation/Overriding → 整列不占位（正文贴住行号）。
+    expect(columnHidden(view)).toBe(true);
+    expect(hierarchyMarkers(view)).toHaveLength(0);
+    view.destroy();
+  });
+
+  it('should_ship_a_rule_that_collapses_the_hidden_column', () => {
+    const { view } = makeView();
+    drawGutter(view);
+
+    // jsdom 不做完整层叠（类与规则都在，但 getComputedStyle 不应用），所以这里钉两件事：
+    // 1. 隐藏类确实上了根节点（见上一个用例）；2. 主题里存在「该类 → display:none」的规则。
+    // 任一被删都会让列重新恒占 20px，而这条断言会红。
+    const css = [...document.querySelectorAll('style')].map((s) => s.textContent ?? '').join('\n');
+    const rule = css
+      .split('}')
+      .find((block) => block.includes(`${HIERARCHY_COLUMN_HIDDEN_CLASS} .cm-hierarchy-gutter`));
+    expect(rule).toContain('display: none');
+    view.destroy();
+  });
+
+  it('should_keep_column_once_entries_appeared_even_after_they_scroll_away', () => {
+    const { view } = makeView();
+    drawGutter(view);
+    view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
+    expect(columnHidden(view)).toBe(false);
+
+    // 滚出视口 / 编辑清空 overlay（overlay 是视口级、docChanged 即失效）→ 列不得收回：
+    // 收了就是正文左右跳 20px，正是当初固定列宽要避免的那件事。
+    view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map()) });
+    expect(columnHidden(view)).toBe(false);
+    view.dispatch({ changes: { from: 0, insert: '// edited\n' } });
+    expect(columnHidden(view)).toBe(false);
+    view.destroy();
+  });
+
+  it('should_reset_per_editor_view_so_other_file_starts_hidden', () => {
+    const first = makeView();
+    drawGutter(first.view);
+    first.view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
+    expect(columnHidden(first.view)).toBe(false);
+
+    // 换 tab / 换文件 = 新视图（宿主 `key={tab.id}` 重建）→ 重新从隐藏开始。
+    const second = makeView();
+    drawGutter(second.view);
+    expect(columnHidden(second.view)).toBe(true);
+
+    first.view.destroy();
+    second.view.destroy();
+  });
+
+  it('should_stay_hidden_in_readonly_tabs', () => {
+    const { view } = makeView({ editable: false });
+    drawGutter(view);
+    view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry()]])) });
+
+    // 只读 tab 不出图标，因此这一列对它是纯留白 —— 一并收起。
+    expect(hierarchyMarkers(view)).toHaveLength(0);
+    expect(columnHidden(view)).toBe(true);
     view.destroy();
   });
 });

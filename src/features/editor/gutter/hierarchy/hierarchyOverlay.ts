@@ -62,6 +62,46 @@ export function buildHierarchyOverlay(
   return overlay;
 }
 
+/**
+ * 「本视图里是否出现过层级条目」——**文件级粘性**，纯显示用状态（不是事实层）。
+ *
+ * 为什么需要它：列恒在 20px 时，一份**根本没有** Implementation/Overriding 的文件
+ * （md/json/无接口的类）白白占一列，正文被推开。而 overlay 是**视口级**的
+ * （`linesInViewport`）—— 直接拿 `overlay.size > 0` 决定列宽，用户滚过无层级区域时
+ * 正文就会左右跳 20px。
+ *
+ * 因此这里只记「曾经为真」：一旦某轮查到条目就永不回退，直到**视图重建**（宿主
+ * `key={tab.id}`，换 tab / 换文件 = 新 `EditorState`）。编辑清空 overlay（行号键失效）
+ * 不会让列消失，这正是不抖动的前提。
+ *
+ * 与 `hierarchyOverlayField` 一样是 `StateField`：读方是 gutter 列的主题 facet（同步纯函数）。
+ */
+export const hierarchySeenField = StateField.define<boolean>({
+  create: () => false,
+  update(seen, tr) {
+    // 粘性：已为真不再回退（哪怕本轮 overlay 被清空 / 滚出视口）。
+    if (seen) return true;
+    for (const effect of tr.effects) {
+      if (effect.is(setHierarchyOverlayEffect) && effect.value.size > 0) return true;
+    }
+    return false;
+  },
+});
+
+/**
+ * 读「本视图是否出现过层级条目」；field 缺席（未装配 / 只读 tab）→ `false`。
+ *
+ * 缺席即 `false` 而不是抛错：与 `hierarchyOverlayOf` 同惯例 —— 让「未装配」与
+ * 「从未出现」同义，消费侧不需要两层判据。
+ */
+export function hierarchySeenOf(state: EditorState): boolean {
+  try {
+    return state.field(hierarchySeenField);
+  } catch {
+    return false;
+  }
+}
+
 export const hierarchyOverlayField = StateField.define<HierarchyOverlay>({
   create: () => EMPTY_HIERARCHY_OVERLAY,
   update(value, tr) {

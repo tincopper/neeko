@@ -11,6 +11,11 @@
  * 点击路由：本列自己的 `domEventHandlers.mousedown` 显式命中
  * `[data-gutter-contribution]` → `onActivate`，返回 `true` 吞掉事件。列级没有 toggle
  * 语义（断点列才有），因此「点层级图标不断点」由**物理分列**保证，不依赖冒泡顺序。
+ *
+ * 显隐：**文件级粘性**（`hierarchySeenField`）。本文件从未查到 Implementation/Overriding
+ * → 整列 `display:none`，正文贴住行号；一旦查到过就保留（滚出视口 / 编辑清空 overlay 都
+ * 不收回），直到换 tab 重建视图。为什么不是「当前视口有没有就算」：overlay 是视口级的，
+ * 那样滚动时正文会左右跳 20px。
  */
 import { type Extension, RangeSetBuilder } from '@codemirror/state';
 import { EditorView, GutterMarker, gutter } from '@codemirror/view';
@@ -23,8 +28,20 @@ import {
 import {
   hierarchyOverlayField,
   hierarchyOverlayOf,
+  hierarchySeenField,
+  hierarchySeenOf,
   type HierarchyOverlayEntry,
 } from './hierarchyOverlay';
+
+/**
+ * 无层级条目时的根节点类名（`display:none` 收起整列）。
+ *
+ * 为什么落在**编辑器根节点**而不是 gutter 元素上：隐不隐是一个 `StateField` 事实，
+ * `EditorView.editorAttributes.compute([field])` 能**声明式**挂上去 —— 不需要
+ * ViewPlugin 去 `querySelector` 抢 gutter DOM（那要赌「我的插件比 gutter 插件后跑」
+ * 且 gutter 元素可能还没渲染）。
+ */
+export const HIERARCHY_COLUMN_HIDDEN_CLASS = 'cm-hierarchy-column-hidden';
 
 /** 单行 marker：只承载一个条目（本列只有一个贡献者，不需要合并器）。 */
 class HierarchyMarker extends GutterMarker {
@@ -64,8 +81,21 @@ export function hierarchyGutterColumn(options: {
 }): Extension {
   return [
     hierarchyOverlayField,
+    hierarchySeenField,
     hierarchyLensTheme,
+    // 列显隐：本视图从未出现层级条目 → 整列不占位。
+    // 只读 tab 永远不会画图标（`markers` 直接返回空）→ 恒隐：即使有人往 state 里塞了
+    // overlay，也不该为它留一列空白。
+    options.editable
+      ? EditorView.editorAttributes.compute(
+          [hierarchySeenField],
+          (state): Record<string, string> =>
+            hierarchySeenOf(state) ? {} : { class: HIERARCHY_COLUMN_HIDDEN_CLASS },
+        )
+      : EditorView.editorAttributes.of({ class: HIERARCHY_COLUMN_HIDDEN_CLASS }),
     EditorView.theme({
+      // 隐藏态整列不占位：gutter 是 scroller 的 flex 兄弟，纯 CSS 即可，不需重新 measure。
+      [`&.${HIERARCHY_COLUMN_HIDDEN_CLASS} .cm-hierarchy-gutter`]: { display: 'none' },
       // 列宽固定 20px：图标 14px + 左右各 3px，与断点列（16px）分开后仍紧凑。
       // 固定宽度（不是 auto）是刻意的：`auto` 会随「本行有没有角标」伸缩，
       // 滚动时整列左右抖动一下。
@@ -81,7 +111,7 @@ export function hierarchyGutterColumn(options: {
       class: 'cm-hierarchy-gutter',
       markers(view) {
         const builder = new RangeSetBuilder<HierarchyMarker>();
-        // 只读 tab 不给跳转入口：列仍在（保持横向布局稳定），但零 marker。
+        // 只读 tab 不给跳转入口：零 marker（列也随之不占位，见 `hierarchySeenField`）。
         if (!options.editable) return builder.finish();
         const overlay = hierarchyOverlayOf(view.state);
         if (overlay.size === 0) return builder.finish();
