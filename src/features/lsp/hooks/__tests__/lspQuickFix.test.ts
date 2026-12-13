@@ -8,7 +8,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -288,16 +287,7 @@ describe('lspQuickFix 键位', () => {
   });
 });
 
-describe('#31 tooltip 入口与 gutter 灯泡', () => {
-  // 诊断放在**首行**：jsdom 的视口高度为 0，CodeMirror 只渲染首屏行，
-  // 非首屏的 gutter 标记不会出现在 DOM 里（测试环境限制，非产品行为）。
-  const CM_DIAGNOSTIC: Diagnostic = {
-    from: 0,
-    to: 3,
-    severity: 'error',
-    message: 'undefined: pkg',
-    source: 'gopls',
-  };
+describe('#31 tooltip 入口', () => {
   const LINE0_DIAGNOSTIC: LspDiagnostic = {
     range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } },
     severity: 1,
@@ -305,26 +295,6 @@ describe('#31 tooltip 入口与 gutter 灯泡', () => {
     source: 'gopls',
     data: { kind: 'AddImport' },
   };
-
-  /** 装好扩展、喂一条 lint 诊断，并等补挂 action 的微任务完成。 */
-  async function setupWithDiagnostic() {
-    document.body.innerHTML = '';
-    vi.mocked(requestCodeActions).mockReset();
-    vi.mocked(requestCodeActions).mockResolvedValue(ACTIONS);
-    useLspStore.setState({ diagnosticsByProject: { '/proj': { [URI]: [LINE0_DIAGNOSTIC] } } });
-
-    const parent = document.createElement('div');
-    document.body.appendChild(parent);
-    const view = new EditorView({
-      state: EditorState.create({ doc: DOC, extensions: [lspQuickFix(CTX)] }),
-      parent,
-    });
-    view.dispatch(setDiagnostics(view.state, [CM_DIAGNOSTIC]));
-
-    // 等 gutter 灯泡渲染出来（诊断 → 标记是同步的，但 CM 的排版是异步的）
-    await vi.waitFor(() => expect(document.querySelector('.cm-neeko-quickfix-bulb')).toBeTruthy());
-    return view;
-  }
 
   it('popup 消息行复用 Problems 行样式：severity 图标 + 消息 + source + (code)，动作容器同根', () => {
     const { dom, body } = createDiagnosticPopup({
@@ -353,33 +323,16 @@ describe('#31 tooltip 入口与 gutter 灯泡', () => {
     expect(dist).toContain('neeko-lint-tooltip-owner');
   });
 
-  it('有诊断的行渲染 gutter 灯泡', async () => {
-    const view = await setupWithDiagnostic();
+  it('编辑器内 quickfix 不注册独立 gutter 列', () => {
+    const view = makeViewWithKeys();
 
-    await vi.waitFor(() => expect(document.querySelector('.cm-neeko-quickfix-bulb')).toBeTruthy());
-    // 同一行多条诊断只放一个灯泡
-    expect(document.querySelectorAll('.cm-neeko-quickfix-bulb')).toHaveLength(1);
-    view.destroy();
-  });
-
-  it('点击 gutter 灯泡打开 quickfix 菜单', async () => {
-    const view = await setupWithDiagnostic();
-    const bulb = await vi.waitFor(() => {
-      const el = document.querySelector('.cm-neeko-quickfix-bulb');
-      if (!el) throw new Error('bulb not rendered');
-      return el as HTMLElement;
-    });
-
-    bulb.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-testid="editor-quickfix-menu"]')).toBeTruthy(),
-    );
+    expect(view.dom.querySelector('.cm-neeko-quickfix-gutter')).toBeNull();
+    expect(view.dom.querySelector('.cm-neeko-quickfix-bulb')).toBeNull();
     view.destroy();
   });
 });
 
-describe('#31 原型对齐（M3-1 灯泡只在红色诊断行 / M3-2 平铺菜单）', () => {
+describe('#31 原型对齐（M3-2 平铺菜单）', () => {
   const SRC_ACTIONS = [
     { title: 'Import "fmt"', kind: 'quickfix', edit: { changes: {} } },
     { title: 'Organize Imports', kind: 'source.organizeImports', edit: { changes: {} } },
@@ -435,24 +388,6 @@ describe('#31 原型对齐（M3-1 灯泡只在红色诊断行 / M3-2 平铺菜�
     expect(document.querySelector('[data-testid="editor-quickfix-ai-fix"]')).toBeTruthy();
     expect(document.querySelector('[data-testid="editor-quickfix-ai-explain"]')).toBeTruthy();
 
-    view.destroy();
-  });
-
-  it('灯泡只在红色（error）诊断行出现', async () => {
-    document.body.innerHTML = '';
-    const parent = document.createElement('div');
-    document.body.appendChild(parent);
-    const view = new EditorView({
-      state: EditorState.create({ doc: DOC, extensions: [lspQuickFix(CTX)] }),
-      parent,
-    });
-    view.dispatch(
-      setDiagnostics(view.state, [{ from: 0, to: 3, severity: 'warning', message: 'careful' }]),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    // 警告行不放灯泡（原型 M3-1）
-    expect(document.querySelectorAll('.cm-neeko-quickfix-bulb')).toHaveLength(0);
     view.destroy();
   });
 });

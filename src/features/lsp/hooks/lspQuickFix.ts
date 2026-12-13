@@ -1,15 +1,15 @@
 import type { Extension } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 
-import { quickFixGutter, quickFixKeyBindings } from './lspQuickFixGutter';
+import { quickFixKeyBindings } from './lspQuickFixKeymap';
 import { diagnosticHoverTooltip, TOOLTIP_OWNER_CLASS } from './lspQuickFixPopup';
 import type { LspQuickFixContext } from './quickFixMenuActions';
 
 /**
- * 编辑器内 quickfix 装配（GoLand / VS Code 同构）：hover 提示 + 键位 + gutter 灯泡。
+ * 编辑器内 quickfix 装配（GoLand / VS Code 同构）：hover 提示 + 键位。
  *
- * 本文件只做装配：popup / menu（渲染 + 动作）/ gutter+keymap 三层实现分别住在
- * `lspQuickFixPopup` / `quickFixMenuRender`+`quickFixMenuActions` / `lspQuickFixGutter`，此处按
+ * 本文件只做装配：popup / menu（渲染 + 动作）/ keymap 三层实现分别住在
+ * `lspQuickFixPopup` / `quickFixMenuRender`+`quickFixMenuActions` / `lspQuickFixKeymap`，此处按
  * `useEditorExtensions` 装配模式组起来。旧导入路径（`../lspQuickFix`）经下方
  * 重导出保持可用，调用方零改动。
  */
@@ -19,7 +19,6 @@ export function lspQuickFix(ctx: LspQuickFixContext): Extension {
     EditorView.editorAttributes.of({ class: TOOLTIP_OWNER_CLASS }),
     diagnosticHoverTooltip(ctx),
     keymap.of(quickFixKeyBindings(ctx)),
-    quickFixGutter(ctx),
   ];
 }
 
@@ -41,5 +40,5 @@ export {
   diagnosticHoverTooltip,
   TOOLTIP_OWNER_CLASS,
 } from './lspQuickFixPopup';
-export { quickFixGutter, quickFixKeyBindings } from './lspQuickFixGutter';
+export { quickFixKeyBindings } from './lspQuickFixKeymap';
 export type { QuickFixMenuItem } from '../api/codeAction';

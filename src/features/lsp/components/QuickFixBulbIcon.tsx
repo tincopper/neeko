@@ -3,11 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server.browser';
 
 /**
  * quickfix 图标：
- * - 灯泡 = 原型 `#i-bulb` 的唯一实现（菜单两宿主 + gutter 共用一份 path，防漂移）；
+ * - 灯泡 = 原型 `#i-bulb` 的唯一实现（菜单两个宿主共用一份 path，防漂移）；
  * - AI sparkle = 复用应用统一的 **lucide `Sparkles`**（与其他 AI 场景同一图标，
  *   不本地手写 path）。原生 DOM 侧经 `renderToStaticMarkup`（searchPanel 同款）渲染。
  *
- * 颜色由调用方给（选中行用 `--accent-yellow`，AI 用 `--accent-blue`，gutter 继承当前文字色）。
+ * 颜色由调用方给（选中行用 `--accent-yellow`，AI 用 `--accent-blue`）。
  */
 
 /** 原型 `#i-bulb` 的 path 数据（`d` 属性，按顺序绘制）。 */
@@ -17,7 +17,7 @@ export const BULB_PATH_DATA = [
   'M10 22h4',
 ] as const;
 
-/** 原生 DOM 版（编辑器内菜单 / gutter 标记用）。 */
+/** 原生 DOM 版（编辑器内菜单用）。 */
 export const BULB_SVG_MARKUP =
   `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" ` +
   `stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` +
