@@ -39,6 +39,8 @@ vi.mock('@codemirror/lsp-client', () => {
 });
 vi.mock('@codemirror/state', () => ({ type: {} }));
 vi.mock('@codemirror/view', () => ({
+  // 组字 gate 经 `ViewPlugin.define` 装配（本文件只被测入口的惰性依赖）。
+  ViewPlugin: { define: () => ({}), fromClass: () => ({}) },
   EditorView: {
     theme: (spec: unknown) => ({ type: 'theme', spec }),
     baseTheme: (spec: unknown) => ({ type: 'baseTheme', spec }),
@@ -85,14 +87,17 @@ describe('lspClientManager.signatureHelp wiring', () => {
     // The public contract: acquireLspPlugin returns a handle whose `extension`
     // is the CM6 plugin produced by MockLSPClient.plugin().
     const first = acquireLspPlugin('/proj2', 'typescript', 'file:///proj2/app.tsx');
-    expect(first.extension).toBeTruthy();
-    expect((first.extension as any).mocked).toBe('pluginExtension');
+    const firstExtension = first.extension as any[];
+    expect(firstExtension[0].mocked).toBe('pluginExtension');
+    // 第二项是**按视图**的组字 settle 同步订阅（每视图一份，不复用 client 级单例）。
+    expect(firstExtension[1]).toBeTruthy();
 
-    // Re-acquire the same key — should return a plugin extension of the
-    // same shape (cache hit on the bundle, so MockLSPClient is not
-    // re-instantiated).
+    // Re-acquire the same key — cache hit on the bundle (MockLSPClient 不重建)，
+    // 但视图扩展仍然是本次 acquire 新组装的（共享 client 不持有宿主闭包）。
     const second = acquireLspPlugin('/proj2', 'typescript', 'file:///proj2/app.tsx');
-    expect(second.extension).toStrictEqual(first.extension);
+    const secondExtension = second.extension as any[];
+    expect(secondExtension[0].mocked).toBe('pluginExtension');
+    expect(secondExtension[1]).toBeTruthy();
   });
 
   it('should_release_without_throwing', () => {

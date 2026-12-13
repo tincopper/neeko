@@ -1,5 +1,4 @@
-import { Prec } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import type { EditorView } from '@codemirror/view';
 import { useCallback, useMemo } from 'react';
 
 import { useLspDefinition } from '@/features/lsp';
@@ -28,6 +27,7 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { applyNavigateCaret } from '../navigateCaret';
 
+import { buildLspKeymap } from './lspKeymapAssembly';
 import { useCmdClickGoToDefinition } from './useCmdClickGoToDefinition';
 import { useLspHierarchyNavigation } from './useLspHierarchyNavigation';
 
@@ -221,8 +221,6 @@ export function useLspNavigation({
   /* eslint-disable react-hooks/refs */
   const lspKeymap = useMemo(() => {
     if (!projectPath) return [];
-    const bindings: { key: string; run: (view: EditorView) => boolean }[] = [];
-
     const runGotoDef = (view: EditorView): boolean => {
       const lid = lspLanguageIdRef.current;
       if (!lid) return false;
@@ -291,18 +289,15 @@ export function useLspNavigation({
       return true;
     };
 
-    for (const key of [gotoDefCmKey, gotoDefAltCmKey]) {
-      if (key) bindings.push({ key, run: runGotoDef });
-    }
-    for (const key of [findRefsCmKey, findRefsAltCmKey]) {
-      if (key) bindings.push({ key, run: runFindRefs });
-    }
-    if (fileStructureCmKey) {
-      bindings.push({ key: fileStructureCmKey, run: runFileStructure });
-    }
-    bindings.push(...hierarchyBindings);
-
-    return bindings.length > 0 ? Prec.high(keymap.of(bindings)) : [];
+    return buildLspKeymap({
+      gotoDefinitionKeys: [gotoDefCmKey, gotoDefAltCmKey],
+      gotoDefinition: runGotoDef,
+      findReferencesKeys: [findRefsCmKey, findRefsAltCmKey],
+      findReferences: runFindRefs,
+      fileStructureKey: fileStructureCmKey,
+      fileStructure: runFileStructure,
+      extraBindings: hierarchyBindings,
+    });
   }, [
     projectPath,
     lspDocumentUri,

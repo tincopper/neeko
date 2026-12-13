@@ -201,9 +201,12 @@ describe('withJdtLinkHandler — jdt 链接回调按视图注入（共享 client
   });
 
   it('client 池不接受宿主回调（编译期无入口 → 不存在"首个 tab 独占"通道）', () => {
-    // 契约锚点：acquireLspPlugin 签名不含任何回调参数；这里断言其 `extension`
-    // 就是 client 自身的插件（mock 为 []），宿主扩展一律由视图侧组装。
-    expect(acquire('/p2', 'java', 'file:///p2/C.java').extension).toEqual([]);
+    // 契约锚点：acquireLspPlugin 签名不含任何回调参数。`extension` = 本视图的两件东西：
+    // client 自己的插件（mock 为 []）+ 按 view 归属的组字 settle 同步订阅；
+    // 宿主扩展仍由视图侧组装。
+    const extension = acquire('/p2', 'java', 'file:///p2/C.java').extension as unknown[];
+    expect(extension).toHaveLength(2);
+    expect(extension[0]).toEqual([]);
   });
 });
 

@@ -49,6 +49,31 @@ function makeEvent(overrides: Record<string, unknown> = {}) {
 }
 
 describe('handleCmdClickToDefinition', () => {
+  it('should_not_jump_or_prevent_default_while_ime_composing', () => {
+    const view = makeView({ compositionStarted: true });
+    const event = makeEvent();
+    const goToDefinition = vi.fn();
+    const findReferences = vi.fn();
+    const navigateToLocation = vi.fn();
+
+    handleCmdClickToDefinition({
+      event,
+      view,
+      projectPath: '/repo',
+      tabKey: 'k',
+      lspLanguageIdRef: { current: 'rust' },
+      goToDefinition,
+      findReferences,
+      navigateToLocation,
+      ...CMD_CLICK_TARGET,
+    });
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(goToDefinition).not.toHaveBeenCalled();
+    expect(findReferences).not.toHaveBeenCalled();
+    expect(navigateToLocation).not.toHaveBeenCalled();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
   });

@@ -7,6 +7,8 @@ vi.mock('@codemirror/lsp-client', () => ({
   LSPPlugin: { get: vi.fn() },
 }));
 vi.mock('@codemirror/view', () => ({
+  // 组字 gate 经 `ViewPlugin.define` 装配（本文件只被测入口的惰性依赖）。
+  ViewPlugin: { define: () => ({}), fromClass: () => ({}) },
   EditorView: {
     theme: (spec: unknown) => ({ type: 'theme', spec }),
     baseTheme: (spec: unknown) => ({ type: 'baseTheme', spec }),

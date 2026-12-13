@@ -2,7 +2,22 @@ diff --git a/dist/index.js b/dist/index.js
 index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e003c0c2e1 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -906,9 +906,13 @@ function resultMapper(changes, extraEdits) {
+@@ -262,9 +262,14 @@ class DefaultWorkspace extends Workspace {
+     syncFiles() {
+         let result = [];
+         for (let file of this.files) {
+             let plugin = LSPPlugin.get(file.view);
+             if (!plugin)
+                 continue;
++            // Neeko patch (2026-12-12): never sync a document while its own view is
++            // mid IME composition. The pending ChangeSet stays in
++            // `plugin.unsyncedChanges` and is flushed by the app-level settle hook.
++            if (file.view.compositionStarted || file.view.composing)
++                continue;
+             let changes = plugin.unsyncedChanges;
+             if (!changes.empty) {
+                 result.push({ changes, file, prevDoc: file.doc });
+@@ -906,9 +911,13 @@ function resultMapper(changes, extraEdits) {
  }
  function applyEdits(edits, text, mapped) {
      return (view, completion, from, to) => {
@@ -17,7 +32,7 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
              if (mapped) {
                  if (mapped.touchesRange(from, to))
                      continue;
-@@ -963,19 +967,87 @@ const serverCompletionSource = context => {
+@@ -963,19 +972,87 @@ const serverCompletionSource = context => {
                      option.detail = item.detail;
                  if (item.sortText)
                      option.sortText = item.sortText;
@@ -112,3 +127,14 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
                  }
                  else if (option.label != text) {
                      option.apply = text;
+@@ -1236,6 +1313,10 @@ function getSignatureHelp(plugin, pos, context) {
+ function getSignatureHelp(plugin, pos, context) {
+     if (plugin.client.hasCapability("signatureHelpProvider") === false)
+         return Promise.resolve(null);
++    // Neeko patch (2026-12-12): never sync or request signature help from a view
++    // that is still mid IME composition — its text is unconfirmed pinyin.
++    if (plugin.view.compositionStarted || plugin.view.composing)
++        return Promise.resolve(null);
+     plugin.client.sync();
+     return plugin.client.request("textDocument/signatureHelp", {
+         context,

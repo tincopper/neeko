@@ -2,6 +2,7 @@ import type { Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useMemo } from 'react';
 
+import { isEditorCompositionActive } from '@/features/editor/api/editorComposition';
 import { clearLinkHighlight } from '@/features/lsp';
 import type { LspLocation } from '@/features/lsp/types';
 import { useReferencesPeekStore } from '@/features/symbol-nav/store/referencesPeekStore';
@@ -102,6 +103,10 @@ export function handleCmdClickToDefinition({
 }: HandleCmdClickParams): void {
   const modKey = IS_MACOS ? event.metaKey : event.ctrlKey;
   if (!modKey || event.button !== 0) return;
+
+  // IME 组字中：文档还是未确认的拼音，点击坐标没有稳定语义。不抢这一下
+  // （也不 preventDefault），让选区/光标照常，用户提交后再点。
+  if (isEditorCompositionActive(view)) return;
 
   event.preventDefault();
 

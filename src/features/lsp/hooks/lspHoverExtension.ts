@@ -3,6 +3,7 @@ import { Facet, type Extension, type Text } from '@codemirror/state';
 import type { Tooltip, TooltipView } from '@codemirror/view';
 import { EditorView, closeHoverTooltips, hoverTooltip } from '@codemirror/view';
 
+import { isEditorCompositionActive } from '@/features/editor/api/editorComposition';
 import { panelView } from '@/shared/dock';
 import { useBrowserStore } from '@/shared/store/browserStore';
 import { useDockStore } from '@/shared/store/dockStore';
@@ -148,10 +149,13 @@ export function createLspHoverTooltips(config: { hoverTime?: number } = {}): Ext
   ];
 }
 
-function hoverRequest(plugin: LSPPlugin, pos: number) {
+export function hoverRequest(plugin: LSPPlugin, pos: number) {
   // Check server capabilities: if hoverProvider is explicitly false, skip
   // (null means server capabilities haven't been received yet — proceed anyway)
   if (plugin.client.serverCapabilities?.hoverProvider === false) return Promise.resolve(null);
+  // IME 组字期：`getSignatureHelp` 同源问题 —— 上游 hover 会先 `client.sync()` 再发
+  // `textDocument/hover`。这里的文档文本是未确认的拼音，两个动作都不该发生。
+  if (isEditorCompositionActive(plugin.view)) return Promise.resolve(null);
   plugin.client.sync();
   // Use `any` for the generic types to avoid importing vscode-languageserver-protocol
   // directly (pnpm strict hoisting prevents the type-only import from resolving).

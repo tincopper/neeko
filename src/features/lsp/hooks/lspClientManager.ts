@@ -6,6 +6,7 @@ import { IdleRefCountedCache } from '../idleRefCountedCache';
 import { TauriLspTransport } from '../transport/tauriLspTransport';
 
 import { createThemedServerCompletion } from './lspCompletionInfoRenderer';
+import { lspSyncAfterComposition } from './lspCompositionSync';
 import { createLspHoverTooltips } from './lspHoverExtension';
 import { lspServerDiagnostics } from './lspServerDiagnostics';
 
@@ -217,7 +218,9 @@ export function acquireLspPlugin(
   }
 
   return {
-    extension: bundle.client.plugin(fileUri, languageId),
+    // 「文件插件 + 组字结束补一次同步」同属本视图：shared client 不能持有宿主闭包，
+    // 否则会变成首个 tab 独占（见 `acquireLspPlugin` 的模块头）。
+    extension: [bundle.client.plugin(fileUri, languageId), lspSyncAfterComposition(bundle.client)],
     release: handle.release,
   };
 }

@@ -4,6 +4,8 @@ import { LSPPlugin, serverCompletionSource } from '@codemirror/lsp-client';
 import type { Extension } from '@codemirror/state';
 import { EditorView, tooltips, type Rect } from '@codemirror/view';
 
+import { isEditorCompositionActive } from '@/features/editor/api/editorComposition';
+
 import { getLspImportStrategy } from '../api/lspImportStrategy';
 
 import { buildInfoPanel, buildListItem, buildModuleNodeFromCompletion } from './completionRenderer';
@@ -122,6 +124,11 @@ export function flipPositionInfo(
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createThemedCompletionSource(context: CompletionContext): Promise<any> {
+  // IME 组字期：拼音临时串（n/i/h/a/o）会被上游识别为 identifier 触发，
+  // 进而在 `getCompletions()` 里先 `client.sync()` 再发 `textDocument/completion`。
+  // 必须在**调用标准源之前**拦截 —— 拿到结果再丢已经付过 IPC 与同步成本。
+  if (context.view && isEditorCompositionActive(context.view)) return Promise.resolve(null);
+
   // 语言客户端句柄：`completionItem/resolve` 要走同一个
   // LSPClient（`lspHoverExtension.ts` 里取句柄的方式相同）。
   const plugin = context.view ? LSPPlugin.get(context.view) : null;
