@@ -92,6 +92,63 @@ commitSavedContent(tabKey, tabId, saved);
 **消费 `content.content` 前的自检**：这是实时文本吗？如果是，读 EditorView；如果是「允许滞后一个
 防抖周期的展示 / 基线」，用快照。切换预览 / 翻译前先 `flushEditor(view)`。
 
+## IME 组字边界（composition / 2026-12-12）
+
+> 任务：`12-12-editor-chinese-ime-lag/12-12-editor-ime-local-barrier`。
+> 为什么需要：拼音等 IME 在组字期间会持续产生**未确认**的文档事务。此时若序列化整文档或写快照，
+> store 会短暂持有「拼音中间态」，保存/关闭/预览还会把它当作用户内容。
+
+### 事实源与 gate
+
+- 组合状态只认 CodeMirror 公开事实：`EditorView.compositionStarted` / `composing` 与
+  `input.type.compose` 事务；**禁止**复制组合文本、监听着全文档的 composition 事件、或按
+  输入法/语言/拼音内容分支。
+- 每个 `EditorView` 一个 gate（`features/editor/api/editorComposition.ts`）：只存
+  `pendingEnd` / `tail` / 等待者 / 订阅者，不存文本。
+- 事件顺序（锁定 `@codemirror/view@6.43.11`）：插件 `eventObservers` **先于**内建 composition
+  observer 执行；不能在该 observer 里同步读 getter 判定完成，也不能把 compositionend 的
+  第一个 microtask 当成最终 DOM 事务已应用。settle 需要跨过内建 observer 的 Promise/RAF flush，
+  再复查公开状态；Android `flushSoon()` 的 RAF 路径同样覆盖。
+- 必须防御**漏发 compositionend**：拿不到 end 时等待者会永久挂起（保存卡死）。gate 提供
+  250ms 兜底轮询，只复查状态、不读文本。
+
+### 快照与动作契约
+
+| 场景 | 行为 |
+| --- | --- |
+| 组字中 `docChanged` | 首次脏标记可即时翻转；**不** `toString()`、**不**写 `content` 快照 |
+| 组字结束（settle） | 挂起的回写合并为一次原有 300ms idle flush，内容 = 最终上屏文本 |
+| 保存 / 关闭确认 / 运行前置保存 / 预览切换 | 走可等待契约（`flushEditorAsync` / `flushEditorThen` / `flushAllEditorsAsync`）；组字中挂起，settle 后再读取 |
+| 组字中卸载 | 不写临时文本（显式关闭/丢弃语义）；保留内容的切换必须在动作边界 await settle，React effect cleanup 不得无界 await |
+| 非组字路径 | 保持原同步语义（`flushEditor` / `flushAllEditors` 不变） |
+
+「是否组字」只有一个判据：`editorFlush` 注册表里的 `isCompositionActive`。消费方不得再拿裸
+`EditorView` 判第二次（`flushEditorThen` 就是为此存在）。
+
+### 派生工作（语义查询 / 重型投影）
+
+组字期间**只允许**必要的位置映射；全量解析、`documentSymbol`/implementation、marker 收集与
+widget/DOM 重建一律延后到 settle：
+
+| 消费者 | 组字期行为 | settle 后 |
+| --- | --- | --- |
+| `utils/debouncedRefresh.ts`（run markers / 注释行） | 取消旧计时器，只记 pending | 补排一次同样的防抖 |
+| `gutter/hierarchy/hierarchyLoader.ts` | docGen 仍自增（缓存正确性），不排期 | 补跑一轮（latest-wins / 签名校验不变） |
+| `gutter/testStatusContribution.ts` | 不逐事务 `invalidateFile`（避免版本噪声） | 失效一次 |
+
+**禁止**把 gate 的运行态接进 extensions 依赖（会触发 reconfigure，见 `quality-guidelines.md`
+禁止模式 10）：运行期门控只能读公开状态 / 注册表，装配身份保持稳定。gutter 的
+`markers(view)` 缓存化需实机 profile 证据，不作为默认改动。
+
+### 测试锚点
+
+- `src/features/editor/api/__tests__/editorComposition.test.ts`：settle 时序、tail 收尾事务、
+  多视图隔离、销毁、漏发 end 的兜底。
+- `src/features/editor/hooks/__tests__/useEditorDocSync.test.ts`：组字期间零序列化/零回写、
+  结束后只写一次最终文本、保存等待 settle、组字中卸载不落临时文本。
+- `src/features/editor/__tests__/editorFlush.test.ts`、`saveDirtyFiles.test.ts`、
+  `useFileEditorCallbacks.test.ts`：异步 settle 契约与保存/预览接线。
+
 ## 缩进与回车（C3 / C4）
 
 三层判定，从上到下：
