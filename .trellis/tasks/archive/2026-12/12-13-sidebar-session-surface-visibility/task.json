@@ -3,7 +3,7 @@
   "name": "sidebar-session-surface-visibility",
   "title": "区分中心与右侧会话列表展示",
   "description": "让中心编辑区的 Agent Chat/Terminal 出现在左侧会话列表，右侧 dock 会话隐藏，并保留中心 tab 关闭后的恢复入口。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "tincopper",
   "assignee": "tincopper",
   "createdAt": "2026-12-13",
-  "completedAt": null,
+  "completedAt": "2026-12-13",
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
@@ -22,5 +22,7 @@
   "parent": null,
   "relatedFiles": [],
   "notes": "",
-  "meta": {}
+  "meta": {
+    "commit": "7cf6aa77,8794028f"
+  }
 }
