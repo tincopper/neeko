@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend quality checklist"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "CodeMirror and patch review rules"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Test quality and mutation verification"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "Review LSP bridge contract"}

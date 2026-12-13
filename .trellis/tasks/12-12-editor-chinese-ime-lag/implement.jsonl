@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend spec index and pre-development guidance"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "Existing editor snapshot and flush contract"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "CodeMirror extension identity and vendor patch constraints"}
+{"file": ".trellis/spec/frontend/hierarchy-lens.md", "reason": "Existing hierarchy scheduler and query contract"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Frontend test conventions"}
+{"file": ".trellis/tasks/12-12-editor-chinese-ime-lag/research/code-path-evidence.md", "reason": "Code path evidence and unverified hypotheses"}
+{"file": ".trellis/tasks/12-12-editor-chinese-ime-lag/research/perf-before.md", "reason": "Manual baseline protocol; replace pending marker with actual measurements before implementation"}

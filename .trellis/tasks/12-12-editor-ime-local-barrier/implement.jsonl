@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend pre-development checklist"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "CodeMirror identity, vendor patch and performance constraints"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "Existing non-controlled editor snapshot/flush contract"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "TDD and real EditorView test conventions"}
+{"file": ".trellis/tasks/12-12-editor-chinese-ime-lag/research/code-path-evidence.md", "reason": "Verified CodeMirror and flush call paths"}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend spec index"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "CodeMirror and patch review constraints"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Frontend test quality guidance"}
+{"file": ".trellis/tasks/12-12-editor-chinese-ime-lag/research/code-path-evidence.md", "reason": "Review against verified call paths and distinguish hypotheses"}
+{"file": ".trellis/tasks/12-12-editor-chinese-ime-lag/research/perf-before.md", "reason": "Compare final real-device evidence with the baseline protocol"}

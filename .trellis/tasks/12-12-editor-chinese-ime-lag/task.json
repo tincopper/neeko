@@ -1,0 +1,30 @@
+{
+  "id": "editor-chinese-ime-lag",
+  "name": "editor-chinese-ime-lag",
+  "title": "解决编辑器中文 IME 输入卡顿",
+  "description": "为 CodeMirror 编辑器建立 composition-aware 输入边界，避免中文及其他 IME 组字期间触发全文序列化、React 状态传播、LSP 同步与补全、语义查询及重型装饰重建，并用可测指标验证输入延迟。",
+  "status": "planning",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-12",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-12-editor-ime-local-barrier",
+    "12-12-editor-ime-lsp-barrier",
+    "12-12-editor-ime-derived-work"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
