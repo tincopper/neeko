@@ -1739,3 +1739,45 @@ Replaced string branch lists with source-preserving GitBranchRef values, grouped
 ### Status
 
 [OK] **Completed**
+
+
+## Session 561: Hide dock-only sessions from the sidebar and keep the center recovery entry
+<!-- trellis-session: v=2 fp=c838b2b4c36d1fd8 -->
+
+**Date**: 2026-12-13
+**Task**: Hide dock-only sessions from the sidebar and keep the center recovery entry
+**Branch**: `main`
+
+### Summary
+
+左侧会话列表只表达中心工作区：从 editorLayout 派生 dock-only 会话集合并过滤，关闭语义按 tab surface 分流。
+
+### Main Changes
+
+- Derive dock-only session refs from editorLayout and share them across sessionsByUnit, selectLatestSessionForUnit and the parent row highlight.
+- Subscribe the sidebar hooks to the dock-only key so moving a tab in or out of the dock updates the tree without a backend event.
+- Pass the pre-close surface to tab cleanup handlers: center/pinned keep the chat session, docked ends it via delete_live_session.
+- Register agentChatTabCleanup from GLOBAL_OWNERS; the module had no importer, so cleanup never ran.
+- Sidebar chat recovery opens in the active center group so the clicked row does not vanish into the dock.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7cf6aa77` | feat(live-sessions): keep dock-only sessions out of the sidebar |
+| `8794028f` | feat(agent-chat): close tab sessions according to their surface |
+| `b06ae274` | docs(frontend): record the sidebar surface visibility contract |
+| `8309eb88` | chore(task): record sidebar session surface visibility |
+
+### Testing
+
+- [OK] pnpm test (frontend + Rust): 875 Rust tests OK, frontend suite green.
+- [OK] pnpm check:quick: 18 guards + changed-file unit tests passed.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Manual GUI pass: open Agent Chat and Terminal in center and right dock, move and close tabs, click the sidebar recovery row.

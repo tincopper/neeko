@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 560
+- **Total Sessions**: 561
 - **Last Active**: 2026-12-13
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1741 | Active |
+| `journal-10.md` | ~1783 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 561 | 2026-12-13 | Hide dock-only sessions from the sidebar and keep the center recovery entry | `7cf6aa77`, `8794028f`, `b06ae274`, `8309eb88` | `main` |
 | 560 | 2026-12-13 | 编辑器中文 IME 输入卡顿治理 | `405c7277` | `main` |
 | 559 | 2026-12-12 | Fix local and remote branch semantics | `a80714e6`, `396d9751`, `bd84a1d0` | `main` |
 | 558 | 2026-12-12 | Prevent Agent Chat auto-open | `3a1cbb64`, `6cf34031`, `d253b4e9` | `main` |
