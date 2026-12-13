@@ -1,14 +1,14 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 
 import DeleteConfirmDialog from '@/shared/components/DeleteConfirmDialog';
 import { BranchIcon, TrashIcon } from '@/shared/components/icons';
 import InlineRenameInput from '@/shared/components/InlineRenameInput';
 import SessionRow from '@/shared/components/SessionRow';
+import { useSessionsByUnit } from '@/shared/hooks/useSessionsByUnit';
 import { useUnitsWithActiveSession } from '@/shared/hooks/useUnitsWithActiveSession';
 import type { ConfirmDeleteState, WorktreeRowState } from '@/shared/hooks/useWorktreeRowState';
-import { NO_SESSIONS, sessionsByUnit } from '@/shared/selectors/liveSessionSelectors';
+import { NO_SESSIONS } from '@/shared/selectors/liveSessionSelectors';
 import { useGitStore } from '@/shared/store/gitStore';
-import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import type { Worktree } from '@/shared/types';
 import { getFileName } from '@/shared/utils/fileTree';
@@ -81,8 +81,9 @@ const WorktreeRowList: React.FC<WorktreeRowListProps> = ({
   );
 
   // 每个 worktree 行的角标与子列表都取自同一份快照（按 `workspaceKey` 分组，红线 12）。
-  const sessions = useLiveSessionsStore((s) => s.sessions);
-  const byUnit = useMemo(() => sessionsByUnit(sessions), [sessions]);
+  // 分组走共享 hook（与本地侧栏 / 连接卡同一口径）：它已经过滤掉只由 dock 承载的会话，
+  // 并且订阅 editor 布局 —— 否则把 tab 移进 / 移出侧区后本列表会停在旧结果。
+  const byUnit = useSessionsByUnit();
   // 子行被选中时父行不填充（选中样式只出现在最具体的一层）。
   const childActiveUnits = useUnitsWithActiveSession();
 

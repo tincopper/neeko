@@ -4,6 +4,8 @@ const openAgentChatTab = vi.hoisted(() => vi.fn());
 
 vi.mock('@/features/agent-chat/api/openChatTab', () => ({ openAgentChatTab }));
 
+import { useEditorStore } from '@/shared/store/editorStore';
+import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -33,6 +35,7 @@ function chatSession(overrides: Partial<SessionView> = {}): SessionView {
 describe('recreateSessionTab — chat 重建', () => {
   beforeEach(() => {
     openAgentChatTab.mockReset();
+    useEditorStore.setState({ tabs: {}, editorLayout: {}, lastTabActivation: null }, false);
   });
 
   /**
@@ -50,6 +53,7 @@ describe('recreateSessionTab — chat 重建', () => {
     expect(openAgentChatTab).toHaveBeenCalledWith(WS, {
       agentId: 'pi',
       title: '旧会话',
+      targetGroup: 'left',
       data: {
         sourceSessionId: 'chat-1',
         conversationId: 'pi:native-1',
@@ -66,6 +70,7 @@ describe('recreateSessionTab — chat 重建', () => {
     expect(openAgentChatTab).toHaveBeenCalledWith(WS, {
       agentId: 'pi',
       title: '旧会话',
+      targetGroup: 'left',
       data: { sourceSessionId: 'chat-1', sessionId: 'chat-1' },
     });
   });
@@ -77,6 +82,7 @@ describe('recreateSessionTab — chat 重建', () => {
     expect(openAgentChatTab).toHaveBeenCalledWith(WS, {
       agentId: 'pi',
       title: '旧会话',
+      targetGroup: 'left',
       data: { sourceSessionId: 'chat-1' },
     });
   });
@@ -87,7 +93,30 @@ describe('recreateSessionTab — chat 重建', () => {
     expect(openAgentChatTab).toHaveBeenCalledWith(WS, {
       agentId: undefined,
       title: '旧会话',
+      targetGroup: 'left',
       data: { sourceSessionId: 'chat-1' },
     });
+  });
+
+  /**
+   * 从左侧会话行恢复必须落在**中心**编辑区：chat 的新建策略默认进右侧 dock，
+   * 落到 dock 会让刚点的那一行立刻从左侧消失（dock-only 隐藏），与「保留恢复入口」相悖。
+   *
+   * 有分屏时跟随当前激活的中心组（不硬编码 left）。
+   */
+  it('opens in the active center group (never the dock)', async () => {
+    const layout = createDefaultEditorLayout();
+    layout.activeGroupId = 'right';
+    useEditorStore.setState(
+      { tabs: { [WS.key]: { tabs: [] } }, editorLayout: { [WS.key]: layout } },
+      false,
+    );
+
+    await recreateSessionTab(chatSession(), WS);
+
+    expect(openAgentChatTab).toHaveBeenCalledWith(
+      WS,
+      expect.objectContaining({ targetGroup: 'right' }),
+    );
   });
 });

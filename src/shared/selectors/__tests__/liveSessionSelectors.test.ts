@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   foregroundTeamId,
   isBusySession,
+  isDockedOnlySession,
   isLiveSession,
   isListedSession,
   isNamedSession,
@@ -225,6 +226,29 @@ describe('sessionsByUnit', () => {
     expect(byUnit.get(nested)?.map((s) => s.sessionId)).toEqual(['nested']);
     expect(byUnit.get(deeper)?.map((s) => s.sessionId)).toEqual(['deeper']);
   });
+
+  /**
+   * 右侧 dock 是主会话的辅助工作面：只由 dock 承载的会话不进左侧列表。
+   * 判据由 `selectDockedOnlySessionRefs` 给出（dock 有、中心没有）。
+   */
+  it('只由 dock 承载的会话不进分组；没有 tab 的恢复条目仍在', () => {
+    const docked = { workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'docked' };
+    const restorable = session({ sessionId: 'restorable', state: 'stopped' });
+    const list = [session({ sessionId: 'docked' }), restorable];
+
+    const byUnit = sessionsByUnit(list, [docked]);
+    expect(byUnit.get(MAIN_KEY)?.map((s) => s.sessionId)).toEqual(['restorable']);
+  });
+
+  it('同一 sessionId 但不同单元：dock 过滤不串门（workspaceKey 参与相等判定）', () => {
+    const docked = { workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'same' };
+    const list = [session({ sessionId: 'same', workspaceKey: WT_KEY })];
+    expect(
+      sessionsByUnit(list, [docked])
+        .get(WT_KEY)
+        ?.map((s) => s.sessionId),
+    ).toEqual(['same']);
+  });
 });
 
 describe('unitsWithListedActiveSession', () => {
@@ -286,6 +310,31 @@ describe('unitsWithListedActiveSession', () => {
     expect(
       unitsWithListedActiveSession(refs, [memberSession('lead', { hasUserInput: false })]),
     ).toEqual(new Set());
+  });
+
+  /**
+   * 只在 dock 里展示的会话没有子行 —— 父行让出选中底会让「当前」在整个侧栏消失
+   * （中心 tab 存在时不受影响）。
+   */
+  it('前台是 dock-only 会话 ⇒ 单元行不让出（它没有子行可亮）', () => {
+    const refs = [{ workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'docked' }];
+    const sessions = [session({ sessionId: 'docked', title: 'npm test', hasUserInput: true })];
+    expect(unitsWithListedActiveSession(refs, sessions, refs)).toEqual(new Set());
+    // 同一会话若也有中心 tab（不在 dock-only 里），照常让出。
+    expect(unitsWithListedActiveSession(refs, sessions, [])).toEqual(new Set([MAIN_KEY]));
+  });
+
+  it('isDockedOnlySession：workspaceKey + kind + sessionId 三者同时相等才算', () => {
+    const docked = [{ workspaceKey: MAIN_KEY, kind: 'chat' as const, sessionId: 'x' }];
+    expect(
+      isDockedOnlySession({ workspaceKey: MAIN_KEY, kind: 'chat', sessionId: 'x' }, docked),
+    ).toBe(true);
+    expect(
+      isDockedOnlySession({ workspaceKey: MAIN_KEY, kind: 'terminal', sessionId: 'x' }, docked),
+    ).toBe(false);
+    expect(
+      isDockedOnlySession({ workspaceKey: WT_KEY, kind: 'chat', sessionId: 'x' }, docked),
+    ).toBe(false);
   });
 });
 
@@ -434,6 +483,28 @@ describe('selectLatestSessionForUnit —— 点图标时该接回哪一条', () 
 
   it('无命中返回 null（注册表为空）', () => {
     expect(selectLatestSessionForUnit([], MAIN_KEY, 'chat')).toBeNull();
+  });
+
+  /**
+   * 右侧 dock 里的会话不是「上一次那条主会话」：种类入口不应把用户带回它。
+   * 只隐藏 dock-only 的；关闭中心 tab 后的恢复条目（无 tab）仍是候选。
+   */
+  it('只由 dock 承载的会话不参与最近会话选择', () => {
+    const sessions = [
+      session({ sessionId: 'docked', startedAt: late }),
+      session({ sessionId: 'center', startedAt: early }),
+    ];
+    const docked = { workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'docked' };
+    expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'terminal', [docked])?.sessionId).toBe(
+      'center',
+    );
+  });
+
+  it('dock-only 过滤不影响没有 tab 的恢复条目（停止态仍可被接回）', () => {
+    const stopped = session({ sessionId: 'stopped', state: 'stopped', startedAt: late });
+    expect(selectLatestSessionForUnit([stopped], MAIN_KEY, 'terminal', [])?.sessionId).toBe(
+      'stopped',
+    );
   });
 });
 

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useActiveSessionRefs } from '@/shared/hooks/useActiveSessionRefs';
 import { useEditorStore } from '@/shared/store/editorStore';
 import {
-  parseActiveSessionRefsKey,
+  parseSessionRefsKey,
   selectActiveSessionRefs,
   selectActiveSessionRefsKey,
 } from '@/shared/store/editorTabSelectors';
@@ -129,17 +129,17 @@ describe('useActiveSessionRefs — 内容变化不重算（C1）', () => {
   });
 });
 
-describe('selectActiveSessionRefsKey ⇄ parseActiveSessionRefsKey（C1 互逆）', () => {
+describe('selectActiveSessionRefsKey ⇄ parseSessionRefsKey（C1 互逆）', () => {
   it('序列化再还原得到同一组 refs；身份不变时键逐字节相等', () => {
     seedEditor([{ key: MAIN_A, sessionId: 'pty-a' }]);
     const state = useEditorStore.getState();
     const key = selectActiveSessionRefsKey(state, MAIN_A);
-    expect(parseActiveSessionRefsKey(key)).toEqual(selectActiveSessionRefs(state, MAIN_A));
+    expect(parseSessionRefsKey(key)).toEqual(selectActiveSessionRefs(state, MAIN_A));
     expect(selectActiveSessionRefsKey(useEditorStore.getState(), MAIN_A)).toBe(key);
   });
 
   it('无当前单元 ⇒ 空键，还原为空数组', () => {
     expect(selectActiveSessionRefsKey(useEditorStore.getState(), null)).toBe('');
-    expect(parseActiveSessionRefsKey('')).toEqual([]);
+    expect(parseSessionRefsKey('')).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ import { conversationIdOf } from '@/features/conversation';
 import { createTerminalTabIn } from '@/features/terminal/api/taskTerminal';
 import { isBusySession, isLiveSession } from '@/shared/selectors/liveSessionSelectors';
 import { resolveAgent } from '@/shared/store/agentStore';
+import { useEditorStore } from '@/shared/store/editorStore';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { buildResumeTaskCommand } from '@/shared/utils/agentCommand';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
@@ -64,6 +65,10 @@ export async function recreateSessionTab(
     openAgentChatTab(workspace, {
       agentId: session.agentId ?? undefined,
       title: session.title || undefined,
+      // 从**左侧会话行**恢复：落在中心编辑区。chat 的新建策略默认进右侧 dock
+      // （`docksNewTabs`），但左侧那一行代表的就是中心工作区的会话 —— 落到 dock 会
+      // 让刚点的那一行立刻从左侧消失（dock-only 隐藏），与「保留恢复入口」相悖。
+      targetGroup: useEditorStore.getState().editorLayout[workspace.key]?.activeGroupId ?? 'left',
       data: {
         sourceSessionId: session.sessionId,
         ...(attachable ? { sessionId: session.sessionId } : (resumeTarget ?? {})),

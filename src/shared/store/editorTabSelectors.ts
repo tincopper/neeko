@@ -209,6 +209,91 @@ export function selectDockedActiveTab(
 }
 
 /**
+ * 一条 tab 承载的 live-session 身份（只有 `agent-chat` / `terminal` 才有）。
+ *
+ * 与 [`selectActiveSessionRefs`] 共用同一份映射 —— 会话 id 的来源只有一处：
+ * chat 用 `data.sessionId`，terminal 用 `data.ptySessionId`；恢复中的 chat 额外带上
+ * `sourceSessionId`（侧栏「点回来」的那一行）。
+ */
+function sessionRefsOfTab(tabKey: string, tab: Tab): SessionRef[] {
+  const data = tab.data;
+  if (data.kind === 'agent-chat') {
+    const refs: SessionRef[] = [];
+    if (data.sourceSessionId && data.sourceSessionId !== data.sessionId) {
+      refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sourceSessionId });
+    }
+    if (data.sessionId) {
+      refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sessionId });
+    }
+    return refs;
+  }
+  if (data.kind === 'terminal' && data.ptySessionId) {
+    return [{ workspaceKey: tabKey, kind: 'terminal', sessionId: data.ptySessionId }];
+  }
+  return [];
+}
+
+/** `SessionRef` 的相等键：三字段元组（JSON 编码，字母表无歧义）。 */
+function sessionRefKey(ref: SessionRef): string {
+  return JSON.stringify([ref.workspaceKey, ref.kind, ref.sessionId]);
+}
+
+/**
+ * **只由 dock 承载**的会话身份（跨全部 tab 空间）。
+ *
+ * 判据只有一条：`docked.*` 里出现过、且 `groups.left/right` / `pinnedTabIds` 里没出现过。
+ * 同一会话同时被中心与 dock 承载时**中心优先**（返回里不包含它）—— 否则把一条中心会话
+ * 拖出一份 dock 副本就会让它在左侧消失。
+ *
+ * 用途：左侧会话列表只表达「中心工作区里的会话」，右侧 dock 是主会话的辅助工作面
+ * （见 `.trellis/spec/frontend/state-management.md`）。没有 tab 的恢复条目不会被返回，
+ * 因此关闭中心 tab 后那一行仍然可点。
+ */
+export function selectDockedOnlySessionRefs(state: EditorTabSpaceState): readonly SessionRef[] {
+  const center: SessionRef[] = [];
+  const docked: SessionRef[] = [];
+  const collect = (
+    ids: readonly string[],
+    byId: Map<string, Tab>,
+    tabKey: string,
+    out: SessionRef[],
+  ) => {
+    for (const id of ids) {
+      const tab = byId.get(id);
+      if (tab) out.push(...sessionRefsOfTab(tabKey, tab));
+    }
+  };
+
+  for (const [tabKey, projectTabs] of Object.entries(state.tabs)) {
+    const layout = state.editorLayout[tabKey];
+    if (!layout) continue;
+    const byId = new Map(projectTabs.tabs.map((tab) => [tab.id, tab]));
+    collect(layout.groups.left.tabIds, byId, tabKey, center);
+    collect(layout.groups.right.tabIds, byId, tabKey, center);
+    collect(layout.pinnedTabIds, byId, tabKey, center);
+    for (const slot of DOCK_SLOTS) {
+      collect(layout.docked[slot].tabIds, byId, tabKey, docked);
+    }
+  }
+
+  if (docked.length === 0) return [];
+  const centerKeys = new Set(center.map(sessionRefKey));
+  return docked.filter((ref) => !centerKeys.has(sessionRefKey(ref)));
+}
+
+/**
+ * [`selectDockedOnlySessionRefs`] 的**原始值快照**：供 zustand selector 直接消费。
+ *
+ * 与 `selectActiveSessionRefsKey` 同一种编码（JSON 三字段元组），因此可共用
+ * [`parseSessionRefsKey`] 还原。空串 = 没有 dock-only 会话（共享空值）。
+ */
+export function selectDockedOnlySessionRefsKey(state: EditorTabSpaceState): string {
+  const refs = selectDockedOnlySessionRefs(state);
+  if (refs.length === 0) return '';
+  return JSON.stringify(refs.map((ref) => [ref.workspaceKey, ref.kind, ref.sessionId]));
+}
+
+/**
  * **指定单元**的前台会话完整身份（中心前台 + 每个 dock 宿主前台），供 live-session 派生层过滤。
  *
  * 「当前会话」是全局唯一事实 = 当前激活单元 + 该单元的前台 tab；而 `editorLayout[tabKey]`
@@ -250,21 +335,9 @@ export function selectActiveSessionRefs(
   const refs: SessionRef[] = [];
   for (const tab of candidates) {
     if (!tab) continue;
-    const data = tab.data;
-    if (data.kind === 'agent-chat') {
-      // 从侧栏会话行「点回来」的 tab 携带 `sourceSessionId`（被点的那一行）。
-      // 恢复期间 / 恢复完成后，它才是用户认的「当前会话」—— 少了这条 ref，
-      // 侧栏那一行永远不会亮（选中态消失）。放在 sessionId 之前：同一 tab 上
-      // 两者都命中时，优先亮用户刚点的那一行。
-      if (data.sourceSessionId && data.sourceSessionId !== data.sessionId) {
-        refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sourceSessionId });
-      }
-      if (data.sessionId) {
-        refs.push({ workspaceKey: tabKey, kind: 'chat', sessionId: data.sessionId });
-      }
-    } else if (data.kind === 'terminal' && data.ptySessionId) {
-      refs.push({ workspaceKey: tabKey, kind: 'terminal', sessionId: data.ptySessionId });
-    }
+    // 映射只有一份（`sessionRefsOfTab`）：chat 的 `sourceSessionId` 排在 `sessionId`
+    // 之前 —— 恢复期间 / 恢复完成后，用户刚点的那一行才是「当前会话」。
+    refs.push(...sessionRefsOfTab(tabKey, tab));
   }
   return refs;
 }
@@ -273,7 +346,7 @@ export function selectActiveSessionRefs(
  * `selectActiveSessionRefs` 的**原始值快照**：供 zustand selector 直接消费（C1）。
  *
  * 返回的字符串在身份不变时逐字节相等 —— 文件内容回写替换 tab 对象也不会让它变化，
- * 因此订阅方不会因按键重渲。用 `parseActiveSessionRefsKey` 还原，二者互逆（有测试锁定）。
+ * 因此订阅方不会因按键重渲。用 `parseSessionRefsKey` 还原，二者互逆（有测试锁定）。
  * 用 JSON 而不是自定义分隔符：sessionId / workspaceKey 的字母表未知，拼接键会造出歧义。
  */
 export function selectActiveSessionRefsKey(
@@ -285,8 +358,11 @@ export function selectActiveSessionRefsKey(
   return JSON.stringify(refs.map((ref) => [ref.workspaceKey, ref.kind, ref.sessionId]));
 }
 
-/** `selectActiveSessionRefsKey` 的逆变换；空串 = 无会话（共享空数组由调用方提供）。 */
-export function parseActiveSessionRefsKey(key: string): readonly SessionRef[] {
+/**
+ * `selectActiveSessionRefsKey` / `selectDockedOnlySessionRefsKey` 的逆变换；
+ * 空串 = 无会话（共享空数组由调用方提供）。
+ */
+export function parseSessionRefsKey(key: string): readonly SessionRef[] {
   if (!key) return [];
   const rows = JSON.parse(key) as Array<[string, SessionRef['kind'], string]>;
   return rows.map(([workspaceKey, kind, sessionId]) => ({ workspaceKey, kind, sessionId }));

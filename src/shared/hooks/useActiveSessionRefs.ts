@@ -1,10 +1,7 @@
 import { useMemo } from 'react';
 
 import { useEditorStore } from '@/shared/store/editorStore';
-import {
-  parseActiveSessionRefsKey,
-  selectActiveSessionRefsKey,
-} from '@/shared/store/editorTabSelectors';
+import { parseSessionRefsKey, selectActiveSessionRefsKey } from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import type { SessionRef } from '@/shared/types/liveSessions';
@@ -34,7 +31,7 @@ export function useActiveSessionRefs(): readonly SessionRef[] {
   const refsKey = useEditorStore((s) => selectActiveSessionRefsKey(s, activeWorkspaceKey));
 
   return useMemo(() => {
-    const refs = parseActiveSessionRefsKey(refsKey);
+    const refs = parseSessionRefsKey(refsKey);
     return refs.length > 0 ? refs : NO_ACTIVE_SESSION_REFS;
   }, [refsKey]);
 }

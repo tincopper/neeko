@@ -7,10 +7,13 @@ import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import {
   countDockedTabs,
   hasCenterTabs,
+  parseSessionRefsKey,
   selectActiveTab,
   selectActiveTabId,
   selectActiveSessionRefs,
   selectDockedActiveTab,
+  selectDockedOnlySessionRefs,
+  selectDockedOnlySessionRefsKey,
   selectOrderedTabIds,
   selectOrderedTabs,
   type EditorTabSpaceState,
@@ -521,6 +524,122 @@ describe('selectActiveSessionRefs — 只派生「指定单元」的前台会话
     expect(selectActiveSessionRefs(state, null)).toEqual([]);
     expect(selectActiveSessionRefs(state, 'missing')).toEqual([]);
     expect(selectActiveSessionRefs({ tabs: {}, editorLayout: {} }, SPACE)).toEqual([]);
+  });
+});
+
+describe('selectDockedOnlySessionRefs — 只由 dock 承载的会话（左侧列表过滤的唯一输入）', () => {
+  function chatTab(id: string, sessionId: string, sourceSessionId?: string): Tab {
+    return {
+      id,
+      scope: { kind: 'app' },
+      title: id,
+      data: { kind: 'agent-chat', agentId: 'pi', sessionId, sourceSessionId },
+    };
+  }
+
+  function terminalTab(id: string, ptySessionId?: string): Tab {
+    return {
+      id,
+      scope: { kind: 'app' },
+      title: id,
+      data: { kind: 'terminal', agentId: null, ptySessionId },
+    };
+  }
+
+  function stateOf(
+    tabs: Tab[],
+    place: (layout: ReturnType<typeof createDefaultEditorLayout>) => void,
+  ): EditorTabSpaceState {
+    const layout = createDefaultEditorLayout();
+    place(layout);
+    return { tabs: { [SPACE]: { tabs } }, editorLayout: { [SPACE]: layout } };
+  }
+
+  it('只有 dock 承载 ⇒ 返回该会话；中心承载 ⇒ 不返回', () => {
+    const docked = stateOf([chatTab('d', 'chat-dock')], (layout) => {
+      layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
+    });
+    expect(selectDockedOnlySessionRefs(docked)).toEqual([
+      { workspaceKey: SPACE, kind: 'chat', sessionId: 'chat-dock' },
+    ]);
+
+    const centered = stateOf([chatTab('c', 'chat-center')], (layout) => {
+      layout.groups.left = { tabIds: ['c'], activeTabId: 'c' };
+    });
+    expect(selectDockedOnlySessionRefs(centered)).toEqual([]);
+  });
+
+  it('pinned 视为中心（钉住的参照面板不是副会话）', () => {
+    const state = stateOf([terminalTab('p', 'pty-pinned')], (layout) => {
+      layout.pinnedTabIds = ['p'];
+      layout.pinnedActiveTabId = 'p';
+    });
+    expect(selectDockedOnlySessionRefs(state)).toEqual([]);
+  });
+
+  it('同一会话同时有中心与 dock tab ⇒ 中心优先，不隐藏', () => {
+    const state = stateOf([chatTab('c', 'chat-1'), chatTab('d', 'chat-1')], (layout) => {
+      layout.groups.left = { tabIds: ['c'], activeTabId: 'c' };
+      layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
+    });
+    expect(selectDockedOnlySessionRefs(state)).toEqual([]);
+  });
+
+  it('左右 dock 都算；不同会话各自返回', () => {
+    const state = stateOf([chatTab('l', 'chat-l'), terminalTab('r', 'pty-r')], (layout) => {
+      layout.docked.left = { tabIds: ['l'], activeTabId: 'l' };
+      layout.docked.right = { tabIds: ['r'], activeTabId: 'r' };
+    });
+    expect(selectDockedOnlySessionRefs(state).map((ref) => ref.sessionId)).toEqual([
+      'chat-l',
+      'pty-r',
+    ]);
+  });
+
+  it('恢复中的 chat 带 sourceSessionId ⇒ 两个身份都算 dock-only', () => {
+    const state = stateOf([chatTab('d', 'ac-new', 'chat-old')], (layout) => {
+      layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
+    });
+    expect(selectDockedOnlySessionRefs(state).map((ref) => ref.sessionId)).toEqual([
+      'chat-old',
+      'ac-new',
+    ]);
+  });
+
+  it('还没铸造会话 id 的 tab / 布局残留 id / 非会话 tab ⇒ 不产出 ref', () => {
+    const state = stateOf([terminalTab('t'), mkTab('f'), chatTab('c', '')], (layout) => {
+      layout.docked.right = { tabIds: ['t', 'f', 'c', 'GHOST'], activeTabId: 't' };
+    });
+    expect(selectDockedOnlySessionRefs(state)).toEqual([]);
+  });
+
+  it('跨 tab 空间：A 单元 dock 的会话不会因为 B 单元的中心 tab 而被当成中心', () => {
+    const other = 'p2\0';
+    const layoutA = createDefaultEditorLayout();
+    layoutA.docked.right = { tabIds: ['d'], activeTabId: 'd' };
+    const layoutB = createDefaultEditorLayout();
+    layoutB.groups.left = { tabIds: ['c'], activeTabId: 'c' };
+    const state: EditorTabSpaceState = {
+      tabs: {
+        [SPACE]: { tabs: [chatTab('d', 'chat-dock')] },
+        [other]: { tabs: [chatTab('c', 'chat-dock')] },
+      },
+      editorLayout: { [SPACE]: layoutA, [other]: layoutB },
+    };
+    // 同一 sessionId 但不同单元 ⇒ 身份不同（`workspaceKey` 参与相等判定）。
+    expect(selectDockedOnlySessionRefs(state)).toEqual([
+      { workspaceKey: SPACE, kind: 'chat', sessionId: 'chat-dock' },
+    ]);
+  });
+
+  it('key ⇄ parseSessionRefsKey 互逆；空结果为空串', () => {
+    const state = stateOf([chatTab('d', 'chat-dock')], (layout) => {
+      layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
+    });
+    expect(parseSessionRefsKey(selectDockedOnlySessionRefsKey(state))).toEqual(
+      selectDockedOnlySessionRefs(state),
+    );
+    expect(selectDockedOnlySessionRefsKey({ tabs: {}, editorLayout: {} })).toBe('');
   });
 });
 

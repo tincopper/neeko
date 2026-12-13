@@ -12,11 +12,18 @@ import {
   type DockSlot,
   type ViewKey,
 } from '@/shared/dock';
-import { selectLatestSessionForUnit, sessionTab } from '@/shared/selectors/liveSessionSelectors';
+import {
+  selectLatestSessionForUnit,
+  isDockedOnlySession,
+  sessionTab,
+} from '@/shared/selectors/liveSessionSelectors';
 import { useAppViewStore } from '@/shared/store/appViewStore';
 import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
-import { selectDockedActiveTab } from '@/shared/store/editorTabSelectors';
+import {
+  selectDockedActiveTab,
+  selectDockedOnlySessionRefs,
+} from '@/shared/store/editorTabSelectors';
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { notify } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -176,10 +183,14 @@ export function useDockBarOpenTab(selectProject: SelectProject): OpenTabHandler 
       // `slot` 作用域还要排除「已经被某条 tab 承载」的会话：恢复链对它们的处置是**激活那条
       // tab**（可能在别的 surface）—— 这次点击又会变成无效操作。正解是新建一条落到本栏。
       const allSessions = useLiveSessionsStore.getState().sessions;
-      const kindSessions =
+      // 只由 dock 承载的会话不是「上一次那条主会话」：种类入口不把用户带回右侧面板。
+      // 判据与左侧列表同一份（`selectDockedOnlySessionRefs`），不在消费侧重算。
+      const dockedOnly = selectDockedOnlySessionRefs(useEditorStore.getState());
+      const kindSessions = (
         kind === 'terminal'
           ? allSessions.filter((candidate) => candidate.agentId === null)
-          : allSessions;
+          : allSessions
+      ).filter((candidate) => !isDockedOnlySession(candidate, dockedOnly));
       const openTabs = tabs?.tabs ?? [];
       const candidateSessions =
         scope === 'slot'

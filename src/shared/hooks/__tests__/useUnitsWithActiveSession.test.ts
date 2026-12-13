@@ -80,4 +80,36 @@ describe('useUnitsWithActiveSession — 父行让出选中底只属于当前单�
     const { result } = renderHook(() => useUnitsWithActiveSession());
     expect(result.current.size).toBe(0);
   });
+
+  /**
+   * 右侧 dock 的会话没有左侧子行（`sessionsByUnit` 已过滤）。若它让父行让出选中底，
+   * 单元行不填、行内也没有任何子行亮着 —— 「当前」在侧栏里凭空少一级。
+   *
+   * 变异验证：去掉 `dockedOnly` 过滤 → 第一条断言变红。
+   */
+  it('前台是只由 dock 承载的会话 ⇒ 父行不让出；移回中心后照常让出', () => {
+    const ws = WorkspaceSession.of(P1, null);
+    const tab: Tab = {
+      id: 'tab-docked',
+      scope: { kind: 'workspace', session: ws },
+      title: 'docked',
+      data: { kind: 'terminal', agentId: null, ptySessionId: 'pty-docked' },
+    };
+    useEditorStore.getState().addTab(tab, 'left');
+    useEditorStore.getState().dockTab(KEY_A, tab.id, 'right');
+    useLiveSessionsStore.setState({
+      version: 1,
+      sessions: [session('pty-docked', KEY_A)],
+      hydratedAt: Date.now(),
+    });
+    useProjectStore.setState({ activeProjectId: P1 });
+
+    const { result } = renderHook(() => useUnitsWithActiveSession());
+    expect(result.current.size).toBe(0);
+
+    act(() => {
+      useEditorStore.getState().dockTab(KEY_A, tab.id, 'center');
+    });
+    expect([...result.current]).toEqual([KEY_A]);
+  });
 });

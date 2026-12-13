@@ -246,12 +246,13 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
   });
 
   /**
-   * 终端在中心、Agent Chat 停靠右栏：点右栏的 chat tab 后，chat 行必须亮
-   * （固定中心优先会让它永远不亮 —— 2026-12 反馈）。
+   * 右侧 dock 是主会话的辅助工作面：**它本身不进左侧列表**。
+   * 用户刚点过那条 dock chat（`lastTabActivation` 指向它）时，高亮必须回落给
+   * 仍然列在左侧的中心会话 —— 不能让「当前」指向一条看不见的行。
    *
-   * 变异验证：让 `activateTab` 不写 `lastTabActivation` → 本用例红。
+   * 变异验证：去掉 `sessionsByUnit` 的 dock-only 过滤 → chat 行重新出现，本用例红。
    */
-  it('dock 里的 chat 被主动激活 ⇒ 高亮 chat 行，而不是中心的终端行', () => {
+  it('dock 里的 chat 被主动激活 ⇒ 它不在左侧列表，高亮回落到中心那条', () => {
     const layout = createDefaultEditorLayout();
     const center = terminalTab('tab-center', 'pty-center');
     const chat: Tab = {
@@ -279,13 +280,12 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
     });
 
     const rows = screen.getAllByRole('listitem');
-    const chatRow = rows.find((row) => within(row).queryByText('聊天会话'));
+    expect(rows.some((row) => within(row).queryByText('聊天会话'))).toBe(false);
     const termRow = rows.find((row) => within(row).queryByText('中心会话'));
-    expect(chatRow).toHaveClass('row-current');
-    expect(termRow).not.toHaveClass('row-current');
+    expect(termRow).toHaveClass('row-current');
   });
 
-  it('中心前台与 dock 前台是两条会话时，高亮中心那条（refs 顺序即优先级）', () => {
+  it('dock 前台是另一条会话 ⇒ 它不在左侧列表（只剩中心那条）', () => {
     const layout = createDefaultEditorLayout();
     const center = terminalTab('tab-center', 'pty-center');
     const docked = terminalTab('tab-docked', 'pty-docked');
@@ -306,10 +306,9 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
     renderList(KEY);
 
     const rows = screen.getAllByRole('listitem');
+    expect(rows.some((row) => within(row).queryByText('停靠会话'))).toBe(false);
     const centerRow = rows.find((row) => within(row).queryByText('中心会话'));
-    const dockRow = rows.find((row) => within(row).queryByText('停靠会话'));
     expect(centerRow).toHaveClass('row-current');
-    expect(dockRow).not.toHaveClass('row-current');
   });
 });
 
