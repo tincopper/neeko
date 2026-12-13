@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "live-sessions 快照与派生分层、editorLayout 唯一权威、sessionsByUnit/useActiveSessionRefs 契约"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "Zustand selector / hook 订阅与稳定 key 约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门槛与 selector 派生约束"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试层级与 renderHook/组件测试约定"}
