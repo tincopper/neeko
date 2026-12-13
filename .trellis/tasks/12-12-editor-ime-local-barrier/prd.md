@@ -28,6 +28,19 @@
 - 保存、关闭确认、运行前置保存、预览切换统一走 `editorFlush` 的可等待契约；`flushEditorThen` 让「是否组字」只问注册表，消费方不再拿裸视图二次判定。
 - 组字中卸载不写临时文本（显式关闭/丢弃语义）；保留内容的切换在动作边界 await settle。
 
+## Follow-up（2026-12-12 实机复测仍卡）
+
+用户实机反馈：拼音字显示滞后、候选列表晚于英文字符出现。定位到仍未门控的每事务同步工作：
+
+- `useEditorViewSnapshot` 的 update listener 每个 `docChanged` 读 `scrollDOM.scrollTop`
+  （强制同步布局）并写全局 `cursorPosition`（状态栏 + 全部 editorStore 订阅者）；
+  选区变化还会 `coordsAtPos`。
+- `setCursorPosition` 每次新建对象，位置相同也通知订阅者。
+
+修法：抽 `hooks/viewStatePublisher.ts`，组字事务只记 pending、settle 后一次发布；
+`setCursorPosition` 等值短路。测试 `useEditorViewSnapshot.composition.test.ts`（含变异验证）。
+提交：`cf873d31`。
+
 ## Dependency notes
 
 - The patch must use `view.compositionStarted` / `view.composing` to skip only the composing workspace file; it must leave that file's `plugin.unsyncedChanges`, `file.doc`, and version untouched.
