@@ -67,6 +67,44 @@ describe('saveDirtyFilesForWorkspace', () => {
     }
   });
 
+  it('IME 组字中保存：等最终提交后才落盘，不写临时拼音', async () => {
+    const main = WorkspaceSession.of('p1', null);
+    useEditorStore.getState().addTab(
+      makeFileTab(main, 'a', {
+        content: { path: 'a.ts', content: 'x', size: 1, is_binary: false },
+      }),
+    );
+
+    let composing = true;
+    let settle: () => void = () => {};
+    const viewOwner = {};
+    registerEditorFlush(
+      viewOwner,
+      () => {
+        // 组字中第一次回写只登记 pending（等价真实 `useEditorDocSync`）；
+        // settle 后第二次回写才写最终文本。
+        if (!composing) useEditorStore.getState().syncEditorContent(main.key, 'a', 'x拼音');
+      },
+      () =>
+        new Promise<'settled'>((resolve) => {
+          settle = () => resolve('settled');
+        }),
+      () => composing,
+    );
+
+    try {
+      const saving = saveDirtyFilesForWorkspace(main);
+      expect(writeFileContentMock).not.toHaveBeenCalled();
+
+      composing = false;
+      settle();
+      await expect(saving).resolves.toEqual({ ok: true, savedCount: 1 });
+      expect(writeFileContentMock).toHaveBeenCalledWith(main, 'a.ts', 'x拼音');
+    } finally {
+      unregisterEditorFlush(viewOwner);
+    }
+  });
+
   it('saves only dirty named files in the requested workspace and marks them clean', async () => {
     const main = WorkspaceSession.of('p1', null);
     const worktree = WorkspaceSession.of('p1', '/repo/.worktrees/feature');

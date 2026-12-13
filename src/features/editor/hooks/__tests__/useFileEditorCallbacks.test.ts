@@ -126,4 +126,46 @@ describe('usePreviewModeSwitch（C2：预览消费回写快照）', () => {
 
     expect(setPreviewMode).toHaveBeenCalledWith('translate');
   });
+
+  it('组字中切预览：等待最终提交后才切模式，且只切一次', async () => {
+    const owner = {};
+    const order: string[] = [];
+    let settle: () => void = () => {};
+    registerEditorFlush(
+      owner,
+      () => order.push('flush'),
+      () =>
+        new Promise<'settled'>((resolve) => {
+          settle = () => resolve('settled');
+        }),
+      () => true,
+    );
+    const setPreviewMode = vi.fn(() => order.push('set'));
+
+    try {
+      const { result } = renderHook(() =>
+        usePreviewModeSwitch({
+          editorViewRef: { current: owner as unknown as EditorView },
+          setPreviewMode,
+        }),
+      );
+
+      act(() => {
+        result.current.togglePreview();
+      });
+      // 组字未结束：切换必须挂起。
+      expect(order).toEqual(['flush']);
+      expect(setPreviewMode).not.toHaveBeenCalled();
+
+      settle();
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(order).toEqual(['flush', 'flush', 'set']);
+      expect(setPreviewMode).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterEditorFlush(owner);
+    }
+  });
 });

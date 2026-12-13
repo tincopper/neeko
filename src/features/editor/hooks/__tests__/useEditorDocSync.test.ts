@@ -13,6 +13,7 @@ import { act, renderHook } from '@testing-library/react';
 import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushEditorAsync } from '@/features/editor/api/editorFlush';
 import {
   DOC_SYNC_IDLE_MS,
   EXTERNAL_DOC_CHANGE,
@@ -103,6 +104,26 @@ beforeEach(() => {
   vi.useFakeTimers();
   seed('const a = 1;');
 });
+
+function compositionEvent(type: 'compositionstart' | 'compositionend'): CompositionEvent {
+  return new CompositionEvent(type, { bubbles: true, data: '' });
+}
+
+/** 推进 gate 的 microtask → RAF 检查链（真实 `EditorView` 时序）。 */
+async function settleCompositionEnd(view: EditorView): Promise<void> {
+  act(() => {
+    view.contentDOM.dispatchEvent(compositionEvent('compositionend'));
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  act(() => {
+    vi.advanceTimersByTime(32);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 afterEach(() => {
   for (const v of views.splice(0)) v.destroy();
@@ -271,5 +292,79 @@ describe('useEditorDocSync（C2）', () => {
     });
 
     expect(data().isDirty).toBe(true);
+  });
+
+  it('组字期间不序列化、不回写；结束后只回写一次最终文本', async () => {
+    const { view } = harness('x');
+    const textProto = Object.getPrototypeOf(view.state.doc) as { toString(): string };
+    const serialize = vi.spyOn(textProto, 'toString');
+    const sync = vi.spyOn(useEditorStore.getState(), 'syncEditorContent');
+    sync.mockClear();
+    const serializeBefore = serialize.mock.calls.length;
+
+    act(() => {
+      view.contentDOM.dispatchEvent(compositionEvent('compositionstart'));
+    });
+    act(() => {
+      view.dispatch({ changes: { from: 1, insert: '拼' }, userEvent: 'input.type.compose' });
+    });
+    act(() => {
+      view.dispatch({ changes: { from: 2, insert: '音' }, userEvent: 'input.type.compose' });
+    });
+    // 选词停顿超过 300ms：组字未结束，不得触发回写定时器。
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(sync).not.toHaveBeenCalled();
+    expect(data().content.content).toBe('x');
+    expect(serialize.mock.calls.length - serializeBefore).toBe(0);
+
+    await settleCompositionEnd(view);
+    act(() => {
+      vi.advanceTimersByTime(DOC_SYNC_IDLE_MS);
+    });
+
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(data().content.content).toBe('x拼音');
+    serialize.mockRestore();
+  });
+
+  it('组字中触发保存：等待最终提交后才回写，不落临时拼音', async () => {
+    const { view } = harness('x');
+    act(() => {
+      view.contentDOM.dispatchEvent(compositionEvent('compositionstart'));
+    });
+    act(() => {
+      view.dispatch({ changes: { from: 1, insert: '拼' }, userEvent: 'input.type.compose' });
+    });
+
+    const flushing = flushEditorAsync(view);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(data().content.content).toBe('x');
+
+    act(() => {
+      view.dispatch({ changes: { from: 2, insert: '音' }, userEvent: 'input.type.compose' });
+    });
+    await settleCompositionEnd(view);
+    await flushing;
+
+    expect(data().content.content).toBe('x拼音');
+  });
+
+  it('组字中卸载不把临时拼音写进 store；非组字卸载仍立即回写', async () => {
+    const { hook, view } = harness('x');
+    act(() => {
+      view.contentDOM.dispatchEvent(compositionEvent('compositionstart'));
+    });
+    act(() => {
+      view.dispatch({ changes: { from: 1, insert: '拼' }, userEvent: 'input.type.compose' });
+    });
+    act(() => {
+      hook.unmount();
+    });
+    expect(data().content.content).toBe('x');
   });
 });

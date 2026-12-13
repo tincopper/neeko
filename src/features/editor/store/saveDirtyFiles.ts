@@ -1,4 +1,8 @@
-import { flushAllEditors } from '@/features/editor/api/editorFlush';
+import {
+  flushAllEditors,
+  flushAllEditorsAsync,
+  hasActiveEditorComposition,
+} from '@/features/editor/api/editorFlush';
 import { writeFileContent } from '@/features/file/api/fileApi';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { notify } from '@/shared/store/notificationStore';
@@ -29,7 +33,10 @@ export function saveDirtyFilesForWorkspace(
   // 否则会把「上一次保存期间的新输入」写进 store，让进行中的那次保存误判为
   // buffer-changed 并失败。
   flushAllEditors();
-  const saving = saveDirtySnapshot(workspace).finally(() => {
+  const save = hasActiveEditorComposition()
+    ? flushAllEditorsAsync().then(() => saveDirtySnapshot(workspace))
+    : saveDirtySnapshot(workspace);
+  const saving = save.finally(() => {
     if (inFlight.get(workspace.key) === saving) inFlight.delete(workspace.key);
   });
   inFlight.set(workspace.key, saving);

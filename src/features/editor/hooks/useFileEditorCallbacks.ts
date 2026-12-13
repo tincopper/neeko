@@ -5,7 +5,7 @@ import { useCallback, useMemo, type RefObject } from 'react';
 import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 
-import { flushEditor } from '../api/editorFlush';
+import { flushEditorThen } from '../api/editorFlush';
 import { useFileActionsContext } from '../FileActionsContext';
 import type { PreviewMode } from '../types';
 
@@ -121,21 +121,28 @@ interface PreviewSwitchParams {
  * 避免看到最多一个防抖周期前的文本。回调身份稳定（`FileEditorView` 的 memo 依赖它）。
  */
 export function usePreviewModeSwitch({ editorViewRef, setPreviewMode }: PreviewSwitchParams) {
-  const flushBeforeViewChange = useCallback(() => {
-    if (editorViewRef.current) flushEditor(editorViewRef.current);
-  }, [editorViewRef]);
+  const afterFlush = useCallback(
+    (change: () => void) => {
+      const view = editorViewRef.current;
+      if (!view) {
+        change();
+        return;
+      }
+      // 组字中只挂起；回写与「是否组字」都问同一个注册表（不拿裸视图再判一次）。
+      flushEditorThen(view, change);
+    },
+    [editorViewRef],
+  );
 
   const togglePreview = useCallback(() => {
-    flushBeforeViewChange();
-    setPreviewMode((m) => (m === 'preview' ? 'source' : 'preview'));
-  }, [flushBeforeViewChange, setPreviewMode]);
+    afterFlush(() => setPreviewMode((m) => (m === 'preview' ? 'source' : 'preview')));
+  }, [afterFlush, setPreviewMode]);
 
   const setViewMode = useCallback(
     (mode: PreviewMode) => {
-      flushBeforeViewChange();
-      setPreviewMode(mode);
+      afterFlush(() => setPreviewMode(mode));
     },
-    [flushBeforeViewChange, setPreviewMode],
+    [afterFlush, setPreviewMode],
   );
 
   return { togglePreview, setViewMode };

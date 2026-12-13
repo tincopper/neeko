@@ -2,6 +2,13 @@ import { Annotation, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  onEditorCompositionSettled,
+  editorCompositionGate,
+  isEditorCompositionActive,
+  isEditorCompositionUpdate,
+  waitForEditorComposition,
+} from '@/features/editor/api/editorComposition';
 import { registerEditorFlush, unregisterEditorFlush } from '@/features/editor/api/editorFlush';
 import { useEditorStore } from '@/shared/store/editorStore';
 
@@ -61,6 +68,7 @@ export function useEditorDocSync({
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushRef = useRef<() => void>(() => {});
+  const pendingSnapshotRef = useRef(false);
   const lastRevisionRef = useRef(contentRevision);
 
   // ── 回写：唯一调用 `doc.toString()` 的地方 ──
@@ -68,23 +76,48 @@ export function useEditorDocSync({
     const view = editorViewRef.current;
     if (!view) return;
     const flush = () => {
-      const current = editorViewRef.current;
-      if (!current) return;
-      useEditorStore.getState().syncEditorContent(tabKey, tabId, current.state.doc.toString());
-    };
-    flushRef.current = flush;
-    registerEditorFlush(view, flush);
-    return () => {
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
-      // 卸载 = 切 tab / 关 pane：必须先回写再摘登记（否则未保存内容随视图消失）。
-      //
-      // 必须用**闭包捕获的 view**，不能读 ref：① 兄弟 hook `useEditorViewSnapshot` 先声明，
-      // 它的 cleanup 会先把 `editorViewRef.current` 置空；② `viewEpoch` 变化（预览模式重建
-      // 视图）时 ref 已指向新视图，读 ref 会把新建视图的旧文本当成本视图回写。
-      useEditorStore.getState().syncEditorContent(tabKey, tabId, view.state.doc.toString());
+      if (isEditorCompositionActive(view)) {
+        pendingSnapshotRef.current = true;
+        return;
+      }
+      const current = editorViewRef.current;
+      if (!current) return;
+      pendingSnapshotRef.current = false;
+      useEditorStore.getState().syncEditorContent(tabKey, tabId, current.state.doc.toString());
+    };
+    const scheduleIdleFlush = () => {
+      if (timerRef.current || isEditorCompositionActive(view)) return;
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        flushRef.current();
+      }, DOC_SYNC_IDLE_MS);
+    };
+    const removeCompositionCallback = onEditorCompositionSettled(view, () => {
+      if (pendingSnapshotRef.current) scheduleIdleFlush();
+    });
+    flushRef.current = flush;
+    registerEditorFlush(
+      view,
+      flush,
+      () => waitForEditorComposition(view),
+      () => isEditorCompositionActive(view),
+    );
+    return () => {
+      removeCompositionCallback();
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      // React cleanup cannot await. A composing view is explicitly left unpersisted;
+      // content-preserving transitions must await flushEditorAsync before unmounting.
+      if (!isEditorCompositionActive(view)) {
+        useEditorStore.getState().syncEditorContent(tabKey, tabId, view.state.doc.toString());
+      }
+      pendingSnapshotRef.current = false;
       unregisterEditorFlush(view);
     };
   }, [tabKey, tabId, editorViewRef, viewEpoch]);
@@ -94,7 +127,8 @@ export function useEditorDocSync({
   // `useEditorViewSnapshot` 同一先例。规则不区分「闭包被创建」与「闭包被执行」。
   /* eslint-disable react-hooks/refs */
   const docSyncExt = useMemo(
-    () =>
+    () => [
+      editorCompositionGate,
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;
         if (update.transactions.some((tr) => tr.annotation(EXTERNAL_DOC_CHANGE))) return;
@@ -104,12 +138,17 @@ export function useEditorDocSync({
           const { tabKey: key, tabId: id } = latestRef.current;
           useEditorStore.getState().markEditorDirty(key, id);
         }
+        pendingSnapshotRef.current = true;
+        // 事务本身就是组字（含 compositionend 之后的收尾事务）时同样不得序列化：
+        // 不能只信 gate 的边沿（补全/回写定时器可能早于 gate 的 observer 更新）。
+        if (isEditorCompositionActive(update.view) || isEditorCompositionUpdate(update)) return;
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = setTimeout(() => {
           timerRef.current = null;
           flushRef.current();
         }, DOC_SYNC_IDLE_MS);
       }),
+    ],
     [],
   );
   /* eslint-enable react-hooks/refs */

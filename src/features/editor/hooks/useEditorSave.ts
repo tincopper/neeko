@@ -2,7 +2,7 @@ import { keymap, type EditorView } from '@codemirror/view';
 import { useCallback, useMemo, type RefObject } from 'react';
 
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
-import { flushEditor } from '@/features/editor/api/editorFlush';
+import { flushEditorAsync } from '@/features/editor/api/editorFlush';
 import { readFileContent } from '@/features/file/api/fileApi';
 import { useActiveProject } from '@/features/project';
 import { useAppContext } from '@/shared/contexts';
@@ -55,8 +55,9 @@ export function useEditorSave({
   }, [tabKey, tabId]);
 
   const handleSave = useCallback(async () => {
-    // 非受控编辑器：先回写再读 store —— 否则防抖窗口内（≤300ms）的编辑会被漏掉。
-    if (editorViewRef.current) flushEditor(editorViewRef.current);
+    // 非受控编辑器：先等待组字提交并回写，再读 store —— 否则防抖窗口内（≤300ms）
+    // 的编辑会被漏掉。非组字路径仍在当前调用栈同步 flush。
+    if (editorViewRef.current) await flushEditorAsync(editorViewRef.current);
     const current = readFileTabState();
     if (!current) return;
     setIsSaving(true);

@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 
 import { useSaveAsStore } from '@/features/action-menu/store/saveAsStore';
-import { flushAllEditors } from '@/features/editor/api/editorFlush';
+import { flushAllEditorsAsync } from '@/features/editor/api/editorFlush';
 import { readFileContent, writeFileContent } from '@/features/file/api/fileApi';
 import { useFileStore } from '@/features/file/store';
 import { closeEditorTab } from '@/features/terminal';
@@ -207,8 +207,8 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
       const tab = projTabs?.tabs.find((t) => t.id === tabId);
       if (!tab || tab.data.kind !== 'file') return false;
 
-      // C2：关闭确认保存读的是 store 快照 —— 先把所有视图的最新内容回写进来。
-      flushAllEditors();
+      // C2：关闭确认保存读的是 store 快照 —— 先等待所有视图结束组字并回写。
+      await flushAllEditorsAsync();
       const fresh = useEditorStore.getState().tabs[tk]?.tabs.find((t) => t.id === tabId);
       const content =
         fresh && fresh.data.kind === 'file' ? fresh.data.content.content : tab.data.content.content;
