@@ -1717,3 +1717,25 @@ Replaced string branch lists with source-preserving GitBranchRef values, grouped
 ### Next Steps
 
 - Continue with the next active task.
+
+
+## Session 560: 编辑器中文 IME 输入卡顿治理
+<!-- trellis-session: v=2 fp=38afdd3edcec38cd -->
+
+**Date**: 2026-12-13
+**Task**: 编辑器中文 IME 输入卡顿治理
+**Branch**: `main`
+
+### Summary
+
+以 CodeMirror 公开 composition 状态建立 per-view gate：快照/保存/预览等待 settle；LSP sync/completion/hover/signature 组字期阻断并在 settle 后补一次；层级查询与派生刷新合并。实机复测定位决定性热点为 useEditorViewSnapshot 每事务强制同步布局 + 全局光标写入，抽出 viewStatePublisher 组字期延后发布，用户确认卡顿消失。三个子任务与父任务已归档。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `405c7277` | chore(task): archive the editor IME lag tasks |
+
+### Status
+
+[OK] **Completed**
