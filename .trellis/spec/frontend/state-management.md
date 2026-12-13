@@ -2530,6 +2530,50 @@ canonical（前端派生串不得当身份，红线 8/12）。
 **为什么顺序不能反过来**：删除时先删条目会让 tab 的关闭路径再去关一批已不存在的进程；改名时先搬
 会话，归一算出来的 «新地址» 还不能代表一棵已存在的树（`git worktree move` 尚未发生）。
 
+### 左侧列表只列「中心工作区」的会话（2026-12-13）
+
+`isListedSession` 回答「这条会话本身值不值得列」（用过、有真名字），**不回答「它现在在哪个
+surface 上展示」**。右侧 dock 里的 Agent Chat / Terminal 是主会话的辅助工作面，不进左侧列表；
+这条判据与 live 快照正交，来自 `editorLayout`：
+
+| tab 归属 | 进左侧列表 | 理由 |
+| --- | --- | --- |
+| `groups.left` / `groups.right` / `pinnedTabIds` | ✅ | 中心工作区就是左侧列表表达的东西（pinned 是钉住的参照面板，同属中心）|
+| `docked.left` / `docked.right` | ❌ | 辅助面板：右侧能看，左侧不重复列 |
+| 没有 tab（关闭后 / 重启恢复） | ✅（沿用既有可见性）| 那一行是「点回来」的恢复入口 |
+
+**唯一派生点**是 `editorTabSelectors.selectDockedOnlySessionRefs`（`docked` 有、`center` 没有；
+同一会话两边都有时**中心优先**）。它返回 `SessionRef`，与 live 快照按
+`workspaceKey + kind + sessionId` 求交（`isSameSession`，红线 12 同一条身份判据）。
+
+消费点（全部吃同一份判据，缺一条就是双口径）：
+
+| 消费点 | 作用 |
+| --- | --- |
+| `sessionsByUnit` | 单元子列表与单元计数 |
+| `selectLatestSessionForUnit` | 种类图标的「接回上一次」 |
+| `unitsWithListedActiveSession` | 父单元让出选中底 |
+| `useDockBarOpenTab` | 点击候选（防御性同源） |
+
+订阅面：`useSessionsByUnit` / `useUnitsWithActiveSession` 除 live 快照外**还订阅**
+`selectDockedOnlySessionRefsKey`（原始值字符串）。布局变化没有后端事件 —— 只订阅快照会让
+「把 tab 拖进 / 拖出侧区」之后左侧列表停在旧结果。
+
+**关闭语义按 surface 分流**（`editorStore.closeTab` 在移除前读一次 surface，经
+`TabCleanupContext` 交给 handler）：
+
+- 中心 / pinned tab 关闭 = **收起视图**：会话留着，左侧那一行仍是恢复入口（Terminal 走
+  `close_and_notify → Stopped` 的既有契约；Agent Chat 不 cancel，点击走 live-session 激活 / 重建链）。
+- dock tab 关闭 = **辅助面板关掉**：Agent Chat 调 `delete_live_session`（结束进程 + 摘条目 +
+  删持久化行）。不结束的话，tab 一消失它就变成「没有 dock tab 承载」的普通会话，下一帧出现在
+  左侧列表里 —— 与用户意图相反。
+- 整片 tab 空间拆除（`clearProjectTabs`）按**中心**上报 = 保留会话，由调用方按「先关 tab，再删
+  条目」的顺序结束进程。
+
+**从左侧行恢复必须落在中心**：`recreateSessionTab` 给 `openAgentChatTab` 传
+`targetGroup = 当前激活中心组`。chat 的新建策略默认进右侧 dock（`docksNewTabs`），落到 dock 会让
+刚点的那一行立刻从左侧消失（dock-only 隐藏），与「保留恢复入口」相悖。
+
 ### 成员会话不归单元，团队行是**团队派生**的（2026-11-17）
 
 `isListedSession` 回答的是「有没有真标题 / 用户用没用过」，**不是**「归谁管」。接上团队域之后
