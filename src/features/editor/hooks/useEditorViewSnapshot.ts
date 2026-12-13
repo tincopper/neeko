@@ -1,6 +1,6 @@
 import { EditorSelection, type StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { isSessionVisibleFor } from '@/features/runner';
 import {
@@ -10,7 +10,6 @@ import {
   useDebugStore,
 } from '@/features/runner/store/debugStore';
 import type { BreakpointEntry } from '@/features/runner/types';
-import { useEditorStore } from '@/shared/store/editorStore';
 import type { FileTab } from '@/shared/types';
 import {
   getViewSnapshot,
@@ -23,6 +22,7 @@ import { editorIdentityOfTab, registerEditorView, unregisterEditorView } from '.
 import { resolveDebugHighlightLine } from '../stopMatch';
 
 import { applyDebugCurrentLine } from './useBreakpointGutter';
+import { useViewStatePublisher } from './viewStatePublisher';
 
 interface UseEditorViewSnapshotParams {
   tabKey: string;
@@ -97,50 +97,13 @@ export function useEditorViewSnapshot({
     snapshotRef.current = saveEditorSnapshot;
   }, [saveEditorSnapshot]);
 
-  const viewStateExt = useMemo(() => {
-    // The update listener callback below accesses snapshotRef.current(), but that
-    // only runs inside the CodeMirror update listener — never during render.
-    // eslint-disable-next-line react-hooks/refs
-    return EditorView.updateListener.of((u) => {
-      const view = u.view;
-
-      if (u.selectionSet || u.geometryChanged || u.viewportChanged || u.docChanged) {
-        // eslint-disable-next-line react-hooks/refs
-        snapshotRef.current();
-      }
-
-      // Update cursor position for the StatusBar
-      if (u.selectionSet || u.docChanged) {
-        const pos = view.state.selection.main.head;
-        const lineObj = view.state.doc.lineAt(pos);
-        useEditorStore.getState().setCursorPosition({
-          line: lineObj.number,
-          col: pos - lineObj.from,
-        });
-      }
-
-      // Extract selection lines for AI toolbar
-      if (u.selectionSet) {
-        const sel = view.state.selection.main;
-        if (!sel.empty) {
-          const fromLine = view.state.doc.lineAt(sel.from).number;
-          const toLine = view.state.doc.lineAt(sel.to).number;
-          setSelectionLines({ startLine: fromLine, endLine: toLine });
-
-          const coords = view.coordsAtPos(sel.to);
-          if (coords) {
-            setToolbarPos({
-              top: coords.bottom + 4,
-              left: coords.left,
-            });
-          }
-        } else {
-          setSelectionLines(null);
-          setToolbarPos(null);
-        }
-      }
-    });
-  }, [setSelectionLines, setToolbarPos]);
+  // 视图状态（快照 / 光标 / AI 工具栏）的发布策略独立成 hook：组字期整体延后，
+  // 见 `viewStatePublisher.ts` 的模块头（为什么这些读布局/写全局 store 的动作必须合并）。
+  const viewStateExt = useViewStatePublisher({
+    saveSnapshot: useCallback(() => snapshotRef.current(), []),
+    setSelectionLines,
+    setToolbarPos,
+  });
 
   // CodeMirror 初始化完成后：捕获 view 引用，恢复上次的 scrollTop/selection
   const handleCreateEditor = useCallback(

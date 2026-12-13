@@ -1592,7 +1592,14 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
       };
     }),
 
-  setCursorPosition: (pos) => set(() => ({ cursorPosition: pos })),
+  setCursorPosition: (pos) =>
+    set((state) => {
+      const prev = state.cursorPosition;
+      // 位置未变（滚动 / 同一位置的多余事务）⇒ 不产生新快照、不通知订阅者。
+      if (prev === pos) return state;
+      if (prev && pos && prev.line === pos.line && prev.col === pos.col) return state;
+      return { cursorPosition: pos };
+    }),
 
   setNavigateGoal: (target) => {
     const seq = ++navigateGoalSeq;
