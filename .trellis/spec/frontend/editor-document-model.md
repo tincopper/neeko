@@ -125,6 +125,20 @@ commitSavedContent(tabKey, tabId, saved);
 「是否组字」只有一个判据：`editorFlush` 注册表里的 `isCompositionActive`。消费方不得再拿裸
 `EditorView` 判第二次（`flushEditorThen` 就是为此存在）。
 
+### 视图状态发布（快照 / 光标 / 选区工具栏）
+
+`useEditorViewSnapshot` 原先在每个 `docChanged` 上读 `scrollDOM.scrollTop`（**强制同步布局**）
+并写全局 `cursorPosition`（状态栏 + 全部 editorStore 订阅者）。组字时每个拼音字符都会触发，
+会把合成文本绘制与输入法候选窗压到主线程任务之后（2026-12-12 实机症状：字还没显示完 /
+候选列表不出现）。
+
+现在策略独立在 `features/editor/hooks/viewStatePublisher.ts`：组字事务只记 pending，
+settle 后一次性发布最终状态；非组字路径保持原语义。`setCursorPosition` 对相同
+`{line, col}` 直接返回原 state（不通知订阅者）。
+
+**禁止**在 CodeMirror `updateListener` 里逐事务读取布局（`scrollTop` / `coordsAtPos` /
+`getBoundingClientRect`）或写全局 store；这类工作要么等 settle，要么合并到 rAF。
+
 ### 派生工作（语义查询 / 重型投影）
 
 组字期间**只允许**必要的位置映射；全量解析、`documentSymbol`/implementation、marker 收集与
