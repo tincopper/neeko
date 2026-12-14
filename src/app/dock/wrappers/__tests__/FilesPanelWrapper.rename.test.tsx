@@ -317,6 +317,44 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
     expect(tabById('file-tab:2').title).toBe('taken.ts');
   });
 
+  it('文件没有打开的 tab：改名成功且不报错（没有 tab 需要更新不是失败）', async () => {
+    renderWrapper();
+    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+
+    // 该 Workspace 没有 tab 空间（用户从未打开任何文件）。
+    renameViaContextMenu('main.ts', 'app.ts');
+
+    // 走到断点重读 = 已越过迁移步骤（迁移失败会抛错、断点永不重读）。
+    await waitFor(() => expect(callsOf('dap_get_breakpoints')).toHaveLength(1));
+
+    // 回归（2026-12-14 实测）：这里曾弹「the editor tabs could not be updated」假失败，
+    // 把一次完全成功的改名报成需要用户「Reopen it」。
+    expect(useNotificationStore.getState().notifications).toHaveLength(0);
+    expect(callsOf('rename_path')).toHaveLength(1);
+    expect(useEditorStore.getState().tabs).toEqual({});
+  });
+
+  it('磁盘改名成功但新地址已被另一条 tab 占用：仍报错（真冲突不得静默）', async () => {
+    renderWrapper();
+    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+
+    // 只打开「目标地址」这条 tab，源文件没有 tab —— 预检（目标已打开）拦不到它，
+    // 于是磁盘改名成功、迁移时才发现新地址撞上已有 tab。这是唯一真实的冲突形态。
+    useEditorStore.getState().addTab(makeFileTab('file-tab:2', `${ROOT_PATH}/app.ts`));
+    const tabsBefore = useEditorStore.getState().tabs;
+
+    renameViaContextMenu('main.ts', 'app.ts');
+
+    await waitFor(() =>
+      expect(useNotificationStore.getState().notifications[0]?.message).toContain(
+        'already open in the editor',
+      ),
+    );
+    // 冲突时迁移整体拒绝：已有 tab 一字未动（不是半迁移）
+    expect(useEditorStore.getState().tabs).toBe(tabsBefore);
+    expect(callsOf('dap_get_breakpoints')).toHaveLength(0);
+  });
+
   it('成功后经唯一入口重读断点 projection（dap_get_breakpoints 恰好一次）', async () => {
     renderWrapper();
     expect(await screen.findByText('main.ts')).toBeInTheDocument();

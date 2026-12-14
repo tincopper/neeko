@@ -177,13 +177,15 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
           newPath: result.new_path,
           recursive: result.was_dir,
         });
-        if (!migration.ok) {
-          // 磁盘已改名，前端却无法迁移：不静默吞掉（tab 会继续指向不存在的旧路径），
-          // 抛给内联编辑的 catch 弹通知，给出「重开文件」的明确指引。
+        // `no-space` = 该 Workspace 没有 tab 空间，也就是**没有已打开的文件需要更新** ——
+        // 这是改名最常见的成功路径（用户根本没打开这个文件），不是失败。
+        // 曾把「非 ok」一律当错误抛出，于是每次改未打开的文件都弹
+        // 「the editor tabs could not be updated. Reopen it.」的假失败（2026-12-14 实测）。
+        if (!migration.ok && migration.reason === 'conflict') {
+          // 真冲突（磁盘已改名，但新地址已被另一条 tab 占用）不能静默：
+          // 那条 tab 仍指向不存在的旧路径，必须让用户知道要重开。
           throw new Error(
-            migration.reason === 'conflict'
-              ? `Renamed to "${newName}", but that file is already open in the editor. Reopen it.`
-              : `Renamed to "${newName}", but the editor tabs could not be updated. Reopen it.`,
+            `Renamed to "${newName}", but that file is already open in the editor. Reopen it.`,
           );
         }
       }

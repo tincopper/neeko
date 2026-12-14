@@ -1634,7 +1634,16 @@ Tab 实例身份   tab.id               opaque，创建后不变（布局 / Reac
 | 目标已作为 tab 打开（文件不存在） | 前端预检拒绝，不发 IPC | 通知要求换名 |
 | 后端失败 | tab / 断点 / 布局保持原状 | 通知错误 |
 | 迁移时 FileRef 冲突（并发 stale） | 整次迁移失败，不写任何 tab | 抛可读错误（磁盘已改名，指引重开） |
+| **该 Workspace 没有 tab 空间**（文件从未打开） | 迁移返回 `no-space`，**改名照常成功** | **不通知**（没有 tab 需要更新） |
 | 同一文件两种路径形态打开 | 命中同一 tab（`findFileTabByPath`） | 无 |
+
+**`no-space` 不是失败**（2026-12-14 实测）：`migrateFileTabPaths` 在该 Workspace 没有 tab 注册表时返回
+`{ ok: false, reason: 'no-space' }`，语义是「没有任何 tab 需要更新」—— 这正是「改名一个从未打开过的
+文件」这一最常见路径。调用方**不得**把「非 ok」一律当错误：只有 `reason === 'conflict'` 才是真失败
+（磁盘已改名但新地址被另一条 tab 占用，那条 tab 仍指向不存在的旧路径，必须指引重开）。
+反例形态：把两者合并成一个 `if (!migration.ok) throw` —— 于是每次改未打开的文件都弹
+「the editor tabs could not be updated. Reopen it.」的假失败，用户看到的是「改名成功却报错」。
+回归：`FilesPanelWrapper.rename.test.tsx` 的「文件没有打开的 tab：改名成功且不报错」。
 
 ### 5. Good / Base / Bad
 
@@ -1647,7 +1656,7 @@ Tab 实例身份   tab.id               opaque，创建后不变（布局 / Reac
 - `shared/utils/__tests__/fileRef.test.ts`：`rewriteFilePath` 精确 / 目录递归 / 相邻前缀 / 虚拟 FileRef。
 - `shared/utils/__tests__/fileTabIdentity.test.ts`：稳定 id 形态、按 FileRef 命中（含相对/绝对混用）。
 - `shared/store/__tests__/editorStore.test.ts`：`migrateFileTabPaths` 全字段保持 + 冲突原子失败。
-- `app/dock/wrappers/__tests__/FilesPanelWrapper.rename.test.tsx`：真实接线级（单文件 / 目录 / 脏 tab / 失败零写入 / 目标已打开 / 断点重载）。
+- `app/dock/wrappers/__tests__/FilesPanelWrapper.rename.test.tsx`：真实接线级（单文件 / 目录 / 脏 tab / 失败零写入 / 目标已打开 / 断点重载 / **未打开的文件不报错** / **真冲突仍报错**）。
 - `editor/hooks/__tests__/useEditorViewSnapshot.rebind.test.ts`：Rename 后视图不重建、identity 重绑。
 - Rust：`path_ops` 目标冲突、`breakpoints::migration` 段边界与按行合并、`app/file_rename` 顺序与失败策略。
 
