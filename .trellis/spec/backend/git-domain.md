@@ -1461,6 +1461,34 @@ let output = transport.run_git_script(&script, work_dir).await?;
 护栏：`common::testing::tests::git_fixture_does_not_see_ambient_config`（macOS 上不带密闭环境
 必然红）。
 
+## blame 读路径（编辑器行尾作者注释的数据源）
+
+命令 `get_file_blame(workspace, file_path)`（`git/commands/history.rs`，红线 6 只做校验 + 调度）
+→ `common/git/operations/blame.rs` → `common/git/parsers/blame.rs`。
+
+**argv 固定**：`git blame --line-porcelain -- <repo-relative path>`。
+
+- **必须 `--line-porcelain`**：普通 `--porcelain` 只在首次出现时输出提交元数据，后续行复用上下文，
+  解析器要维护跨记录状态机；line 形态让「一条记录 = 一行」的结构由 git 保证。
+- **禁止 `-w` / `-M` / `-C`**：它们改变归属判定，会让编辑器里的「谁写的这行」与用户自己跑
+  `git blame` 得到不同答案。要支持「移动/复制检测」是一次产品决策，不是解析细节。
+- **禁止自造 diff 推导**：blame 归属不是 diff 行映射（新行在 HEAD 里不存在，无法归属）。
+- 路径必须已过 `validate_repo_relative_path`（红线 8），工作目录是该 **Workspace 单元**的根。
+
+**「无归属」不是错误**：未跟踪文件、unborn HEAD、路径不在 HEAD 树内时 git 非零退出。operation 按
+`NO_BLAME_PATTERNS`（`no such path` / `no such ref` / `unknown revision` / `has no commits yet` /
+`fatal: not a git repository`）返回 **空 Vec**；`ErrorKind::{Auth, AuthSsh, Network, Ambiguous}` 与
+任何未登记 stderr **必须上浮** —— 把「SSH 掉线」静默显示成「这行没有作者」是本域最坏的失败形态。
+判据顺序是「先按错误分类判否，再看 stderr 子串」。
+
+**无缓存**：blame 依赖 HEAD 树与工作区文件身份，缓存键要把两者都纳入才正确；当前按「干净文件打开 /
+写操作事件」重拉一次，实测足够。要做缓存时先补输入指纹（与 §5 diff 缓存同一纪律），不要让前端持有
+跨挂载缓存。
+
+**测试锚点**：`parsers/blame.rs` 的 `tests`（多提交 / 缺 summary / 缺 author 丢弃 / 畸形头 / 截断
+收口 / 空输出 / 升序去重）、`operations/blame.rs` 的 `tests`（argv 精确形态 / 无归属降级 / 鉴权与网络
+上抛 / 畸形输出隐藏）。变异基线：把 `self.author?` 改成 `unwrap_or_default()` 必红。
+
 ## 相关文件
 
 - `src-tauri/src/common/git/workspace_ref.rs` — Workspace身份（`WorkspaceRef` / `Checkout` / key 契约）

@@ -190,3 +190,44 @@ Shift+Tab → `indentLess`。
 
 **测试锚点**：`indent/__tests__/{detectIndent,languageIndent,indentExtension,enterIndent,indentOnEnter.integration}.test.ts`、
 `multiCursor.test.ts`、`useEditorExtensions.test.ts`（Enter/Tab 键位顺序护栏）。
+
+## Git blame 行尾注释（只在干净基线渲染）
+
+编辑器当前行显示 `作者 · 相对时间`，hover 给出提交摘要 / 邮箱 / 完整时间 / 短哈希
+（`src/features/editor/git-blame/`）。**它只反映磁盘已提交文件**，因此门控是产品规则：
+
+| 状态 | blame | 原因 |
+| --- | --- | --- |
+| 干净 + 源码视图 + 可显示 | 显示当前行 | blame 行号 = 磁盘行号 = 缓冲区行号 |
+| `isDirty` | 隐藏 | 未保存编辑会让缓冲区行号与磁盘 blame 错位，贴错行比缺失更误导 |
+| `externallyModified` | 隐藏 | 同上（用户尚未选择 reload / 保留编辑） |
+| 预览 / 译文模式 | 不拉取 | CodeMirror 未挂载 ⇒ `editorViewRef.current === null`，effect 自然返回 |
+| 二进制 / 超大 / 只读兜底 | 不装配 | 走 `FileEditorFallback`，没有编辑器视图 |
+
+**判据唯一落点**：`hooks/useFileEditorGitBlame` 合成 `enabled`
+（`canEdit && !isDirty && !externallyModified`），`useGitBlameEditor` 只执行它、不再判第二次。
+改判据只改这一处；`__tests__/useFileEditorGitBlame.test.ts` 逐条钉住三个 false 条件
+（去掉 `!isDirty` 必红）。
+
+**禁止用 `previewMode === 'source'` 当判据**（2026-12-13 实测踩中）：`useFileEditorState` 的
+`previewMode` 是「记住的偏好」，默认 `'preview'`（只有 JSON 默认 `'source'`）；代码文件是否真的
+渲染预览由 `isMd/isHtml/isSvg/isJson` 再判一次。用偏好当「当前是不是源码视图」会让**所有普通代码
+文件的 blame 永远不启用**（症状：编辑器里完全看不到作者信息，且无任何报错）。回归用例：
+`FileEditor.compose.test.tsx` 的「代码文件即使记住的预览偏好是 preview，也照常显示 blame」。
+
+**装配纪律**：
+- 数据经 `setGitBlameEffect` 写入 `gitBlameField`，**禁止**把 `GitBlameLine[]` 接进
+  `useEditorExtensions` 依赖（reconfigure 会丢惰性扩展）。
+- 当前行投影用 `EditorView.decorations.compute([gitBlameField, 'selection', 'doc'])`，**不是**
+  StateField：`compute` 让 CM 自己保证依赖字段的初始化顺序。StateField 读同批字段会在
+  `create` / `reconfigure` 时读到 `undefined`（实测崩溃：`Cannot read properties of undefined
+  (reading 'length')`），构建 `buildBlameDecoration` 里仍保留 `?? []` 兜底。
+- 陈旧响应只有**一个**屏障：派发前读世代令牌（`loadBlame` 不判陈旧）。两处都判会让「判据被删」
+  测不出来（两处互为依据 = 假绿）。
+- 刷新只订阅既有 `GIT_CHANGED_EVENT`（不新增事件名，红线 5）：保存 → `isDirty` 翻转 → 重新装配；
+  commit / checkout / stash → 事件后重拉。
+
+**测试锚点**：`git-blame/__tests__/gitBlame.test.ts`（只有当前行 / 选择迁移 / 空数据清除 /
+reconfigure 不崩）、`hooks/__tests__/useGitBlameEditor.test.ts`（路径剥根 / 视图未挂载不拉 /
+门控关闭 / 陈旧响应丢弃 / 失败清空 / 同单元事件才重拉 / 卸载解绑）、
+`styles/__tests__/gitBlameWidget.test.ts`（单行省略 + token 着色 + 行高不变）。
