@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 563
+- **Total Sessions**: 564
 - **Last Active**: 2026-12-14
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1840 | Active |
+| `journal-10.md` | ~1872 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 564 | 2026-12-14 | Agent chat composer and streaming follow-up | `1cc9d4c`, `66d1937`, `5b08577` | `main` |
 | 563 | 2026-12-14 | Rename an open file without losing the tab | `a4d67868` | `fix/opened-file-rename-tab-identity` |
 | 562 | 2026-12-14 | Editor Git blame annotation | `90371c1`, `fc4f6d5`, `e3b40ad`, `3ad8d66`, `51a1994`, `cdd81b9` | `main` |
 | 561 | 2026-12-13 | Hide dock-only sessions from the sidebar and keep the center recovery entry | `7cf6aa77`, `8794028f`, `b06ae274`, `8309eb88` | `main` |

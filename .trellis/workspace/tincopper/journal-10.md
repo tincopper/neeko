@@ -1838,3 +1838,35 @@ Root cause: getTabId(tabKey, filePath) encoded the path into tab.id, so a file r
 ### Status
 
 [OK] **Completed**
+
+
+## Session 564: Agent chat composer and streaming follow-up
+<!-- trellis-session: v=2 fp=ffb27c524d6db183 -->
+
+**Date**: 2026-12-14
+**Task**: Agent chat composer and streaming follow-up
+**Branch**: `main`
+
+### Summary
+
+Three small fixes from device reports: a file rename with no open tab no longer reports a false failure (no-space means nothing to migrate, only a real FileRef conflict should warn); the streaming composer hides the send button while the draft is empty so it stops sitting next to Stop; and streaming output now follows the rendered content total instead of the message count, coalesced to one scroll per frame and suspended once the user scrolls away from the bottom.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1cc9d4c` | fix(file): treat a missing tab space as a successful rename |
+| `66d1937` | fix(agent-chat): show only the stop button while streaming an empty composer |
+| `5b08577` | fix(agent-chat): follow streaming output instead of message count |
+
+### Testing
+
+- [OK] pnpm check:quick; pnpm test; vitest src/features/agent-chat
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Manual verification in pnpm tauri dev: rename an unopened file, stream a long answer, and confirm the view sticks to the bottom until you scroll up
