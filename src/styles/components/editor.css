@@ -305,4 +305,30 @@
     cursor: help;
     border-bottom: 1px dashed color-mix(in srgb, var(--accent-blue) 60%, transparent);
   }
+
+  /* ── Git blame 行尾注释（仅当前行，`editor/git-blame` 产出 widget）──
+   * 为什么在行内、而不用 gutter：作者是「这行」的属性，不是列状态；行尾注释不占列宽，
+   * 也不与断点/变更条抢位置（VS Code 同形态）。
+   * 不换行：长行上宁可截断（title 里有完整内容），撑高行高会比信息缺失更干扰阅读。 */
+  .cm-editor .cm-git-blame-widget {
+    display: inline-block;
+    max-width: 40ch;
+    margin-left: 2ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: baseline;
+    font-family: var(--font-ui) !important;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-muted);
+    opacity: 0.85;
+    cursor: default;
+    user-select: none;
+  }
+
+  .cm-editor .cm-git-blame-widget:hover {
+    color: var(--text-secondary);
+    opacity: 1;
+  }
 }

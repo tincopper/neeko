@@ -59,6 +59,11 @@ interface UseEditorExtensionsParams {
    */
   gitChangeExt: Extension[];
   /**
+   * 行尾 blame 注释扩展（仅当前行）。与 `gitChangeExt` 同型：`enabled=false` 时为空数组，
+   * **数据不在这里**（经 StateField effect 推送）。
+   */
+  gitBlameExt?: Extension[];
+  /**
    * **行号右侧**的扩展（如层级 lane 的独立 gutter 列）。
    *
    * 为什么单独一个槽位：IDEA 把实现标记放在行号与代码之间；放进 `bpGutterExt`
@@ -108,6 +113,7 @@ export function useEditorExtensions({
   linkHighlightExt,
   bpGutterExt,
   gitChangeExt,
+  gitBlameExt,
   postLineNumberExt,
   docSyncExt,
   indentUnit,
@@ -141,6 +147,10 @@ export function useEditorExtensions({
     // lineNumbers is ALWAYS registered here so debug sessions never remove it.
     if (gitChangeExt.length > 0) {
       exts.push(...gitChangeExt);
+    }
+    // blame 是行内装饰（非 gutter）：位置不影响列布局，紧跟变更高亮装配。
+    if (gitBlameExt && gitBlameExt.length > 0) {
+      exts.push(...gitBlameExt);
     }
     if (bpGutterExt.length > 0) {
       exts.push(...bpGutterExt);
@@ -254,6 +264,7 @@ export function useEditorExtensions({
     linkHighlightExt,
     bpGutterExt,
     gitChangeExt,
+    gitBlameExt,
     docSyncExt,
     fileName,
     handleLnClick,

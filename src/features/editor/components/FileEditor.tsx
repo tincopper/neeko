@@ -15,6 +15,7 @@ import {
   useFileEditorViewCallbacks,
 } from '../hooks/useFileEditorCallbacks';
 import { useFileEditorDocument } from '../hooks/useFileEditorDocument';
+import { useFileEditorGitBlame } from '../hooks/useFileEditorGitBlame';
 import { useFileEditorHierarchy } from '../hooks/useFileEditorHierarchy';
 import { useFileEditorLsp } from '../hooks/useFileEditorLsp';
 import { useFileEditorRunActions } from '../hooks/useFileEditorRunActions';
@@ -184,16 +185,21 @@ function FileEditor({
     extraExtensions: hierarchy.extraExtensions,
   });
 
-  // Git 行级变更高亮（旁路扩展）：数据只走 StateField effect；扩展数组仅依赖 enabled。
-  // projectRoot=projectPath：绝对 tab.filePath 剥根 + file-changed 身份匹配（get_file_diff 拒绝绝对路径）。
-  const gitChangeExt = useGitChangeEditor({
-    enabled: editorGitChangeHighlight,
+  // 两个 Git 扩展的共同目标（项目 / 文件 / worktree / 视图）：唯一构造点，差异只在各自门控。
+  const gitTarget = {
     projectId: tab.workspace.projectId,
     filePath: tab.filePath,
     projectRoot: projectPath,
     worktreePath,
     editorViewRef,
     editorViewEpoch,
+  };
+  const gitChangeExt = useGitChangeEditor({ enabled: editorGitChangeHighlight, ...gitTarget });
+  const gitBlameExt = useFileEditorGitBlame({
+    ...gitTarget,
+    isDirty: tab.isDirty,
+    canEdit,
+    externallyModified,
   });
 
   // C2：非受控文档同步 —— 按键只在首次变脏时翻标记，空闲 / 卸载 / 保存前回写快照。
@@ -223,6 +229,7 @@ function FileEditor({
     linkHighlightExt: lsp.linkHighlightExt,
     bpGutterExt,
     gitChangeExt,
+    gitBlameExt,
     docSyncExt,
     indentUnit,
     fileName: tab.filePath,

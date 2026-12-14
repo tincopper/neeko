@@ -38,6 +38,14 @@ const mocks = vi.hoisted(() => ({
   navigateToLocation: vi.fn(),
   cmdHeld: false,
   runMenu: null as { x: number; y: number } | null,
+  getFileBlame: vi.fn(),
+}));
+
+// 行尾 blame 的数据入口：装配冒烟用固定返回，证明「FileEditor → useEditorExtensions →
+// CodeMirror 装饰」整条链路真的接通（hook 自身行为归 useGitBlameEditor.test）。
+vi.mock('@/features/git/api/gitApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/git/api/gitApi')>()),
+  getFileBlame: mocks.getFileBlame,
 }));
 
 vi.mock('@/features/lsp', () => ({
@@ -213,6 +221,8 @@ function renderEditor(tab: FileTab = makeTab(), isActive = true) {
 }
 
 beforeEach(() => {
+  mocks.getFileBlame.mockReset();
+  mocks.getFileBlame.mockResolvedValue([]);
   mocks.cmdHeld = false;
   mocks.runMenu = null;
   mocks.activationParams = null;
@@ -308,6 +318,50 @@ describe('FileEditor 组合冒烟（装配接线）', () => {
     expect(mocks.unbind).not.toHaveBeenCalled();
     unmount();
     expect(mocks.unbind).toHaveBeenCalledTimes(1);
+  });
+
+  it('行尾 blame 注释经真实装配链渲染在当前行', async () => {
+    mocks.getFileBlame.mockResolvedValue([
+      {
+        line: 1,
+        commit_hash: 'a'.repeat(40),
+        short_hash: 'aaaaaaa',
+        author: 'Alice',
+        author_email: 'alice@example.com',
+        author_time: new Date().toISOString(),
+        subject: 'first commit',
+      },
+    ]);
+
+    renderEditor();
+
+    // 门控（干净基线）成立 → hook 拉取 → StateField → 装饰；任一环断掉这里就找不到文案。
+    const widget = await screen.findByText(/Alice/);
+    expect(widget).toHaveAttribute('title', expect.stringContaining('first commit'));
+  });
+
+  it('代码文件即使记住的预览偏好是 preview，也照常显示 blame（源码视图仍在渲染）', async () => {
+    // 回归：`useFileEditorState` 的 previewMode 默认是 'preview'（只有 JSON 默认 'source'），
+    // 而代码文件是否真显示预览由 isMd/isHtml/isSvg/isJson 再判一次 —— 用 previewMode 当
+    // 「当前是不是源码视图」的判据，会让所有普通代码文件的 blame 永远不启用。
+    mocks.getFileBlame.mockResolvedValue([
+      {
+        line: 1,
+        commit_hash: 'b'.repeat(40),
+        short_hash: 'bbbbbbb',
+        author: 'Bob',
+        author_email: 'bob@example.com',
+        author_time: new Date().toISOString(),
+        subject: 'second commit',
+      },
+    ]);
+
+    renderEditor(makeTab({ initialPreviewMode: 'preview' }));
+
+    expect(await screen.findByText(/Bob/)).toHaveAttribute(
+      'title',
+      expect.stringContaining('second commit'),
+    );
   });
 
   it('兜底分支（二进制文件）不实例化编辑器装配', () => {
