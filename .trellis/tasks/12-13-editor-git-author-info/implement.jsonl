@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "Git history/blame 语义、refs 分类、diff 缓存与 IPC 载荷边界"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增 get_file_blame 命令层的委派与 AppError 契约"}
+{"file": ".trellis/spec/backend/type-safety.md", "reason": "GitBlameLine 的 Rust/TS 手动同步与 serde 约定"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "非受控 CodeMirror 文档、dirty 与外部写入基线语义"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "扩展身份稳定、禁止 reconfigure 的活数据接线"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "invoke 只落 git/api 的 IPC wrapper 契约"}

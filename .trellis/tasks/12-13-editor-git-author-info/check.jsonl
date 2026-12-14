@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端审查红线与禁止模式"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端审查红线与禁止模式"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试夹具与环境边界"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "断言必须能红与变异验证"}
+{"file": ".trellis/spec/unit-test/real-source-determinism.md", "reason": "真实源断言方向与确定性"}
