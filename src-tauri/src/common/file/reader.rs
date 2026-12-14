@@ -223,7 +223,11 @@ pub(super) fn local_join(base: &str, path: &str) -> PathBuf {
 /// 1. `path` 以 `/` 开头 ⇒ 已是远端绝对路径，原样返回（`base` 不参与）；
 /// 2. `base` 为空 ⇒ `path` 原样返回（调用方已给出完整路径的退化形态）；
 /// 3. 否则 `{base 去尾分隔符}/{path 去前导 `./`}`。
-pub(super) fn join_remote_path(base: &str, path: &str) -> String {
+///
+/// 可见性为 `pub(crate)`：**写路径**（`services/file_write`）必须与读路径共用这一份规则。
+/// 写入的 `file_path` 可能已是 canonical 绝对路径（编辑器 tab 存的就是它），裸
+/// `format!("{base}/{path}")` 会拼出 `base//abs/...` 这种远端不存在的路径。
+pub(crate) fn join_remote_path(base: &str, path: &str) -> String {
     if path.starts_with('/') {
         return path.to_string();
     }

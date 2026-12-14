@@ -7,7 +7,7 @@
 //!
 //! `mod.rs` stays minimal: only mod declarations and pub use re-exports (Review Gate 9).
 
-mod file_write;
+pub(crate) mod file_write;
 mod ignored_cache;
 mod path_ops;
 mod tree_read;

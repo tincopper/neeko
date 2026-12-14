@@ -1,6 +1,7 @@
 //! `common::file::services` 域共享单元测试入口（原 tests.rs 839 行超健康线，
 //! 按被测子模块拆分；`TestRoot` / `block_on` 为域内共享 helper）。
 
+mod file_write;
 mod ignored_cache;
 mod path_ops;
 mod tree_read;
