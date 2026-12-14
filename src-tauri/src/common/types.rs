@@ -173,6 +173,31 @@ pub struct GitInfo {
     pub git_provider: GitProvider,
 }
 
+/// 编辑器当前行的 Git 提交归属（`git blame --line-porcelain` 的一条记录）。
+///
+/// 只携带展示所需字段：完整/短哈希、作者身份与时间、提交标题。行号是**磁盘文件**的
+/// 1-based 行号；编辑器未保存编辑时不展示 blame（行号会与缓冲区错位）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitBlameLine {
+    /// 1-based line number in the committed file.
+    pub line: u32,
+    /// Full commit hash.
+    pub commit_hash: String,
+    /// Abbreviated commit hash (7 characters).
+    pub short_hash: String,
+    /// Author name.
+    pub author: String,
+    /// Author email (without angle brackets); empty when git omits it.
+    #[serde(default)]
+    pub author_email: String,
+    /// ISO 8601 author timestamp; empty when unparseable.
+    #[serde(default)]
+    pub author_time: String,
+    /// Commit subject; empty for a message-less commit.
+    #[serde(default)]
+    pub subject: String,
+}
+
 /// A single commit entry in a log listing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitEntry {

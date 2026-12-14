@@ -1,5 +1,6 @@
 #![allow(unused_imports, missing_docs)]
 pub mod ahead_behind;
+pub mod blame;
 pub mod branch_name;
 pub mod commit;
 pub mod diff;
@@ -11,6 +12,7 @@ pub mod status;
 pub mod work_status_v2;
 
 pub use ahead_behind::*;
+pub use blame::*;
 pub use branch_name::*;
 pub use commit::*;
 pub use diff::*;

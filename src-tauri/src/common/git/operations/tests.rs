@@ -179,6 +179,56 @@ async fn init_repo() -> (tempfile::TempDir, String) {
     (dir, path)
 }
 
+// ── blame（真实 git 输出）────────────────────────────────────────────────────
+
+/// 真实 `git blame --line-porcelain` 输出必须被解析成逐行归属。
+///
+/// 为什么必须有这条：解析器单测喂的是**我们以为的** porcelain 形态；只有真实 git 输出
+/// 能证明字段顺序 / `author-mail` 尖括号 / `author-time` 秒值这些假设成立。
+#[tokio::test]
+async fn get_file_blame_parses_real_porcelain_output() {
+    let (_dir, path) = init_repo().await;
+    let rows = get_file_blame(&ExecTarget::Local, &path, "base.txt")
+        .await
+        .expect("blame real repo");
+
+    assert_eq!(rows.len(), 1, "单行文件应恰有一条归属");
+    assert_eq!(rows[0].line, 1);
+    assert_eq!(rows[0].author, "t");
+    assert_eq!(rows[0].author_email, "t@t");
+    assert_eq!(rows[0].subject, "init");
+    assert_eq!(rows[0].short_hash.len(), 7);
+    assert!(
+        rows[0].author_time.ends_with('Z'),
+        "author-time 应归一成 RFC3339：{}",
+        rows[0].author_time
+    );
+}
+
+/// 工作区改动不会让 blame 失败：未提交行由 git 报成 `0000000`/`Not Committed Yet`，
+/// 解析器照样给出行归属（门控在编辑器侧，后端不替它判脏）。
+#[tokio::test]
+async fn get_file_blame_survives_uncommitted_workspace_changes() {
+    let (dir, path) = init_repo().await;
+    std::fs::write(dir.path().join("base.txt"), "base\nsecond line\n").expect("modify");
+    let rows = get_file_blame(&ExecTarget::Local, &path, "base.txt")
+        .await
+        .expect("blame dirty file");
+    assert_eq!(rows.len(), 2, "改动后的第二行也要有归属记录");
+    assert_eq!(rows[0].author, "t");
+}
+
+/// 未跟踪文件 = 没有归属，不是错误（编辑器据此隐藏注释）。
+#[tokio::test]
+async fn get_file_blame_untracked_file_is_empty() {
+    let (dir, path) = init_repo().await;
+    std::fs::write(dir.path().join("new.txt"), "new\n").expect("write untracked");
+    let rows = get_file_blame(&ExecTarget::Local, &path, "new.txt")
+        .await
+        .expect("untracked is not an error");
+    assert!(rows.is_empty());
+}
+
 /// 把 `&[&str]` 转成 `discard_paths` 需要的 `Vec<String>`。
 fn discard_targets(paths: &[&str]) -> Vec<String> {
     paths.iter().map(|p| (*p).to_string()).collect()

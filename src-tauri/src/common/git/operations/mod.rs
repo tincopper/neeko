@@ -5,6 +5,8 @@
 
 mod support;
 
+/// 逐行 blame 读路径（`git blame --line-porcelain`，编辑器行尾作者注释的数据源）。
+pub mod blame;
 /// 分支：切换 / 创建 / 删除 / 重命名 / detached checkout。
 pub mod branch;
 /// 提交与历史改写：提交选中文件、cherry-pick、revert、打 tag。
@@ -33,6 +35,7 @@ pub(crate) use support::has_head;
 pub(crate) use support::invalidate_caches;
 pub use support::resolve_worktree_path;
 
+pub use blame::*;
 pub use branch::*;
 pub use commit::*;
 pub use conflict::*;

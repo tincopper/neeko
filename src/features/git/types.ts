@@ -7,6 +7,7 @@ export type {
   CommitEntry,
   CommitDetail,
   CommitFileChange,
+  GitBlameLine,
   CommitResult,
   AheadBehind,
   DiffLine,

@@ -331,6 +331,7 @@ macro_rules! neeko_invoke_handler {
             $crate::git::commands::get_commit_detail,
             $crate::git::commands::get_commit_files,
             $crate::git::commands::get_commit_file_diff,
+            $crate::git::commands::get_file_blame,
             $crate::git::commands::get_ahead_behind,
             $crate::git::commands::get_stash_list,
             $crate::git::commands::get_stash_files,

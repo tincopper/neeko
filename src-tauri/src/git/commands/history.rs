@@ -3,7 +3,8 @@ use crate::common::git::path_guard::validate_repo_relative_path;
 use crate::common::git::types::DiffResult;
 use crate::common::git::WorkspaceSession;
 use crate::project::types::{
-    AheadBehind, CommitDetail, CommitEntry, CommitFileChange, StashActionResult, StashEntry,
+    AheadBehind, CommitDetail, CommitEntry, CommitFileChange, GitBlameLine, StashActionResult,
+    StashEntry,
 };
 use crate::AppError;
 use crate::AppStateWrapper;
@@ -32,6 +33,23 @@ pub async fn get_commit_detail(
 ) -> Result<CommitDetail, AppError> {
     let (t, repo) = state.resolve_workspace_target(&workspace).await?;
     operations::get_commit_detail(&t, repo.root(), &commit_hash)
+        .await
+        .map_err(AppError::from)
+}
+
+/// 读取单个文件的逐行 Git blame（编辑器行尾作者注释的唯一数据源）。
+///
+/// 红线 6：只做路径校验 + 调度；命令构造 / porcelain 解析在 `common/git/operations/blame.rs`。
+/// 路径必须先过 `validate_repo_relative_path`（红线 8）：前端传的是仓库相对路径。
+#[tauri::command]
+pub async fn get_file_blame(
+    workspace: WorkspaceSession,
+    file_path: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<Vec<GitBlameLine>, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    validate_repo_relative_path(&t, repo.root(), &file_path)?;
+    operations::get_file_blame(&t, repo.root(), &file_path)
         .await
         .map_err(AppError::from)
 }

@@ -11,6 +11,7 @@ import type {
   CommitEntry,
   CommitDetail,
   CommitFileChange,
+  GitBlameLine,
   CommitResult,
   AheadBehind,
   PushOutcome,
@@ -351,6 +352,19 @@ export function isGitRepo(projectId: ProjectId): Promise<boolean> {
 }
 
 // ─── Commit log / history ────────────────────────────────────────────────────
+
+/**
+ * 读取单文件的逐行 Git blame（编辑器行尾作者注释的唯一数据源）。
+ *
+ * 返回空数组 = 该文件没有可归属的行（未跟踪 / 尚无提交）；调用方按「无归属」隐藏，
+ * 不当错误。参数是该 Workspace 单元的相对路径（主仓 / worktree 各自成立）。
+ */
+export function getFileBlame(
+  workspace: WorkspaceSession,
+  filePath: string,
+): Promise<GitBlameLine[]> {
+  return invoke<GitBlameLine[]>('get_file_blame', { workspace, filePath });
+}
 
 export function getCommitLog(
   workspace: WorkspaceSession,

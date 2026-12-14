@@ -162,6 +162,29 @@ export interface FileLineChange {
   kind: LineChangeKind;
 }
 
+/**
+ * 编辑器当前行的 Git 提交归属（`get_file_blame` 的一条记录）。
+ *
+ * 行号是**磁盘已提交文件**的 1-based 行号；未保存编辑时不展示（缓冲区行号会与
+ * blame 错位），因此消费方不得把它当作「当前缓冲区行号」。
+ */
+export interface GitBlameLine {
+  /** 磁盘文件的 1-based 行号 */
+  line: number;
+  /** 完整提交哈希 */
+  commit_hash: string;
+  /** 短哈希（7 字符，与 CommitEntry.short_hash 同口径） */
+  short_hash: string;
+  /** 作者名 */
+  author: string;
+  /** 作者邮箱（git 省略时为空串） */
+  author_email: string;
+  /** 作者时间（RFC 3339；无法解析时为空串，展示层退化为只显示作者） */
+  author_time: string;
+  /** 提交标题（无提交消息时为空串） */
+  subject: string;
+}
+
 export interface PrLabel {
   name: string;
   color: string;
