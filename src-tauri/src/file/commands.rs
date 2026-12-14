@@ -264,15 +264,18 @@ pub async fn delete_path(
 }
 
 /// Rename a file or directory (within the same parent directory).
+///
+/// 普通 Rename **不覆盖目标**（VS Code 语义）：目标已存在时返回 `AppError::Conflict`，
+/// 提示用户换名。文件系统改名与 DAP 断点路径迁移是同一次动作 —— 编排在组合根
+/// （[`crate::app::rename_with_breakpoints`]），命令只做参数接收 + 调度（红线 6）。
 #[tauri::command]
 pub async fn rename_path(
     workspace: WorkspaceSession,
     path: String,
     new_name: String,
     state: State<'_, AppStateWrapper>,
-) -> Result<(), AppError> {
-    let (target, ws) = state.resolve_workspace_target(&workspace).await?;
-    crate::common::file::services::rename_path(&target, ws.root(), &path, &new_name).await
+) -> Result<crate::app::RenameOutcome, AppError> {
+    crate::app::rename_with_breakpoints(&state, &workspace, &path, &new_name).await
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────

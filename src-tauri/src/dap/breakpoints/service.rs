@@ -19,6 +19,7 @@
 use std::path::PathBuf;
 
 use super::effective_breakpoints;
+use super::migration::BreakpointPathMigration;
 use crate::dap::config;
 use crate::dap::context::DapContext;
 use crate::dap::project_context;
@@ -166,6 +167,74 @@ pub(crate) async fn set_breakpoints_muted(
     }
     sync_to_sessions(ctx, project_id).await;
     Ok(())
+}
+
+/// 断点路径迁移的**预检**：装载磁盘断点。
+///
+/// 由组合根在文件系统 Rename **之前**调用（见 `crate::app::file_rename`）。
+/// 为什么必须先做：迁移建在内存上，而内存只在 `ensure_loaded` 之后才是完整真相 ——
+/// 未装载就迁移会把磁盘上的旧 key 当成「不存在」而覆盖成空（= 断点丢失）。
+/// 装载失败（坏 `breakpoints.json` / 未知项目）因此必须在改盘**之前**暴露。
+pub(crate) async fn preflight_path_migration(
+    ctx: &DapContext<'_>,
+    project_id: &str,
+) -> Result<(), AppError> {
+    ensure_loaded(ctx, project_id).await
+}
+
+/// 断点路径迁移：内存改写（单锁）→ 落盘一次 → 逐会话旧路径清空 / 新路径下发。
+///
+/// 由组合根在**文件系统 Rename 成功之后**调用（见 `crate::app::file_rename`）：
+/// 文件搬了而断点留在旧地址，等于用户静默丢了断点。
+///
+/// 失败契约与 [`set_breakpoints`] 一致：落盘 / 单会话下发失败只 `warn`（内存已是
+/// 用户意图），只有装载失败上抛（预检已做过，因此实际只剩「状态没变」的快路径）。
+///
+/// 返回搬运的断点行数（`0` = 该路径没有断点，未做任何写入）。
+pub(crate) async fn migrate_paths(
+    ctx: &DapContext<'_>,
+    project_id: &str,
+    plan: &BreakpointPathMigration,
+) -> Result<usize, AppError> {
+    ensure_loaded(ctx, project_id).await?;
+    let migrated = ctx.breakpoints.migrate_paths(project_id, plan).await;
+    if migrated.is_empty() {
+        return Ok(0);
+    }
+    if let Err(e) = persist(ctx, project_id).await {
+        log::warn!("[DAP] failed to persist breakpoints after rename: {e}");
+    }
+
+    // 每文件的新载荷先算一次（`effective` 单一过滤点），再对每条会话复用。
+    let mut pushes: Vec<(&str, &str, Vec<u32>)> = Vec::with_capacity(migrated.len());
+    for file in &migrated {
+        let lines = effective_lines(ctx, project_id, &file.new_path).await;
+        pushes.push((file.old_path.as_str(), file.new_path.as_str(), lines));
+    }
+
+    for session in ctx.sessions.snapshot_for_project(project_id).await {
+        if !session.is_live().await {
+            continue;
+        }
+        for (old_path, new_path, lines) in &pushes {
+            // 旧路径必须显式清空：适配器按文件全量替换，不发空集合它会把旧地址的
+            // 断点一直留在会话内存里（= 一份断点两个地址）。
+            if let Err(e) = push_file_breakpoints(ctx, &session, project_id, old_path, &[]).await {
+                log::warn!(
+                    "[DAP] failed to clear breakpoints at {old_path} for session {}: {e}",
+                    session.session_id
+                );
+            }
+            if let Err(e) = push_file_breakpoints(ctx, &session, project_id, new_path, lines).await
+            {
+                log::warn!(
+                    "[DAP] failed to sync migrated breakpoints to {new_path} for session {}: {e}",
+                    session.session_id
+                );
+            }
+        }
+    }
+    Ok(migrated.iter().map(|file| file.lines).sum())
 }
 
 /// 把项目的 effective 全集即时下发到其活动会话（mute 切换后调用）。
@@ -527,5 +596,172 @@ mod tests {
             set_breakpoints(&ctx, "missing", "/a.go", Vec::new()).await,
             Err(AppError::NotFound(_))
         ));
+    }
+
+    // ── 断点路径迁移（文件 / 目录改名）──────────────────────────────────
+
+    use super::super::migration::BreakpointPathMigration;
+
+    fn rename_plan(old: &str, new: &str, recursive: bool) -> BreakpointPathMigration {
+        BreakpointPathMigration {
+            old_path: old.to_string(),
+            new_path: new.to_string(),
+            recursive,
+        }
+    }
+
+    /// 假适配器收到的第 `n` 次 `setBreakpoints` 的 `source.path` 与行号（升序）。
+    fn pushed_path_and_lines(adapter: &FakeAdapter, n: usize) -> (String, Vec<u64>) {
+        let request = adapter.breakpoint_requests()[n].clone();
+        let path = request
+            .pointer("/source/path")
+            .and_then(serde_json::Value::as_str)
+            .expect("source.path")
+            .to_string();
+        let mut lines: Vec<u64> = request
+            .pointer("/breakpoints")
+            .and_then(serde_json::Value::as_array)
+            .expect("breakpoints array")
+            .iter()
+            .filter_map(|b| b.get("line").and_then(serde_json::Value::as_u64))
+            .collect();
+        lines.sort_unstable();
+        (path, lines)
+    }
+
+    /// 迁移后：旧路径下发**空集合**（否则适配器里旧地址的断点会一直存在），
+    /// 新路径下发 effective 子集（disabled 不下发）。
+    #[tokio::test]
+    async fn migration_pushes_empty_to_old_path_and_effective_to_new() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let ctx = f.ctx();
+        let adapter = FakeAdapter::start().await;
+        f.with_session(&adapter).await;
+
+        set_breakpoints(
+            &ctx,
+            &f.project_id,
+            "/proj/a.ts",
+            vec![line(10, true), line(20, false)],
+        )
+        .await
+        .expect("set");
+
+        let migrated = migrate_paths(
+            &ctx,
+            &f.project_id,
+            &rename_plan("/proj/a.ts", "/proj/b.ts", false),
+        )
+        .await
+        .expect("migrate");
+
+        assert_eq!(migrated, 2, "返回的是搬运的断点行数（含 disabled）");
+        assert_eq!(adapter.breakpoint_requests().len(), 3);
+        assert_eq!(
+            pushed_path_and_lines(&adapter, 1),
+            ("/proj/a.ts".to_string(), Vec::new()),
+            "旧路径必须显式清空"
+        );
+        assert_eq!(
+            pushed_path_and_lines(&adapter, 2),
+            ("/proj/b.ts".to_string(), vec![10]),
+            "新路径只下发 effective（disabled 行扣留）"
+        );
+        assert_eq!(
+            snapshot(&ctx, &f.project_id)
+                .await
+                .iter()
+                .map(|b| (b.file_path.as_str(), b.line))
+                .collect::<Vec<_>>(),
+            vec![("/proj/b.ts", 10), ("/proj/b.ts", 20)],
+            "项目意图整体改指新路径（含 disabled）"
+        );
+    }
+
+    /// 迁移落盘一次：磁盘快照已是新路径（重启后断点不会回到旧地址）。
+    #[tokio::test]
+    async fn migration_persists_new_paths_to_disk() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let ctx = f.ctx();
+        set_breakpoints(&ctx, &f.project_id, "/proj/a.ts", vec![line(10, true)])
+            .await
+            .expect("set");
+
+        migrate_paths(
+            &ctx,
+            &f.project_id,
+            &rename_plan("/proj/a.ts", "/proj/b.ts", false),
+        )
+        .await
+        .expect("migrate");
+
+        let disk = crate::dap::config::load_breakpoints_file(&tmp.path().join("proj"))
+            .expect("disk snapshot");
+        assert_eq!(
+            disk.breakpoints
+                .iter()
+                .map(|b| b.file_path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["/proj/b.ts"],
+            "磁盘必须只保留新路径"
+        );
+    }
+
+    /// 无命中的迁移不惊动适配器（也不产生无意义的落盘）。
+    #[tokio::test]
+    async fn migration_without_hits_leaves_sessions_alone() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let ctx = f.ctx();
+        let adapter = FakeAdapter::start().await;
+        f.with_session(&adapter).await;
+
+        let migrated = migrate_paths(
+            &ctx,
+            &f.project_id,
+            &rename_plan("/proj/a.ts", "/proj/b.ts", false),
+        )
+        .await
+        .expect("migrate");
+
+        assert_eq!(migrated, 0);
+        assert!(
+            adapter.breakpoint_requests().is_empty(),
+            "无命中时不得向适配器下发任何东西"
+        );
+    }
+
+    /// 预检 = 装载磁盘断点：改盘前必须先有完整的内存真相（否则迁移建在空集合上）。
+    #[tokio::test]
+    async fn preflight_loads_disk_breakpoints_before_migration() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let f = DapFixture::new(&tmp);
+        let ctx = f.ctx();
+        let project_dir = tmp.path().join("proj");
+        crate::dap::config::save_breakpoints_file(&project_dir, &[bp("/proj/a.ts", 7)], false)
+            .expect("seed");
+
+        preflight_path_migration(&ctx, &f.project_id)
+            .await
+            .expect("preflight");
+        let migrated = migrate_paths(
+            &ctx,
+            &f.project_id,
+            &rename_plan("/proj/a.ts", "/proj/b.ts", false),
+        )
+        .await
+        .expect("migrate");
+
+        assert_eq!(migrated, 1, "磁盘上的断点也必须被迁移，而不是丢在旧路径");
+        assert_eq!(
+            snapshot(&ctx, &f.project_id)
+                .await
+                .iter()
+                .map(|b| b.file_path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["/proj/b.ts"]
+        );
     }
 }

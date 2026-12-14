@@ -69,12 +69,13 @@ describe('openSourceAtLine — DAP 停止行打开源文件（canonical 构造�
     readFileContentMock.mockImplementation(async (_ws: unknown, p: string) => content(p));
   });
 
-  it('DAP 绝对路径直接 canonical 存储（不再相对化），id 与 filePath 一致可推导', async () => {
+  it('DAP 绝对路径直接 canonical 存储（不再相对化），tab.id 为稳定实例身份', async () => {
     await openSourceAtLine('p1', '/repo', '/repo/src/main.rs', 10, 2);
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
     expect(space.tabs).toHaveLength(1);
-    expect(space.tabs[0].id).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/main.rs`);
+    expect(space.tabs[0].id).toMatch(/^file-tab:/);
+    expect(space.tabs[0].id).not.toContain('/repo/src/main.rs');
     expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
       '/repo/src/main.rs',
     );
@@ -117,9 +118,8 @@ describe('openSourceAtLine — DAP 停止行打开源文件（canonical 构造�
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
     expect(space.tabs).toHaveLength(1);
-    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(
-      `${WorkspaceSession.of('p1', null).key}:/repo/src/main.rs`,
-    );
+    // 复用命中的是同一个 tab 实例（id 不变）
+    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(space.tabs[0].id);
   });
 
   it('激活 worktree → 项目内读取的 scope 是 worktree 根（不因在项目根外而转只读）', async () => {
@@ -239,9 +239,7 @@ describe('openSourceAtLine — JDK 缓存路径身份归一（同一份源码同
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
     expect(space.tabs).toHaveLength(1); // 同一个类只有一个 tab
-    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(
-      `${WorkspaceSession.of('p1', null).key}:${JDT}`,
-    );
+    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(space.tabs[0].id);
     expect(readFileContentMock).not.toHaveBeenCalled();
     expect(externalReadMock).not.toHaveBeenCalled();
   });
@@ -256,7 +254,7 @@ describe('openSourceAtLine — JDK 缓存路径身份归一（同一份源码同
     expect(externalReadMock).toHaveBeenCalledWith('p1', 's1', CACHE);
     // tab 身份 = 规范身份：断点 key 因此在两条打开路径下都一致
     const tab = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key].tabs[0];
-    expect(tab.id).toBe(`${WorkspaceSession.of('p1', null).key}:${JDT}`);
+    expect(tab.id).toMatch(/^file-tab:/);
     expect(tab.data.kind === 'file' && tab.data.filePath).toBe(JDT);
     expect(tab.data.kind === 'file' && tab.data.content.content).toBe('jdk body');
     expect(tab.data.kind === 'file' && tab.data.readOnly).toBe(true);
@@ -320,7 +318,8 @@ describe('openSourceAtLine — jdt 虚拟文档（不拼根、不读 fs）', () 
     expect(readFileContentMock).not.toHaveBeenCalled();
     expect(externalReadMock).toHaveBeenCalledWith('p1', 's1', JDT_DISPLAY);
     const tab = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]?.tabs?.[0];
-    expect(tab?.id).toBe(`${WorkspaceSession.of('p1', null).key}:${JDT_DISPLAY}`);
+    expect(tab?.id).toMatch(/^file-tab:/);
+    expect(tab?.data.kind === 'file' && tab.data.filePath).toBe(JDT_DISPLAY);
     expect(tab?.data.kind === 'file' && tab.data.readOnly).toBe(true);
   });
 
@@ -374,7 +373,8 @@ describe('openVirtualSourceAtLine — 适配器虚拟源码（sourceReference）
 
     expect(virtualReadMock).toHaveBeenCalledWith('s1', 42);
     const tab = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key].tabs[0];
-    expect(tab.id).toBe(`${WorkspaceSession.of('p1', null).key}:dap-source:/42/Foo.java`);
+    expect(tab.id).toMatch(/^file-tab:/);
+    expect(tab.data.kind === 'file' && tab.data.filePath).toBe('dap-source:/42/Foo.java');
     expect(tab.title).toBe('Foo.java');
     expect(tab.data.kind === 'file' && tab.data.readOnly).toBe(true);
     expect(tab.data.kind === 'file' && tab.data.content.content).toBe('class Foo {}');
@@ -450,9 +450,12 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
     });
 
     const store = useEditorStore.getState();
-    expect(tabId).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/A.java`);
-    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(
-      `${WorkspaceSession.of('p1', null).key}:/repo/src/A.java`,
+    // tab 实例 id 是稳定 opaque 身份（不编码路径）；文件资源身份在 data.filePath
+    expect(tabId).toMatch(/^file-tab:/);
+    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(tabId);
+    const space = store.tabs[WorkspaceSession.of('p1', null).key];
+    expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
+      '/repo/src/A.java',
     );
     // 跳转目标必须为空：编辑器侧由 useDebugStopReveal 从 location 派生，不再经单槽消费。
     expect(store.navigateGoal).toBeNull();
@@ -476,7 +479,7 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
       isCurrent: () => true,
     });
 
-    expect(tabId).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/A.java`);
+    expect(tabId).toMatch(/^file-tab:/);
     expect(readFileContentMock).not.toHaveBeenCalled();
     expect(useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key].tabs).toHaveLength(
       1,
@@ -564,7 +567,11 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
       isCurrent: () => true,
     });
 
-    expect(tabId).toBe(`${WorkspaceSession.of('p1', null).key}:dap-source:/42/Foo.java`);
+    expect(tabId).toMatch(/^file-tab:/);
+    const virtualSpace = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
+    expect(virtualSpace.tabs[0].data.kind === 'file' && virtualSpace.tabs[0].data.filePath).toBe(
+      'dap-source:/42/Foo.java',
+    );
     expect(virtualReadMock).toHaveBeenCalledWith('s1', 42);
   });
 
@@ -618,12 +625,14 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
 
   it('既有 tab 存非规范形态时也复用（同文件判定走身份抽象）', async () => {
     // 历史 / 会话恢复的 tab 可能存 `…/src//A.java` 这类形态：字符串等值会漏判 ⇒ 再开一个 tab。
+    // tab id 现在是 opaque 实例身份（与路径无关），复用只能靠 FileRef 判定。
+    const legacyId = 'file-tab:legacy-noncanonical';
     useEditorStore.setState({
       tabs: {
         [WorkspaceSession.of('p1', null).key]: {
           tabs: [
             {
-              id: `${WorkspaceSession.of('p1', null).key}:/repo/src//A.java`,
+              id: legacyId,
               scope: { kind: 'workspace', session: mkSession('p1') },
               title: 'A.java',
               data: {
@@ -637,10 +646,7 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
           ],
         },
       },
-      editorLayout: singleTabLayout(
-        WorkspaceSession.of('p1', null).key,
-        `${WorkspaceSession.of('p1', null).key}:/repo/src//A.java`,
-      ),
+      editorLayout: singleTabLayout(WorkspaceSession.of('p1', null).key, legacyId),
       navigateGoal: null,
     });
     readFileContentMock.mockClear();
@@ -663,12 +669,13 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
     // 与上一条同属**机制加固**：当前各生产者都产规范绝对形态，故无可复现输入；
     // 但「复用同一 tab」不该依赖「所有生产者产出同一字符串」这一约定。
     // 相对形态必须靠 projectRoot 才能归一到同一身份 —— 这正是空 root 比较做不到的。
+    const legacyId = 'file-tab:legacy-relative';
     useEditorStore.setState({
       tabs: {
         [WorkspaceSession.of('p1', null).key]: {
           tabs: [
             {
-              id: `${WorkspaceSession.of('p1', null).key}:src/A.java`,
+              id: legacyId,
               scope: { kind: 'workspace', session: mkSession('p1') },
               title: 'A.java',
               data: {
@@ -682,10 +689,7 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
           ],
         },
       },
-      editorLayout: singleTabLayout(
-        WorkspaceSession.of('p1', null).key,
-        `${WorkspaceSession.of('p1', null).key}:src/A.java`,
-      ),
+      editorLayout: singleTabLayout(WorkspaceSession.of('p1', null).key, legacyId),
       navigateGoal: null,
     });
     readFileContentMock.mockClear();
@@ -721,13 +725,14 @@ describe('ensureStopSourceTab — 停点只确保源码可见（不写跳转目�
     });
 
     const store = useEditorStore.getState();
-    expect(store.tabs[WorkspaceSession.of('p1', null).key].tabs.map((t) => t.id)).toEqual([
-      `${WorkspaceSession.of('p1', null).key}:/repo/src/A.java`,
-      `${WorkspaceSession.of('p1', null).key}:/repo/src/B.java`,
+    const space = store.tabs[WorkspaceSession.of('p1', null).key];
+    // 两个文件各自一个 tab（id 是 opaque 实例身份，不编码路径），顺序 = 打开顺序
+    expect(space.tabs).toHaveLength(2);
+    expect(space.tabs.map((t) => (t.data.kind === 'file' ? t.data.filePath : null))).toEqual([
+      '/repo/src/A.java',
+      '/repo/src/B.java',
     ]);
-    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(
-      `${WorkspaceSession.of('p1', null).key}:/repo/src/B.java`,
-    );
+    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(space.tabs[1].id);
   });
 });
 

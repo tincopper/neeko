@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react';
 
 import { useNotificationStore } from '@/shared/store/notificationStore';
 
+import type { RenamePathRequest } from '../types';
+
 /** 内联新建输入态：目标目录（'' = 根）+ 类型 */
 interface CreatingState {
   dirPath: string;
@@ -18,7 +20,7 @@ interface RenamingState {
 interface UseFileInlineEditParams {
   onCreateFile?: (dirPath: string, name: string) => Promise<void> | void;
   onCreateDirectory?: (dirPath: string, name: string) => Promise<void> | void;
-  onRenamePath?: (path: string, newName: string) => Promise<void> | void;
+  onRenamePath?: (request: RenamePathRequest) => Promise<void> | void;
   /** 重命名成功后同步选中节点到新路径（签名与 `handleSelectNode` 一致，便于直接复用） */
   onRenamed: (path: string, isDir: boolean) => void;
   /** 在目录内新建前展开它（展开态 + 内容就绪，输入行才有位置可插） */
@@ -98,7 +100,9 @@ export function useFileInlineEdit({
     }
     setRenaming(null);
     try {
-      await onRenamePath?.(path, name);
+      // `isDir` 随请求一起上抛：目录改名要带走全部后代 file tab（资源迁移范围），
+      // 这个事实只在输入态里有，丢了就只能由上层再 stat 一次猜。
+      await onRenamePath?.({ path, newName: name, isDir });
       // 重命名成功后选中节点更新为新路径（否则选中停留在已不存在的旧路径）
       const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
       onRenamed(parent ? `${parent}/${name}` : name, isDir);

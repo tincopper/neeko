@@ -5,6 +5,7 @@ import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { FileNode, DirTreeResult } from '@/shared/types';
 
+import type { RenamePathRequest } from '../types';
 import { displayHomePath, getParentPath } from '../utils/fileTreeUtils';
 
 import { useDirExpansion } from './useDirExpansion';
@@ -29,7 +30,7 @@ export interface UseFilePanelStateParams {
   onCreateFile?: (dirPath: string, name: string) => Promise<void> | void;
   onCreateDirectory?: (dirPath: string, name: string) => Promise<void> | void;
   onDeletePath?: (path: string, isDir: boolean) => Promise<void> | void;
-  onRenamePath?: (path: string, newName: string) => Promise<void> | void;
+  onRenamePath?: (request: RenamePathRequest) => Promise<void> | void;
 }
 
 /**

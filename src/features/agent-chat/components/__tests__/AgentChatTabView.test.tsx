@@ -779,7 +779,8 @@ describe('AgentChatTabView', () => {
     const [tab] = editorMock.addTab.mock.calls[0];
     expect(tab.scope).toEqual({ kind: 'workspace', session: mkSession('test-project') });
     expect(tab).toMatchObject({
-      id: `${WorkspaceSession.of('test-project', null).key}:/proj/src/auth/session.ts`,
+      // tab 实例 id 是稳定 opaque 身份（不编码路径）
+      id: expect.stringMatching(/^file-tab:/),
       scope: { kind: 'workspace', session: mkSession('test-project') },
       title: 'session.ts',
       data: {
@@ -822,7 +823,7 @@ describe('AgentChatTabView', () => {
         session: WorkspaceSession.of('test-project', '/wt'),
       });
       expect(tab).toMatchObject({
-        id: `${WorkspaceSession.of('test-project', '/wt').key}:/wt/src/auth/session.ts`,
+        id: expect.stringMatching(/^file-tab:/),
         data: {
           kind: 'file',
           filePath: '/wt/src/auth/session.ts',
@@ -841,12 +842,17 @@ describe('AgentChatTabView', () => {
 
   it('read_file 路径已打开时点击只 activateTab 不重复 addTab', async () => {
     await renderView();
+    const existingId = 'file-tab:existing-session-ts';
     editorMock.tabs = {
       [WorkspaceSession.of('test-project', null).key]: {
         tabs: [
           {
-            id: `${WorkspaceSession.of('test-project', null).key}:/proj/src/auth/session.ts`,
-            title: 'session.ts',
+            id: existingId,
+            data: {
+              kind: 'file',
+              filePath: '/proj/src/auth/session.ts',
+              fileName: 'session.ts',
+            },
           },
         ],
       },
@@ -868,7 +874,7 @@ describe('AgentChatTabView', () => {
     await waitFor(() => {
       expect(editorMock.activateTab).toHaveBeenCalledWith(
         WorkspaceSession.of('test-project', null).key,
-        `${WorkspaceSession.of('test-project', null).key}:/proj/src/auth/session.ts`,
+        existingId,
       );
     });
     expect(editorMock.addTab).not.toHaveBeenCalled();

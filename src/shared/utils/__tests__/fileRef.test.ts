@@ -12,6 +12,7 @@ import {
   pathsContainFile,
   relativeToRoot,
   relativeToRootOrNull,
+  rewriteFilePath,
   sameFile,
   sameFileAt,
   sourceIdentityOf,
@@ -501,6 +502,97 @@ describe('pathsContainFile — file-changed 消费侧的唯一判定入口', () 
     expect(pathsContainFile(ROOT, [], ABS)).toBe(false);
     // 仅同名的不同文件不得命中（旧的后缀匹配会误命中）
     expect(pathsContainFile(ROOT, ['/other/repo/docs/main.html'], ABS)).toBe(false);
+  });
+});
+
+describe('rewriteFilePath — 文件资源地址迁移（Rename 的唯一路径重写规则）', () => {
+  const ROOT = '/repo';
+  const FILE_PLAN = { root: ROOT, oldPath: 'src/a.ts', newPath: 'src/b.ts', recursive: false };
+  const DIR_PLAN = { root: ROOT, oldPath: 'src/old', newPath: 'src/new', recursive: true };
+
+  it('单文件：精确命中 → 新路径；相邻路径与同目录其它文件不受影响', () => {
+    expect(rewriteFilePath(FILE_PLAN, '/repo/src/a.ts')).toBe('/repo/src/b.ts');
+    expect(rewriteFilePath(FILE_PLAN, '/repo/src/other.ts')).toBeNull();
+    // 相邻前缀不得命中（`/repo/src/a.ts.bak` / `a.tsx` 是别的文件）
+    expect(rewriteFilePath(FILE_PLAN, '/repo/src/a.ts.bak')).toBeNull();
+    expect(rewriteFilePath(FILE_PLAN, '/repo/src/a.tsx')).toBeNull();
+  });
+
+  it('recursive:false 时目录语义不生效（不命中后代）', () => {
+    const asFile = { root: ROOT, oldPath: 'src/old', newPath: 'src/new', recursive: false };
+    expect(rewriteFilePath(asFile, '/repo/src/old/x.ts')).toBeNull();
+    expect(rewriteFilePath(asFile, '/repo/src/old')).toBe('/repo/src/new');
+  });
+
+  it('目录递归：后代按相对后缀迁移，目录自身同样迁移', () => {
+    expect(rewriteFilePath(DIR_PLAN, '/repo/src/old/x.ts')).toBe('/repo/src/new/x.ts');
+    expect(rewriteFilePath(DIR_PLAN, '/repo/src/old/deep/x.ts')).toBe('/repo/src/new/deep/x.ts');
+    expect(rewriteFilePath(DIR_PLAN, '/repo/src/old')).toBe('/repo/src/new');
+  });
+
+  it('目录递归：相邻前缀不误命中（段边界，而非裸 startsWith）', () => {
+    expect(rewriteFilePath(DIR_PLAN, '/repo/src/older/x.ts')).toBeNull();
+    expect(rewriteFilePath(DIR_PLAN, '/repo/src/old-x/x.ts')).toBeNull();
+    expect(rewriteFilePath(DIR_PLAN, '/other/src/old/x.ts')).toBeNull();
+  });
+
+  it('workspace 根目录改名：命中全部后代，兄弟目录同前缀不命中', () => {
+    const rootPlan = { root: ROOT, oldPath: ROOT, newPath: '/repo-renamed', recursive: true };
+    expect(rewriteFilePath(rootPlan, '/repo/src/a.ts')).toBe('/repo-renamed/src/a.ts');
+    expect(rewriteFilePath(rootPlan, '/repo-other/a.ts')).toBeNull();
+  });
+
+  it('形态保持：相对进相对出、绝对进绝对出', () => {
+    expect(rewriteFilePath(FILE_PLAN, 'src/a.ts')).toBe('src/b.ts');
+    expect(rewriteFilePath(FILE_PLAN, '/repo/src/a.ts')).toBe('/repo/src/b.ts');
+    expect(rewriteFilePath(DIR_PLAN, 'src/old/x.ts')).toBe('src/new/x.ts');
+  });
+
+  it('反斜杠与 Windows 盘符形态：归一后仍命中（输出 canonical 正斜杠）', () => {
+    const winPlan = {
+      root: 'C:\\repo',
+      oldPath: 'src\\a.ts',
+      newPath: 'src\\b.ts',
+      recursive: false,
+    };
+    expect(rewriteFilePath(winPlan, 'C:\\repo\\src\\a.ts')).toBe('C:/repo/src/b.ts');
+    expect(rewriteFilePath(winPlan, 'src\\a.ts')).toBe('src/b.ts');
+    expect(rewriteFilePath(winPlan, 'C:/repo/src/a.ts')).toBe('C:/repo/src/b.ts');
+    expect(rewriteFilePath(winPlan, 'C:/repo/src/a2.ts')).toBeNull();
+  });
+
+  it('虚拟 FileRef（jdt: / dap-source:）不参与文件树 Rename → null', () => {
+    const jdt = 'jdt:/java.base/java/lang/System.java';
+    expect(
+      rewriteFilePath({ root: ROOT, oldPath: jdt, newPath: 'jdt:/x', recursive: false }, jdt),
+    ).toBeNull();
+    const virtual = 'dap-source:/42/Foo.java';
+    expect(
+      rewriteFilePath(
+        { root: ROOT, oldPath: virtual, newPath: 'dap-source:/42/Bar.java', recursive: false },
+        virtual,
+      ),
+    ).toBeNull();
+  });
+
+  it('空路径 / 空基准根无法判定 → null', () => {
+    expect(rewriteFilePath(FILE_PLAN, '')).toBeNull();
+    expect(
+      rewriteFilePath({ root: '', oldPath: '', newPath: 'x', recursive: true }, 'a.ts'),
+    ).toBeNull();
+  });
+
+  it('空地址（untitled）只在空 oldPath 的首次赋址计划下命中（输出 canonical 绝对形态）', () => {
+    // Save As：untitled tab 尚无资源地址（`filePath === ''`），计划也是「空 → 新地址」。
+    expect(
+      rewriteFilePath({ root: ROOT, oldPath: '', newPath: 'notes/x.ts', recursive: false }, ''),
+    ).toBe('/repo/notes/x.ts');
+    // 任何带旧路径的 Rename（文件 / 目录 / 根目录）都不得把未命名 tab 一起搬走。
+    expect(rewriteFilePath(FILE_PLAN, '')).toBeNull();
+    expect(rewriteFilePath(DIR_PLAN, '')).toBeNull();
+    expect(
+      rewriteFilePath({ root: ROOT, oldPath: ROOT, newPath: '/repo2', recursive: true }, ''),
+    ).toBeNull();
   });
 });
 

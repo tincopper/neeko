@@ -18,7 +18,8 @@ import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
 import { getLanguageExtension } from '@/shared/utils/codemirror';
 import { sourceIdentityOf } from '@/shared/utils/fileRef';
-import { getFileName, getTabId } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName } from '@/shared/utils/fileTree';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { useRecentFilesStore } from './store/recentFilesStore';
@@ -39,17 +40,20 @@ export async function openProjectFile(opts: {
     useProjectStore.getState().projects.find((p) => p.id === projectId)?.path ?? '';
   // 一次捕获当前视图单元的值：身份基准、组键、读取地址全部由它派生（零重取、零解析）。
   const workspace = activeWorkspaceSession(projectId);
-  const filePath = sourceIdentityOf(workspace.worktreePath ?? projectPath, rawPath);
+  // 单元根（≡ Rust `WorkspaceRef::root()`）：身份基准、读取地址、FileRef 归一同一基准。
+  const root = workspace.worktreePath ?? projectPath;
+  const filePath = sourceIdentityOf(root, rawPath);
   const tabKey = WorkspaceSession.of(projectId, workspace.worktreePath ?? null).key;
   const store = useEditorStore.getState();
-  const tabId = getTabId(tabKey, filePath);
-  const existing = store.tabs[tabKey]?.tabs.find((t) => t.id === tabId);
+  // 去重判据 = FileRef 身份（相对/绝对/虚拟身份都收敛），不是路径编码的 tab id。
+  const space = store.tabs[tabKey];
+  const existing = space ? findFileTabByPath(space.tabs, root, filePath) : undefined;
 
   useRecentFilesStore.getState().record(projectId, filePath);
 
   if (existing) {
-    store.setNavigateGoal({ tabKey, tabId, line, col });
-    store.activateTab(tabKey, tabId);
+    store.setNavigateGoal({ tabKey, tabId: existing.id, line, col });
+    store.activateTab(tabKey, existing.id);
     return;
   }
 
@@ -58,6 +62,7 @@ export async function openProjectFile(opts: {
   // 「兑现后 reconfigure 重排」。quick-open 语义为 last-write-wins，屏障后不做许可复检。
   await getLanguageExtension(filePath);
   const content = await readFileContent(workspace, filePath);
+  const tabId = createFileTabId();
   const newTab: Tab = {
     id: tabId,
     scope: { kind: 'workspace', session: workspace },

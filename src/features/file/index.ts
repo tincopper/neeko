@@ -4,6 +4,7 @@ export type {
   FileTab,
   FileChangedEvent,
   FileTreeChangedEvent,
+  RenamePathRequest,
 } from './types';
 export { DEFAULT_TREE_DEPTH } from './types';
 export { default as FilesPanel } from './components/FilesPanel';

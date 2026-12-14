@@ -2,8 +2,6 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { getTabId } from '@/shared/utils/fileTree';
-
 import { useHierarchyCursorStore } from '../../../store/hierarchyCursorStore';
 import { hierarchyCursorProjection } from '../hierarchyCursorProjection';
 import { hierarchyGlyph } from '../hierarchyLabels';
@@ -200,11 +198,11 @@ describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
   });
 
   it('同 workspace 的两个文件 tab（不同 tab.id）也不得串扰', () => {
-    // 归属键必须唯一标识**编辑器**：`tab.id`（`getTabId(tabKey, filePath)`）就是那个键，
-    // 同一项目的每个文件 tab 各自一个 —— 只按 workspace tabKey 归属时，关闭隐藏 tab
-    // 仍会清掉活动编辑器的提示。
-    const keyA = getTabId('p1', '/repo/file-a.ts');
-    const keyB = getTabId('p1', '/repo/file-b.ts');
+    // 归属键必须唯一标识**编辑器**：`tab.id`（稳定 opaque 实例身份，与文件路径无关）
+    // 就是那个键，同一项目的每个文件 tab 各自一个 —— 只按 workspace tabKey 归属时，
+    // 关闭隐藏 tab 仍会清掉活动编辑器的提示。
+    const keyA = 'file-tab:a';
+    const keyB = 'file-tab:b';
     const activeKey = keyB;
     const viewA = makeView({ projectionKey: keyA, isActive: () => activeKey === keyA });
     const viewB = makeView({ projectionKey: keyB, isActive: () => activeKey === keyB });

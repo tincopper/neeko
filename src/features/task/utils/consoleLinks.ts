@@ -19,7 +19,8 @@ import { useEditorStore } from '@/shared/store/editorStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
-import { getFileName, getTabId } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName } from '@/shared/utils/fileTree';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { revealInFileManager, readFileContent } from '../../file/api/fileApi';
@@ -104,6 +105,7 @@ function createFilePathLinkProvider(term: Terminal): ILinkProvider {
 
 async function openFileInEditor(
   fullPath: string,
+  projectPath: string,
   projId: string,
   line?: number,
   col?: number,
@@ -112,18 +114,24 @@ async function openFileInEditor(
   // （跨 await 不再二次读 store —— 中途切单元会让「记录的地址 ≠ 读取的地址」）。
   const workspace = activeWorkspaceSession(projId as ProjectId);
   const tabKey = WorkspaceSession.of(workspace.projectId, workspace.worktreePath ?? null).key;
-  const tabId = getTabId(tabKey, fullPath);
-  const existing = useEditorStore.getState().tabs[tabKey];
-  if (existing?.tabs.some((t) => t.id === tabId)) {
-    useEditorStore.getState().activateTab(tabKey, tabId);
+  // 去重判据 = FileRef 身份（相对/绝对同形收敛），不是路径编码的 tab id。
+  const space = useEditorStore.getState().tabs[tabKey];
+  const existing = space
+    ? findFileTabByPath(space.tabs, workspace.worktreePath ?? projectPath, fullPath)
+    : undefined;
+  if (existing) {
+    useEditorStore.getState().activateTab(tabKey, existing.id);
     if (line !== undefined) {
-      useEditorStore.getState().setNavigateGoal({ tabKey, tabId, line, col: col ?? 0 });
+      useEditorStore
+        .getState()
+        .setNavigateGoal({ tabKey, tabId: existing.id, line, col: col ?? 0 });
     }
     return;
   }
 
   try {
     const content = await readFileContent(workspace, fullPath);
+    const tabId = createFileTabId();
     const newTab: Tab = {
       id: tabId,
       scope: { kind: 'workspace', session: workspace },
@@ -204,7 +212,7 @@ export function setupConsoleLinks(term: Terminal, options: ConsoleLinkOptions): 
       event.stopPropagation();
       const fullPath = canonicalFsPath(projectPath, fileMatch.fullPath);
       if (event.metaKey || event.ctrlKey) {
-        void openFileInEditor(fullPath, projectId, fileMatch.line, fileMatch.col);
+        void openFileInEditor(fullPath, projectPath, projectId, fileMatch.line, fileMatch.col);
       } else {
         void revealInFileManager(fullPath).catch((err) => {
           console.error(`[ConsoleLinks] Failed to reveal file '${fullPath}':`, err);

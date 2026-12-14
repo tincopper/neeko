@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { EditorSplitLayout, Tab } from '@/shared/types';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
-import type { ComposerDocJson } from '@/shared/types/tab';
+import type { ComposerDocJson, FileTabData } from '@/shared/types/tab';
 import { tabSpaceKeyOf } from '@/shared/utils/tabIdentity';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -26,6 +26,27 @@ function makeTab(id: string): Tab {
     scope: { kind: 'workspace', session: mkSession('p1') },
     title: id,
     data: { kind: 'file', filePath: id, fileName: id, content: '', isDirty: false },
+  };
+}
+
+/**
+ * 带真实路径的 file tab：`title` / `fileName` 由路径推导（与 `openFile` 的构造一致），
+ * 供资源地址迁移断言使用。`filePath: ''` 表示 untitled（尚无资源地址）。
+ */
+function makeFileTab(id: string, filePath: string, overrides: Partial<FileTabData> = {}): Tab {
+  const fileName = filePath.split('/').pop() || 'Untitled-1';
+  return {
+    id,
+    scope: { kind: 'workspace', session: mkSession('p1') },
+    title: fileName,
+    data: {
+      kind: 'file',
+      filePath,
+      fileName,
+      content: { path: filePath, content: '', size: 0, is_binary: false },
+      isDirty: false,
+      ...overrides,
+    },
   };
 }
 
@@ -729,7 +750,15 @@ describe('editorStore.addTab — targetGroup 指定落组（pane 内 + 创建跟
   });
 });
 
-describe('editorStore.renameTab — Save As 身份迁移（改 id 保持一致性）', () => {
+describe('editorStore.migrateFileTabPaths — 文件资源地址迁移（Rename / Save As 的唯一写入口）', () => {
+  const ROOT = '/repo';
+  const plan = (oldPath: string, newPath: string, recursive = false) => ({
+    root: ROOT,
+    oldPath,
+    newPath,
+    recursive,
+  });
+
   beforeEach(() => {
     useEditorStore.setState({
       tabs: {},
@@ -737,42 +766,173 @@ describe('editorStore.renameTab — Save As 身份迁移（改 id 保持一致�
     });
   });
 
-  it('改 id 并保持 order / 双组 / pinned / 激活一致', () => {
-    const layout = splitLayout(['u1', 'A'], ['B'], 'u1', 'B');
-    layout.pinnedTabIds = ['A'];
-    layout.pinnedActiveTabId = 'A';
-    seedState(layout, [makeTab('u1'), makeTab('A'), makeTab('B')]);
+  it('单文件迁移：title / fileName / filePath 更新，tab.id、布局与内容字段全部原样', () => {
+    const layout = splitLayout(['A', 'B'], [], 'A', 'A');
+    layout.pinnedTabIds = ['B'];
+    layout.pinnedActiveTabId = 'B';
+    const dirtyA = makeFileTab('A', '/repo/src/a.ts', {
+      content: { path: '/repo/src/a.ts', content: 'edited', size: 6, is_binary: false },
+      savedContent: 'on disk',
+      contentRevision: 3,
+      isDirty: true,
+      externallyModified: true,
+    });
+    const untouchedB = makeFileTab('B', '/repo/src/other.ts');
+    seedState(layout, [dirtyA, untouchedB]);
+    const layoutBefore = useEditorStore.getState().editorLayout;
 
-    useEditorStore.getState().renameTab(SPACE, 'u1', 'p1:/repo/x.ts');
+    const result = useEditorStore
+      .getState()
+      .migrateFileTabPaths(SPACE, plan('src/a.ts', 'src/b.ts'));
 
+    expect(result).toEqual({ ok: true, migrated: 1 });
     const s = useEditorStore.getState();
-    expect(s.tabs[SPACE].tabs.map((t) => t.id)).toEqual(['p1:/repo/x.ts', 'A', 'B']);
-    const l = s.editorLayout[SPACE];
-    expect(l.groups.left.tabIds).toEqual(['p1:/repo/x.ts', 'A']);
-    expect(l.groups.left.activeTabId).toBe('p1:/repo/x.ts');
-    expect(l.groups.right.tabIds).toEqual(['B']);
-    expect(l.pinnedTabIds).toEqual(['A']);
-    expect(l.pinnedActiveTabId).toBe('A');
+    const [a, b] = s.tabs[SPACE]!.tabs;
+    // 稳定实例身份 + 展示字段（id 不再编码路径，改名不动 id）
+    expect(a.id).toBe('A');
+    expect(a.title).toBe('b.ts');
+    expect(a.data).toMatchObject({
+      kind: 'file',
+      filePath: '/repo/src/b.ts',
+      fileName: 'b.ts',
+    });
+    // 缓冲区 / 脏 / 基线 / revision / 外部修改标记一律保留
+    expect(a.data).toMatchObject({
+      content: { path: '/repo/src/a.ts', content: 'edited', size: 6, is_binary: false },
+      savedContent: 'on disk',
+      contentRevision: 3,
+      isDirty: true,
+      externallyModified: true,
+    });
+    // 未受影响的 tab 引用不变；布局（含 pinned）一字不动（id 是布局身份）
+    expect(b).toBe(untouchedB);
+    expect(s.editorLayout).toBe(layoutBefore);
   });
 
-  it('目标 id 已被占用 → 拒绝（无变化）', () => {
-    seedState(splitLayout(['u1', 'A'], [], 'u1', 'u1'), [makeTab('u1'), makeTab('A')]);
+  it('目录迁移：后代按相对后缀迁移，目录外 / 相邻前缀 / 虚拟 FileRef 不命中', () => {
+    const tabs = [
+      makeFileTab('A', '/repo/src/old/a.ts'),
+      makeFileTab('B', '/repo/src/old/deep/b.ts'),
+      makeFileTab('C', '/repo/src/older/c.ts'),
+      makeFileTab('D', '/repo/app.ts'),
+      makeFileTab('J', 'jdt:/java.base/java/lang/System.java'),
+    ];
+    seedState(splitLayout(['A', 'B', 'C', 'D', 'J'], [], 'A', 'A'), tabs);
 
-    useEditorStore.getState().renameTab(SPACE, 'u1', 'A');
+    const result = useEditorStore
+      .getState()
+      .migrateFileTabPaths(SPACE, plan('src/old', 'src/new', true));
 
-    const s = useEditorStore.getState();
-    expect(s.tabs[SPACE].tabs.map((t) => t.id)).toEqual(['u1', 'A']);
-    expect(s.editorLayout[SPACE].groups.left.activeTabId).toBe('u1');
+    expect(result).toEqual({ ok: true, migrated: 2 });
+    const paths = useEditorStore
+      .getState()
+      .tabs[SPACE]!.tabs.map((t) => (t.data.kind === 'file' ? t.data.filePath : null));
+    expect(paths).toEqual([
+      '/repo/src/new/a.ts',
+      '/repo/src/new/deep/b.ts',
+      '/repo/src/older/c.ts',
+      '/repo/app.ts',
+      'jdt:/java.base/java/lang/System.java',
+    ]);
   });
 
-  it('old id 不存在 → 无变化', () => {
-    seedState(splitLayout(['A'], [], 'A', 'A'), [makeTab('A')]);
+  it('recursive:false（文件 Rename）不搬同名目录后代', () => {
+    seedState(splitLayout(['A'], [], 'A', 'A'), [makeFileTab('A', '/repo/src/old/a.ts')]);
 
-    useEditorStore.getState().renameTab(SPACE, 'missing', 'X');
+    const result = useEditorStore.getState().migrateFileTabPaths(SPACE, plan('src/old', 'src/new'));
 
+    expect(result).toEqual({ ok: true, migrated: 0 });
+  });
+
+  it('目标地址已被另一 tab 占用 → 整次失败且 tab / 布局一字不动（无半迁移）', () => {
+    const a = makeFileTab('A', '/repo/src/a.ts', { isDirty: true });
+    const b = makeFileTab('B', '/repo/src/b.ts');
+    seedState(splitLayout(['A', 'B'], [], 'A', 'A'), [a, b]);
+    const tabsBefore = useEditorStore.getState().tabs;
+    const layoutBefore = useEditorStore.getState().editorLayout;
+
+    const result = useEditorStore
+      .getState()
+      .migrateFileTabPaths(SPACE, plan('src/a.ts', 'src/b.ts'));
+
+    expect(result).toEqual({ ok: false, reason: 'conflict' });
     const s = useEditorStore.getState();
-    expect(s.tabs[SPACE].tabs.map((t) => t.id)).toEqual(['A']);
-    expect(s.editorLayout[SPACE].groups.left.activeTabId).toBe('A');
+    expect(s.tabs).toBe(tabsBefore);
+    expect(s.editorLayout).toBe(layoutBefore);
+    expect(s.tabs[SPACE]!.tabs[0]).toBe(a);
+    expect(s.tabs[SPACE]!.tabs[0].title).toBe('a.ts');
+    expect(s.tabs[SPACE]!.tabs[0].data).toMatchObject({
+      filePath: '/repo/src/a.ts',
+      fileName: 'a.ts',
+      isDirty: true,
+    });
+    expect(s.tabs[SPACE]!.tabs[1]).toBe(b);
+  });
+
+  it('未知 tab 空间 → no-space，状态不变', () => {
+    seedState(splitLayout(['A'], [], 'A', 'A'), [makeFileTab('A', '/repo/src/a.ts')]);
+    const tabsBefore = useEditorStore.getState().tabs;
+
+    const result = useEditorStore
+      .getState()
+      .migrateFileTabPaths('no-such-space', plan('src/a.ts', 'src/b.ts'));
+
+    expect(result).toEqual({ ok: false, reason: 'no-space' });
+    expect(useEditorStore.getState().tabs).toBe(tabsBefore);
+  });
+
+  it('无受影响 tab → migrated: 0 且不产生新 state 对象（避免无意义通知）', () => {
+    seedState(splitLayout(['A'], [], 'A', 'A'), [makeFileTab('A', '/repo/src/a.ts')]);
+    const tabsBefore = useEditorStore.getState().tabs;
+
+    const result = useEditorStore
+      .getState()
+      .migrateFileTabPaths(SPACE, plan('src/ghost.ts', 'src/b.ts'));
+
+    expect(result).toEqual({ ok: true, migrated: 0 });
+    expect(useEditorStore.getState().tabs).toBe(tabsBefore);
+  });
+
+  it('untitled（空地址）首次赋址：`assignTabId` 点名目标，其它 untitled 一字不动', () => {
+    const untitled2 = makeFileTab('u2', '', { isUntitled: true, untitledName: 'Untitled-2' });
+    seedState(splitLayout(['u1', 'u2'], [], 'u1', 'u1'), [
+      makeFileTab('u1', '', { isUntitled: true, untitledName: 'Untitled-1' }),
+      untitled2,
+    ]);
+
+    const result = useEditorStore
+      .getState()
+      .migrateFileTabPaths(SPACE, plan('', '/repo/notes/Untitled-1.ts'), { assignTabId: 'u1' });
+
+    expect(result).toEqual({ ok: true, migrated: 1 });
+    const [u1, u2] = useEditorStore.getState().tabs[SPACE]!.tabs;
+    expect(u1.id).toBe('u1');
+    expect(u1.title).toBe('Untitled-1.ts');
+    expect(u1.data).toMatchObject({
+      filePath: '/repo/notes/Untitled-1.ts',
+      fileName: 'Untitled-1.ts',
+      isUntitled: true,
+    });
+    // 另一个 untitled tab 没被点名：引用与字段一字不动（不会因「空地址相同」被误迁）
+    expect(u2).toBe(untitled2);
+    expect(u2.data).toMatchObject({ filePath: '' });
+  });
+
+  it('untitled（空地址）不被普通文件 / 目录 Rename 计划命中（即使点名了也不命中）', () => {
+    seedState(splitLayout(['u1'], [], 'u1', 'u1'), [
+      makeFileTab('u1', '', { isUntitled: true, untitledName: 'Untitled-1' }),
+    ]);
+
+    expect(
+      useEditorStore.getState().migrateFileTabPaths(SPACE, plan(ROOT, '/repo2', true)),
+    ).toEqual({ ok: true, migrated: 0 });
+    // 带旧路径的计划与「点名赋址」不能叠用：空地址的旧地址不是这个计划里的路径
+    expect(
+      useEditorStore
+        .getState()
+        .migrateFileTabPaths(SPACE, plan(ROOT, '/repo2', true), { assignTabId: 'u1' }),
+    ).toEqual({ ok: true, migrated: 0 });
+    expect(useEditorStore.getState().tabs[SPACE]!.tabs[0].data).toMatchObject({ filePath: '' });
   });
 });
 
@@ -1296,14 +1456,24 @@ describe('editorStore.dockTab — 原子停靠（G1 单值 surface）', () => {
     expect(layout.groups.left.activeTabId).toBe('A');
   });
 
-  it('renameTab：停靠 tab 改 id 时 docked 组与前台同步迁移', () => {
+  it('migrateFileTabPaths：停靠 tab 迁移资源地址时 docked 组与前台不变（id 是布局身份）', () => {
     seedThree();
     useEditorStore.getState().dockTab(SPACE, 'B', 'right');
 
-    useEditorStore.getState().renameTab(SPACE, 'B', 'B2');
+    useEditorStore.getState().migrateFileTabPaths(SPACE, {
+      root: '/repo',
+      oldPath: 'B',
+      newPath: '/repo/b2.ts',
+      recursive: false,
+    });
 
     const layout = useEditorStore.getState().editorLayout[SPACE]!;
-    expect(layout.docked.right).toEqual({ tabIds: ['B2'], activeTabId: 'B2' });
+    expect(layout.docked.right).toEqual({ tabIds: ['B'], activeTabId: 'B' });
+    expect(useEditorStore.getState().tabs[SPACE]!.tabs.map((t) => t.id)).toEqual(['A', 'B', 'C']);
+    // 形态保持：相对进相对出（tab 存的是相对路径，迁移后仍为相对）
+    expect(useEditorStore.getState().tabs[SPACE]!.tabs[1].data).toMatchObject({
+      filePath: 'b2.ts',
+    });
   });
 
   it('pinTab：停靠 tab 被 pin 时先从 docked 组剔除（不改 G1 单值 surface）', () => {

@@ -265,7 +265,7 @@ describe('FileEditor 组合冒烟（装配接线）', () => {
     expect(mocks.activationParams?.isActive).toBe(true);
   });
 
-  it('投影归属键 = tab 身份（getTabId 已内嵌 tabKey，不再叠前缀）', () => {
+  it('投影归属键 = 稳定 tab 实例 id（不叠 tabKey 前缀，也不编码路径）', () => {
     renderEditor();
     expect(mocks.activationParams?.projectionKey).toBe(TAB_ID);
   });

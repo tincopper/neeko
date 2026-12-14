@@ -37,7 +37,7 @@ rAF 兑现一次、清槽与成败无关。三个竞态窗口全部源于「用�
 interface NavigateGoal {
   seq: number;      // 自增事件键：取代判定 + 兑现回调货币性检查
   tabKey: string;   // resolveTabKey 产物（与 tab 同一事实源，红线 12）
-  tabId: string;    // getTabId 产物
+  tabId: string;    // 稳定 tab 实例 id（`createFileTabId()` 产物；不编码文件路径）
   line: number;     // 1-based
   col: number;      // 0-based
 }

@@ -7,7 +7,8 @@ import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { Tab } from '@/shared/types';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
-import { getFileName, getTabId } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName } from '@/shared/utils/fileTree';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { revealInFileManager, readFileContent } from '../../file/api/fileApi';
@@ -70,7 +71,15 @@ function createFilePathLinkProvider(term: Terminal, options: FilePathLinkOptions
           text: match[0],
           activate: (event: MouseEvent) => {
             if (event.metaKey || event.ctrlKey) {
-              openFileInEditor(fullPath, tabKey, workspace, showToast, lineNum, colNum);
+              openFileInEditor(
+                fullPath,
+                projectPath,
+                tabKey,
+                workspace,
+                showToast,
+                lineNum,
+                colNum,
+              );
             } else {
               revealInFileManager(fullPath).catch((err) => {
                 console.error(`[TerminalLinks] Failed to reveal file '${fullPath}':`, err);
@@ -87,20 +96,22 @@ function createFilePathLinkProvider(term: Terminal, options: FilePathLinkOptions
 
 async function openFileInEditor(
   fullPath: string,
+  projectPath: string,
   tabKey: string,
   workspace: WorkspaceSession,
   showToast?: (message: string, type?: 'info' | 'error') => void,
   line?: number,
   col?: number,
 ): Promise<void> {
-  const tabId = getTabId(tabKey, fullPath);
-  const existing = useEditorStore.getState().tabs[tabKey];
-  if (existing?.tabs.some((t) => t.id === tabId)) {
-    useEditorStore.getState().activateTab(tabKey, tabId);
+  // 去重判据 = FileRef 身份（`projectPath` 已是本 pane 的单元根，与 fullPath 的归一基准同源）。
+  const space = useEditorStore.getState().tabs[tabKey];
+  const existing = space ? findFileTabByPath(space.tabs, projectPath, fullPath) : undefined;
+  if (existing) {
+    useEditorStore.getState().activateTab(tabKey, existing.id);
     if (line !== undefined) {
       useEditorStore.getState().setNavigateGoal({
         tabKey,
-        tabId,
+        tabId: existing.id,
         line,
         col: col ?? 0,
       });
@@ -110,6 +121,7 @@ async function openFileInEditor(
 
   try {
     const content = await readFileContent(workspace, fullPath);
+    const tabId = createFileTabId();
     const newTab: Tab = {
       id: tabId,
       scope: { kind: 'workspace', session: workspace },

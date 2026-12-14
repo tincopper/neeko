@@ -7,6 +7,7 @@
 //!                 │
 //!                 ├─→ launch            (启动/重跑/语言编排：plan → 建会话 → 挂断点)
 //!                 ├─→ breakpoints::service (断点全链路：IPC → 内存 → 磁盘 → 适配器)
+//!                 │        └─→ breakpoints::migration (改名后的 file key 路径迁移规则)
 //!                 ├─→ source_translation (身份翻译 + 外部源码授权，无状态)
 //!                 └─→ sessions::registry (会话所有权 / stop / list)
 //!                            │
@@ -57,4 +58,5 @@ mod testing;
 pub mod transport;
 pub mod types;
 
+pub use breakpoints::{breakpoint_key, BreakpointPathMigration};
 pub use manager::DapManager;

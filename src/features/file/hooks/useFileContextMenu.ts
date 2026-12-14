@@ -16,6 +16,7 @@ import {
 import type { FileNode } from '@/shared/types';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
 
+import type { RenamePathRequest } from '../types';
 import { getParentPath } from '../utils/fileTreeUtils';
 
 interface UseFileContextMenuParams {
@@ -28,7 +29,7 @@ interface UseFileContextMenuParams {
   onCreateFile?: (dirPath: string, name: string) => Promise<void> | void;
   onCreateDirectory?: (dirPath: string, name: string) => Promise<void> | void;
   onDeletePath?: (path: string, isDir: boolean) => Promise<void> | void;
-  onRenamePath?: (path: string, newName: string) => Promise<void> | void;
+  onRenamePath?: (request: RenamePathRequest) => Promise<void> | void;
   /** 进入「新建」内联输入（目标目录 + 类型） */
   startCreating: (dirPath: string, kind: 'file' | 'dir') => void;
   /** 进入「重命名」内联输入 */

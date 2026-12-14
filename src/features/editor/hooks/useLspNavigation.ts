@@ -21,7 +21,8 @@ import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { FileTab, Tab } from '@/shared/types';
 import { getLanguageExtension, preloadLanguageExtension } from '@/shared/utils/codemirror';
 import { fileRefFromLspUri, fileRefFromTabPath, sameFile } from '@/shared/utils/fileRef';
-import { getFileName, getTabId } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName } from '@/shared/utils/fileTree';
 import { isJdtDisplayPath, isJdtUri, jdtDisplayPath, tabLspDocumentUri } from '@/shared/utils/jdt';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -115,8 +116,13 @@ export function useLspNavigation({
 
       // Cross-file – warm language pack before mounting so CM configures once
       const langWarm = getLanguageExtension(targetPath);
-      const targetTabId = getTabId(tKey, targetPath);
-      const existing = useEditorStore.getState().tabs[tKey];
+      // 去重判据 = FileRef 身份（`projPath` 与本函数同文件判定用的基准同一个）：
+      // 命中既有 tab 就沿用它的稳定 id，不重新铸造（布局/React key 都引用它）。
+      const targetSpace = useEditorStore.getState().tabs[tKey];
+      const existing = targetSpace
+        ? findFileTabByPath(targetSpace.tabs, projPath, targetPath)
+        : undefined;
+      const targetTabId = existing?.id ?? createFileTabId();
       const goalSeq = useEditorStore.getState().setNavigateGoal({
         tabKey: tKey,
         tabId: targetTabId,
@@ -124,7 +130,7 @@ export function useLspNavigation({
         col: targetChar,
       });
 
-      if (existing?.tabs.some((t) => t.id === targetTabId)) {
+      if (existing) {
         // Ensure language cache is warm even for existing tabs (cheap if cached)
         void langWarm;
         useEditorStore.getState().activateTab(tKey, targetTabId);

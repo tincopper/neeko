@@ -59,8 +59,6 @@ vi.mock('../api/debugApi', async (importOriginal) => ({
 const PROJECT = '/repo';
 const A_PATH = `${PROJECT}/src/A.java`;
 const B_PATH = `${PROJECT}/src/B.java`;
-const A_TAB = `${WorkspaceSession.of('p1', null).key}:${A_PATH}`;
-const B_TAB = `${WorkspaceSession.of('p1', null).key}:${B_PATH}`;
 
 function content(path: string, body = 'x'): FileContent {
   return { path, content: body, size: body.length, is_binary: false };
@@ -94,7 +92,14 @@ function openTabIds(): string[] {
   );
 }
 
-/** 已打开 file tab 的 `data.filePath`（= tab 身份；FileEditor 由它算 absFilePath）。 */
+/** 按文件资源身份取已打开 file tab 的**实例 id**（id 是 opaque 稳定身份，不编码路径）。 */
+function openTabIdOf(filePath: string): string | undefined {
+  return (useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]?.tabs ?? []).find(
+    (t) => t.data.kind === 'file' && t.data.filePath === filePath,
+  )?.id;
+}
+
+/** 已打开 file tab 的 `data.filePath`（= 文件资源身份；FileEditor 由它算 absFilePath）。 */
 function openTabPaths(): string[] {
   return (useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]?.tabs ?? [])
     .filter((t) => t.data.kind === 'file')
@@ -196,7 +201,7 @@ describe('停点跳转链交错（issue #13 症状）', () => {
     // 停点2 → B（立即完成）
     dapStackTrace.mockResolvedValue([frame(2, B_PATH, 20)]);
     await useDebugStore.getState().refreshStackAndVars();
-    expect(activeTabId()).toBe(B_TAB);
+    expect(activeTabId()).toBe(openTabIdOf(B_PATH));
 
     // A 的内容此刻才到 —— 它属于已被取代的停点
     slowRead.resolve(content(A_PATH));
@@ -205,8 +210,8 @@ describe('停点跳转链交错（issue #13 症状）', () => {
     // 只 `await firstRun` 会在迟到链真正执行 addTab 之前抢先断言 —— 那是「假绿」。
     await flushMicrotasks();
 
-    expect(activeTabId()).toBe(B_TAB);
-    expect(openTabIds()).not.toContain(A_TAB);
+    expect(activeTabId()).toBe(openTabIdOf(B_PATH));
+    expect(openTabPaths()).not.toContain(A_PATH);
     // 停点路径不得写跳转目标：跳转由 location 派生链承担（旧机制此刻会写 A 的旧目标）。
     expect(useEditorStore.getState().navigateGoal).toBeNull();
   });
@@ -217,13 +222,13 @@ describe('停点跳转链交错（issue #13 症状）', () => {
 
     dapStackTrace.mockResolvedValue([frame(1, A_PATH, 10)]);
     await useDebugStore.getState().refreshStackAndVars();
-    expect(activeTabId()).toBe(A_TAB);
+    expect(activeTabId()).toBe(openTabIdOf(A_PATH));
 
     dapStackTrace.mockResolvedValue([frame(2, B_PATH, 20)]);
     await useDebugStore.getState().refreshStackAndVars();
 
-    expect(openTabIds()).toEqual([A_TAB, B_TAB]);
-    expect(activeTabId()).toBe(B_TAB);
+    expect(openTabPaths()).toEqual([A_PATH, B_PATH]);
+    expect(activeTabId()).toBe(openTabIdOf(B_PATH));
   });
 
   it('[T3-cursor] 交错结束后光标落在最新停点，迟到方视图回到初始位置', async () => {
@@ -277,8 +282,11 @@ describe('停点跳转链交错（issue #13 症状）', () => {
 
     const { location } = selectedRecord() ?? ({} as never);
     expect(location).toEqual({ identity: A_PATH, line: 10, column: 0 });
-    // 位置身份就是 tab 身份：不存在「同一份源码两种身份」的分叉。
-    expect(openTabIds()).toEqual([`${WorkspaceSession.of('p1', null).key}:${location!.identity}`]);
+    // 位置身份与 tab 的文件资源身份一致：不存在「同一份源码两种身份」的分叉。
+    // tab.id 是稳定的 opaque 实例身份，不再从 identity 派生。
+    expect(openTabPaths()).toEqual([location!.identity]);
+    expect(openTabIds()).toHaveLength(1);
+    expect(openTabIds()[0]).toMatch(/^file-tab:/);
   });
 
   /**
@@ -318,13 +326,13 @@ describe('停点跳转链交错（issue #13 症状）', () => {
     useDebugStore.getState().selectSession('s-test');
     await flushMicrotasks();
     await flushMicrotasks();
-    expect(activeTabId()).toBe(A_TAB);
+    expect(activeTabId()).toBe(openTabIdOf(A_PATH));
 
     // 再切 main 会话 → 打开 B（旧实现此处什么都不做，tab 仍停在 A）
     useDebugStore.getState().selectSession('s-main');
     await flushMicrotasks();
     await flushMicrotasks();
-    expect(activeTabId()).toBe(B_TAB);
+    expect(activeTabId()).toBe(openTabIdOf(B_PATH));
 
     // 无帧 = 无停点：光标不得被伪造到第 1 行以外的任何位置，也不写跳转目标。
     expect(selectedRecord()?.location ?? null).toBeNull();

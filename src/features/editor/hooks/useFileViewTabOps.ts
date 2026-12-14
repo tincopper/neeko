@@ -11,7 +11,8 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { FileContent, Tab } from '@/shared/types';
 import { clearViewSnapshot, clearAllForTabKey } from '@/shared/utils/editorViewState';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
-import { getFileName, getTabId, isFileTab } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName, isFileTab } from '@/shared/utils/fileTree';
 import { dropScrollMemoryForOwner } from '@/shared/utils/scrollMemory';
 import { requireTabWorkspaceSession } from '@/shared/utils/tabIdentity';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
@@ -48,12 +49,15 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
       // 身份基准与读取地址同源：worktree 激活用 worktree 根，否则项目根。
       const identityRoot = worktreePath ?? projectPath;
       const filePath = canonicalFsPath(identityRoot, rawPath);
-      const tabId = getTabId(tk, filePath);
 
-      // If tab already exists, re-read content from disk and activate
+      // 已打开判定走 FileRef 身份（相对/绝对同形收敛），不按路径编码猜 tab id：
+      // tab.id 是稳定实例身份，与文件路径无关（见 fileTabIdentity）。
       const existing = useEditorStore.getState().tabs[tk];
-      const existingTab = existing?.tabs.find((t) => t.id === tabId);
+      const existingTab = existing
+        ? findFileTabByPath(existing.tabs, identityRoot, filePath)
+        : undefined;
       if (existingTab) {
+        const tabId = existingTab.id;
         if (existingTab.data.kind === 'file') {
           try {
             const newContent = await readFileContent(ws, filePath);
@@ -84,6 +88,7 @@ export function useFileViewTabOps({ tabKeyRef, workspaceRef, setError }: UseFile
       // Load file content — 不触碰文件树 loading 状态（树加载由 store.loadDir 独立治理）
       setError(null);
       try {
+        const tabId = createFileTabId();
         // 地址对象（单元根）：Local / WSL / Remote 同一后端命令，按 ExecTarget 路由。
         const content: FileContent = await readFileContent(ws, filePath);
 

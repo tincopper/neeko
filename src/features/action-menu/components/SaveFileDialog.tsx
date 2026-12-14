@@ -130,7 +130,6 @@ const SaveFileDialog: React.FC = () => {
         // Save As 根 = 该单元的工作树根（与 saveNewFile 的 Workspace 寻址同源）
         saveRoot: activeCheckoutPath ?? activeProject.path,
         relPath,
-        filename: fn,
         content: request.content,
         closeAfterSave: request.closeAfterSave,
       });

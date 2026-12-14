@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "FileRef identity, stable tab/layout source-of-truth, and single path ownership contracts"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "Non-controlled editor buffer, flush, snapshot, and external write lifecycle"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "File opening and tab deduplication patterns"}
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "Breakpoint path identity and migration domain contract"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "Thin Tauri command boundary and error contract"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "Blocking file I/O and async resource migration constraints"}
