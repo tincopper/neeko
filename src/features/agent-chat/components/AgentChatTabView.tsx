@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useScrollbarCompensation } from '@/shared/hooks/useScrollbarCompensation';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -117,8 +117,21 @@ export default function AgentChatTabView({
   // 回合指示器数据源（时长 + 活动工具）：从 turnStream 的 ref 账本派生。
   const working = useWorkingStatus(streaming, turnStartRef, turnToolsRef);
 
-  // 消息流自动跟随滚动（refs + 保护窗的纯滚动关注点，见该 hook）。
-  const { chatEndRef, chatScrollRef } = useChatAutoFollow(messages.length);
+  // 消息流自动跟随滚动（纯滚动关注点，见该 hook）。
+  //
+  // 信号 = 条数 + 各消息文本长度之和：流式输出是**往同一条消息里追加**，条数不变；
+  // 只按条数跟随会让增量输出期间滚动条完全不动（2026-12-14 实测）。
+  const contentSignal = useMemo(
+    () =>
+      messages.reduce(
+        (total, message) =>
+          total +
+          message.blocks.reduce((sum, block) => sum + ('text' in block ? block.text.length : 0), 0),
+        0,
+      ),
+    [messages],
+  );
+  const { chatEndRef, chatScrollRef } = useChatAutoFollow(contentSignal, streaming);
   // 经典滚动条只占右侧：按实测占位减右内边（.wa-chat 的 padding 是基线）
   useScrollbarCompensation(chatScrollRef);
 

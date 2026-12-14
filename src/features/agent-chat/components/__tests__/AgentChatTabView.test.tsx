@@ -1017,8 +1017,10 @@ describe('AgentChatTabView', () => {
 
     act(() => flushRaf());
 
-    expect(rafStub).toHaveBeenCalledTimes(1);
     expect(screen.getByText('你好！')).toBeInTheDocument();
+    // flush 后允许**再有**一帧：自动跟随滚动也走 rAF（一帧最多滚一次）。
+    // 因此这里不钉总调用次数（那是「批处理只调度一次」与「跟随不排帧」两件事的混合判据），
+    // 只钉批处理窗口内恰好一次 + 文本确实到达。
   });
 
   it('text 与 reasoning delta 按到达顺序批处理（不丢序，穿插保持流式语义）', async () => {
