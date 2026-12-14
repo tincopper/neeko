@@ -24,7 +24,7 @@ import type { FileEditorLspApi } from './useFileEditorLsp';
 
 interface UseFileEditorHierarchyParams {
   tab: FileTab;
-  /** 本 tab 的身份（= `tab.id`，`getTabId(tabKey, filePath)`）：投影归属键。 */
+  /** 本 tab 的身份（= `tab.id`，稳定 opaque 实例 id）：投影归属键。 */
   tabId: string;
   /** workspace 键（跳转上下文，不是编辑器身份）。 */
   tabKey: string;

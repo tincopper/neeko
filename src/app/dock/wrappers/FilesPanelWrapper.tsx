@@ -3,6 +3,7 @@ import React, { useCallback } from 'react';
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
 import { useFileActionsContext } from '@/features/editor';
 import { FilesPanel, useFileTreeSync, useLocateFileInTree } from '@/features/file';
+import type { RenamePathRequest } from '@/features/file';
 import {
   createDirectory,
   createNewFile,
@@ -12,13 +13,16 @@ import {
 } from '@/features/file/api/fileApi';
 import { refreshWorkspaceStatus } from '@/features/git/utils/gitStatus';
 import { useActiveProject } from '@/features/project';
+import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useAppContext } from '@/shared/contexts';
 import { isViewVisible, panelView } from '@/shared/dock';
 import { useDockStore } from '@/shared/store/dockStore';
+import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore, selectEntries } from '@/shared/store/projectStore';
 import { activeWorkspaceSession, useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import { filePathToFileUrl, openHtmlInBrowserPanel } from '@/shared/utils/browserUtils';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
+import { findFileTabByPath } from '@/shared/utils/fileTabIdentity';
 
 /** 视图身份（ViewKey 只允许由 `shared/dock/viewKey` 铸造，模块级以便 selector 引用稳定）。 */
 const FILES_VIEW = panelView('files');
@@ -138,13 +142,60 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
   );
 
   const handleRenamePath = useCallback(
-    async (path: string, newName: string) => {
+    async (request: RenamePathRequest) => {
       if (!treeProjectId) return;
-      await renamePath(activeWorkspaceSession(treeProjectId), path, newName);
+      const { path, newName, isDir } = request;
+
+      // 目标地址（同目录内改名）只服务前端**身份预检**，不参与后端语义：后端以文件系统
+      // 事实判定「目标存在即冲突」（VS Code 语义，不覆盖）。
+      const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      const targetPath = parent ? `${parent}/${newName}` : newName;
+
+      // ① 身份预检（防御性，不是另一套用户语义）：目标 FileRef 已作为 tab 打开时，迁移会
+      //    造出「同一文件两条 tab」。判定只走 `findFileTabByPath`（红线 12），不比字符串。
+      //    目录改名的目标是一个目录，不可能是 file tab 地址；其后代冲突由 store 的
+      //    FileRef 预检在写入前整体拒绝（不产生半迁移）。
+      if (!isDir && tabKey && fileRootPath) {
+        const openTabs = useEditorStore.getState().tabs[tabKey]?.tabs ?? [];
+        if (findFileTabByPath(openTabs, fileRootPath, targetPath)) {
+          throw new Error(`"${newName}" is already open in the editor. Choose a different name.`);
+        }
+      }
+
+      // ② 后端：文件系统改名 + DAP 断点路径迁移（一次 IPC）。失败（目标存在 = Conflict、
+      //    源不存在 = NotFound）时后端什么都没改 —— 下面两步一律不执行。
+      const result = await renamePath(activeWorkspaceSession(treeProjectId), path, newName);
+
+      // ③ 文件**资源地址**迁移（唯一原语）：只改 filePath / fileName / title。
+      //    tab 实例 id 与布局引用不动 —— 它们才是 React key、视图快照与回写登记的键，
+      //    改 id 会卸载重建非受控编辑器（丢未保存文本 / 选区 / 滚动）。
+      //    迁移范围取后端回报的 `was_dir`（文件系统事实），而不是前端猜的类型。
+      if (tabKey && fileRootPath) {
+        const migration = useEditorStore.getState().migrateFileTabPaths(tabKey, {
+          root: fileRootPath,
+          oldPath: result.old_path,
+          newPath: result.new_path,
+          recursive: result.was_dir,
+        });
+        if (!migration.ok) {
+          // 磁盘已改名，前端却无法迁移：不静默吞掉（tab 会继续指向不存在的旧路径），
+          // 抛给内联编辑的 catch 弹通知，给出「重开文件」的明确指引。
+          throw new Error(
+            migration.reason === 'conflict'
+              ? `Renamed to "${newName}", but that file is already open in the editor. Reopen it.`
+              : `Renamed to "${newName}", but the editor tabs could not be updated. Reopen it.`,
+          );
+        }
+      }
+
+      // ④ 断点 projection 重新读取：debug store 是断点快照的**唯一**写入口，
+      //    不在此手写 breakpoint map（否则就是第二份迁移逻辑）。
+      await useDebugStore.getState().loadBreakpoints(treeProjectId);
+
       handleRefresh();
       if (workspaceKey) void refreshWorkspaceStatus(workspaceKey);
     },
-    [treeProjectId, handleRefresh, workspaceKey],
+    [treeProjectId, tabKey, fileRootPath, handleRefresh, workspaceKey],
   );
 
   return (

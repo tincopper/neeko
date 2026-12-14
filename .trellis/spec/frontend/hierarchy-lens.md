@@ -125,11 +125,13 @@ lens 用 `useLspImplementation.findBackground`（通用 `lspRequest`），**不�
 - 数据来自 `hierarchyOverlayField` 的**按光标行投影**（`hierarchyCursorProjection`），
   **零额外请求**；写入 `editor/store/hierarchyCursorStore`（editor 域公开读面，跨 feature
   只允许导 `store/`）。
-- **状态按编辑器归属，归属键 = file tab 的 `tab.id`**（`getTabId(tabKey, filePath)`，唯一
-  产出点）：`FileViewer` 保留所有 file tab 的编辑器（非活动 tab 只是 `display:none`），
+- **状态按编辑器归属，归属键 = file tab 的 `tab.id`**（opaque 稳定实例 id，`createFileTabId()`
+  唯一铸造点）：`FileViewer` 保留所有 file tab 的编辑器（非活动 tab 只是 `display:none`），
   它们照样收 dispatch。这是 **view 实例键**，不是文件身份（文件身份见 `FileRef`）；
   不要再用 workspace `tabKey`（同一项目的每个文件 tab 都共享它，按它归属等于没归属），
-  也不要再叠 `tabKey|` 前缀（`getTabId` 已内嵌 tabKey —— 那只是给同一个身份造第二个名字）。
+  也不要再叠 `tabKey|` 前缀（那只是给同一个身份造第二个名字）。
+  **tab.id 不编码路径**：文件 Rename 只迁移 `FileRef` 资源地址，投影键因此天然稳定
+  （详见 `state-management.md`「文件 Rename 与稳定 tab 实例」）。
   写入规则：
   - `setEntry(key, entry)` 覆盖（写条目即认领）；
   - `setActivate(key, fn)` / `clear(key)` **只在 `state.projectionKey === key` 时改投影**

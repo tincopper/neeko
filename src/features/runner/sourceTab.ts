@@ -12,8 +12,7 @@ import {
 } from '@/shared/store/navigationHistoryStore';
 import { Tab } from '@/shared/types';
 import { getLanguageExtension } from '@/shared/utils/codemirror';
-import { sameFileAt } from '@/shared/utils/fileRef';
-import { getTabId, isFileTab } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import type { SourceOpenRequest } from './sourceOpen';
@@ -73,10 +72,9 @@ export async function ensureSourceTab(
   const store = useEditorStore.getState();
   // 复用查找走**身份比较**：tab 存的形态可能与本次身份不同形（历史 / 会话恢复的 tab），
   // 字符串等值会漏判并再开一个 tab（同文件两份 tab → 断点/黄线/跳转各认一个）。
-  // 用 `sameFileAt(projectRoot, …)`：相对形态也要归一到同一身份（空 root 做不到）。
-  const existing = (store.tabs[tabKey]?.tabs ?? [])
-    .filter(isFileTab)
-    .find((t) => sameFileAt(projectRoot, identity, t.data.filePath));
+  // 归一基准是 `projectRoot`：相对形态也要归一到同一身份（空 root 做不到）。
+  const space = store.tabs[tabKey];
+  const existing = space ? findFileTabByPath(space.tabs, projectRoot, identity) : undefined;
 
   const line1 = Math.max(1, line);
   const col = Math.max(0, column);
@@ -103,7 +101,7 @@ export async function ensureSourceTab(
   }
 
   const fresh = useEditorStore.getState();
-  const tabId = getTabId(tabKey, identity);
+  const tabId = createFileTabId();
   const newTab: Tab = {
     id: tabId,
     scope: { kind: 'workspace', session: workspace },

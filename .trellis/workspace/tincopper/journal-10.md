@@ -1816,3 +1816,25 @@ Add current-line Git blame to the editor with a transport-aware read path, hide 
 ### Next Steps
 
 - Manual verification in pnpm tauri dev (restart required for the new command)
+
+
+## Session 563: Rename an open file without losing the tab
+<!-- trellis-session: v=2 fp=d047320a5290933a -->
+
+**Date**: 2026-12-14
+**Task**: Rename an open file without losing the tab
+**Branch**: `fix/opened-file-rename-tab-identity`
+
+### Summary
+
+Root cause: getTabId(tabKey, filePath) encoded the path into tab.id, so a file rename was implemented as a tab-id migration and rebuilt the uncontrolled CodeMirror. Split the identities: tab.id is now opaque and stable (createFileTabId), file resource identity is (WorkspaceSession, FileRef). findFileTabByPath became the single dedup entry; getTabId and renameTab deleted. editorStore.migrateFileTabPaths atomically rewrites filePath/fileName/title in one set, aborting on FileRef conflict. useEditorViewSnapshot now separates resource re-binding from view unmount, so a rename no longer clears editorViewRef. Backend rename follows VS Code: existing target is Conflict (symlink_metadata / test -e + -L), never overwrite. app/file_rename.rs does filesystem rename plus breakpoint path migration in one IPC call, pre-flighting breakpoints before touching disk. Verification: 9189 frontend tests, 3802 Rust tests, clippy -D warnings, 46 guards. Left open: real-machine manual verification across Local/WSL/Remote; found but out of scope: file_write.rs WSL/Remote uses bare format! instead of join_remote_path.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a4d67868` | fix(editor): keep open tabs in sync when a file is renamed |
+
+### Status
+
+[OK] **Completed**

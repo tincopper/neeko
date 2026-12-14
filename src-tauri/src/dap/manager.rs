@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::adapter::LanguageBackend;
 use super::backends::BackendRegistry;
 use super::breakpoints::service as breakpoint_service;
-use super::breakpoints::BreakpointStore;
+use super::breakpoints::{BreakpointPathMigration, BreakpointStore};
 use super::context::DapContext;
 use super::events::DapEventSink;
 use super::launch;
@@ -116,6 +116,31 @@ impl DapManager {
         muted: bool,
     ) -> Result<(), AppError> {
         breakpoint_service::set_breakpoints_muted(&self.context(state), project_id, muted).await
+    }
+
+    /// 断点路径迁移的**预检**：装载磁盘断点（迁移必须建在完整内存真相上）。
+    ///
+    /// 由组合根在文件系统 Rename **之前**调用（见 [`crate::app::file_rename`]）；
+    /// 装载失败必须在那时暴露，而不是改完盘才发现断点没跟着搬。
+    pub async fn preflight_breakpoint_migration(
+        &self,
+        state: &AppStateWrapper,
+        project_id: &str,
+    ) -> Result<(), AppError> {
+        breakpoint_service::preflight_path_migration(&self.context(state), project_id).await
+    }
+
+    /// 断点路径迁移（文件 / 目录改名后由组合根调用）：内存 → 磁盘 → 活动会话。
+    ///
+    /// 返回搬运的断点行数（`0` = 该路径没有断点，未做任何写入）。
+    /// 部分失败契约见 [`breakpoint_service::migrate_paths`]。
+    pub async fn migrate_breakpoint_paths(
+        &self,
+        state: &AppStateWrapper,
+        project_id: &str,
+        plan: &BreakpointPathMigration,
+    ) -> Result<usize, AppError> {
+        breakpoint_service::migrate_paths(&self.context(state), project_id, plan).await
     }
 
     /// Stop a DAP session by session_id.

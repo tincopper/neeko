@@ -92,6 +92,32 @@ commitSavedContent(tabKey, tabId, saved);
 **消费 `content.content` 前的自检**：这是实时文本吗？如果是，读 EditorView；如果是「允许滞后一个
 防抖周期的展示 / 基线」，用快照。切换预览 / 翻译前先 `flushEditor(view)`。
 
+## 资源身份重绑 ≠ 视图卸载（2026-12-14）
+
+> 任务：`12-14-opened-file-rename-tab-identity`。
+> 前提：file tab 的 `tab.id` 已是**稳定 opaque 实例 id**（不编码路径），文件 Rename 只改 `data.filePath`。
+
+`useEditorViewSnapshot` 的卸载兜底曾把 `absFilePath` 放进依赖：Rename 后 cleanup 会执行
+`editorViewRef.current = null` + 注销 insert port，而 `handleCreateEditor` 不会重跑（React key 未变、视图没重挂）
+⇒ 编辑器引用被**永久清空**，保存 / LSP / 快照全失效。
+
+因此必须拆成**两个生命周期**：
+
+| 生命周期 | 依赖 | 行为 |
+| --- | --- | --- |
+| 资源身份重绑 | `projectId` / `absFilePath` | 同一个 view 从旧 `FileRef` identity 注销、登记到新 identity。**不**清 ref、**不**注销 insert port、**不**写快照 |
+| 视图实例卸载 | `tabKey` / `tabId` | 存快照 → 按**当前**登记 identity 注销 → 注销 insert port → 清 ref → 复位闩锁 |
+
+「当前登记 identity」只能从 ref 读（cleanup 闭包捕获旧 `absFilePath` 会注销错身份 → 新身份泄漏）。
+`handleCreateEditor` 登记前若已有上一次登记，先摘掉再登记（预览切回源码时同一 hook 实例只持一份登记）。
+
+**判据**：路径变化后 `editorViewRef.current` 仍是同一 `EditorView`；旧 identity 在 `editorViews`
+注册表消失、新 identity 指向同一 view；快照槽位仍是同一 `(tabKey, tabId)`。
+护栏：`hooks/__tests__/useEditorViewSnapshot.rebind.test.ts`。
+
+其余按 path 依赖的编辑器资源（LSP / Git change / blame / hierarchy / AI action / 断点）只需
+「旧身份 release + 新身份 acquire」，不碰视图生命周期 —— 逐项确认记录在该任务的 implement 回报里。
+
 ## IME 组字边界（composition / 2026-12-12）
 
 > 任务：`12-12-editor-chinese-ime-lag/12-12-editor-ime-local-barrier`。

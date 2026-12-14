@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Verify FileRef and tab identity invariants"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "Verify editor buffer and view lifecycle preservation"}
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "Verify breakpoint path migration semantics"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "Verify backend command/service boundaries"}

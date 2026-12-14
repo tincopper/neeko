@@ -57,10 +57,13 @@ function makeUntitledTab(id: string, overrides: Partial<FileTabData> = {}): Tab 
     title: id,
     data: {
       kind: 'file',
-      filePath: id,
+      // 生产构造点（createUntitledFileTab）：untitled tab **尚无资源地址**。
+      filePath: '',
       fileName: id,
-      content: { path: id, content: 'hello', size: 5, is_binary: false },
+      content: { path: '', content: 'hello', size: 5, is_binary: false },
       isDirty: true,
+      isUntitled: true,
+      untitledName: id,
       ...overrides,
     },
   };
@@ -104,12 +107,8 @@ describe('SaveFileDialog closeAfterSave', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
-      // Save As 是身份迁移：tab.id 同步改为 getTabId(tabKey, canonical path)，
-      // 关闭清理也以新 id 触发（旧实现只改 filePath 不改 id —— 身份脱钩 bug）。
-      expect(closeEditorTabMock).toHaveBeenCalledWith(
-        WorkspaceSession.of('p1', null).key,
-        `${WorkspaceSession.of('p1', null).key}:/repo/notes/Untitled-1.ts`,
-      );
+      // 稳定 tab id：Save As 只迁移资源地址，不换 tab 实例身份 —— 关闭也按同一个 id 触发。
+      expect(closeEditorTabMock).toHaveBeenCalledWith(WorkspaceSession.of('p1', null).key, 'u1');
     });
     expect(saveNewFileMock).toHaveBeenCalledWith(
       { projectId: 'p1', worktreePath: null },
@@ -117,24 +116,15 @@ describe('SaveFileDialog closeAfterSave', () => {
       'Untitled-1',
       'hello',
     );
-    // 关闭确认链路：保存成功 → 迁移到 canonical id 后按新 id 关闭，旧/新 id 均不残留
-    expect(
-      useEditorStore
-        .getState()
-        .tabs[
-          WorkspaceSession.of('p1', null).key
-        ]!.tabs.some((t) => t.id === `${WorkspaceSession.of('p1', null).key}:/repo/notes/Untitled-1.ts`),
-    ).toBe(false);
-    expect(
-      useEditorStore
-        .getState()
-        .tabs[WorkspaceSession.of('p1', null).key]!.tabs.some((t) => t.id === 'u1'),
-    ).toBe(false);
+    // 关闭确认链路：保存成功 → 按同一个 id 关闭，不残留任何 tab
+    expect(useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]!.tabs).toHaveLength(
+      0,
+    );
     // 对话框请求已消费
     expect(useSaveAsStore.getState().request).toBeNull();
   });
 
-  it('保存成功但未带 closeAfterSave（Ctrl+S 链路）→ 不关 tab，且 id 已迁移', async () => {
+  it('保存成功但未带 closeAfterSave（Ctrl+S 链路）→ 不关 tab，且地址已迁移到新路径', async () => {
     act(() => {
       useEditorStore.getState().addTab(makeUntitledTab('u1', { untitledName: 'Untitled-1' }));
     });
@@ -147,10 +137,17 @@ describe('SaveFileDialog closeAfterSave', () => {
       expect(useSaveAsStore.getState().request).toBeNull();
     });
     expect(closeEditorTabMock).not.toHaveBeenCalled();
-    // 身份迁移后 tab 保持激活（activateTab 以新 id 命中）
-    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(
-      `${WorkspaceSession.of('p1', null).key}:/repo/notes/Untitled-1.ts`,
-    );
+    // tab 实例身份不变（仍激活同一个 id），资源地址与标题迁到新路径
+    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe('u1');
+    const tab = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]!.tabs[0];
+    expect(tab.id).toBe('u1');
+    expect(tab.title).toBe('Untitled-1.ts');
+    expect(tab.data).toMatchObject({
+      filePath: '/repo/notes/Untitled-1.ts',
+      fileName: 'Untitled-1.ts',
+      isUntitled: false,
+      isDirty: false,
+    });
   });
 
   it('取消 Save As → 不关 tab，请求清除', async () => {
@@ -198,21 +195,16 @@ describe('SaveFileDialog closeAfterSave', () => {
     // 刷新按**Workspace**定址（不是「项目 + 现取的全局镜像」）
     expect(refreshWorkspaceStatusMock).toHaveBeenCalledWith(WorkspaceSession.of('p1', '/wt').key);
     expect(
-      useEditorStore
-        .getState()
-        .tabs[
-          WorkspaceSession.of('p1', null).key
-        ]!.tabs.some((t) => t.id === `${WorkspaceSession.of('p1', null).key}:/wt/notes/Untitled-1.ts`),
-    ).toBe(true);
+      useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]!.tabs[0].data,
+    ).toMatchObject({ filePath: '/wt/notes/Untitled-1.ts' });
   });
 
-  it('Save As 目标路径已在另一 tab 打开（id 冲突）→ 关源 tab、激活既有 tab、不残留脱钩 tab', async () => {
-    // 目标 canonical id 已被既有 tab 占用 → renameTab 必然拒绝迁移；磁盘已被
-    // 新内容覆盖，若仍走 updateTab+renameTab 会残留 id='u1'/filePath='/repo/…'
-    // 的脱钩 tab，且 close/activate 落到错误的既有 tab。
+  it('Save As 目标路径已在另一 tab 打开 → 关源 tab、激活既有 tab、不残留脱钩 tab', async () => {
+    // 目标 FileRef 已被既有 tab 占用 → 资源迁移必然冲突；磁盘已被新内容覆盖，
+    // 若仍强行迁移会残留同一 FileRef 的两条 tab，且 close/activate 落到错误身份。
     act(() => {
       useEditorStore.getState().addTab({
-        id: `${WorkspaceSession.of('p1', null).key}:/repo/notes/Untitled-1.ts`,
+        id: 'file-tab:target',
         scope: { kind: 'workspace', session: mkSession('p1') },
         title: 'Untitled-1.ts',
         data: {
@@ -240,15 +232,13 @@ describe('SaveFileDialog closeAfterSave', () => {
         .tabs[WorkspaceSession.of('p1', null).key]!.tabs.some((t) => t.id === 'u1'),
     ).toBe(false);
     // 既有目标 tab 被激活（非重复新 tab）
-    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe(
-      `${WorkspaceSession.of('p1', null).key}:/repo/notes/Untitled-1.ts`,
-    );
+    expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe('file-tab:target');
     expect(
       useEditorStore
         .getState()
         .tabs[
           WorkspaceSession.of('p1', null).key
-        ]!.tabs.filter((t) => t.id === `${WorkspaceSession.of('p1', null).key}:/repo/notes/Untitled-1.ts`),
+        ]!.tabs.filter((t) => t.data.kind === 'file' && t.data.filePath === '/repo/notes/Untitled-1.ts'),
     ).toHaveLength(1);
     expect(closeEditorTabMock).toHaveBeenCalledWith(WorkspaceSession.of('p1', null).key, 'u1');
   });

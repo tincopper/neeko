@@ -1576,6 +1576,83 @@ useTauriEvent<GitChangedEvent>(GIT_CHANGED_EVENT, (payload) => {
 
 ---
 
+## 场景：文件 Rename 与稳定 tab 实例身份 2026-12-14
+
+### 1. Scope / Trigger
+
+- Trigger：文件树里重命名一个**已经打开**的文件后，编辑器 tab 仍显示旧文件名；进一步发现 tab 身份与文件路径被耦合在同一个字段里。
+- Scope：`shared/utils/fileRef.ts`（`FileRenamePlan` / `rewriteFilePath`）、`shared/utils/fileTabIdentity.ts`、
+  `shared/store/editorStore.ts`（`migrateFileTabPaths`）、全部「打开文件」入口、`app/dock/wrappers/FilesPanelWrapper.tsx`、
+  `app/file_rename.rs`（后端编排）、`dap/breakpoints/migration.rs`。
+
+### 2. 第一性原理：两个身份必须分开
+
+```text
+Tab 实例身份   tab.id               opaque，创建后不变（布局 / React key / 快照 / 回写登记键）
+文件资源身份   (WorkspaceSession, FileRef(filePath))   文件读写 / LSP / Git / 断点
+```
+
+历史实现用 `getTabId(tabKey, filePath)`（`${tabKey}:${filePath}`）同时承担两者，于是「文件改名」被
+实现成「tab id 改名」。代价是结构性的：
+
+- 布局 `tabIds` 必须跟着重写（多一份要维护的映射）；
+- `FileViewer` 用 `tab.id` 当 React key ⇒ 改名即卸载重挂**非受控** CodeMirror，未保存文本 / 选区 / 滚动全丢；
+- 视图快照按 `(tabKey, tabId, variant)` 缓存 ⇒ 改名即换槽；
+- flush 注册、insert port、层级投影全部按 tab id 登记 ⇒ 改名即全失效。
+
+因此 `tab.id` **不得编码路径**，文件 Rename 只迁移资源地址。
+
+### 3. Contracts
+
+1. **稳定 id 铸造点唯一**：`createFileTabId()`（`shared/utils/fileTabIdentity.ts`）。`getTabId` 已删除，
+   生产代码不得再按路径推导 tab id。
+2. **同文件判定唯一**：`findFileTabByPath(tabs, workspaceRoot, filePath)`（内部 `sameFile`）。
+   所有「打开文件」入口（文件树 / quick-open / history / LSP / DAP 源码 / 终端与任务链接 / agent 链接 / Save As）
+   必须先经它去重，命中后用 `existing.id`，不得字符串等值或 `endsWith`。
+3. **Rename 是资源迁移，不是实例迁移**：`editorStore.migrateFileTabPaths(tabKey, plan)` 在**单次 `set`**
+   内只改 `data.filePath` / `data.fileName` / `title`；`tab.id`、`editorLayout`、`content`、`savedContent`、
+   `contentRevision`、`isDirty`、`externallyModified`、`isUntitled`、`readOnly`、`virtualUri` 全部原样。
+   目标 FileRef 与另一条**未受影响** tab 冲突时整次失败且不写任何 tab（原子性）。
+4. **路径重写唯一**：`rewriteFilePath(plan, filePath)`（`fileRef.ts`）。只作用于 fs FileRef（`jdt:` / `dap-source:`
+   返回 null），目录按**路径段边界**匹配（`/src/a` 不命中 `/src/abc`），形态保持（相对进相对出）。
+5. **顺序**：后端 Rename 成功之后才允许迁移 tab。失败时 tab / 断点 / 布局一律保持原状。
+6. **目标存在即冲突**（VS Code 语义）：普通 Rename 不覆盖目标文件或目录，后端 Local / WSL / Remote 三端
+   一致返回 `AppError::Conflict`。前端在调后端前可做 FileRef 预检（目标已作为 tab 打开），那是防御，
+   不是另一套用户语义。
+7. **断点跟着资源走**：后端 `app/file_rename.rs` 在一次 IPC 内完成「文件系统改名 + 断点路径迁移」；
+   断点按行合并（目标 stale 独有行保留，源同一行优先），行号 / `enabled` / 全局 `muted` 不变。
+   前端成功后只经 `useDebugStore.loadBreakpoints(projectId)` 重读快照 —— **禁止**在前端手写 breakpoint map。
+8. **事件边界**：不通过 `file-tree-changed`（只带目录，无 old→new 映射）推断外部 Rename。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 预期 | 错误处理 |
+| --- | --- | --- |
+| 单文件 Rename，tab 已打开 | title / fileName / filePath 更新，tab.id 与 layout 不变 | 无 |
+| 目录 Rename | 后代 tab 按后缀迁移；目录外 tab 不动 | 无 |
+| 目标路径已存在 | 后端 `Conflict`，什么都不改 | 通知要求换名 |
+| 目标已作为 tab 打开（文件不存在） | 前端预检拒绝，不发 IPC | 通知要求换名 |
+| 后端失败 | tab / 断点 / 布局保持原状 | 通知错误 |
+| 迁移时 FileRef 冲突（并发 stale） | 整次迁移失败，不写任何 tab | 抛可读错误（磁盘已改名，指引重开） |
+| 同一文件两种路径形态打开 | 命中同一 tab（`findFileTabByPath`） | 无 |
+
+### 5. Good / Base / Bad
+
+- Good：打开 `a.ts`（脏）→ 改名 `b.ts` → tab 位置 / id / 未保存文本 / 选区不变，标题与保存目标变成 `b.ts`。
+- Base：目标已存在 → 改名失败，两个文件与全部 tab 原样。
+- Bad：改名时换 tab id（布局跟着重写、编辑器重建、断点留在旧路径）—— 本任务消灭的形态。
+
+### 6. Tests Required
+
+- `shared/utils/__tests__/fileRef.test.ts`：`rewriteFilePath` 精确 / 目录递归 / 相邻前缀 / 虚拟 FileRef。
+- `shared/utils/__tests__/fileTabIdentity.test.ts`：稳定 id 形态、按 FileRef 命中（含相对/绝对混用）。
+- `shared/store/__tests__/editorStore.test.ts`：`migrateFileTabPaths` 全字段保持 + 冲突原子失败。
+- `app/dock/wrappers/__tests__/FilesPanelWrapper.rename.test.tsx`：真实接线级（单文件 / 目录 / 脏 tab / 失败零写入 / 目标已打开 / 断点重载）。
+- `editor/hooks/__tests__/useEditorViewSnapshot.rebind.test.ts`：Rename 后视图不重建、identity 重绑。
+- Rust：`path_ops` 目标冲突、`breakpoints::migration` 段边界与按行合并、`app/file_rename` 顺序与失败策略。
+
+---
+
 ## 场景：Tab 身份模型（按 Workspace 值对象寻址）2026-10-10
 
 ### 1. Scope / Trigger
@@ -1669,7 +1746,7 @@ addTab: (tab: Tab, targetGroup?: EditorGroupId | 'pinned') => void; // 内部 ta
    `RemoteProject.id` / `ProjectListItem.id` / 各 DTO `projectId` 全为 `ProjectId`；`ProjectId → string`
    可赋、反向必须经身份边界。**有意的非身份 `projectId: string` 槽位（不得误品牌）**：
    `editorStore` 的 tab 键形参（名 `projectId` 实为 `WorkspaceKey | '__app__'`）、`useTerminalTabs`
-   的键形参、`getTabId`（tab 键）、`getProjectBrowserLabel`（名 formatter）、`onboardingApi` 的
+   的键形参、`getProjectBrowserLabel`（名 formatter）、`onboardingApi` 的
    onboarding 键形参、`WorkspaceSession.of` / `mintWorkspaceKey`（入场 mint）。**注意 `terminalCacheKey`
    相反**：它取**真实 `ProjectId`**（`activeProject.id`）构造本地终端缓存键，属身份槽位。
    裸 string 在此类槽位与身份槽位间流动即违规 —— 原事故（tab 键被当 project 身份）正是这一类。

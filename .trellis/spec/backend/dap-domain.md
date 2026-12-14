@@ -214,6 +214,36 @@ set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
 `launch.rs::launching_a_second_session_does_not_stop_the_first`、
 `sessions/registry.rs::take_only_removes_the_target_session`。
 
+### 2.14 文件 / 目录 Rename 必须与断点路径迁移同一次动作
+
+断点的身份是 `(projectId, filePath)`。文件被改名后，旧路径上的断点集合就变成了**指向不存在
+文件的孤儿**：编辑器按新 `absFilePath` 读不到它们，适配器也不再命中。因此「文件改名」在
+断点域里是**资源地址迁移**，不是可选的清理动作。
+
+| 层 | 职责 | 落点 |
+|---|---|---|
+| 规则（纯函数） | 旧 key → 新 key：精确文件只命中一条，目录按**路径段边界**迁移后代并保留相对后缀（`/src/a` 不得命中 `/src/abc`） | `breakpoints/migration.rs::rewrite_breakpoint_path` |
+| 状态（单锁） | 原子改写 file key；目标 stale 数据**按行合并**（目标独有行保留、源同号行覆盖）；迁移涉及的文件标 `dirty_files`；无命中不写 | `BreakpointStore::migrate_paths` |
+| 编排 | `ensure_loaded` → 写内存 → `persist` 一次 → 逐 session 旧路径下发空集、新路径下发 `effective` | `breakpoints/service.rs::migrate_paths` |
+| 组合根 | 预检 → 文件系统改名 → 断点迁移 | `app/file_rename.rs::rename_with_breakpoints` |
+
+**顺序是硬约束**：预检（`preflight_path_migration` = `ensure_loaded`）必须在**改盘之前**。
+迁移建在内存上，未装载就迁移会把磁盘上的旧 key 覆盖成空（= 断点丢失），而那时文件已经
+搬走了。`breakpoints.json` 坏掉时改名**整体失败**、文件原地不动 —— 这不是苛刻，是「不能
+产出半迁移状态」的唯一实现。
+
+**改盘之后的失败只降级成日志**（`app/file_rename.rs` 的 ④）：文件已在新地址，返回 `Err`
+会让前端把 tab / 断点留在旧路径，比断点未迁移更糟。落盘 / 单 session 下发失败本身已被
+「内存是用户意图、落盘 warn」契约隔离（同 §2.13）。
+
+**普通 Rename 不覆盖目标**（VS Code 语义）：目标存在即 `AppError::Conflict`，Local 用
+`symlink_metadata`（dangling symlink 也算占用）、WSL/Remote 用 `test -e` + `test -L`。
+检查在 `common/file/services/path_ops.rs`，前端预检不能代替它。
+
+**验证点**：`breakpoints/migration.rs` 的段边界用例、`BreakpointStore::migrate_paths_*`
+（合并 / disabled / muted / 无命中 / dirty 不被磁盘复活）、
+`service::migration_pushes_empty_to_old_path_and_effective_to_new`、
+`app/file_rename.rs` 的四条编排用例（含「坏 breakpoints.json 时改名不落盘」）。
 
 ---
 

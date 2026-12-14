@@ -4,7 +4,8 @@ import { readFileContent } from '@/features/file/api/fileApi';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
-import { getFileName, getTabId } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName } from '@/shared/utils/fileTree';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -30,18 +31,21 @@ export function useOpenAgentFile(params: {
     (rawPath: string) => {
       void (async () => {
         const workspace = activeWorkspaceSession(projectId);
-        const filePath = canonicalFsPath(workspace.worktreePath ?? projectPath, rawPath);
+        // 单元根：身份基准、FileRef 归一、读取地址同一基准。
+        const root = workspace.worktreePath ?? projectPath;
+        const filePath = canonicalFsPath(root, rawPath);
         const tabKey = WorkspaceSession.of(projectId, workspace.worktreePath ?? null).key;
-        const tabId = getTabId(tabKey, filePath);
-        const existing = useEditorStore.getState().tabs[tabKey];
-        if (existing?.tabs.some((t) => t.id === tabId)) {
-          useEditorStore.getState().activateTab(tabKey, tabId);
+        // 去重判据 = FileRef 身份（相对/绝对同形收敛），不是路径编码的 tab id。
+        const space = useEditorStore.getState().tabs[tabKey];
+        const existing = space ? findFileTabByPath(space.tabs, root, filePath) : undefined;
+        if (existing) {
+          useEditorStore.getState().activateTab(tabKey, existing.id);
           return;
         }
         try {
           const content = await readFileContent(workspace, filePath);
           useEditorStore.getState().addTab({
-            id: tabId,
+            id: createFileTabId(),
             scope: { kind: 'workspace', session: workspace },
             title: getFileName(filePath),
             data: {

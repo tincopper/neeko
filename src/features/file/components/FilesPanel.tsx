@@ -10,6 +10,7 @@ import { useFilePanelState } from '../hooks/useFilePanelState';
 import { useGitDecorationProjection } from '../hooks/useGitDecorationProjection';
 import { usePanelDeselect } from '../hooks/usePanelDeselect';
 import { useFileStore } from '../store';
+import type { RenamePathRequest } from '../types';
 import { displayHomePath } from '../utils/fileTreeUtils';
 import { compactJavaPackages } from '../utils/javaPackageTree';
 
@@ -52,7 +53,7 @@ interface FilesPanelProps {
   /** 删除文件或目录 */
   onDeletePath?: (path: string, isDir: boolean) => Promise<void> | void;
   /** 重命名文件或目录（同目录内改名） */
-  onRenamePath?: (path: string, newName: string) => Promise<void> | void;
+  onRenamePath?: (request: RenamePathRequest) => Promise<void> | void;
   /** 定位目标：当前激活 file tab 的路径（null 表示无 file tab） */
   locateTargetPath?: string | null;
   /** 当前是否有 file tab 打开（无则按钮置灰） */

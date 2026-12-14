@@ -108,10 +108,10 @@
     },
     "src/shared/utils/fileRef.ts": {
       "counts": {
-        "backslash": 7
+        "backslash": 8
       },
       "kind": "owner",
-      "note": "身份所有者：canonicalFsPath / relativeToRoot / relativeToRootOrNull 在此归一"
+      "note": "身份所有者：canonicalFsPath / relativeToRoot / relativeToRootOrNull / rewriteFilePath 在此归一"
     },
     "src/shared/utils/fileTree.ts": {
       "counts": {

@@ -321,8 +321,31 @@ describe('FilesPanel 文件管理', () => {
     fireEvent.change(input, { target: { value: 'c.ts' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    // 异步 handler resolve 后更新选中节点，需 waitFor 包裹
-    await waitFor(() => expect(onRenamePath).toHaveBeenCalledWith('b.ts', 'c.ts'));
+    // 异步 handler resolve 后更新选中节点，需 waitFor 包裹。
+    // 请求是**结构化**的：`isDir` 必须随行（目录改名要带走全部后代 tab，
+    // 丢失该事实就只能由上层再 stat 一次猜迁移范围）。
+    await waitFor(() =>
+      expect(onRenamePath).toHaveBeenCalledWith({
+        path: 'b.ts',
+        newName: 'c.ts',
+        isDir: false,
+      }),
+    );
+  });
+
+  it('右键 Rename 目录时请求携带 isDir: true', async () => {
+    const onRenamePath = vi.fn().mockResolvedValue(undefined);
+    render(<FilesPanel {...baseProps} onRenamePath={onRenamePath} />);
+
+    fireEvent.contextMenu(screen.getByText('src'));
+    fireEvent.click(screen.getByText('Rename'));
+    const input = screen.getByDisplayValue('src');
+    fireEvent.change(input, { target: { value: 'lib' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() =>
+      expect(onRenamePath).toHaveBeenCalledWith({ path: 'src', newName: 'lib', isDir: true }),
+    );
   });
 
   it('重命名 Esc 取消不调用 onRenamePath', () => {

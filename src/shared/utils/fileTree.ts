@@ -178,11 +178,6 @@ export function flattenFileTreeView(nodes: FileTreeViewNode[]): FlatFileTreeRow[
   return rows;
 }
 
-/** Generate a unique tab ID from project ID and file path */
-export function getTabId(tabKey: string, filePath: string): string {
-  return `${tabKey}:${filePath}`;
-}
-
 /** Extract file name from path */
 export function getFileName(filePath: string): string {
   return filePath.replace(/\\/g, '/').split('/').pop() || filePath;

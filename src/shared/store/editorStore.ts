@@ -24,7 +24,15 @@ import type {
   TabKind,
 } from '@/shared/types/tab';
 import { emitTabActivated } from '@/shared/utils/editorActivity';
+import {
+  fileRefFromTabPath,
+  rewriteFilePath,
+  sameFile,
+  type FileRef,
+  type FileRenamePlan,
+} from '@/shared/utils/fileRef';
 import { savedBaselineOf } from '@/shared/utils/fileTabBaseline';
+import { getFileName } from '@/shared/utils/fileTree';
 import { tabSpaceKeyOf } from '@/shared/utils/tabIdentity';
 import { MAX_TERMINAL_TABS } from '@/shared/utils/terminalTabTitle';
 import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
@@ -480,6 +488,18 @@ export interface NavigateGoalInput {
   col: number;
 }
 
+/**
+ * 文件资源地址迁移的结果。
+ *
+ * - `ok: true` 且 `migrated > 0`：受影响 tab 已一次性迁到新地址；
+ * - `ok: true` 且 `migrated === 0`：没有任何 tab 命中计划（不是错误，也不产生新 state）；
+ * - `conflict`：新地址与另一条 tab 的 FileRef 重合 ⇒ **一个字段都没写**（原子失败）；
+ * - `no-space`：该 tab 空间不存在。
+ */
+export type FileTabMigrationResult =
+  | { ok: true; migrated: number }
+  | { ok: false; reason: 'conflict' | 'no-space' };
+
 interface EditorStoreState {
   tabs: Record<string, ProjectTabs>;
   editorLayout: Record<string, EditorSplitLayout>;
@@ -531,11 +551,30 @@ interface EditorStoreState {
    */
   commitSavedContent: (projectId: string, tabId: string, content: string) => void;
   /**
-   * 重命名 tab 身份（改 id）：Save As 等「身份迁移」场景—— untitled id 迁移到
-   * canonical path id。保持布局双组归属 / pinned / 激活（都是布局内的 id）一致；
-   * 目标 id 已被占用或 old id 不存在时无变化。
+   * **文件资源地址迁移的唯一入口**（文件树 Rename / Save As 共用）。
+   *
+   * Rename 是资源地址迁移，不是 tab 实例迁移（见任务 `12-14-opened-file-rename-tab-identity`）：
+   * 本动作在**单次 `set`** 内把该 tab 空间里受 `plan` 影响的 file tab 改写成新地址，
+   * 同步更新 `filePath` / `fileName` / `title`；`tab.id` 与 `editorLayout` 一字不动
+   * （布局、React key、视图快照都以稳定 tab 实例 id 为身份）。
+   *
+   * 不变量：
+   * - 内容快照 / 脏标记 / 保存基线 / `contentRevision` / 外部修改标记 / untitled 字段全部保留
+   *   —— 改名不重读文件，也不丢未保存编辑；
+   * - 路径改写只经 `fileRef.rewriteFilePath`（段边界 + 形态保持），消费侧不自造归一；
+   * - **冲突预检先于写入**：受影响 tab 的新地址若与另一条 tab 的 FileRef 重合（`sameFile`
+   *   判定，不是字符串比较），整次迁移放弃且不写任何 tab（无半迁移）；
+   * - 无命中 / 无空间时不产生新 state 对象（不触发无意义通知）。
+   *
+   * `options.assignTabId` 是「首次赋址」的显式目标：untitled tab 尚无资源地址（`filePath`
+   * 为空），路径计划无法选中它 —— 而且多条 untitled tab 的空地址彼此不可区分。
+   * 因此 Save As 必须点名目标 tab；它与路径迁移共用同一次 `set` 与同一条改写规则。
    */
-  renameTab: (projectId: string, oldTabId: string, newTabId: string) => void;
+  migrateFileTabPaths: (
+    tabKey: string,
+    plan: FileRenamePlan,
+    options?: { assignTabId?: string },
+  ) => FileTabMigrationResult;
   clearProjectTabs: (projectId: string) => void;
   /**
    * 单元改名：把整个 tab 空间（注册表 + 布局 + tab 自身地址）
@@ -1104,68 +1143,76 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
       });
     }),
 
-  renameTab: (projectId, oldTabId, newTabId) =>
+  migrateFileTabPaths: (tabKey, plan, options) => {
+    let result: FileTabMigrationResult = { ok: false, reason: 'no-space' };
+
     set((state) => {
-      if (oldTabId === newTabId) return state;
-      const existing = state.tabs[projectId];
-      if (!existing) return state;
-      if (!existing.tabs.some((t) => t.id === oldTabId)) return state;
-      // 目标 id 已被其他 tab 占用 → 拒绝（身份必须保持唯一）
-      if (existing.tabs.some((t) => t.id === newTabId)) return state;
+      const existing = state.tabs[tabKey];
+      if (!existing) {
+        result = { ok: false, reason: 'no-space' };
+        return state;
+      }
 
-      const tabs = existing.tabs.map((t) => (t.id === oldTabId ? { ...t, id: newTabId } : t));
+      // 1a. 路径计划命中的 tab → 新地址（未命中的 tab 一个字段都不碰）。
+      //     改写规则唯一：`rewriteFilePath`（段边界 + 形态保持 + 虚拟 FileRef 不参与）。
+      //     空地址 tab 不参与路径匹配：`''` 不是任何文件的地址，计划无法选中它。
+      const rewrites = new Map<string, string>();
+      for (const tab of existing.tabs) {
+        if (tab.data.kind !== 'file' || !tab.data.filePath) continue;
+        const nextPath = rewriteFilePath(plan, tab.data.filePath);
+        if (nextPath === null || nextPath === tab.data.filePath) continue;
+        rewrites.set(tab.id, nextPath);
+      }
 
-      const layout = state.editorLayout[projectId];
-      const newEditorLayout = layout
-        ? {
-            ...state.editorLayout,
-            [projectId]: {
-              ...layout,
-              pinnedTabIds: layout.pinnedTabIds.map((id) => (id === oldTabId ? newTabId : id)),
-              pinnedActiveTabId:
-                layout.pinnedActiveTabId === oldTabId ? newTabId : layout.pinnedActiveTabId,
-              groups: {
-                left: {
-                  tabIds: layout.groups.left.tabIds.map((id) => (id === oldTabId ? newTabId : id)),
-                  activeTabId:
-                    layout.groups.left.activeTabId === oldTabId
-                      ? newTabId
-                      : layout.groups.left.activeTabId,
-                },
-                right: {
-                  tabIds: layout.groups.right.tabIds.map((id) => (id === oldTabId ? newTabId : id)),
-                  activeTabId:
-                    layout.groups.right.activeTabId === oldTabId
-                      ? newTabId
-                      : layout.groups.right.activeTabId,
-                },
-              },
-              // 停靠组同样要迁：id 是布局里的身份，漏一处就会留下幽灵 id（G1/G2）
-              docked: {
-                left: {
-                  tabIds: layout.docked.left.tabIds.map((id) => (id === oldTabId ? newTabId : id)),
-                  activeTabId:
-                    layout.docked.left.activeTabId === oldTabId
-                      ? newTabId
-                      : layout.docked.left.activeTabId,
-                },
-                right: {
-                  tabIds: layout.docked.right.tabIds.map((id) => (id === oldTabId ? newTabId : id)),
-                  activeTabId:
-                    layout.docked.right.activeTabId === oldTabId
-                      ? newTabId
-                      : layout.docked.right.activeTabId,
-                },
-              },
-            },
-          }
-        : state.editorLayout;
+      // 1b. 首次赋址（untitled → Save As）：只有调用方**点名**的无地址 tab 命中 ——
+      //     多条 untitled tab 的空地址彼此不可区分，靠路径计划选目标必然选错 / 撞车。
+      //     计划本身必须声明「无旧地址」（`oldPath` 为空），否则是普通 Rename，不参与赋址。
+      if (options?.assignTabId && !plan.oldPath) {
+        const target = existing.tabs.find((tab) => tab.id === options.assignTabId);
+        if (target?.data.kind === 'file' && !target.data.filePath) {
+          const nextPath = rewriteFilePath(plan, '');
+          if (nextPath !== null) rewrites.set(target.id, nextPath);
+        }
+      }
 
-      return {
-        tabs: { ...state.tabs, [projectId]: { tabs } },
-        editorLayout: newEditorLayout,
-      };
-    }),
+      if (rewrites.size === 0) {
+        result = { ok: true, migrated: 0 };
+        return state;
+      }
+
+      // 2. 冲突预检（写入前全量判定）：新地址不得与「未受影响 tab」或「另一个受影响 tab」
+      //    指向同一文件 —— 否则同一个 FileRef 会被两条 tab 同时代表（重复身份）。
+      //    判定走 `sameFile`：相对/绝对/反斜杠形态在此收敛，不做字符串比较。
+      const claimed: FileRef[] = [];
+      for (const tab of existing.tabs) {
+        if (tab.data.kind !== 'file' || rewrites.has(tab.id)) continue;
+        // 空地址（untitled 尚无资源地址）不占用任何身份。
+        if (!tab.data.filePath) continue;
+        claimed.push(fileRefFromTabPath(plan.root, tab.data.filePath));
+      }
+      for (const nextPath of rewrites.values()) {
+        const nextRef = fileRefFromTabPath(plan.root, nextPath);
+        if (claimed.some((ref) => sameFile(ref, nextRef))) {
+          result = { ok: false, reason: 'conflict' };
+          return state;
+        }
+        claimed.push(nextRef);
+      }
+
+      // 3. 单次提交：只改地址与展示字段，id / 布局 / 内容 / 脏状态 / revision 原样。
+      const tabs = existing.tabs.map((tab) => {
+        const nextPath = rewrites.get(tab.id);
+        if (nextPath === undefined || tab.data.kind !== 'file') return tab;
+        const fileName = getFileName(nextPath);
+        return { ...tab, title: fileName, data: { ...tab.data, filePath: nextPath, fileName } };
+      });
+
+      result = { ok: true, migrated: rewrites.size };
+      return { tabs: { ...state.tabs, [tabKey]: { ...existing, tabs } } };
+    });
+
+    return result;
+  },
 
   clearProjectTabs: (projectId) => {
     const existing = useEditorStore.getState().tabs[projectId];

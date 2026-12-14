@@ -66,7 +66,7 @@ describe('consoleLinks — 文件路径 Ctrl/Cmd+Click 打开编辑器（canonic
     }));
   });
 
-  it('绝对路径 → tab id / data.filePath canonical 存储', async () => {
+  it('绝对路径 → tab 存 canonical filePath，id 为稳定实例身份', async () => {
     const lineText = 'error at /repo/src/main.rs:10:2';
     const { term, container } = makeFakeTerm(lineText);
     setupConsoleLinks(term, { projectPath: '/repo', projectId: 'p1' });
@@ -78,7 +78,7 @@ describe('consoleLinks — 文件路径 Ctrl/Cmd+Click 打开编辑器（canonic
 
     await vi.waitFor(() => {
       const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-      expect(space.tabs[0].id).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/main.rs`);
+      expect(space.tabs[0].id).toMatch(/^file-tab:/);
       expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
         '/repo/src/main.rs',
       );
@@ -105,7 +105,8 @@ describe('consoleLinks — 文件路径 Ctrl/Cmd+Click 打开编辑器（canonic
 
 describe('consoleLinks — worktree 键空间（workspaceKeyOf 派生）', () => {
   const WT_KEY = WorkspaceSession.of('p1', '/repo/.wt/feat').key;
-  const TAB_ID_WT = `${WT_KEY}:/repo/src/main.rs`;
+  /** 稳定 tab 实例 id（opaque，不编码路径）：预置 tab 的既有身份。 */
+  const TAB_ID_WT = 'file-tab:seeded-wt-main-rs';
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -140,15 +141,18 @@ describe('consoleLinks — worktree 键空间（workspaceKeyOf 派生）', () =>
     clickMainRsLink();
 
     await vi.waitFor(() => {
-      // tab 落 worktree 键空间
+      // tab 落 worktree 键空间（id 是稳定实例身份，不编码路径）
       const wt = useEditorStore.getState().tabs[WT_KEY];
-      expect(wt?.tabs[0]?.id).toBe(TAB_ID_WT);
+      expect(wt?.tabs[0]?.id).toMatch(/^file-tab:/);
+      expect(wt?.tabs[0]?.data.kind === 'file' && wt.tabs[0].data.filePath).toBe(
+        '/repo/src/main.rs',
+      );
       // 不污染基础键空间
       expect(useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key]).toBeUndefined();
-      // goal 与 tab 同键空间（键空间自洽，R4）
+      // goal 与 tab 同键空间且指向同一个 tab 实例（键空间自洽，R4）
       expect(useEditorStore.getState().navigateGoal).toMatchObject({
         tabKey: WT_KEY,
-        tabId: TAB_ID_WT,
+        tabId: wt?.tabs[0]?.id,
         line: 10,
         col: 2,
       });
@@ -160,10 +164,13 @@ describe('consoleLinks — worktree 键空间（workspaceKeyOf 派生）', () =>
 
     await vi.waitFor(() => {
       const base = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-      expect(base?.tabs[0]?.id).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/main.rs`);
+      expect(base?.tabs[0]?.id).toMatch(/^file-tab:/);
+      expect(base?.tabs[0]?.data.kind === 'file' && base.tabs[0].data.filePath).toBe(
+        '/repo/src/main.rs',
+      );
       expect(useEditorStore.getState().navigateGoal).toMatchObject({
         tabKey: WorkspaceSession.of('p1', null).key,
-        tabId: `${WorkspaceSession.of('p1', null).key}:/repo/src/main.rs`,
+        tabId: base?.tabs[0]?.id,
         line: 10,
         col: 2,
       });

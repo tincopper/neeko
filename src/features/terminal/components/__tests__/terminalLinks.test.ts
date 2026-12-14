@@ -55,7 +55,7 @@ describe('terminalLinks — 文件路径链接打开编辑器（canonical 构造
     }));
   });
 
-  it('绝对路径 → tab id / data.filePath canonical 存储', async () => {
+  it('绝对路径 → tab 存 canonical filePath，id 为稳定实例身份', async () => {
     const { term, getProvider } = makeFakeTerm('Error at /repo/src/main.rs:10:2');
     setupTerminalLinks(term, {
       projectPath: '/repo',
@@ -72,7 +72,8 @@ describe('terminalLinks — 文件路径链接打开编辑器（canonical 构造
     await links![0].activate({ metaKey: true, button: 0 } as unknown as MouseEvent);
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-    expect(space.tabs[0].id).toBe('p1:/repo/src/main.rs');
+    expect(space.tabs[0].id).toMatch(/^file-tab:/);
+    expect(space.tabs[0].id).not.toContain('/repo/src/main.rs');
     // 地址由 options 携带的**值**给出（不再取点击时的激活视图）
     expect(readFileContentMock).toHaveBeenCalledWith(
       WorkspaceSession.of('p1', null),

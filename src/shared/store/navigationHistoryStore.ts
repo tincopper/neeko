@@ -12,7 +12,8 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceKeyOf } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
 import { preloadLanguageExtension } from '@/shared/utils/codemirror';
-import { getFileName, getTabId } from '@/shared/utils/fileTree';
+import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
+import { getFileName } from '@/shared/utils/fileTree';
 
 import { createNavigationHistory, type NavLocation } from './navigationHistory';
 
@@ -70,9 +71,14 @@ export function captureCurrentNavLocation(): NavLocation | null {
 
 async function restoreLocation(loc: NavLocation): Promise<void> {
   const store = useEditorStore.getState();
-  const tabId = getTabId(loc.tabKey, loc.filePath);
-  const existing = store.tabs[loc.tabKey];
-  const hasTab = existing?.tabs.some((t) => t.id === tabId);
+  // 历史条目存的是 filePath（资源地址），tab 身份要按 FileRef 重新解析：
+  // 期间可能已重命名 / 重启过，路径编码的 id 不再是身份。
+  const projectPath =
+    useProjectStore.getState().projects.find((p) => p.id === loc.projectId)?.path ?? '';
+  const root = loc.workspace.worktreePath ?? projectPath;
+  const space = store.tabs[loc.tabKey];
+  const existing = space ? findFileTabByPath(space.tabs, root, loc.filePath) : undefined;
+  const tabId = existing?.id ?? createFileTabId();
 
   const goalSeq = store.setNavigateGoal({
     tabKey: loc.tabKey,
@@ -81,7 +87,7 @@ async function restoreLocation(loc: NavLocation): Promise<void> {
     col: loc.column,
   });
 
-  if (hasTab) {
+  if (existing) {
     store.activateTab(loc.tabKey, tabId);
     return;
   }

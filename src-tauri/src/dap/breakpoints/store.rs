@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 use super::super::config::LoadedBreakpoints;
 use super::super::types::{BreakpointLine, BreakpointSpec};
 use super::effective::{specs_for_file, LineSet};
+use super::migration::{rewrite_breakpoint_path, BreakpointPathMigration, MigratedBreakpointFile};
 use crate::AppError;
 
 /// 装载状态（单飞）：`Loading` = 已有调用认领了这次读盘。
@@ -178,6 +179,59 @@ impl BreakpointStore {
             file_path.to_string(),
             lines.into_iter().map(|b| (b.line, b.enabled)).collect(),
         );
+    }
+
+    /// 断点 file key 的**路径迁移**（单锁内原子改写）。
+    ///
+    /// 语义：
+    /// - 精确文件只命中一条；目录按路径段边界命中全部后代 —— 规则在
+    ///   [`rewrite_breakpoint_path`]，仓储不重复实现一遍；
+    /// - 行号 / `enabled` 位原样搬运，全局 `muted` 位不动；
+    /// - 目标 key 已有 stale 数据时**按行合并**：目标独有行保留，源同号行覆盖
+    ///   （源路径是用户此刻的意图，不得被陈旧残留改写）；
+    /// - 涉及的文件（旧 key + 新 key）都标进 `dirty_files`：内存是更新的真相，
+    ///   随后 `ensure_loaded` 的磁盘合并不得用旧路径把断点「复活」；
+    /// - 无命中时**不做任何写入**（返回空）。
+    pub async fn migrate_paths(
+        &self,
+        project_id: &str,
+        plan: &BreakpointPathMigration,
+    ) -> Vec<MigratedBreakpointFile> {
+        let mut projects = self.projects.lock().await;
+        let Some(project) = projects.get_mut(project_id) else {
+            return Vec::new();
+        };
+        // 先算全部映射再改表：目标是「先收集后修改」，不能在遍历 `files` 的
+        // 同时改它。
+        let moves: Vec<(String, String)> = project
+            .files
+            .keys()
+            .filter_map(|key| rewrite_breakpoint_path(plan, key).map(|new| (key.clone(), new)))
+            .collect();
+        if moves.is_empty() {
+            return Vec::new();
+        }
+        let mut migrated = Vec::with_capacity(moves.len());
+        for (old_key, new_key) in moves {
+            let Some(source) = project.files.remove(&old_key) else {
+                continue;
+            };
+            project.dirty_files.insert(old_key.clone());
+            project.dirty_files.insert(new_key.clone());
+            let lines = source.len();
+            // 目标独有行保留；源同号行覆盖（`BTreeMap::extend` 的 insert 语义）。
+            project
+                .files
+                .entry(new_key.clone())
+                .or_default()
+                .extend(source);
+            migrated.push(MigratedBreakpointFile {
+                old_path: old_key,
+                new_path: new_key,
+                lines,
+            });
+        }
+        migrated
     }
 
     /// 全局静音位（缺省 = false）。
@@ -381,5 +435,168 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(store.snapshot("p1").await.len(), 2);
+    }
+
+    // ── 路径迁移（文件 / 目录改名）──────────────────────────────────────
+
+    use super::super::migration::BreakpointPathMigration;
+
+    fn plan(old: &str, new: &str, recursive: bool) -> BreakpointPathMigration {
+        BreakpointPathMigration {
+            old_path: old.to_string(),
+            new_path: new.to_string(),
+            recursive,
+        }
+    }
+
+    /// 精确文件迁移：旧 key 消失、新 key 行号不变。
+    #[tokio::test]
+    async fn migrate_paths_moves_exact_file_key() {
+        let store = BreakpointStore::new();
+        store
+            .set_file("p1", "/src/a.ts", vec![line(10, true), line(20, false)])
+            .await;
+
+        let moved = store
+            .migrate_paths("p1", &plan("/src/a.ts", "/src/b.ts", false))
+            .await;
+
+        assert_eq!(moved.len(), 1, "只应迁移一个文件: {moved:?}");
+        assert_eq!(moved[0].old_path, "/src/a.ts");
+        assert_eq!(moved[0].new_path, "/src/b.ts");
+        assert_eq!(moved[0].lines, 2);
+        assert!(
+            store.file_snapshot("p1", "/src/a.ts").await.is_empty(),
+            "旧路径不得保留同一组断点"
+        );
+        let specs = store.file_snapshot("p1", "/src/b.ts").await;
+        assert_eq!(
+            specs
+                .iter()
+                .map(|s| (s.line, s.enabled))
+                .collect::<Vec<_>>(),
+            vec![(10, true), (20, false)],
+            "行号与 enabled 位必须原样保留"
+        );
+    }
+
+    /// 目录迁移：后代按段边界迁移，相邻前缀不受影响，全局 muted 位不动。
+    #[tokio::test]
+    async fn migrate_paths_moves_directory_descendants_only() {
+        let store = BreakpointStore::new();
+        store
+            .set_file("p1", "/src/pkg/a.ts", vec![line(1, true)])
+            .await;
+        store
+            .set_file("p1", "/src/pkg/sub/b.ts", vec![line(2, true)])
+            .await;
+        store
+            .set_file("p1", "/src/pkgx/c.ts", vec![line(3, true)])
+            .await;
+        store.set_muted("p1", true).await;
+
+        let mut moved = store
+            .migrate_paths("p1", &plan("/src/pkg", "/src/lib", true))
+            .await;
+        moved.sort_by(|a, b| a.old_path.cmp(&b.old_path));
+
+        assert_eq!(
+            moved
+                .iter()
+                .map(|m| (m.old_path.as_str(), m.new_path.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("/src/pkg/a.ts", "/src/lib/a.ts"),
+                ("/src/pkg/sub/b.ts", "/src/lib/sub/b.ts"),
+            ],
+            "目录迁移必须保留相对后缀且不命中相邻前缀"
+        );
+        assert!(
+            !store.file_snapshot("p1", "/src/pkgx/c.ts").await.is_empty(),
+            "`/src/pkgx` 不得被 `/src/pkg` 命中"
+        );
+        assert!(store.muted("p1").await, "全局 muted 位不得被迁移改写");
+    }
+
+    /// 目标 key 已有 stale 数据：按行合并，目标独有行保留，源同号行覆盖（源优先）。
+    ///
+    /// 变异验证：把 `target.extend(source)` 改成 `or_insert` 语义（源不覆盖）⇒
+    /// 第 10 行的 `enabled` 断言变红。
+    #[tokio::test]
+    async fn migrate_paths_merges_stale_target_rows_source_wins() {
+        let store = BreakpointStore::new();
+        // 源：10 禁用、20 启用
+        store
+            .set_file("p1", "/src/a.ts", vec![line(10, false), line(20, true)])
+            .await;
+        // 目标：10 启用（陈旧残留）、30 启用（目标独有）
+        store
+            .set_file("p1", "/src/b.ts", vec![line(10, true), line(30, true)])
+            .await;
+
+        let moved = store
+            .migrate_paths("p1", &plan("/src/a.ts", "/src/b.ts", false))
+            .await;
+
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].lines, 2, "只数源集合搬运的行");
+        assert_eq!(
+            store
+                .file_snapshot("p1", "/src/b.ts")
+                .await
+                .iter()
+                .map(|s| (s.line, s.enabled))
+                .collect::<Vec<_>>(),
+            vec![(10, false), (20, true), (30, true)],
+            "目标独有行保留、源同号行覆盖（源意图优先）"
+        );
+    }
+
+    /// 无命中 → 不做任何写入（返回空，快照不变）。
+    #[tokio::test]
+    async fn migrate_paths_is_noop_without_hits() {
+        let store = BreakpointStore::new();
+        store
+            .set_file("p1", "/src/other.ts", vec![line(5, true)])
+            .await;
+
+        let moved = store
+            .migrate_paths("p1", &plan("/src/a.ts", "/src/b.ts", false))
+            .await;
+
+        assert!(moved.is_empty());
+        assert_eq!(store.snapshot("p1").await.len(), 1);
+        // 未知项目同样静默（不凭空建项目槽）。
+        assert!(store
+            .migrate_paths("missing", &plan("/src/a.ts", "/src/b.ts", false))
+            .await
+            .is_empty());
+    }
+
+    /// 迁移涉及的文件必须标进 `dirty_files`：随后 `ensure_loaded` 的磁盘合并
+    /// 不得用旧路径把断点「复活」（= 一份断点两个地址）。
+    ///
+    /// 变异验证：删掉 `dirty_files.insert` ⇒ 磁盘的 `/src/a.ts` 会被并回内存，本用例红。
+    #[tokio::test]
+    async fn migrate_paths_marks_dirty_so_disk_merge_cannot_resurrect_old_key() {
+        let store = BreakpointStore::new();
+        store
+            .set_file("p1", "/src/a.ts", vec![line(10, true)])
+            .await;
+        store
+            .migrate_paths("p1", &plan("/src/a.ts", "/src/b.ts", false))
+            .await;
+
+        // 磁盘上的快照还是迁移前的（旧路径）。
+        store
+            .ensure_loaded("p1", async || Ok(loaded(&[("/src/a.ts", 10, true)], false)))
+            .await
+            .expect("load");
+
+        assert!(
+            store.file_snapshot("p1", "/src/a.ts").await.is_empty(),
+            "磁盘旧路径不得把断点复活"
+        );
+        assert_eq!(store.file_snapshot("p1", "/src/b.ts").await.len(), 1);
     }
 }

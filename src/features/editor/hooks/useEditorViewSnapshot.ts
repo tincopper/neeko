@@ -63,6 +63,14 @@ export function useEditorViewSnapshot({
   consumeOnViewCreate,
 }: UseEditorViewSnapshotParams) {
   const editorRestoredRef = useRef(false);
+  /**
+   * 当前 EditorView 在 `editorViews` 注册表里登记的身份（FileRef 字符串，取不到为 null）。
+   *
+   * 必须用 ref 持有而不是从 props 重算：① 文件 Rename 后卸载必须注销**新**身份
+   * （闭包里的旧 `absFilePath` 会漏注销 → 注册表持有已销毁的视图）；② 重绑 / 重复
+   * 创建视图时要知道「上一次登记的是谁」，否则引用计数会膨胀。
+   */
+  const registeredIdentityRef = useRef<string | null>(null);
 
   /** 文件 reload 后标记为未恢复，允许下一次 onCreateEditor 重放快照逻辑 */
   const resetEditorRestored = useCallback(() => {
@@ -111,7 +119,13 @@ export function useEditorViewSnapshot({
       editorViewRef.current = view;
       // 登记到全局注册表：跨面板的编辑（codeAction / workspace/applyEdit）要按
       // document uri 找回这个视图。项目根取自项目对象，不在本处推导。
+      //
+      // 同一实例重建视图（预览切回源码等）时先摘掉上一次登记：本 hook 对「当前视图」
+      // 只持有一份登记，否则引用计数只增不减，注册表永远摘不掉旧视图。
       const viewIdentity = editorIdentityOfTab(tab.workspace.projectId, absFilePath);
+      const previousIdentity = registeredIdentityRef.current;
+      if (previousIdentity) unregisterEditorView(previousIdentity);
+      registeredIdentityRef.current = viewIdentity;
       if (viewIdentity) registerEditorView(viewIdentity, view);
       // 登记到插入端口注册表（文件拖拽 / 面板投递的仲裁目标之一）：身份用 (tabKey, tabId)，
       // DOM 根就是 CodeMirror 自己的节点，插入走 `replaceSelection`（编辑器域自管，见
@@ -189,18 +203,41 @@ export function useEditorViewSnapshot({
     ],
   );
 
-  // 卸载兜底：再保存一次（updateListener 大多已覆盖，但保险起见）
+  // ── 资源身份重绑（文件 Rename / Save As）───────────────────────────────────
+  // `absFilePath` 变化是「同一个视图换文件资源地址」，**不是**卸载：把 `editorViewRef`
+  // 里的同一个 EditorView 从旧 FileRef 身份迁到新身份。不清 ref、不注销 insert port、
+  // 不写快照、不动恢复闩锁 —— 视图继续活在同一个 EditorView 里（非受控缓冲区不丢）。
+  //
+  // 两种 no-op：视图还没创建（`handleCreateEditor` 会按当时的身份登记）与身份未变
+  //（同一路径的重复渲染不得产生注销 / 重登记抖动）。
+  useEffect(() => {
+    const view = editorViewRef.current;
+    if (!view) return;
+    const nextIdentity = editorIdentityOfTab(tab.workspace.projectId, absFilePath);
+    const previousIdentity = registeredIdentityRef.current;
+    if (previousIdentity === nextIdentity) return;
+    if (previousIdentity) unregisterEditorView(previousIdentity);
+    if (nextIdentity) registerEditorView(nextIdentity, view);
+    registeredIdentityRef.current = nextIdentity;
+  }, [tab.workspace.projectId, absFilePath, editorViewRef]);
+
+  // 视图实例卸载（关 tab / 关 pane）：再保存一次快照（updateListener 大多已覆盖，但保险起见）。
+  //
+  // 依赖里**不含** `absFilePath`：文件 Rename 不卸载视图（见上一个 effect）。注销用 ref 里
+  // 的**最新**登记身份，而不是闭包里的路径 —— 否则 Rename 后关 tab 会注销旧身份，
+  // 新身份永远泄漏（注册表持有已销毁的 EditorView）。
   useEffect(() => {
     return () => {
       saveEditorSnapshot();
       // 注销：注册表必须随视图一起回收，否则会持有已销毁的 EditorView（V8 堆泄漏）。
-      const viewIdentity = editorIdentityOfTab(tab.workspace.projectId, absFilePath);
+      const viewIdentity = registeredIdentityRef.current;
       if (viewIdentity) unregisterEditorView(viewIdentity);
+      registeredIdentityRef.current = null;
       unregisterEditorInsertPort(tabKey, tabId);
       editorViewRef.current = null;
       editorRestoredRef.current = false;
     };
-  }, [saveEditorSnapshot, editorViewRef, tab.workspace.projectId, absFilePath, tabKey, tabId]);
+  }, [saveEditorSnapshot, editorViewRef, tabKey, tabId]);
 
   return { handleCreateEditor, viewStateExt, resetEditorRestored };
 }

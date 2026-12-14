@@ -40,24 +40,29 @@ describe('openProjectFile — file tab 构造 canonical 化（quick-open 链路�
     }));
   });
 
-  it('相对路径 → tab id / data.filePath 存 canonical 绝对路径（root=项目根）', async () => {
+  it('相对路径 → tab 存 canonical 绝对路径（root=项目根），id 为稳定实例身份', async () => {
     await openProjectFile({ projectId: 'p1', filePath: 'src/a.ts' });
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
     expect(space.tabs).toHaveLength(1);
-    expect(space.tabs[0].id).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/a.ts`);
+    // tab.id 是 opaque 的稳定实例身份，不编码文件路径（Rename 时不变）
+    expect(space.tabs[0].id).toMatch(/^file-tab:/);
+    expect(space.tabs[0].id).not.toContain('/repo/src/a.ts');
     expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
       '/repo/src/a.ts',
     );
   });
 
-  it('已打开（按 canonical 身份）→ 激活既有 tab，不重复开', async () => {
+  it('已打开（按 canonical 身份）→ 激活既有 tab，不重复开且沿用同一 id', async () => {
     await openProjectFile({ projectId: 'p1', filePath: 'src/a.ts' });
+    const firstId = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key].tabs[0].id;
     await openProjectFile({ projectId: 'p1', filePath: 'src/a.ts' });
+    // 相对 vs 绝对形态是同一文件（FileRef 归一），仍只一个 tab
+    await openProjectFile({ projectId: 'p1', filePath: '/repo/src/a.ts' });
 
-    expect(useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key].tabs).toHaveLength(
-      1,
-    );
+    const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
+    expect(space.tabs).toHaveLength(1);
+    expect(space.tabs[0].id).toBe(firstId);
   });
 
   it('worktree 激活：tab 落 worktree 键空间，路径按 worktree 根 canonical（与读取单元同源）', async () => {
@@ -67,7 +72,7 @@ describe('openProjectFile — file tab 构造 canonical 化（quick-open 链路�
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', '/wt').key];
     expect(space).toBeDefined();
-    expect(space.tabs[0].id).toBe(`${WorkspaceSession.of('p1', '/wt').key}:/wt/src/a.ts`);
+    expect(space.tabs[0].id).toMatch(/^file-tab:/);
     expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe('/wt/src/a.ts');
     // 读取地址与身份基准必须是同一个单元：基准=worktree 根、地址 worktreePath='/wt'，
     // 否则后端 InProject containment 拒绝（worktree 激活时 quick-open 静默失效）。
@@ -87,7 +92,9 @@ describe('openProjectFile — file tab 构造 canonical 化（quick-open 链路�
     await openProjectFile({ projectId: 'p1', filePath: 'src/a.ts' });
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-    expect(space.tabs[0].id).toBe(`${WorkspaceSession.of('p1', null).key}:/repo/src/a.ts`);
+    expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
+      '/repo/src/a.ts',
+    );
     expect(
       useEditorStore.getState().tabs[WorkspaceSession.of('p1', '/wt-of-p2').key],
     ).toBeUndefined();
@@ -103,7 +110,6 @@ describe('openProjectFile — file tab 构造 canonical 化（quick-open 链路�
     await openProjectFile({ projectId: 'p1', filePath: 'dap-source:/9/f9' });
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-    expect(space.tabs[0].id).toBe(`${WorkspaceSession.of('p1', null).key}:dap-source:/9/f9`);
     expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
       'dap-source:/9/f9',
     );
@@ -113,8 +119,8 @@ describe('openProjectFile — file tab 构造 canonical 化（quick-open 链路�
     await openProjectFile({ projectId: 'p1', filePath: 'jdt:/java.base/java/io/PrintStream.java' });
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-    expect(space.tabs[0].id).toBe(
-      `${WorkspaceSession.of('p1', null).key}:jdt:/java.base/java/io/PrintStream.java`,
+    expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
+      'jdt:/java.base/java/io/PrintStream.java',
     );
   });
 
@@ -126,8 +132,8 @@ describe('openProjectFile — file tab 构造 canonical 化（quick-open 链路�
     });
 
     const space = useEditorStore.getState().tabs[WorkspaceSession.of('p1', null).key];
-    expect(space.tabs[0].id).toBe(
-      `${WorkspaceSession.of('p1', null).key}:jdt:/java.base/java/io/PrintStream.java`,
+    expect(space.tabs[0].data.kind === 'file' && space.tabs[0].data.filePath).toBe(
+      'jdt:/java.base/java/io/PrintStream.java',
     );
   });
 });

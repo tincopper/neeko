@@ -34,11 +34,11 @@ export type { HierarchyOverlayEntry } from '@/features/editor/gutter/hierarchy/h
 export type HierarchyCursorActivate = (entry: HierarchyOverlayEntry) => void;
 
 /**
- * 投影归属键 = **file tab 的 `tab.id`**（`getTabId(tabKey, filePath)`，唯一产出点）。
+ * 投影归属键 = **file tab 的 `tab.id`**（稳定 opaque 实例 id，`createFileTabId` 是唯一铸造点）。
  *
  * 它是 **view 实例键**，不是文件身份（文件身份见 `FileRef`）：同一个文件在两个 pane 里
- * 有两个编辑器、两个 id，各自投影各自的提示。因此**不要**再叠 `tabKey|` 前缀 ——
- * `getTabId` 已经内嵌了 tabKey，再拼一层只是给同一个身份造第二个名字。
+ * 有两个编辑器、两个 id，各自投影各自的提示。文件 Rename 只迁移 `filePath`，**不换 id** ——
+ * 因此改名后提示不会丢。因此也**不要**再叠 `tabKey|` 前缀：那只是给同一个身份造第二个名字。
  */
 export type HierarchyProjectionKey = string;
 
