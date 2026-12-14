@@ -188,13 +188,17 @@ describe('AgentChatTabView × prompt 队列', () => {
     await waitFor(() => expect(agentStreamCalls()).toHaveLength(1));
     expect(seededPrompt()).toBe('first prompt');
 
-    // 能力位到达前：运行中入口禁用（fail-closed，不建假队列）
+    // 运行中空输入：只剩 Stop（没有可提交内容时不并排两个圆钮）
+    expect(screen.getByTitle('Stop')).toBeInTheDocument();
+    expect(screen.queryByTitle('Send')).not.toBeInTheDocument();
+
+    // 能力位到达前：有草稿时入口出现但禁用（fail-closed，不建假队列）
+    typeIntoComposer('second prompt');
     await waitFor(() => expect(screen.getByTitle('Queueing unavailable')).toBeDisabled());
 
     emitEvent(SESSION_START(true));
     expect(await screen.findByTitle('Queue message')).toBeInTheDocument();
 
-    typeIntoComposer('second prompt');
     fireEvent.click(screen.getByTitle('Queue message'));
 
     // 入队立即可见，且没有立刻发请求
@@ -225,8 +229,8 @@ describe('AgentChatTabView × prompt 队列', () => {
     await waitFor(() => expect(agentStreamCalls()).toHaveLength(1));
 
     emitEvent(SESSION_START(true));
-    expect(await screen.findByTitle('Queue message')).toBeInTheDocument();
     typeIntoComposer('second prompt');
+    expect(await screen.findByTitle('Queue message')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Queue message'));
     expect(await screen.findByTestId('prompt-queue')).toBeInTheDocument();
 
@@ -254,6 +258,9 @@ describe('AgentChatTabView × prompt 队列', () => {
     await waitFor(() => expect(agentStreamCalls()).toHaveLength(1));
 
     emitEvent(SESSION_START(false));
+    // 空输入时没有发送入口；敲入草稿后入口出现并禁用（说明「排队不可用」）
+    expect(screen.queryByTitle('Queueing unavailable')).not.toBeInTheDocument();
+    typeIntoComposer('second prompt');
     await waitFor(() => expect(screen.getByTitle('Queueing unavailable')).toBeDisabled());
     expect(screen.queryByTestId('prompt-queue')).not.toBeInTheDocument();
   });

@@ -73,8 +73,29 @@ describe('ChatComposer 运行中排队入口', () => {
     expect(screen.queryByTitle('Stop')).not.toBeInTheDocument();
   });
 
-  it('空内容时运行中的 Queue 按钮仍然禁用', () => {
+  it('运行中空输入：只剩 Stop，不渲染发送/排队按钮（两个圆钮并排是噪音）', () => {
     renderComposer({ streaming: true, multiTurn: true });
-    expect(screen.getByTitle('Queue message')).toBeDisabled();
+
+    expect(screen.getByTitle('Stop')).toBeEnabled();
+    expect(screen.queryByTitle('Queue message')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Queueing unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Send')).not.toBeInTheDocument();
+  });
+
+  it('运行中一旦有草稿，排队按钮出现且可用（「Enter 也能排队」仍可发现）', () => {
+    const { editor } = renderComposer({ streaming: true, multiTurn: true });
+    expect(screen.queryByTitle('Queue message')).not.toBeInTheDocument();
+
+    typeText(editor, 'next prompt');
+
+    expect(screen.getByTitle('Queue message')).toBeEnabled();
+    expect(screen.getByTitle('Stop')).toBeEnabled();
+  });
+
+  it('非 streaming 空输入：发送按钮保留但禁用（不显示 Stop）', () => {
+    renderComposer({ streaming: false, multiTurn: false });
+
+    expect(screen.getByTitle('Send')).toBeDisabled();
+    expect(screen.queryByTitle('Stop')).not.toBeInTheDocument();
   });
 });

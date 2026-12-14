@@ -178,17 +178,20 @@ export default function ChatComposer({
                 <Square size={14} />
               </button>
             )}
-            {/* 运行中不再把发送入口整个藏掉：按 Enter 也能排队（`submitComposer` 同一路径）。
-                能力位 false / 未知时按钮存在但禁用：用户看得到「本来有这条路」，
-                而不是以为自己敲的字被吞了。 */}
-            <button
-              className="send-btn"
-              disabled={composerEmpty || (streaming && !multiTurn)}
-              onClick={handleSendClick}
-              title={streaming ? (multiTurn ? 'Queue message' : 'Queueing unavailable') : 'Send'}
-            >
-              <ArrowUp size={14} />
-            </button>
+            {/* 运行中**空输入时不渲染发送入口**：此刻没有可提交的内容，两个圆钮并排
+                只是噪音（用户实测：运行中 Stop 与 Send 同时出现，不知道该点哪个）。
+                有草稿时才出现，让「Enter 也能排队」仍然可见 —— 能力位 false / 未知时
+                禁用并说明原因（fail-closed），而不是假装支持。 */}
+            {(!streaming || !composerEmpty) && (
+              <button
+                className="send-btn"
+                disabled={composerEmpty || (streaming && !multiTurn)}
+                onClick={handleSendClick}
+                title={streaming ? (multiTurn ? 'Queue message' : 'Queueing unavailable') : 'Send'}
+              >
+                <ArrowUp size={14} />
+              </button>
+            )}
           </div>
         </div>
       </div>
