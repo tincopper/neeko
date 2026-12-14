@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 561
-- **Last Active**: 2026-12-13
+- **Total Sessions**: 562
+- **Last Active**: 2026-12-14
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1783 | Active |
+| `journal-10.md` | ~1818 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 562 | 2026-12-14 | Editor Git blame annotation | `90371c1`, `fc4f6d5`, `e3b40ad`, `3ad8d66`, `51a1994`, `cdd81b9` | `main` |
 | 561 | 2026-12-13 | Hide dock-only sessions from the sidebar and keep the center recovery entry | `7cf6aa77`, `8794028f`, `b06ae274`, `8309eb88` | `main` |
 | 560 | 2026-12-13 | 编辑器中文 IME 输入卡顿治理 | `405c7277` | `main` |
 | 559 | 2026-12-12 | Fix local and remote branch semantics | `a80714e6`, `396d9751`, `bd84a1d0` | `main` |

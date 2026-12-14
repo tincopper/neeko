@@ -1781,3 +1781,38 @@ Replaced string branch lists with source-preserving GitBranchRef values, grouped
 ### Next Steps
 
 - Manual GUI pass: open Agent Chat and Terminal in center and right dock, move and close tabs, click the sidebar recovery row.
+
+
+## Session 562: Editor Git blame annotation
+<!-- trellis-session: v=2 fp=21876d3dad4be5d2 -->
+
+**Date**: 2026-12-14
+**Task**: Editor Git blame annotation
+**Branch**: `main`
+
+### Summary
+
+Add current-line Git blame to the editor with a transport-aware read path, hide it on dirty baselines, and record the previewMode gate regression.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `90371c1` | style(editor): drop git change line backgrounds |
+| `fc4f6d5` | feat(git): add file blame read path |
+| `e3b40ad` | feat(editor): show current-line git blame |
+| `3ad8d66` | docs(spec): record git blame read path and gate |
+| `51a1994` | chore(task): record editor git author info |
+| `cdd81b9` | chore(task): archive 12-13-editor-git-author-info |
+
+### Testing
+
+- [OK] cargo test blame; pnpm check:quick; pnpm test
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Manual verification in pnpm tauri dev (restart required for the new command)
