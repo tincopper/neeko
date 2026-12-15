@@ -126,7 +126,11 @@ src/
 │   │   ├── BranchDropdownContent.tsx
 │   │   └── icons/
 │   ├── hooks/               # 共享 hooks（含 __tests__）
-│   ├── store/               # 共享状态（appStore、dockStore）
+│   ├── store/               # 共享状态（域 store：projectStore / uiStateStore / appViewStore …）
+│   ├── ui-scope/            # 窗口视图现场的领域层（无 React / 无 zustand）
+│   │   ├── types.ts         # ProjectUiContext / UiSnapshot / BottomPanelId
+│   │   ├── context.ts       # emptyContext()（「缺键 = 默认」唯一实现点）
+│   │   └── scope.ts         # selectContext / selectDockLayoutState / selectBottomPanelOwner
 │   ├── dock/                # Dock 纯数据 meta（无 React / 无 features）
 │   │   ├── types.ts         # DockViewMeta
 │   │   ├── panelMeta.ts     # DOCK_VIEW_META
@@ -292,6 +296,8 @@ export { createTerminalForProject } from "./terminalFactory";
 | 新代码类型 | 位置 |
 |-----------|------|
 | 新的领域组件组 | `features/<domain>/components/` 或 `app/<domain>/components/` 或 `ui/`（UI 基元） |
+| 窗口视图现场的纯逻辑（类型 / 默认值 / 投影） | `shared/ui-scope/`（**不得** import `zustand` / `react` / `shared/store/*`） |
+| 新 store 容器的一个职责面 | `shared/store/ui-slices/<x>Slice.ts`（单容器 = `uiStateStore`，见「场景：窗口视图状态按项目分槽」） |
 | 独立组件 | `ui/<Name>.tsx` 或 `layout/<Name>.tsx` |
 | 自定义 Hook | `features/<domain>/hooks/` 或 `app/<domain>/hooks/` 或 `shared/hooks/` |
 | 新的全局基础状态分发 | `shared/contexts/<domain>-context.tsx` |

@@ -3166,6 +3166,11 @@ resetSession: (sessionId) => { const id = activeTargetId(get(), sessionId); … 
 
 ## 场景：底部固定面板单槽占用 + 按项目记忆 2026-11-25
 
+> **存储形态已在 2026-12-14 变更**（结论不变）：`ownerByProject` 并入单容器
+> `uiStateStore.byProject[id].bottomPanel`（持久化），并新增 `bottomPanelLocked` 否决位；
+> `bottomPanelStore.ts` 已降为无状态 facade。读本场景时把 `ownerByProject` 当成
+> `byProject[*].bottomPanel`，另见「窗口视图状态按项目分槽 + 用户否决位 2026-12-14」。
+
 ### 1. Scope / Trigger
 
 - Trigger：改 `src/app/panels/`（固定面板 registry / PanelHost）、Task Console / Debug / Problems
@@ -3180,6 +3185,8 @@ resetSession: (sessionId) => { const id = activeTargetId(get(), sessionId); … 
 bottomPanelStore.ownerByProject: Record<ProjectId, BottomPanelId>
 BottomPanelId = 'task-console' | 'debug' | 'problems'
 ```
+
+（2026-12-14 后：`uiStateStore.byProject[projectId].bottomPanel`，同一形状、同一语义。）
 
 **单值映射就是互斥的全部实现**：「两个底部面板同时可见」在这个表示下不可表达。
 不要退回「三个布尔 + 打开 A 时顺手关 B」—— 补偿式互斥只覆盖被显式连线的边
@@ -3801,3 +3808,130 @@ running/awaitingApproval → `setStreaming(true)`。
   并在队列留一条可见 `failed` 副本，不静默丢。
 - 后端续写 `Conflict` → `discardSession()` + 当前项 failed + 队列暂停。
 - agent / workspace 变化 → `pauseAll()`，不自动转投新上下文。
+
+---
+
+## 场景：窗口视图状态按项目分槽 + 用户否决位 2026-12-14
+
+> 本场景**取代并扩展**「底部固定面板单槽占用 + 按项目记忆 2026-11-25」里的存储形态：
+> 单槽互斥的结论不变，但 `ownerByProject` 已并入单容器 `uiStateStore`，并新增否决位。
+
+### 1. Scope / Trigger
+
+- Trigger：改右侧 dock 的前台视图 / 展开态、底部固定面板显隐、项目切换后的视图恢复；
+  症状「A 项目开了 Files，切到 B 也显示 Files」「关掉的面板切回来又开着」。
+- Scope：`src/shared/ui-scope/`（领域层）、`src/shared/store/uiStateStore.ts` +
+  `ui-slices/`、`dockStore.ts` / `bottomPanelStore.ts`（无状态 facade）、
+  `src/app/bootstrap/projectUiScopePrune.ts`、`src/features/browser/hooks/useBrowserPanelSession.ts`。
+
+### 2. 三种语义，一份快照
+
+| 语义 | 内容 | 作用域 |
+| --- | --- | --- |
+| 偏好 | `placements` / `viewSizes` / `leftSlotSize` | 全局（持久化） |
+| 上下文 | `byProject[id].zones`（`expanded` + `activeView`）、`bottomPanel` | 按 `projectId`（持久化） |
+| 意图 | `byProject[id].bottomPanelLocked` | 按 `projectId`（持久化） |
+
+```ts
+// src/shared/store/uiStateStore.ts —— 单 container + persist，键沿用 'neeko-dock-layout'
+{ placements, viewSizes, leftSlotSize, initialContext, byProject, leftZoneExpandedBeforeLibrary }
+byProject[projectId] = { zones: {left,right}, bottomPanel, bottomPanelLocked }
+```
+
+**为什么要收拢**：分三个 store 就有三个 prune 入口、三份 schema，任何跨维度不变量都靠
+「记得两边都调」。但**不能**收成一个 god 对象 —— 所以用 slice 拆分（`layoutSlice` /
+`zoneSlice` / `bottomSlice` / `scopeSlice`），一个快照、一个 sanitize、一个 prune，
+而每个 slice 只有一个改变理由。
+
+### 3. 缺键 = 默认，不是继承（症状 1 的根治判据）
+
+```ts
+selectContext(state, id) = state.byProject[id] ?? state.initialContext ?? emptyContext()
+```
+
+**兜底链只有两级**。禁止任何第三级「回退当前值」—— 那正是「切到 B 看到 A 的视图」的形态。
+
+`initialContext` 是**偏好类**字段（「项目首次进入长什么样」）：平时等于 `emptyContext()`；
+v6→v7 迁移把它设成 v6 的全局 zones，于是老用户升级后不丢布局。选它而不是「迁移时逐项目展开」，
+因为 `persist.migrate` 在 rehydrate 同步阶段跑，那时 `projects` 还是空数组 —— 无法枚举项目，
+塞哨兵假 id 又会违反 `Record<ProjectId, …>` 的身份契约。
+
+### 4. 一定能改动的两处作用域判定
+
+| slice | 项目身份来源 | 理由 |
+| --- | --- | --- |
+| `zoneSlice`（`activateView` / `toggleView` / `setSlotExpanded` / `moveView`） | store 内部读 `activeProjectId` | 全部调用点都作用于当前 UI（`useActivateSession` 在 `activateUnit` **结算后**才调）。改成显式入参是给 26 个调用点加噪音服务 0 个真实场景。 |
+| `bottomSlice`（`openPanel` / `closePanel` / `togglePanel` / `beginFlow`） | 显式 `projectId` 入参 | `taskStore` 的会话属于各自项目：后台项目跑完的 git / task 会话必须写**它自己**的槽。 |
+
+**不变量**：`zoneSlice` 只写当前项目的 zones。将来需要跨项目写 zone 必须显式改签名，
+**不允许** `projectId?: ProjectId` 这类静默降级（误用会编译通过）。
+无当前项目时 `zoneSlice` 的动作一律 no-op（不编造哨兵项目）；`moveView` 例外 ——
+`placements` 是跨项目偏好，无项目时仍只写 `placements`。
+
+### 5. 否决位：`openPanel`（回放）vs `beginFlow`（新起点）
+
+```
+openPanel  : ensure —— locked 时 no-op（系统在回放已经存在的数据）
+beginFlow  : 新起点 —— 清 locked 并打开（用户刚发起一件会产生输出的事）
+togglePanel: 用户翻转 —— 写 locked（关→true / 开→false）
+closePanel : 用户关闭 —— 写 locked = true（保留 id 守卫）
+```
+
+**分界线不是「哪个调用点比较重要」，而是「这一次是数据的回放，还是用户刚刚动作」**。
+判错的两个失败形态：回放用 `beginFlow` ⇒「关掉的面板自己回来」；新起点用 `openPanel` ⇒
+「重跑看不到输出」。
+
+实例（2026-12-14 缺陷本体）：`features/runner/store/debug/eventsSlice.ts` 每条 DAP
+`stdout/stderr` 都 `openPanel(owner, 'console')` ⇒ 用户关掉 debug 面板后，只要会话还活着
+吐一行输出，槽位就被重新占用；切走再切回时看到「又开了」。
+
+> **搜索陷阱**：只 grep `useBottomPanelStore.getState().openPanel(` 会漏掉 debug store 内部的
+> **切片自调用** `get().openPanel(...)`（同一 store 的兄弟切片）。改造这类 action 时必须连
+> 自调用一起清点，否则会「改了一处、留了五处」。
+
+### 6. prune 必须在组合根，且判据是集合差
+
+`src/app/bootstrap/projectUiScopePrune.ts`（装进 `GLOBAL_OWNERS` 的 `preRender` 清单）：
+
+```
+orphans = Object.keys(byProject) ∖ projects[].id
+```
+
+两条不许破坏：
+
+1. **不能挂在某个删除动作上**（`dropProjectsFromStore` 等）—— 项目消失至少有三条路径。
+2. **`projects` 为空 ⇒ no-op**。rehydrate 是同步的、`projects` 是异步加载的：水合那一刻
+   「键不在 projects 里」会把用户**所有**现场清空。这也是 sanitize 刻意不做 prune 的理由。
+
+### 7. 被删除的机制
+
+- `features/browser/utils/projectSwitchDock.ts`（`decideProjectSwitchDock`）：zone 前台按项目
+  记忆后，「切项目该不该激活浏览器」这个**决策问题消失**，只剩「按本项目 zone 前台跟随」。
+- `sanitize` 里「左槽强制 `expanded: true`」的全局特判：每项目独立上下文后由 `emptyContext()`
+  表达（现状行为不变）。
+
+### 8. Tests Required
+
+| 断言 | 位置 |
+| --- | --- |
+| 缺键 ⇒ `initialContext`，绝不取别的项目的 zones（**变异验证必红**） | `shared/ui-scope/__tests__/scope.test.ts` |
+| v6 → v7 广播进 `initialContext`；`placements` / `viewSizes` 逐字保留 | `shared/store/__tests__/uiStateStore.test.ts` |
+| `beginFlow → closePanel → openPanel` 不重开；再 `beginFlow` 才开 | 同上（A2 / A3） |
+| DAP 输出到达时已 locked ⇒ 槽位不被占用；从未打开过 ⇒ 输出仍开（两半都要） | `runner/store/debug/__tests__/eventsSlice.test.ts` |
+| `projects` 未水合时 prune 不动任何条目（**变异验证必红**） | `app/bootstrap/__tests__/projectUiScopePrune.test.ts` |
+
+### 9. Wrong vs Correct
+
+```ts
+// Wrong —— 消费侧自造兜底（第二份判据，切项目串台从这里回来）
+const zones = useUiStateStore((s) => s.byProject[activeProjectId] ?? s.zones);
+
+// Correct —— 唯一投影（含 initialContext 兜底链）
+const zones = useUiStateStore((s) => selectContext(s, activeProjectId).zones);
+
+// Wrong —— 数据回放用新起点语义
+if (output.category === 'stdout') get().beginFlow(owner, 'console');
+
+// Correct
+if (output.category === 'stdout') get().openPanel(owner, 'console');
+```
