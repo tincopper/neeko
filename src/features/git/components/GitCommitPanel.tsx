@@ -54,7 +54,26 @@ const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
   aheadBehind,
   workspaceKey,
 }) => {
-  const [commitMessage, setCommitMessage] = useState('');
+  // 提交信息草稿按 Workspace 隔离：dock 面板切项目不重挂载，单个 useState 会让
+  // A 项目的草稿出现在 B 项目的输入框里（worktree 与主仓同理，各自是独立工作树）。
+  const [commitDrafts, setCommitDrafts] = useState<Partial<Record<WorkspaceKey, string>>>({});
+  const commitMessage = commitDrafts[workspaceKey] ?? '';
+  const setCommitMessage = useCallback(
+    (value: string) => {
+      setCommitDrafts((prev) => {
+        if ((prev[workspaceKey] ?? '') === value) return prev;
+        if (value === '') {
+          if (!(workspaceKey in prev)) return prev;
+          const next = { ...prev };
+          delete next[workspaceKey];
+          return next;
+        }
+        return { ...prev, [workspaceKey]: value };
+      });
+    },
+    [workspaceKey],
+  );
+  const handleCommitMessageClear = useCallback(() => setCommitMessage(''), [setCommitMessage]);
 
   // G4（P3）：快照截断状态（按单元存，主仓与 worktree 互不相关）
   const statusTruncated = useGitStore((s) => s.truncatedByRepo[workspaceKey] ?? false);
@@ -95,7 +114,7 @@ const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
     projectPath: project.path,
     onRefreshGit,
     onShowToast,
-    onCommitMessageClear: () => setCommitMessage(''),
+    onCommitMessageClear: handleCommitMessageClear,
     selectedFiles,
     onSelectedFilesClear: clearSelected,
     onSelectedFilesRemove: removeSelected,

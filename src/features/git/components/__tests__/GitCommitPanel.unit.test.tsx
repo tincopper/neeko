@@ -209,3 +209,62 @@ describe('GitCommitPanel — 面板可见性由「单元槽位」决定（issue 
     expect(onSelectFile).toHaveBeenCalledWith('normal.ts', { type: 'worktree' });
   });
 });
+
+describe('GitCommitPanel — 提交信息草稿按 Workspace 隔离', () => {
+  const OTHER_KEY = WorkspaceSession.of('p2', null).key;
+  const PLACEHOLDER = 'Commit message (⌘+Enter to commit)';
+
+  it('别的项目 / worktree 不得看到当前草稿，切回后自己的草稿仍在', () => {
+    useProjectStore.getState().applyStatus(snapshot(MAIN_KEY, [file('a.ts')]));
+    useProjectStore.getState().applyStatus(snapshot(WT_KEY, [file('b.ts')]));
+    useProjectStore.getState().applyStatus(snapshot(OTHER_KEY, [file('c.ts')]));
+
+    const { rerender } = renderPanel(MAIN_KEY);
+    fireEvent.change(screen.getByPlaceholderText(PLACEHOLDER), {
+      target: { value: 'feat: draft in main' },
+    });
+    expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue('feat: draft in main');
+
+    // 切到同一项目的 worktree：独立工作树，草稿不互通
+    rerender(
+      <GitCommitPanel
+        project={project}
+        commands={commands}
+        capabilities={capabilities}
+        onRefreshGit={vi.fn().mockResolvedValue(undefined)}
+        aheadBehind={null}
+        workspaceKey={WT_KEY}
+      />,
+    );
+    expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue('');
+
+    // 切到另一个项目：更不得看到前一个项目的草稿
+    rerender(
+      <GitCommitPanel
+        project={project}
+        commands={commands}
+        capabilities={capabilities}
+        onRefreshGit={vi.fn().mockResolvedValue(undefined)}
+        aheadBehind={null}
+        workspaceKey={OTHER_KEY}
+      />,
+    );
+    expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue('');
+    fireEvent.change(screen.getByPlaceholderText(PLACEHOLDER), {
+      target: { value: 'fix: draft in other project' },
+    });
+
+    // 切回主仓：恢复主仓自己的草稿，不被另一项目的输入覆盖
+    rerender(
+      <GitCommitPanel
+        project={project}
+        commands={commands}
+        capabilities={capabilities}
+        onRefreshGit={vi.fn().mockResolvedValue(undefined)}
+        aheadBehind={null}
+        workspaceKey={MAIN_KEY}
+      />,
+    );
+    expect(screen.getByPlaceholderText(PLACEHOLDER)).toHaveValue('feat: draft in main');
+  });
+});
