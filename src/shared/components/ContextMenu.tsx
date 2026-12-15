@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
 import { LucideIcon } from '@/shared/components/icons';
+import { computeContextMenuPosition } from '@/shared/utils/contextMenuPosition';
 
 interface ContextMenuItemBase {
   separator?: false;
@@ -32,6 +33,7 @@ interface ContextMenuProps {
 
 const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -51,33 +53,51 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose }) =
     return () => document.removeEventListener('keydown', handler);
   }, [onClose]);
 
-  const pos = useMemo(() => {
-    const menuWidth = 220;
-    const menuHeight = items.length * 32;
-    const winW = window.innerWidth;
-    const winH = window.innerHeight;
-    // 下界夹到 4：菜单高于视口时（如动态子测试可能数十项）仍从顶部可见，溢出部分由
-    // 容器 max-height + overflow-y 滚动兜住，避免 top 变负把整个菜单推到视口之上。
-    return {
-      left: position.x + menuWidth > winW ? Math.max(4, winW - menuWidth - 4) : position.x,
-      top: position.y + menuHeight > winH ? Math.max(4, winH - menuHeight - 4) : position.y,
-    };
-  }, [position, items.length]);
+  // 量真实尺寸（而非按 items.length 估算）：估算会把长菜单误判为「放不下」，
+  // 结果把菜单永远夹到屏幕顶部 —— 看起来像「不跟随鼠标」。
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setSize((prev) =>
+      prev && prev.width === rect.width && prev.height === rect.height
+        ? prev
+        : { width: rect.width, height: rect.height },
+    );
+  }, [items]);
+
+  const pos = useMemo(
+    () =>
+      computeContextMenuPosition({
+        anchor: position,
+        size,
+        itemCount: items.length,
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+      }),
+    [position, size, items.length],
+  );
 
   // portal 到 body：菜单可能从深层容器（dock 面板，祖先常带 transform/overflow-hidden）
   // 触发——树内渲染时 fixed 定位会被祖先 containing block 劫持并裁剪，菜单不可见。
   // 与 tooltips(parent: body)/popover/dialog 等 app 浮层惯例一致。
-  // max-height + overflow-y：动态子测试条目数不定，超长时改为滚动而非溢出视口。
+  // max-height + overflow-y：超长时改为滚动而非溢出视口；首帧先隐藏，量完尺寸再显示，
+  // 避免先画在错误位置再跳动。
   return createPortal(
     <div
       ref={menuRef}
       data-testid="context-menu"
-      className="fixed bg-bg-tertiary border border-border rounded-md min-w-[200px] z-[10000] shadow-[0_4px_16px_rgba(0,0,0,0.5)] overflow-hidden py-1"
-      style={{ left: pos.left, top: pos.top, maxHeight: 'calc(100vh - 8px)', overflowY: 'auto' }}
+      className="fixed bg-bg-tertiary border border-border rounded-lg min-w-[210px] z-[10000] shadow-xl overflow-hidden py-1"
+      style={{
+        left: pos.left,
+        top: pos.top,
+        visibility: size ? 'visible' : 'hidden',
+        maxHeight: 'calc(100vh - 8px)',
+        overflowY: 'auto',
+      }}
     >
       {items.map((item, idx) =>
         item.separator === true ? (
-          <div key={idx} className="h-px bg-border my-1" />
+          <div key={idx} className="h-px bg-border/70 my-1 mx-1" />
         ) : (
           <div
             key={idx}
@@ -85,7 +105,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose }) =
             tabIndex={-1}
             aria-disabled={item.disabled ? true : undefined}
             className={cn(
-              'flex items-center justify-between px-3.5 py-1.5 text-[0.9em] text-text-primary cursor-pointer transition-[background-color] duration-100 select-none hover:bg-bg-hover',
+              'flex items-center gap-2 mx-1 px-2 py-1 rounded-sm text-ui text-text-primary cursor-pointer transition-colors duration-100 select-none hover:bg-bg-hover',
               item.danger && 'text-accent-red hover:bg-accent-red/15',
               item.disabled && 'opacity-40 cursor-default pointer-events-none',
             )}
@@ -105,10 +125,10 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ items, position, onClose }) =
               }
             }}
           >
-            {item.icon && <item.icon size={14} style={{ marginRight: 8, opacity: 0.7 }} />}
+            {item.icon && <item.icon size={13} className="shrink-0 opacity-65" />}
             <span className="flex-1">{item.label}</span>
             {item.shortcut && (
-              <span className="text-[0.85em] text-text-muted ml-4 font-mono">{item.shortcut}</span>
+              <span className="text-micro text-text-muted ml-4 font-mono">{item.shortcut}</span>
             )}
           </div>
         ),

@@ -1,0 +1,67 @@
+import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import ContextMenu from '../ContextMenu';
+
+function mockMenuRect(width: number, height: number) {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    width,
+    height,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    toJSON: () => ({}),
+  } as DOMRect);
+}
+
+function showMenu(position: { x: number; y: number }) {
+  render(
+    <ContextMenu
+      items={[
+        { label: 'Copy', action: vi.fn() },
+        { label: 'Paste', action: vi.fn() },
+      ]}
+      position={position}
+      onClose={vi.fn()}
+    />,
+  );
+  return screen.getByTestId('context-menu');
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('ContextMenu positioning', () => {
+  it('anchors at the pointer when the measured menu fits', () => {
+    mockMenuRect(220, 300);
+    const menu = showMenu({ x: 100, y: 120 });
+
+    expect(menu).toHaveStyle({ left: '100px', top: '120px', visibility: 'visible' });
+  });
+
+  it('flips above the pointer when the measured menu overflows the bottom', () => {
+    mockMenuRect(220, 300);
+    const menu = showMenu({ x: 100, y: 700 });
+
+    // 700 + 300 > 768 - 4 ⇒ 翻到光标上方 700 - 300 = 400
+    expect(menu).toHaveStyle({ left: '100px', top: '400px' });
+  });
+
+  it('clamps to the right edge when the measured menu overflows horizontally', () => {
+    mockMenuRect(220, 300);
+    const menu = showMenu({ x: 950, y: 100 });
+
+    expect(menu).toHaveStyle({ left: `${1024 - 220 - 4}px`, top: '100px' });
+  });
+
+  it('clamps to the top margin when the measured menu is taller than the viewport', () => {
+    mockMenuRect(220, 900);
+    const menu = showMenu({ x: 100, y: 500 });
+
+    expect(menu).toHaveStyle({ left: '100px', top: '4px', maxHeight: 'calc(100vh - 8px)' });
+  });
+});
