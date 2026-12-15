@@ -83,6 +83,18 @@ function makeCommits(n: number): CommitEntry[] {
   }));
 }
 
+function makeLinearHistory(n: number): CommitEntry[] {
+  return Array.from({ length: n }, (_, i) => ({
+    hash: `h${i}`,
+    short_hash: `h${i}`,
+    author: 'Alice',
+    timestamp: `2026-07-${String((i % 28) + 1).padStart(2, '0')}T10:00:00Z`,
+    message: i % 2 === 0 ? `fix: release ${i}` : `chore: other ${i}`,
+    refs: '',
+    parents: i + 1 < n ? [`h${i + 1}`] : [],
+  }));
+}
+
 const detail: CommitDetail = {
   hash: 'h0',
   short_hash: 'h0',
@@ -130,8 +142,47 @@ describe('CommitList 集成', () => {
     render(<CommitList {...baseProps({ searchQuery: 'item 1' })} />);
     // 匹配 item 1 与 item 10..19 共 11 行；窗口 0..10 全渲染
     expect(screen.getAllByTestId('commit-row')).toHaveLength(11);
-    expect(screen.getByText('item 1')).toBeInTheDocument();
+    expect(screen.getAllByText('item 1').length).toBeGreaterThan(0);
     expect(screen.queryByText('item 0')).not.toBeInTheDocument();
+  });
+
+  it('搜索过滤后各行左缩进保持一致，不随行号递增（扁平列表统一左内边距）', () => {
+    render(
+      <CommitList {...baseProps({ commits: makeLinearHistory(12), searchQuery: 'release' })} />,
+    );
+    const rows = screen.getAllByTestId('commit-row');
+    expect(rows.length).toBeGreaterThan(1);
+    const paddings = new Set(rows.map((r) => r.style.paddingLeft));
+    expect(paddings.size).toBe(1);
+    // 单列图：文字紧跟 dot，不应被推远
+    expect(parseFloat(rows[0]!.style.paddingLeft)).toBeLessThan(30);
+  });
+
+  it('搜索态隐藏 commit graph（扁平列表），非搜索态保留', () => {
+    const { unmount } = render(
+      <CommitList {...baseProps({ commits: makeLinearHistory(12), searchQuery: 'release' })} />,
+    );
+    expect(screen.queryByTestId('graph-overlay')).not.toBeInTheDocument();
+    unmount();
+    render(<CommitList {...baseProps({ commits: makeLinearHistory(12) })} />);
+    expect(screen.getByTestId('graph-overlay')).toBeInTheDocument();
+  });
+
+  it('搜索态高亮命中片段（subject / author / hash，大小写不敏感且保留原文）', () => {
+    render(
+      <CommitList {...baseProps({ commits: makeLinearHistory(12), searchQuery: 'RELEASE' })} />,
+    );
+    const marks = screen.getAllByTestId('search-match');
+    // 可见窗口内命中行（偶数行 0,2,4,6,8,10）各 1 处
+    expect(marks.length).toBe(6);
+    expect(marks.every((m) => m.textContent === 'release')).toBe(true);
+  });
+
+  it('搜索态高亮 author 命中片段', () => {
+    render(<CommitList {...baseProps({ commits: makeLinearHistory(4), searchQuery: 'alice' })} />);
+    const marks = screen.getAllByTestId('search-match');
+    expect(marks.length).toBeGreaterThan(0);
+    expect(marks.every((m) => m.textContent === 'Alice')).toBe(true);
   });
 
   it('行点击触发 onSelectCommit', () => {

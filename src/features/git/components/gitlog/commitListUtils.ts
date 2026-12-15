@@ -23,6 +23,35 @@ export function parseCommitMessage(message: string): {
   return { type: '', scope: '', subject: header, header };
 }
 
+/** 命中片段（用于搜索高亮渲染） */
+export interface HighlightSegment {
+  text: string;
+  match: boolean;
+}
+
+/**
+ * 把文本按不区分大小写的查询词拆成「命中 / 非命中」片段，并保留原文大小写。
+ * VS Code 搜索结果风格的高亮基础。
+ */
+export function splitHighlight(text: string, query: string): HighlightSegment[] {
+  const q = query.trim().toLowerCase();
+  if (!q || !text) return [{ text, match: false }];
+  const segments: HighlightSegment[] = [];
+  const lower = text.toLowerCase();
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = lower.indexOf(q, pos);
+    if (idx === -1) {
+      segments.push({ text: text.slice(pos), match: false });
+      break;
+    }
+    if (idx > pos) segments.push({ text: text.slice(pos, idx), match: false });
+    segments.push({ text: text.slice(idx, idx + q.length), match: true });
+    pos = idx + q.length;
+  }
+  return segments;
+}
+
 /** Optional body preview: lines after header, skip leading blanks, max 2 lines. */
 export function commitBodyPreview(message: string, maxLines = 2): string {
   const lines = message.replace(/\r\n/g, '\n').split('\n');

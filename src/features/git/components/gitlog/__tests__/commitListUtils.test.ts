@@ -13,6 +13,7 @@ import {
   graphWidthForCols,
   textLeftForCol,
   splitFilePath,
+  splitHighlight,
   MAX_GRAPH_LANES,
   TEXT_AFTER_DOT_GAP,
 } from '../commitListUtils';
@@ -191,6 +192,38 @@ describe('textLeftForCol', () => {
     const { visibleWidth } = graphWidthForCols(4, branchSpacing, nodeRadius);
     expect(left).toBe(2 * branchSpacing + nodeRadius * 2 + nodeRadius + TEXT_AFTER_DOT_GAP);
     expect(left).toBeLessThan(visibleWidth);
+  });
+});
+
+describe('splitHighlight', () => {
+  it('returns a single plain segment when query is empty or has no match', () => {
+    expect(splitHighlight('release v1.0.15', '')).toEqual([
+      { text: 'release v1.0.15', match: false },
+    ]);
+    expect(splitHighlight('release v1.0.15', 'zzz')).toEqual([
+      { text: 'release v1.0.15', match: false },
+    ]);
+  });
+
+  it('splits case-insensitively while preserving original text', () => {
+    expect(splitHighlight('Release v1.0.15', 'release')).toEqual([
+      { text: 'Release', match: true },
+      { text: ' v1.0.15', match: false },
+    ]);
+  });
+
+  it('handles multiple and repeated matches', () => {
+    expect(splitHighlight('a-b-a-b', 'a')).toEqual([
+      { text: 'a', match: true },
+      { text: '-b-', match: false },
+      { text: 'a', match: true },
+      { text: '-b', match: false },
+    ]);
+  });
+
+  it('handles whole-string match and query longer than text', () => {
+    expect(splitHighlight('abc', 'abc')).toEqual([{ text: 'abc', match: true }]);
+    expect(splitHighlight('abc', 'abcdef')).toEqual([{ text: 'abc', match: false }]);
   });
 });
 

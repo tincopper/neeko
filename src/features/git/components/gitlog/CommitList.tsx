@@ -14,6 +14,11 @@ import { useCommitMenu } from './useCommitMenu';
 import { useExpandPanel } from './useExpandPanel';
 import { useVirtualScroll } from './useVirtualScroll';
 
+/** 搜索态无图：传稳定空数组避免布局重算 */
+const EMPTY_COMMITS: CommitEntry[] = [];
+/** 搜索态扁平列表统一左内边距（= col0 dot 右缘 + gap） */
+const SEARCH_TEXT_LEFT = NODE_RADIUS * 2 + TEXT_AFTER_DOT_GAP;
+
 interface CommitListProps {
   commits: CommitEntry[];
   selectedHash: string | null;
@@ -61,17 +66,19 @@ const CommitList: React.FC<CommitListProps> = ({
   workspaceKey,
 }) => {
   const [hoveredHash, setHoveredHash] = useState<string | null>(null);
+  const query = searchQuery.trim();
+  const isSearching = Boolean(query);
 
   const filteredCommits = useMemo(() => {
-    if (!searchQuery.trim()) return commits;
-    const q = searchQuery.toLowerCase();
+    if (!query) return commits;
+    const q = query.toLowerCase();
     return commits.filter(
       (c) =>
         c.message.toLowerCase().includes(q) ||
         c.author.toLowerCase().includes(q) ||
         c.short_hash.toLowerCase().includes(q),
     );
-  }, [commits, searchQuery]);
+  }, [commits, query]);
 
   const selectedRowIndex = useMemo(() => {
     if (!selectedHash || !selectedExpanded) return -1;
@@ -112,10 +119,14 @@ const CommitList: React.FC<CommitListProps> = ({
     [containerRef, scrollRef],
   );
 
-  // 每行最大 graph X（竖线 + 交叉曲线实际路径），文字恒在其右侧
-  const rowMaxX = useMemo(() => computeRowMaxX(filteredCommits), [filteredCommits]);
+  // 每行最大 graph X（竖线 + 交叉曲线实际路径），文字恒在其右侧；搜索视图无图
+  const rowMaxX = useMemo(
+    () => (isSearching ? [] : computeRowMaxX(filteredCommits)),
+    [filteredCommits, isSearching],
+  );
 
-  const { maxColUsed } = useCommitLayout(filteredCommits);
+  // 搜索态隐藏图，无需计算布局（传稳定空数组避免每帧重算）
+  const { maxColUsed } = useCommitLayout(isSearching ? EMPTY_COMMITS : filteredCommits);
   const { fullWidth: rowGraphFullWidth, visibleWidth: rowGraphWidth } = useMemo(
     () => graphWidthForCols(maxColUsed, BRANCH_SPACING, NODE_RADIUS),
     [maxColUsed],
@@ -133,32 +144,37 @@ const CommitList: React.FC<CommitListProps> = ({
     <div className="h-full overflow-auto" ref={setContainerRef} onScroll={handleScroll}>
       {/* w-full + min-w-0 保证长路径截断而非撑宽面板 */}
       <div className="relative w-full min-w-0" style={{ height: totalHeight }}>
-        {/* Graph 在行背景之上，hover/选中永不遮 dot */}
-        <div
-          className="absolute left-0 top-0 shrink-0 z-30 overflow-x-auto overflow-y-hidden pointer-events-none"
-          style={{ width: rowGraphWidth }}
-        >
-          <div style={{ width: rowGraphFullWidth }}>
-            <CommitGraph
-              commits={filteredCommits}
-              selectedHash={selectedHash}
-              onSelectCommit={onSelectCommit}
-              hoveredHash={hoveredHash}
-              expandAfterRow={selectedRowIndex}
-              expandOffsetY={expandHeight}
-            />
+        {/* Graph 在行背景之上，hover/选中永不遮 dot；搜索态用扁平列表（VS Code 风格） */}
+        {isSearching ? null : (
+          <div
+            className="absolute left-0 top-0 shrink-0 z-30 overflow-x-auto overflow-y-hidden pointer-events-none"
+            style={{ width: rowGraphWidth }}
+          >
+            <div style={{ width: rowGraphFullWidth }}>
+              <CommitGraph
+                commits={filteredCommits}
+                selectedHash={selectedHash}
+                onSelectCommit={onSelectCommit}
+                hoveredHash={hoveredHash}
+                expandAfterRow={selectedRowIndex}
+                expandOffsetY={expandHeight}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         <div style={{ transform: `translateY(${offsetY}px)` }}>
           {filteredCommits.slice(startIndex, endIndex + 1).map((commit, sliceIdx) => {
             const rowIdx = startIndex + sliceIdx;
-            const textLeft = (rowMaxX[rowIdx] ?? 0) + TEXT_AFTER_DOT_GAP;
+            const textLeft = isSearching
+              ? SEARCH_TEXT_LEFT
+              : (rowMaxX[rowIdx] ?? 0) + TEXT_AFTER_DOT_GAP;
             return (
               <CommitListItem
                 key={commit.hash}
                 commit={commit}
                 textLeft={textLeft}
+                searchQuery={query}
                 isSelected={commit.hash === selectedHash}
                 isExpanded={commit.hash === selectedHash && selectedExpanded}
                 isHovered={hoveredHash === commit.hash}

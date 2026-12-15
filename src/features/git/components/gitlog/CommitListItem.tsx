@@ -13,6 +13,7 @@ import {
   formatRelativeTime,
   parseCommitMessage,
   refStyle,
+  splitHighlight,
   typeStyle,
 } from './commitListUtils';
 import { CommitRowMenu } from './CommitRowMenu';
@@ -22,6 +23,8 @@ export interface CommitListItemProps {
   commit: CommitEntry;
   /** 该行文字左内边距：rowMaxX[rowIdx] + TEXT_AFTER_DOT_GAP（组合层计算） */
   textLeft: number;
+  /** 搜索关键词（非空时高亮命中片段，VS Code 搜索结果风格） */
+  searchQuery?: string;
   isSelected: boolean;
   isExpanded: boolean;
   isHovered: boolean;
@@ -42,6 +45,29 @@ export interface CommitListItemProps {
   onToggleMenu: () => void;
 }
 
+/** 搜索命中片段高亮（VS Code 搜索结果风格；保留原文大小写）。 */
+function HighlightedText({ text, query }: { text: string; query: string }) {
+  const segments = splitHighlight(text, query);
+  if (segments.length === 1 && !segments[0].match) return <>{text}</>;
+  return (
+    <>
+      {segments.map((seg, i) =>
+        seg.match ? (
+          <mark
+            key={i}
+            data-testid="search-match"
+            className="bg-accent-yellow/30 text-text-primary rounded-sm"
+          >
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={i}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 /**
  * 单条 commit 行（data-in, events-out；复制反馈经共享 hook 处理）。
  * dot 由 CommitGraph 绘制；hover 状态由组合层持有并下传。
@@ -49,6 +75,7 @@ export interface CommitListItemProps {
 export function CommitListItem({
   commit,
   textLeft,
+  searchQuery = '',
   isSelected,
   isExpanded,
   isHovered,
@@ -119,14 +146,14 @@ export function CommitListItem({
               )}
               title={scope ? `${type}(${scope})` : type}
             >
-              {scope ? `${type}(${scope})` : type}
+              <HighlightedText text={scope ? `${type}(${scope})` : type} query={searchQuery} />
             </span>
           ) : null}
           <span
             className="flex-1 truncate text-[var(--font-size)] text-text-primary leading-tight"
             title={header}
           >
-            {subject}
+            <HighlightedText text={subject} query={searchQuery} />
           </span>
           <button
             type="button"
@@ -157,7 +184,7 @@ export function CommitListItem({
             style={{ maxWidth: 72 }}
             title={commit.author}
           >
-            {commit.author}
+            <HighlightedText text={commit.author} query={searchQuery} />
           </span>
           <span className="text-[calc(var(--font-size)-2px)] text-text-muted shrink-0 leading-tight">
             ·
@@ -175,7 +202,7 @@ export function CommitListItem({
             className="text-[calc(var(--font-size)-2px)] font-mono text-text-muted shrink-0 leading-tight"
             title={commit.hash}
           >
-            {commit.short_hash}
+            <HighlightedText text={commit.short_hash} query={searchQuery} />
           </span>
           {refs ? (
             <span
