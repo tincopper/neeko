@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "逐条核对 R2/R5/R6：缺键=默认、单容器+slice、集合差 prune（按节 grep，勿整文件读）"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "检查 ui-scope 依赖方向（不得反向依赖 shared/store）与 feature 公开边界"}
+{"file": ".trellis/spec/frontend/status-bar.md", "reason": "确认三个状态栏 item 的 store 换名后高亮/翻转语义未漂移"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "DockLayout / DockZone / PanelHost 的「唯一派生点」纪律是否被消费侧改坏（按节 grep）"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "收尾门禁：check:quick 只跑一次，单测覆盖缺口要诚实说明"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "A1/A2/A5/A6 的测试是否真的会红（变异验证记录）"}
+{"file": ".trellis/spec/unit-test/real-source-determinism.md", "reason": "持久化 sanitize / migrate 测试必须走真实实现，不得用替身自证"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "A4 + 「prune 在 projects 为空时不清」两条必须有变异验证证据"}
