@@ -2,6 +2,111 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.16] - 2026-12-15
+
+### 🚀 Features
+
+- **exec**: Add collect_with for env-carrying async collection
+- **shared**: Anchor popovers through one placement rule
+- **agent-chat**: Collapse completed turn summaries
+- **agent-chat**: Queue prompts while a turn is running
+- **live-sessions**: Keep dock-only sessions out of the sidebar
+- **agent-chat**: Close tab sessions according to their surface
+- **git**: Add file blame read path
+- **editor**: Show current-line git blame
+- **dock**: Scope window view state per project with dismissal lock
+- **git**: Add bottom git log panel with ref tree and filters
+- **git**: Add history rewrite commands for commit menu
+- **git**: Add commit context menu to git log and history
+
+### 🐛 Bug Fixes
+
+- **git**: Keep the repo layout script inside POSIX sh
+- **updater**: Check for updates when the window regains focus
+- **updater**: Point the update entry arrow down
+- **git**: Reuse the shared context menu in the branch panel
+- **agent-chat**: Make session restore generation-safe
+- **live-sessions**: Record the native session id for chat sessions
+- **agent-chat**: Restore sidebar chat sessions from their native id
+- **conversation**: Keep the clicked history row selected
+- **agent-chat**: Highlight the most recently activated session
+- **agent-chat**: Move keyboard focus with the active tab
+- **ui**: Unify refresh button feedback
+- **dock**: Preserve host visibility across workspace switches
+- **agent-chat**: Restore explicit activation and composer focus
+- **git**: Preserve branch ref sources across transports
+- **git-ui**: Group branches by ref source
+- **editor**: Hold snapshot writes and saves until IME composition settles
+- **lsp**: Keep composing documents out of LSP sync and requests
+- **editor**: Defer derived work while IME composition is active
+- **editor**: Defer view-state publishing while IME composition is active
+- **editor**: Hide empty hierarchy gutter
+- **lsp**: Remove quick fix gutter column
+- **file**: Resolve remote write paths against the workspace root
+- **editor**: Keep open tabs in sync when a file is renamed
+- **file**: Treat a missing tab space as a successful rename
+- **agent-chat**: Show only the stop button while streaming an empty composer
+- **agent-chat**: Follow streaming output instead of message count
+- **editor**: Keep view state across unmount and hidden tabs
+- **editor**: Share scroll snapshot policy across preview containers
+- **git**: Flatten history search results and highlight matches
+- **git**: Clean up history graph lines and row alignment
+- **shared**: Measure context menu size and follow the pointer
+- **debug**: Respect the panel dismissal veto when hydrating sessions
+- **git**: Isolate commit message drafts per workspace
+
+### 🚜 Refactor
+
+- **agent-chat**: Wire restore and queue into the chat surface
+
+### 📚 Documentation
+
+- **spec**: Record the script dialect and fixture isolation
+- **spec**: Record the automatic check trigger set
+- **spec**: Record the popover placement and menu contracts
+- **spec**: Record the agent chat restore and queue contracts
+- **spec**: Record sidebar restore and focus contracts
+- **state**: Document workspace dock reveal boundaries
+- **git**: Document structured branch checkout contract
+- **editor**: Document the IME composition boundary
+- **editor**: Record the view-state publication boundary
+- **frontend**: Record the sidebar surface visibility contract
+- **spec**: Record git blame read path and gate
+- **spec**: Record per-project window view state and dismissal lock
+- **spec**: Record editor view state retention invariants
+
+### 🎨 Styling
+
+- **agent-chat**: Tighten message density and frame expanded blocks
+- **editor**: Drop git change line backgrounds
+
+### 🧪 Testing
+
+- **git**: Run fixtures in a hermetic config environment
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive 12-09-branch-panel-reuse
+- **task**: Record the agent chat planning artifacts
+- **task**: Record the agent chat restore follow-ups
+- **task**: Archive the agent chat session experience tasks
+- **guards**: Enforce shared refresh button usage
+- **task**: Record refresh button implementation plan
+- **task**: Archive 12-11-refresh-icon-button
+- **task**: Archive prevent-agent-chat-auto-open
+- **task**: Archive fix-branch-source-and-checkout
+- **task**: Add the editor IME lag task records
+- **task**: Record the view-state publication follow-up
+- **task**: Archive the editor IME lag tasks
+- **task**: Record sidebar session surface visibility
+- **task**: Archive 12-13-sidebar-session-surface-visibility
+- **task**: Record editor git author info
+- **task**: Archive 12-13-editor-git-author-info
+- **task**: Archive 12-14-opened-file-rename-tab-identity
+- **task**: Archive 12-14-project-ui-scope
+- **task**: Archive 12-15-editor-view-state-retention
+- **task**: Archive 12-15-git-log-panel
+
 ## [1.0.15] - 2026-12-09
 
 ### 🚀 Features
@@ -72,6 +177,7 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 12-08-git-read-snapshot
 - **task**: Archive 12-08-jdtls-defaults-ownership
 - **task**: Archive the lsp observability batch
+- Release v1.0.15
 
 ## [1.0.14] - 2026-12-04
 
