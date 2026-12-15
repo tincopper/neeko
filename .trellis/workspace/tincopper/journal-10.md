@@ -1933,3 +1933,39 @@ dock zones 与底部面板占用收拢进 uiStateStore 单容器（persist v6→
 ### Next Steps
 
 - 真机验证通过，已提交并归档；可开 PR 合并
+
+
+## Session 567: git log commit context menu
+<!-- trellis-session: v=2 fp=ce48ee367af8e728 -->
+
+**Date**: 2026-12-15
+**Task**: git log commit context menu
+**Branch**: `main`
+
+### Summary
+
+提交右键菜单（底部 Git 日志面板 + History tab 共用）：P0 11 项可用、10 项禁用占位；后端新增 reset_to_commit / undo_commit / get_head_hash / create_tag(target)。
+
+### Main Changes
+
+- 共享 builder commitContextMenuItems + useCommitContextMenu + CommitContextMenuHost + CommitActionDialogs；删除旧 CommitRowMenu/useCommitMenu
+- 后端 ResetMode + reset_to_commit/undo_commit/get_head_hash 命令，create_tag 支持 target；normalize_commit_hash/resolve_head_hash 抽到 support
+- ProjectCommands 补 checkoutDetached/resetToCommit/undoCommit/getHeadHash，createTag 增 target
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] Rust: normalize_commit_hash/resolve_head_hash/reset_to_commit 三态/undo_commit/create_tag target/get_head_hash/reset_mode serde
+- [OK] 前端: commitContextMenuItems/formatCommitForAgent/useCommitContextMenu/CommitActionDialogs/CommitContextMenuHost/CommitRow/CommitList/GitLogPanel 右键集成
+- [OK] pnpm check:quick 全绿（32 护栏）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- P1 项（Create Patch / Compare with Local / Edit Message / Push up to Here / View in browser）待后续任务
