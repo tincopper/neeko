@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 564
-- **Last Active**: 2026-12-14
+- **Total Sessions**: 566
+- **Last Active**: 2026-12-15
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1872 | Active |
+| `journal-10.md` | ~1904 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 566 | 2026-12-15 | 编辑器视图现场跨 unmount 保真（有布局盒才写 / 就绪屏障才恢复） | `2998794a`, `ad74b489`, `2100cf5e` | `fix/editor-view-state-retention` |
 | 564 | 2026-12-14 | Agent chat composer and streaming follow-up | `1cc9d4c`, `66d1937`, `5b08577` | `main` |
 | 563 | 2026-12-14 | Rename an open file without losing the tab | `a4d67868` | `fix/opened-file-rename-tab-identity` |
 | 562 | 2026-12-14 | Editor Git blame annotation | `90371c1`, `fc4f6d5`, `e3b40ad`, `3ad8d66`, `51a1994`, `cdd81b9` | `main` |
