@@ -8,7 +8,8 @@ import DockBar from '@/layout/dock-layout/DockBar';
 import DockBarDnd from '@/layout/dock-layout/DockBarDnd';
 import { appViewKey, panelView, type ViewKey } from '@/shared/dock';
 import { useAppViewStore } from '@/shared/store/appViewStore';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
+import { resetUiState } from '@/testing/uiState';
 
 /**
  * 键盘换边的**焦点保持**（真实两栏 + 真实按钮 + 真实 store）。
@@ -55,7 +56,7 @@ const portsRef = (): PortsRef => ({ current: null });
 beforeEach(() => {
   localStorage.clear();
   useAppViewStore.setState({ appView: 'normal' });
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
 });
 
 describe('键盘换边后的焦点保持', () => {

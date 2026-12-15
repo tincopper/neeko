@@ -5,6 +5,7 @@ import { appViewKey, panelView, tabKindView, type DockSlot, type ViewKey } from 
 import { useAppViewStore } from '@/shared/store/appViewStore';
 import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
+import { resetUiState, uiZones } from '@/testing/uiState';
 import { TooltipProvider } from '@/ui/Tooltip';
 
 import DockBarButton, { DOCK_BAR_MOVE_BINDINGS, DOCK_BAR_MOVE_SHORTCUTS } from '../DockBarButton';
@@ -44,6 +45,8 @@ function innerSpanOf(label: string): HTMLElement {
 
 beforeEach(() => {
   localStorage.clear();
+  // 立一个当前项目：zone 类 action 的项目身份由 store 解析 `activeProjectId`。
+  resetUiState();
   useAppViewStore.setState({ appView: 'normal' });
   useDockStore.getState().setSlotExpanded('right', false);
   useDockStore.getState().activateView(PROJECTS);
@@ -65,7 +68,7 @@ describe('DockBarButton — 左栏 Tasks 入口', () => {
     expect(useAppViewStore.getState().appView).toBe('tasks');
     // tasks 是「工作区 │ 看板」的中心分栏：看板按项目存数据，收起左栏等于让用户
     // 看不见自己在看哪个项目 —— 左栏不动（library 才走 enterCenterView 收起）
-    expect(useDockStore.getState().zones.left.expanded).toBe(true);
+    expect(uiZones().left.expanded).toBe(true);
     expect(useDockStore.getState().leftZoneExpandedBeforeLibrary).toBeNull();
   });
 });
@@ -106,7 +109,7 @@ describe('DockBarButton — 点击走 store 的统一 toggleView', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Library/ }));
 
     expect(useAppViewStore.getState().appView).toBe('library');
-    expect(useDockStore.getState().zones.left.expanded).toBe(false);
+    expect(uiZones().left.expanded).toBe(false);
   });
 
   it('点已在前台的 dock 图标 → 收起该槽', () => {
@@ -114,7 +117,7 @@ describe('DockBarButton — 点击走 store 的统一 toggleView', () => {
     renderButton(FILES, 'right');
     fireEvent.click(screen.getByRole('button', { name: /^Files/ }));
 
-    expect(useDockStore.getState().zones.right.expanded).toBe(false);
+    expect(uiZones().right.expanded).toBe(false);
   });
 });
 
@@ -212,14 +215,14 @@ describe('DockBarButton — 种类级入口（openTab）', () => {
   it('点击走**注入的** onOpenTab，不碰 store 建 tab（按钮不认识任何 feature 域）', () => {
     const onOpenTab = vi.fn();
     renderButton(AGENT_CHAT, 'right', { onOpenTab });
-    const zonesBefore = useDockStore.getState().zones;
+    const zonesBefore = uiZones();
 
     fireEvent.click(screen.getByRole('button', { name: /^Agent Chat/ }));
 
     expect(onOpenTab).toHaveBeenCalledWith(AGENT_CHAT, 'right');
     // 没有注入的 store 端口被触碰：tab 空间 / 槽运行态都不动
     expect(useEditorStore.getState().tabs).toEqual({});
-    expect(useDockStore.getState().zones).toBe(zonesBefore);
+    expect(uiZones()).toBe(zonesBefore);
   });
 
   it('没注入 handler 时点击是 no-op（不抛：图标渲染与端口装配解耦）', () => {

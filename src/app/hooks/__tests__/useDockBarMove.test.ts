@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { consumePendingFocus } from '@/app/hooks/dockBarFocusHandoff';
 import { appViewKey, panelView, slotViews } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
+import { resetUiState } from '@/testing/uiState';
 
 // 注入一个「不可移动」的视图（P1 的 tabHost 才会真有这样的行，但拒绝路径必须现在就被测到）
 vi.mock('@/shared/dock', async (importOriginal) => {
@@ -45,7 +46,7 @@ function renderMove() {
 beforeEach(() => {
   localStorage.clear();
   useNotificationStore.setState({ notifications: [], unreadCount: 0 });
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
 });
 
 describe('useDockBarMove — 拖拽与键盘共用的落位入口', () => {

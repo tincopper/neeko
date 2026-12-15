@@ -72,6 +72,11 @@ function setActiveProject(id: ProjectId, path: string): void {
     activeProjectId: id,
     activeProject: createProject({ id, path }),
   });
+  // 面板可见性门控 = `isViewVisible`（槽前台 + 展开），而视图现场**按项目分槽** ——
+  // 所以「History 面板可见」这个前置必须对每个被激活的项目各自成立。只在 beforeEach 里
+  // 给 P1 摆好，切到 P2 就变成「那个项目从没打开过 History」，测的就不再是「换项目重拉」。
+  useDockStore.getState().moveView(panelView('conversations'), 'right', 0);
+  useDockStore.getState().activateView(panelView('conversations'));
 }
 
 describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
@@ -83,10 +88,6 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
     useLiveSessionsStore.setState({ sessions: [], version: 0, hydratedAt: null });
     context.agents = [];
     setActiveProject(P1, '/repo/main');
-    // 面板可见性门控 = `isViewVisible`（槽前台 + 展开）：把 History 拎到右槽前台。
-    // 不做这一步，hook 的 `isActive` 恒 false，一条 IPC 都不会发 —— 测的就不是接线了。
-    useDockStore.getState().moveView(panelView('conversations'), 'right', 0);
-    useDockStore.getState().activateView(panelView('conversations'));
     useDockStore.getState().setSlotExpanded('right', true);
     mockInvoke.mockImplementation(async (cmd) => {
       if (cmd === 'list_conversations') {

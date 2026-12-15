@@ -6,7 +6,6 @@ const activateUnitMock = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/activateUnit', () => ({ activateUnit: activateUnitMock }));
 
 import { tabHostView } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { selectActiveTab, selectDockedActiveTab } from '@/shared/store/editorTabSelectors';
 import { useProjectStore } from '@/shared/store/projectStore';
@@ -14,6 +13,7 @@ import type { SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { flushMicrotasks } from '@/testing/async';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 import { useActivateSession } from '../useActivateSession';
 
@@ -54,7 +54,7 @@ describe('useActivateSession — chat 会话点回来', () => {
     activateUnitMock.mockReset();
     activateUnitMock.mockResolvedValue(undefined);
     useEditorStore.setState({ tabs: {}, editorLayout: {}, lastTabActivation: null });
-    useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+    resetUiState();
     useProjectStore.setState({ activeProjectId: 'p1' });
   });
 
@@ -119,7 +119,7 @@ describe('useActivateSession — chat 会话点回来', () => {
       await flushMicrotasks(8);
     });
 
-    expect(useDockStore.getState().zones.right).toEqual({
+    expect(uiZones().right).toEqual({
       expanded: true,
       activeView: tabHostView('right'),
     });

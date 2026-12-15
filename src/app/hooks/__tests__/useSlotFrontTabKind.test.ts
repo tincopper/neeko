@@ -2,12 +2,13 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { panelView, tabHostView } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { Project, Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetUiState } from '@/testing/uiState';
 
 import { useSlotFrontTabKind } from '../useSlotFrontTabKind';
 
@@ -39,7 +40,7 @@ function dockRight(id: string, kind: 'agent-chat' | 'terminal'): void {
 
 beforeEach(() => {
   localStorage.clear();
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
   useWorkspaceStore.setState({ byProject: {} });
   useProjectStore.setState({

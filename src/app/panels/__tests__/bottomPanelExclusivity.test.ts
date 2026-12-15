@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { useBottomPanelStore, type BottomPanelId } from '@/shared/store/bottomPanelStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { resetBottomPanels, uiBottomPanelOwner } from '@/testing/uiState';
 
 /**
  * 底部固定面板的**互斥与按项目记忆**契约（PRD AC1/AC2/AC3 的纯状态层证据）。
@@ -19,8 +20,7 @@ const P_B = 'proj-b' as ProjectId;
 
 const PANELS: BottomPanelId[] = ['task-console', 'debug', 'problems'];
 
-const ownerOf = (projectId: ProjectId): BottomPanelId | null =>
-  useBottomPanelStore.getState().ownerByProject[projectId] ?? null;
+const ownerOf = (projectId: ProjectId): BottomPanelId | null => uiBottomPanelOwner(projectId);
 
 /** 当前项目「可见的面板集合」—— 渲染闸门只看这一个值，故长度恒 ≤ 1。 */
 const visiblePanels = (projectId: ProjectId): BottomPanelId[] => {
@@ -30,14 +30,14 @@ const visiblePanels = (projectId: ProjectId): BottomPanelId[] => {
 
 describe('底部面板互斥（AC1）', () => {
   beforeEach(() => {
-    useBottomPanelStore.setState({ ownerByProject: {} });
+    resetBottomPanels();
   });
 
   it('任意两两组合：后打开者接管，前一个不可见', () => {
     for (const first of PANELS) {
       for (const second of PANELS) {
         if (first === second) continue;
-        useBottomPanelStore.setState({ ownerByProject: {} });
+        resetBottomPanels();
         const store = useBottomPanelStore.getState();
         store.openPanel(P_A, first);
         store.openPanel(P_A, second);
@@ -65,7 +65,7 @@ describe('底部面板互斥（AC1）', () => {
 
 describe('按项目记忆（AC2 / AC3）', () => {
   beforeEach(() => {
-    useBottomPanelStore.setState({ ownerByProject: {} });
+    resetBottomPanels();
   });
 
   it('切到从未打开过面板的项目 → 全部收起；切回 → 恢复', () => {

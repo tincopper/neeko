@@ -17,12 +17,13 @@ import { useAppContext } from '@/shared/contexts';
 import { isViewVisible, panelView } from '@/shared/dock';
 import { isLiveSession } from '@/shared/selectors/liveSessionSelectors';
 import { confirmAction } from '@/shared/store/confirmStore';
-import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
 import { activeWorkspaceSession, useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
+import { selectZoneRuntime } from '@/shared/ui-scope';
 import { buildResumeTaskCommand } from '@/shared/utils/agentCommand';
 import { logFrontendError } from '@/shared/utils/errorReporting';
 
@@ -59,10 +60,11 @@ const ConversationsPanelWrapper: React.FC = React.memo(() => {
     [chatResumableAgents],
   );
 
-  const isActive = useDockStore((s) => isViewVisible(s, CONVERSATIONS_VIEW));
-
   // Determine project ID and tab key for opening conversation tabs
   const currentProjectId = useProjectStore((s) => s.activeProjectId);
+  const isActive = useUiStateStore((s) =>
+    isViewVisible(selectZoneRuntime(s, currentProjectId), CONVERSATIONS_VIEW),
+  );
   const activeWorkspaceKey = useActiveWorkspaceKey(currentProjectId);
   const tabKey = currentProjectId ? activeWorkspaceKey : currentProjectId;
 

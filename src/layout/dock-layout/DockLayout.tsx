@@ -10,6 +10,9 @@ import {
   type ViewKey,
 } from '@/shared/dock';
 import { useDockStore } from '@/shared/store/dockStore';
+import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
+import { selectContext } from '@/shared/ui-scope';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/ui/Resizable';
 
 import { useDockRegistry } from '../DockRegistryContext';
@@ -74,7 +77,12 @@ const DockLayout: React.FC<DockLayoutProps> = ({
   tabHostTabCounts = NO_TAB_HOST_CONTENT,
 }) => {
   const placements = useDockStore((s) => s.placements);
-  const zones = useDockStore((s) => s.zones);
+  // zone 运行态按项目分槽：**必须**由消费侧另外订阅 `activeProjectId`，否则切项目而没有任何
+  // zone 写入时布局不重算（图标 / 面板分叉的一种形态）。读口只走 `selectContext` 投影，
+  // 禁止写 `s.byProject[id] ?? …`（那正是切项目串台与「关掉又弹回」的形态，红线 17）。
+  // 不直接用 `selectDockLayoutState` 当 selector：它每次返回新对象，会被判为快照变化。
+  const activeProjectId = useProjectStore((s) => s.activeProjectId);
+  const zones = useUiStateStore((s) => selectContext(s, activeProjectId).zones);
   const viewSizes = useDockStore((s) => s.viewSizes);
   const setViewSize = useDockStore((s) => s.setViewSize);
   const leftSlotSize = useDockStore((s) => s.leftSlotSize);

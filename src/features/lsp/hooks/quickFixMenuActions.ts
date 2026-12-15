@@ -83,7 +83,7 @@ export function viewProblemAt(ctx: LspQuickFixContext): void {
   if (!ctx.projectPath) return;
   const projectId = selectProjectIdByPath(useProjectStore.getState(), ctx.projectPath);
   if (!projectId) return;
-  useBottomPanelStore.getState().openPanel(projectId, 'problems');
+  useBottomPanelStore.getState().beginFlow(projectId, 'problems');
 }
 
 /**

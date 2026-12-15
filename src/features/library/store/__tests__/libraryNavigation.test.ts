@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSkillStore, initialSkillState } from '@/features/skill/store';
 import { appViewKey } from '@/shared/dock';
 import { useAppViewStore } from '@/shared/store/appViewStore';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 import { openLibraryAt } from '../libraryNavigation';
 import { useLibraryStore } from '../libraryStore';
@@ -16,7 +17,7 @@ function resetStores() {
     activeKind: 'prompt',
     insertOpen: false,
   });
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
 }
 
 describe('openLibraryAt', () => {
@@ -63,6 +64,6 @@ describe('openLibraryAt', () => {
     openLibraryAt({ kind: 'skill' });
 
     expect(useDockStore.getState().placements[appViewKey('library')].slot).toBe('left');
-    expect(useDockStore.getState().zones.left.expanded).toBe(false);
+    expect(uiZones().left.expanded).toBe(false);
   });
 });

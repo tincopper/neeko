@@ -46,6 +46,7 @@ vi.mock('@/features/lsp/api/lspApi', () => ({
 import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { resetBottomPanels } from '@/testing/uiState';
 
 import { useTaskStore } from '../store';
 
@@ -68,7 +69,7 @@ describe('task store runTask options (programmatic runs)', () => {
       consoleSessions: [],
       activeConsoleId: null,
     });
-    useBottomPanelStore.setState({ ownerByProject: {} });
+    resetBottomPanels();
   });
 
   it('should_return_run_id_apply_cwd_override_and_notify_observers', async () => {
@@ -184,7 +185,7 @@ describe('task store console / run lifecycle', () => {
       consoleSessions: [],
       activeConsoleId: null,
     });
-    useBottomPanelStore.setState({ ownerByProject: {} });
+    resetBottomPanels();
   });
 
   it('should_start_process_and_open_panel_when_running_task', async () => {

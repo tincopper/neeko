@@ -2,7 +2,8 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { DOCK_VIEW_META, appViewKey, panelView, tabHostView, tabKindView } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
+import { resetUiState } from '@/testing/uiState';
 
 import { DockRegistryProvider, type DockViewRegistry } from '../../DockRegistryContext';
 import DockZone from '../DockZone';
@@ -45,7 +46,7 @@ function isHidden(view: string): boolean {
 }
 
 beforeEach(() => {
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
 });
 
 describe('DockZone — 渲染列表只含「有 zone 内容」的视图', () => {

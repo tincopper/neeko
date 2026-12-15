@@ -25,8 +25,18 @@ import type { StopGeneration } from './stopGeneration';
 export interface DebugPanelSlice {
   panelTab: DebugPanelTab;
   setPanelTab: (tab: DebugPanelTab) => void;
-  /** 确保态：让 `projectId` 的底部槽位占用 debug（幂等；console/problems 自动让位）。 */
+  /**
+   * 确保态（**尊重用户否决位**）：让 `projectId` 的底部槽位占用 debug。
+   *
+   * 只用于**数据流回放**（例如 DAP stdout/stderr 到达）—— 用户关掉过就必须让步，否则
+   * 后台还在吐输出的会话会把面板一条条重新抢回来（症状 2）。新起点用 `beginFlow`。
+   */
   openPanel: (projectId: ProjectId, tab?: DebugPanelTab) => void;
+  /**
+   * 新起点：用户刚发起了一件会产生输出的事（启动/重跑 Debug、adapter 缺失、launch 失败）。
+   * 解除否决位并打开。
+   */
+  beginFlow: (projectId: ProjectId, tab?: DebugPanelTab) => void;
   /** 关闭 debug 面板（仅当该项目的占用者就是 debug）。 */
   closePanel: (projectId: ProjectId) => void;
   /** 翻转态：仅绑定用户显式动作（状态栏 item / 关闭按钮）。 */

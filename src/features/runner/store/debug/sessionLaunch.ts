@@ -102,8 +102,9 @@ export function createSessionLaunch(
           }
         : {}),
     });
-    // 记到**会话所属项目**的槽位（后台项目的事件不得抢当前视图）。
-    get().openPanel(info.projectId);
+    // 记到**会话所属项目**的槽位（后台项目的事件不得抢当前视图）：显式传 `info.projectId`，
+    // 不是「当前 UI 的项目」。会话建立是新起点（用户刚发起调试 / attach），因此走 `beginFlow`。
+    get().beginFlow(info.projectId);
     return record;
   };
 
@@ -168,7 +169,7 @@ export function createSessionLaunch(
       const message = `Debug adapter for type "${config.type}" not found. ${hint}`;
       get().pushLaunchConsole(projectId, 'err', message);
       set({ projectErrors: { ...get().projectErrors, [projectId]: message } });
-      get().openPanel(projectId, 'console');
+      get().beginFlow(projectId, 'console');
       notifyError(message);
       throw new Error(message);
     }

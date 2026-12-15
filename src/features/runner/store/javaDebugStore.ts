@@ -100,7 +100,7 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
         const msg = `JDTLS backend is warming up: ${result.detail}. Click Debug again to retry.`;
         notify('info', msg);
         debug.pushLaunchConsole(projectId, 'sys', msg);
-        debug.openPanel(projectId, 'console');
+        debug.beginFlow(projectId, 'console');
         return result;
       }
       // unavailable：报错并给出修复方向（不再提供切换后端入口）。

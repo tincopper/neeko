@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { panelView, tabHostView, type DockSlot } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { Tab, TabKind } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 import {
   findTabInSlot,
@@ -48,12 +49,12 @@ function find(kind: 'terminal' | 'agent-chat') {
 /** 某一栏图标的选中态判据（只有「本栏」参与，中心区不参与）。 */
 function frontKind(slot: DockSlot = 'right') {
   const { tabs, layout } = space();
-  return selectSlotFrontTabKind(tabs, layout, useDockStore.getState(), slot);
+  return selectSlotFrontTabKind(tabs, layout, { zones: uiZones() }, slot);
 }
 
 beforeEach(() => {
   localStorage.clear();
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
 });
 
@@ -117,9 +118,7 @@ describe('findTabOfKind', () => {
 
 describe('selectSlotFrontTabKind — 图标选中态的唯一判据（只看**本栏**）', () => {
   it('无布局 → null', () => {
-    expect(
-      selectSlotFrontTabKind(undefined, undefined, useDockStore.getState(), 'right'),
-    ).toBeNull();
+    expect(selectSlotFrontTabKind(undefined, undefined, { zones: uiZones() }, 'right')).toBeNull();
   });
 
   it('中心前台 tab 不点亮任何一栏的图标（回归：中间开 chat 不该让右栏图标选中）', () => {
