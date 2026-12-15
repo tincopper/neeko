@@ -10,7 +10,6 @@ import { CommitListItem } from './CommitListItem';
 import { CommitListEmpty, CommitListLoading } from './CommitListStates';
 import { TEXT_AFTER_DOT_GAP, graphWidthForCols } from './commitListUtils';
 import { useCommitLayout } from './useCommitLayout';
-import { useCommitMenu } from './useCommitMenu';
 import { useExpandPanel } from './useExpandPanel';
 import { useVirtualScroll } from './useVirtualScroll';
 
@@ -28,6 +27,8 @@ interface CommitListProps {
   detailLoading: boolean;
   detailError: string | null;
   onSelectCommit: (hash: string) => void;
+  /** 右键：指针位置 + 被点中的提交（宿主打开共享 ContextMenu）。 */
+  onCommitContextMenu?: (position: { x: number; y: number }, commit: CommitEntry) => void;
   onOpenDiff: (filePath: string) => void;
   onPinFile: (filePath: string) => void;
   loading: boolean;
@@ -54,6 +55,7 @@ const CommitList: React.FC<CommitListProps> = ({
   detailLoading,
   detailError,
   onSelectCommit,
+  onCommitContextMenu,
   onOpenDiff,
   onPinFile,
   loading,
@@ -103,8 +105,6 @@ const CommitList: React.FC<CommitListProps> = ({
       loadingMore,
       onLoadMore,
     });
-
-  const { menuRef, isMenuOpen, openMenu, closeMenu } = useCommitMenu();
 
   // 滚动记忆：Dock 面板互切（保活期引擎丢位置）与卸载重建都恢复；按 Workspace 隔离。
   // 与虚拟化的测量 ref 合并为单一回调 ref（两个 consumer：视口测量 + 记忆机制）。
@@ -188,9 +188,7 @@ const CommitList: React.FC<CommitListProps> = ({
                 expandRef={expandRef}
                 onOpenDiff={onOpenDiff}
                 onPinFile={onPinFile}
-                menuOpen={isMenuOpen(commit.hash)}
-                menuRef={menuRef}
-                onToggleMenu={() => (isMenuOpen(commit.hash) ? closeMenu() : openMenu(commit.hash))}
+                onContextMenu={onCommitContextMenu}
               />
             );
           })}

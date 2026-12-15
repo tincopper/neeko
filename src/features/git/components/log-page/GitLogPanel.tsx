@@ -1,3 +1,6 @@
+import { useCallback } from 'react';
+
+import type { CommitEntry } from '@/features/git/types';
 import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import type { ConnectionContext } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
@@ -11,6 +14,7 @@ import {
   SIDEBAR_PANEL_ID,
   useGitLogPanelData,
 } from '../../hooks/log-page/useGitLogPanelData';
+import { CommitContextMenuHost } from '../commit-menu/CommitContextMenuHost';
 
 import { CommitDetailPane } from './CommitDetailPane';
 import { CommitRowsList } from './CommitRowsList';
@@ -74,10 +78,17 @@ export default function GitLogPanel(props: GitLogPanelProps) {
     handleSelectRef,
     handleSelectHead,
     handleRefresh,
+    commitMenu,
     toggleFilesCollapsed,
     toggleSidebar,
     openPaths,
   } = useGitLogPanelData(props);
+
+  const { openMenu } = commitMenu;
+  const handleCommitContextMenu = useCallback(
+    (position: { x: number; y: number }, commit: CommitEntry) => openMenu(commit, position),
+    [openMenu],
+  );
 
   return (
     <div className="shrink-0 mx-11 px-px pb-0.5" data-testid="git-log-panel">
@@ -169,6 +180,7 @@ export default function GitLogPanel(props: GitLogPanelProps) {
                       hasActiveFilters={hasActiveFilters}
                       focusZone={focusZone}
                       onSelectCommit={handleSelectCommit}
+                      onCommitContextMenu={handleCommitContextMenu}
                       onLoadMore={query.loadMore}
                       onRetry={query.refresh}
                       onClearFilters={clearFilters}
@@ -212,6 +224,7 @@ export default function GitLogPanel(props: GitLogPanelProps) {
           </div>
         </div>
       </Island>
+      <CommitContextMenuHost {...commitMenu} />
     </div>
   );
 }

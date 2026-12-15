@@ -91,4 +91,30 @@ describe('CommitRowsList', () => {
     setup({ hasMore: true, loadingMore: true });
     expect(screen.getByTestId('commit-rows-list')).toHaveTextContent('Loading more…');
   });
+
+  it('right-click selects an unselected row and reports the pointer position with the commit', () => {
+    const onCommitContextMenu = vi.fn();
+    const { props } = setup({ onCommitContextMenu, selectedHash: 'aaaaaaa' });
+
+    fireEvent.contextMenu(screen.getByTestId('commit-row-bbbbbbb'), {
+      clientX: 120,
+      clientY: 40,
+    });
+
+    expect(props.onSelectCommit).toHaveBeenCalledWith('bbbbbbb');
+    expect(onCommitContextMenu).toHaveBeenCalledWith({ x: 120, y: 40 }, COMMITS[1]);
+  });
+
+  it('right-click on the already selected row does not re-select it', () => {
+    const onCommitContextMenu = vi.fn();
+    const { props } = setup({ onCommitContextMenu, selectedHash: 'aaaaaaa' });
+
+    fireEvent.contextMenu(screen.getByTestId('commit-row-aaaaaaa'), {
+      clientX: 1,
+      clientY: 2,
+    });
+
+    expect(props.onSelectCommit).not.toHaveBeenCalled();
+    expect(onCommitContextMenu).toHaveBeenCalledWith({ x: 1, y: 2 }, COMMITS[0]);
+  });
 });

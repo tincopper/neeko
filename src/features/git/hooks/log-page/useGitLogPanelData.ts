@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePanelRef } from 'react-resizable-panels';
 
 import type { GitRefEntry } from '@/features/git/types';
@@ -7,9 +7,10 @@ import { usePersistedSplit } from '@/shared/hooks/usePersistedSplit';
 import { useGitStore } from '@/shared/store/gitStore';
 import type { ConnectionContext } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
-import type { ProjectId, WorkspaceKey } from '@/shared/utils/workspaceRef';
+import { WorkspaceSession, type ProjectId, type WorkspaceKey } from '@/shared/utils/workspaceRef';
 
 import { useCommitDetail } from '../../components/gitlog/useCommitDetail';
+import { useCommitContextMenu } from '../useCommitContextMenu';
 
 import { useCommitBranches } from './useCommitBranches';
 import { useCommitLogQuery } from './useCommitLogQuery';
@@ -154,6 +155,19 @@ export function useGitLogPanelData({
     refreshRefTree();
     refreshQuery();
   }, [refreshRefTree, refreshQuery]);
+
+  // Commit row right-click menu: shares the builder/hook with the Git Control History tab.
+  const workspace = useMemo(
+    () => WorkspaceSession.of(projectId, checkoutPath),
+    [projectId, checkoutPath],
+  );
+  const commitMenu = useCommitContextMenu({
+    commands,
+    workspace,
+    commits: query.commits,
+    onRefresh: handleRefresh,
+    onSelectCommit: handleSelectCommit,
+  });
   const toggleFilesCollapsed = useCallback(() => setFilesCollapsed((v) => !v), []);
   const toggleSidebar = useCallback(() => {
     const panel = sidebarPanelRef.current;
@@ -222,6 +236,7 @@ export function useGitLogPanelData({
     handleSelectRef,
     handleSelectHead,
     handleRefresh,
+    commitMenu,
     toggleFilesCollapsed,
     toggleSidebar,
     openPaths,

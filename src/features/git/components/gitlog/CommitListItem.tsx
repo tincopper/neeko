@@ -2,7 +2,7 @@ import type { KeyboardEvent, MouseEvent, RefObject } from 'react';
 
 import type { CommitDetail, CommitEntry, CommitFileChange } from '@/features/git/types';
 import { cn } from '@/lib/utils';
-import { Copy, MoreHorizontal } from '@/shared/components/icons';
+import { Copy } from '@/shared/components/icons';
 import { useCopyToClipboard } from '@/shared/hooks/useCopyToClipboard';
 
 import { CommitExpandPanel } from './CommitExpandPanel';
@@ -16,7 +16,6 @@ import {
   splitHighlight,
   typeStyle,
 } from './commitListUtils';
-import { CommitRowMenu } from './CommitRowMenu';
 import { ROW_HEIGHT } from './virtualScroll';
 
 export interface CommitListItemProps {
@@ -39,10 +38,8 @@ export interface CommitListItemProps {
   expandRef: RefObject<HTMLDivElement>;
   onOpenDiff: (filePath: string) => void;
   onPinFile: (filePath: string) => void;
-  /** 本行菜单是否打开（组合层 isMenuOpen(commit.hash)） */
-  menuOpen: boolean;
-  menuRef: RefObject<HTMLDivElement>;
-  onToggleMenu: () => void;
+  /** 右键：指针位置 + 被点中的提交（宿主打开共享 ContextMenu）。 */
+  onContextMenu?: (position: { x: number; y: number }, commit: CommitEntry) => void;
 }
 
 /** 搜索命中片段高亮（VS Code 搜索结果风格；保留原文大小写）。 */
@@ -89,9 +86,7 @@ export function CommitListItem({
   expandRef,
   onOpenDiff,
   onPinFile,
-  menuOpen,
-  menuRef,
-  onToggleMenu,
+  onContextMenu,
 }: CommitListItemProps) {
   const { type, scope, subject, header } = parseCommitMessage(commit.message);
   const refs = commit.refs_list?.length
@@ -130,6 +125,13 @@ export function CommitListItem({
         onMouseEnter={() => onHoveredChange(commit.hash)}
         onMouseLeave={() => onHoveredChange(null)}
         onClick={handleRowClick}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          // 已选中行不重调 onSelectCommit：History 的选中回调会 toggle 展开态。
+          if (!isSelected) onSelectCommit(commit.hash);
+          onContextMenu?.({ x: e.clientX, y: e.clientY }, commit);
+        }}
         onKeyDown={(e: KeyboardEvent) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -165,17 +167,6 @@ export function CommitListItem({
             }}
           >
             <Copy size={10} />
-          </button>
-          <button
-            type="button"
-            className="p-0.5 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover opacity-0 group-hover:opacity-100 shrink-0 transition-opacity duration-100"
-            title="More actions"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleMenu();
-            }}
-          >
-            <MoreHorizontal size={10} />
           </button>
         </div>
         <div className="flex items-center gap-1 min-w-0 mt-0.5">
@@ -229,8 +220,6 @@ export function CommitListItem({
           onPinFile={onPinFile}
         />
       ) : null}
-
-      {menuOpen ? <CommitRowMenu menuRef={menuRef} /> : null}
     </div>
   );
 }

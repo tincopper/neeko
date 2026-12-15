@@ -1,0 +1,12 @@
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "指针锚定菜单必须复用 shared/components/ContextMenu（禁用项 aria/action 互斥）与组件规模红线"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "右键菜单/对话框/焦点交互模式"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "useCommitContextMenu / useHeadHash 的 hook 设计与 store 快照模式"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "WorkspaceSession 寻址与跨面板防串台"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "gitApi invoke 封装与 ProjectCommands / commandFactory 委托契约"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "features/git 目录组织与跨 feature 门面导入（agent-chat/api）"}
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "Git 写命令 wait_status_fresh / Workspace 寻址 / 缓存失效契约"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新命令层极薄（参数校验 + 调度）与 IPC 边界"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "GitTransport 跨 Local/WSL/SSH 执行（红线 1）"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端单测/组件测试层级与 mock 策略"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "后端真实临时仓库集成测试约定"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "变异验证要求"}

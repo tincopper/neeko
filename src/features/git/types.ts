@@ -33,6 +33,7 @@ export type {
   PRCommit,
   ParsedRef,
   ParsedRefKind,
+  ResetMode,
   StashEntry,
   StashActionResult,
   GitStatusSnapshot,

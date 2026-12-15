@@ -19,6 +19,7 @@ import type {
   StashEntry,
   ConflictStages,
   ConflictResolution,
+  ResetMode,
 } from '@/shared/types/git';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -177,6 +178,7 @@ export interface ProjectCommands {
     consoleRunId?: string | null,
   ): Promise<PushOutcome>;
   checkoutBranch(branch: GitBranchRef): Promise<void>;
+  checkoutDetached(commitHash: string): Promise<void>;
   createBranch(branchName: string, startPoint?: string): Promise<void>;
   deleteBranch(branchName: string): Promise<void>;
   getCommitLog(count: number, skip?: number): Promise<CommitEntry[]>;
@@ -195,7 +197,10 @@ export interface ProjectCommands {
   getCommitFileDiff(commitHash: string, filePath: string, collapse?: boolean): Promise<DiffResult>;
   cherryPick(commitHash: string): Promise<void>;
   revert(commitHash: string): Promise<void>;
-  createTag(tagName: string, message?: string): Promise<void>;
+  createTag(tagName: string, message?: string, target?: string): Promise<void>;
+  resetToCommit(commitHash: string, mode: ResetMode): Promise<void>;
+  undoCommit(): Promise<void>;
+  getHeadHash(): Promise<string | null>;
   generateCommitMessage(
     agentId: string,
     filePaths: string[],

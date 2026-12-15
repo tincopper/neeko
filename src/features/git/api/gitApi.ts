@@ -25,6 +25,7 @@ import type {
   WorkspaceActivationEntry,
   ConflictStages,
   ConflictResolution,
+  ResetMode,
 } from '../types';
 export type { PushOutcome };
 
@@ -167,8 +168,33 @@ export function createTag(
   workspace: WorkspaceSession,
   name: string,
   message: string,
+  target?: string | null,
 ): Promise<void> {
-  return invoke<void>('create_tag', { workspace, name, message });
+  return invoke<void>('create_tag', {
+    workspace,
+    name,
+    message,
+    target: target ?? null,
+  });
+}
+
+/** Reset the current branch (HEAD) to a commit; `mode` decides index/worktree handling. */
+export function resetToCommit(
+  workspace: WorkspaceSession,
+  commitHash: string,
+  mode: ResetMode,
+): Promise<void> {
+  return invoke<void>('reset_to_commit', { workspace, commitHash, mode });
+}
+
+/** Undo the current HEAD commit (`git reset --soft HEAD~1`). */
+export function undoCommit(workspace: WorkspaceSession): Promise<void> {
+  return invoke<void>('undo_commit', { workspace });
+}
+
+/** Current HEAD commit hash (`null` for an unborn branch). */
+export function getHeadHash(workspace: WorkspaceSession): Promise<string | null> {
+  return invoke<string | null>('get_head_hash', { workspace });
 }
 
 // ─── Branching ───────────────────────────────────────────────────────────────

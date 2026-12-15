@@ -1841,7 +1841,24 @@ import ConfirmDialog from '@/shared/components/ConfirmDialog';
 | `max-height` + 滚动 | 项多时溢出视口 |
 | portal 到 `body` | 被祖先 `transform` / `overflow-hidden` 裁剪 |
 
+定位规则收在 `shared/utils/contextMenuPosition.ts::computeContextMenuPosition`：**挂载后用
+`getBoundingClientRect()` 量真实尺寸**（禁止按 `items.length * N` 估算——长菜单会被误判为
+「放不下」而永远夹到视口顶部，表现为「不跟随鼠标」），底部放不下且光标上方放得下时翻到
+光标上方（`y - height`），否则夹到视口底边；左右同理。首帧 `visibility: hidden` 直到量完尺寸。
+
 另有一处 a11y 细节：禁用项渲染 `aria-disabled`（不只是 `pointer-events-none`）。
+
+### 参照实现：提交右键菜单（`features/git/components/commit-menu/`）
+
+两处提交列表（底部 Git 日志面板 `log-page/CommitRow`、Git Control History tab `gitlog/CommitListItem`）共用同一套：
+
+| 件 | 职责 |
+| --- | --- |
+| `commitContextMenuItems.ts` | 纯函数 `buildCommitContextMenuItems(ctx)`：顺序/分组 + 启用判据（HEAD-only / merge / 父子上可达性）；禁用项一律 `{ label, disabled: true }` 无 `action` |
+| `hooks/useCommitContextMenu.ts` | 菜单锚点 + 对话框状态 + `runWrite`（成功刷新 + 重读 HEAD；失败 `notify(err, 'error')`） |
+| `CommitContextMenuHost.tsx` | 渲染 `<ContextMenu>` + `CommitActionDialogs`（New Branch / New Tag / Reset） |
+
+右键行的共同语义：`preventDefault` + `stopPropagation` + **已选中行不重调 `onSelectCommit`**（History 的选中回调会 toggle 展开态）。
 
 ### 浮层定位：`AnchoredPopover` + `getFloatingPanelPosition`
 

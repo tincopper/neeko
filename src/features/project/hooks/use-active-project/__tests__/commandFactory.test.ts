@@ -253,10 +253,48 @@ describe('createProjectCommands (Local)', () => {
     await commands.createTag('v1.0');
     expect(mockInvoke).toHaveBeenCalledWith('create_tag', {
       ...payload(),
-      // 后端字段名是 `name`（create_tag(workspace, name, message)）
+      // 后端字段名是 `name`（create_tag(workspace, name, message, target)）
       name: 'v1.0',
       // ProjectCommands.createTag 的 message 可选；缺省时落空串（后端 message 必填）
       message: '',
+      target: null,
+    });
+  });
+
+  it('createTag passes an explicit target commit', async () => {
+    await commands.createTag('v1.0', 'release', 'abc123');
+    expect(mockInvoke).toHaveBeenCalledWith('create_tag', {
+      ...payload(),
+      name: 'v1.0',
+      message: 'release',
+      target: 'abc123',
+    });
+  });
+
+  it('resetToCommit should call reset_to_commit with the mode', async () => {
+    await commands.resetToCommit('abc123', 'hard');
+    expect(mockInvoke).toHaveBeenCalledWith('reset_to_commit', {
+      ...payload(),
+      commitHash: 'abc123',
+      mode: 'hard',
+    });
+  });
+
+  it('undoCommit should call undo_commit', async () => {
+    await commands.undoCommit();
+    expect(mockInvoke).toHaveBeenCalledWith('undo_commit', payload());
+  });
+
+  it('getHeadHash should call get_head_hash', async () => {
+    await commands.getHeadHash();
+    expect(mockInvoke).toHaveBeenCalledWith('get_head_hash', payload());
+  });
+
+  it('checkoutDetached should call checkout_detached', async () => {
+    await commands.checkoutDetached('abc123');
+    expect(mockInvoke).toHaveBeenCalledWith('checkout_detached', {
+      ...payload(),
+      commitHash: 'abc123',
     });
   });
 

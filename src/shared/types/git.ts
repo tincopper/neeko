@@ -73,6 +73,9 @@ export interface CommitEntry {
 
 export type ParsedRefKind = 'branch' | 'remote' | 'tag' | 'stash';
 
+/** `git reset` mode for "Reset Current Branch to Here...". */
+export type ResetMode = 'soft' | 'mixed' | 'hard';
+
 export interface ParsedRef {
   kind: ParsedRefKind;
   name: string;

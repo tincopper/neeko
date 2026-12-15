@@ -93,6 +93,8 @@ function makeCommands(
     getCommitDetail: vi.fn().mockResolvedValue(overrides.detail ?? DETAIL),
     getCommitFiles: vi.fn().mockResolvedValue(overrides.files ?? FILES),
     getCommitBranches: vi.fn().mockResolvedValue(['main']),
+    getHeadHash: vi.fn().mockResolvedValue('h1'),
+    cherryPick: vi.fn().mockResolvedValue(undefined),
   };
   return { commands: commands as unknown as ProjectCommands, mocks: commands };
 }
@@ -160,6 +162,18 @@ describe('GitLogPanel', () => {
     );
     await waitFor(() => expect(screen.getByTestId('detail-branches')).toHaveTextContent('main'));
     expect(screen.getByTestId('commit-row-h1')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('right-clicking a commit row opens the shared context menu and runs a P0 action', async () => {
+    const { commands, mocks } = makeCommands();
+    renderPanel(commands);
+    const row = await screen.findByTestId('commit-row-h2');
+
+    fireEvent.contextMenu(row, { clientX: 50, clientY: 60 });
+    expect(await screen.findByTestId('context-menu')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Cherry-Pick'));
+    await waitFor(() => expect(mocks.cherryPick).toHaveBeenCalledWith('h2'));
   });
 
   it('double-clicking a file opens a diff tab in the main workspace and keeps the panel open', async () => {

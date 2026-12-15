@@ -300,4 +300,52 @@ describe('CommitList 集成', () => {
     fireEvent.click(screen.getByText('Clear filter'));
     expect(onClearSearch).toHaveBeenCalled();
   });
+
+  it('右键行：选中该行并回调指针坐标与提交', () => {
+    const onCommitContextMenu = vi.fn();
+    const onSelectCommit = vi.fn();
+    render(
+      <CommitList
+        {...baseProps({ commits: makeCommits(3), onCommitContextMenu, onSelectCommit })}
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getAllByTestId('commit-row')[0]!, {
+      clientX: 30,
+      clientY: 40,
+    });
+
+    expect(onSelectCommit).toHaveBeenCalledWith('h0');
+    expect(onCommitContextMenu).toHaveBeenCalledWith(
+      { x: 30, y: 40 },
+      expect.objectContaining({ hash: 'h0' }),
+    );
+  });
+
+  it('右键已选中行不重调 onSelectCommit（避免 History 的 toggle 展开）', () => {
+    const onCommitContextMenu = vi.fn();
+    const onSelectCommit = vi.fn();
+    render(
+      <CommitList
+        {...baseProps({
+          commits: makeCommits(3),
+          selectedHash: 'h0',
+          selectedExpanded: true,
+          onCommitContextMenu,
+          onSelectCommit,
+        })}
+      />,
+    );
+
+    fireEvent.contextMenu(screen.getAllByTestId('commit-row')[0]!, {
+      clientX: 5,
+      clientY: 6,
+    });
+
+    expect(onSelectCommit).not.toHaveBeenCalled();
+    expect(onCommitContextMenu).toHaveBeenCalledWith(
+      { x: 5, y: 6 },
+      expect.objectContaining({ hash: 'h0' }),
+    );
+  });
 });

@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 
 import type { CommitEntry, CommitDetail, CommitFileChange } from '@/features/git/types';
 import { cn } from '@/lib/utils';
-import type { WorkspaceKey } from '@/shared/utils/workspaceRef';
+import type { ProjectCommands } from '@/shared/types/activeProject';
+import { WorkspaceSession, type WorkspaceKey } from '@/shared/utils/workspaceRef';
+
+import { useCommitContextMenu } from '../../hooks/useCommitContextMenu';
+import { CommitContextMenuHost } from '../commit-menu/CommitContextMenuHost';
 
 import CommitList from './CommitList';
 import LogToolbar from './LogToolbar';
@@ -14,6 +18,10 @@ interface GitLogPanelProps {
   loadMore: () => void;
   loadingMore: boolean;
   refresh: () => void;
+  commands: ProjectCommands;
+  /** 当前项目 / 检出路径（构造 WorkspaceSession 供上下文菜单动作寻址）。 */
+  projectId: string;
+  checkoutPath: string | null;
   selectedHash: string | null;
   selectedExpanded: boolean;
   searchQuery: string;
@@ -40,6 +48,9 @@ const GitLogPanel: React.FC<GitLogPanelProps> = ({
   hasMore,
   loadMore,
   loadingMore,
+  commands,
+  projectId,
+  checkoutPath,
   selectedHash,
   selectedExpanded,
   searchQuery,
@@ -57,6 +68,23 @@ const GitLogPanel: React.FC<GitLogPanelProps> = ({
   focusedFileIndex,
   workspaceKey,
 }) => {
+  const workspace = useMemo(
+    () => WorkspaceSession.of(projectId, checkoutPath),
+    [projectId, checkoutPath],
+  );
+  const commitMenu = useCommitContextMenu({
+    commands,
+    workspace,
+    commits,
+    onRefresh,
+    onSelectCommit,
+  });
+  const { openMenu } = commitMenu;
+  const handleCommitContextMenu = useCallback(
+    (position: { x: number; y: number }, commit: CommitEntry) => openMenu(commit, position),
+    [openMenu],
+  );
+
   return (
     <div className="flex flex-col h-full p-1.5 gap-1">
       <div className="flex items-center gap-1.5 shrink-0">
@@ -111,6 +139,7 @@ const GitLogPanel: React.FC<GitLogPanelProps> = ({
           detailLoading={detailLoading}
           detailError={detailError}
           onSelectCommit={onSelectCommit}
+          onCommitContextMenu={handleCommitContextMenu}
           onOpenDiff={onOpenDiff}
           onPinFile={onPinFile}
           loading={loading}
@@ -122,6 +151,7 @@ const GitLogPanel: React.FC<GitLogPanelProps> = ({
           onClearSearch={() => onSearchChange('')}
         />
       </div>
+      <CommitContextMenuHost {...commitMenu} />
     </div>
   );
 };

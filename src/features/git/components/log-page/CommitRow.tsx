@@ -22,6 +22,8 @@ export interface CommitRowProps {
   isHovered: boolean;
   onHover: (hash: string | null) => void;
   onSelect: (hash: string) => void;
+  /** Right-click: pointer position + commit (host opens the shared ContextMenu). */
+  onContextMenu?: (position: { x: number; y: number }, commit: CommitEntry) => void;
 }
 
 /** Compact single-line commit row for the bottom Git log panel (28px). */
@@ -32,6 +34,7 @@ export const CommitRow = memo(function CommitRow({
   isHovered,
   onHover,
   onSelect,
+  onContextMenu,
 }: CommitRowProps) {
   const { header } = parseCommitMessage(commit.message);
   const refs = commit.refs_list?.length
@@ -60,6 +63,12 @@ export const CommitRow = memo(function CommitRow({
       onMouseEnter={() => onHover(commit.hash)}
       onMouseLeave={() => onHover(null)}
       onClick={() => onSelect(commit.hash)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!isSelected) onSelect(commit.hash);
+        onContextMenu?.({ x: e.clientX, y: e.clientY }, commit);
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();

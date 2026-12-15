@@ -29,6 +29,8 @@ export interface CommitRowsListProps {
   hasActiveFilters: boolean;
   focusZone: LogFocusZone;
   onSelectCommit: (hash: string) => void;
+  /** Right-click on a commit row: pointer position + commit (host opens the shared ContextMenu). */
+  onCommitContextMenu?: (position: { x: number; y: number }, commit: CommitEntry) => void;
   onLoadMore: () => void;
   onRetry: () => void;
   onClearFilters: () => void;
@@ -61,6 +63,7 @@ function CommitRowsListComponent({
   hasActiveFilters,
   focusZone,
   onSelectCommit,
+  onCommitContextMenu,
   onLoadMore,
   onRetry,
   onClearFilters,
@@ -205,6 +208,7 @@ function CommitRowsListComponent({
                 isHovered={hoveredHash === commit.hash}
                 onHover={setHoveredHash}
                 onSelect={onSelectCommit}
+                onContextMenu={onCommitContextMenu}
               />
             );
           })}

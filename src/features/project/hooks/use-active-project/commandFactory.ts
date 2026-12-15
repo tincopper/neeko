@@ -1,6 +1,7 @@
 import {
   cherryPick,
   checkoutBranch,
+  checkoutDetached,
   commitFiles,
   createBranch,
   createTag,
@@ -15,6 +16,7 @@ import {
   getCommitFiles,
   getCommitBranches,
   getCommitLog,
+  getHeadHash,
   getGitLogFilterOptions,
   getGitRefTree,
   queryCommitLog,
@@ -32,10 +34,12 @@ import {
   pullWithCredentials,
   push,
   pushWithCredentials,
+  resetToCommit,
   revert,
   stageFiles,
   stashApply,
   stashPop,
+  undoCommit,
   unstageFiles,
 } from '@/features/git/api/gitApi';
 import type { ProjectCommands } from '@/shared/types/activeProject';
@@ -76,6 +80,7 @@ export function createProjectCommands(workspace: WorkspaceSession): ProjectComma
     pushWithCredentials: (setUpstream, username, password, consoleRunId) =>
       pushWithCredentials(workspace, setUpstream, username, password, consoleRunId),
     checkoutBranch: (branch) => checkoutBranch(workspace, branch),
+    checkoutDetached: (commitHash) => checkoutDetached(workspace, commitHash),
     createBranch: (branchName, startPoint) =>
       createBranch(workspace, branchName, startPoint ?? null),
     deleteBranch: (branchName) => deleteBranch(workspace, branchName),
@@ -96,7 +101,11 @@ export function createProjectCommands(workspace: WorkspaceSession): ProjectComma
       getCommitFileDiff(workspace, commitHash, filePath, collapse),
     cherryPick: (commitHash) => cherryPick(workspace, commitHash),
     revert: (commitHash) => revert(workspace, commitHash),
-    createTag: (tagName, message) => createTag(workspace, tagName, message ?? ''),
+    createTag: (tagName, message, target) =>
+      createTag(workspace, tagName, message ?? '', target ?? null),
+    resetToCommit: (commitHash, mode) => resetToCommit(workspace, commitHash, mode),
+    undoCommit: () => undoCommit(workspace),
+    getHeadHash: () => getHeadHash(workspace),
     generateCommitMessage: (agentId, filePaths) =>
       generateCommitMessage(workspace, agentId, filePaths),
   };

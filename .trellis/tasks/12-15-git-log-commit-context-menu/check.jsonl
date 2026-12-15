@@ -1,0 +1,9 @@
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "验收菜单复用 ContextMenu 与禁用项契约"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "验收右键选中/对话框/外部点击与 Escape 行为"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "验收 Workspace 寻址与面板切换不串台"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "验收 ProjectCommands / commandFactory 新方法接线"}
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "验收 reset/undo/tag/head 命令契约与写后刷新"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "验收命令层薄化与参数校验"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "验收前端单测与组件测试覆盖"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "验收后端真实 git 集成测试"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "验收变异验证点"}

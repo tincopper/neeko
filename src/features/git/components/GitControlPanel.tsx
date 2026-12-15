@@ -240,6 +240,9 @@ const GitControlPanel: React.FC<GitControlPanelProps> = ({
         <div className={cn('h-full min-h-0', tab !== 'history' && 'hidden')}>
           <GitLogPanel
             workspaceKey={workspaceKey}
+            commands={commands}
+            projectId={project.id}
+            checkoutPath={activeCheckoutPath ?? null}
             commits={commits}
             loading={loading}
             hasMore={hasMore}
@@ -258,7 +261,7 @@ const GitControlPanel: React.FC<GitControlPanelProps> = ({
             onOpenDiff={handleOpenDiff}
             onPinFile={handlePinFile}
             onSearchChange={setSearchQuery}
-            onRefresh={refresh}
+            onRefresh={handleRefreshAll}
             onToggleCombined={handleToggleCombined}
             focusedFileIndex={currentFileIdx}
           />
