@@ -28,6 +28,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import type { FileTab } from '@/shared/types';
 import { __resetForTest, getViewSnapshot, setViewSnapshot } from '@/shared/utils/editorViewState';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { stubLayout } from '@/testing/layout';
 
 import { useEditorViewSnapshot } from '../useEditorViewSnapshot';
 
@@ -72,6 +73,8 @@ function renderSnapshot(initialPath: string): Harness {
   // 生产侧 `bpSyncEffect` 是「entries → StateEffect」的函数（`useBreakpointGutter` 产出）。
   const bpSyncType = StateEffect.define<readonly BreakpointEntry[]>();
   const bpSyncEffect = (entries: readonly BreakpointEntry[]) => bpSyncType.of(entries);
+  // 写快照现要求「有布局盒 + 恢复完成（done）」；jsdom 无布局，造布局盒让写入成立。
+  stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
 
   const hook = renderHook(
     ({ absFilePath }: { absFilePath: string }) =>
@@ -87,6 +90,7 @@ function renderSnapshot(initialPath: string): Harness {
         editorViewRef,
         setEditorViewEpoch: () => {},
         consumeOnViewCreate: () => false,
+        isActive: true,
       }),
     { initialProps: { absFilePath: initialPath } },
   );

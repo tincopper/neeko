@@ -1,5 +1,5 @@
-import { EditorSelection, type StateEffect } from '@codemirror/state';
-import { EditorView } from '@codemirror/view';
+import type { StateEffect } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { isSessionVisibleFor } from '@/features/runner';
@@ -12,7 +12,7 @@ import {
 import type { BreakpointEntry } from '@/features/runner/types';
 import type { FileTab } from '@/shared/types';
 import {
-  getViewSnapshot,
+  hasLayoutBox,
   setViewSnapshot,
   type SerializedSelection,
 } from '@/shared/utils/editorViewState';
@@ -22,6 +22,7 @@ import { editorIdentityOfTab, registerEditorView, unregisterEditorView } from '.
 import { resolveDebugHighlightLine } from '../stopMatch';
 
 import { applyDebugCurrentLine } from './useBreakpointGutter';
+import { useEditorViewRestore } from './useEditorViewRestore';
 import { useViewStatePublisher } from './viewStatePublisher';
 
 interface UseEditorViewSnapshotParams {
@@ -41,6 +42,11 @@ interface UseEditorViewSnapshotParams {
    * 货币性）在 useNavigateGoal，本 hook 只负责「目标优先于快照」的顺序。
    */
   consumeOnViewCreate: () => boolean;
+  /**
+   * 本 tab 是否活动（`FileViewer` 的 `display:none` 同一判据）：只做「变可见补恢复」触发，
+   * 不参与能否恢复的判断。缺省 `true`（独立挂载 / 单测）。
+   */
+  isActive?: boolean;
 }
 
 /**
@@ -61,8 +67,8 @@ export function useEditorViewSnapshot({
   editorViewRef,
   setEditorViewEpoch,
   consumeOnViewCreate,
+  isActive = true,
 }: UseEditorViewSnapshotParams) {
-  const editorRestoredRef = useRef(false);
   /**
    * 当前 EditorView 在 `editorViews` 注册表里登记的身份（FileRef 字符串，取不到为 null）。
    *
@@ -72,25 +78,37 @@ export function useEditorViewSnapshot({
    */
   const registeredIdentityRef = useRef<string | null>(null);
 
-  /** 文件 reload 后标记为未恢复，允许下一次 onCreateEditor 重放快照逻辑 */
-  const resetEditorRestored = useCallback(() => {
-    editorRestoredRef.current = false;
-  }, []);
+  // 视图现场恢复状态机（`pending` / `done` 闩锁 + 就绪屏障）独立成 hook：
+  // 恢复只在视图创建 / 变可见 / reload 时触发，与快照写入的 I1 门控共享同一判据。
+  const { isRestoreDone, resetEditorRestored, markRestorePending } = useEditorViewRestore({
+    tabKey,
+    tabId,
+    editorViewRef,
+    consumeOnViewCreate,
+    isActive,
+  });
 
   // 把当前 EditorView 状态写回缓存
+  // 写入侧两道门：I2（恢复完成前不写）+ I1（有布局盒才是事实）。
+  // 隐藏（display:none）/ 未测量 / detached 读到 0 是「没有布局」而非「滚在顶部」，
+  // 写进去会用 0 覆盖真实位置（任务 12-15 的 D1/D2）。
   const saveEditorSnapshot = useCallback(() => {
     const view = editorViewRef.current;
     if (!view) return;
+    if (!isRestoreDone()) return;
+    const scroller = view.scrollDOM;
+    if (!scroller.isConnected) return;
+    if (!hasLayoutBox(scroller.clientHeight, scroller.scrollHeight)) return;
     try {
       const selJson = view.state.selection.toJSON() as SerializedSelection;
       setViewSnapshot(tabKey, tabId, 'editor', {
-        scrollTop: view.scrollDOM.scrollTop,
+        scrollTop: scroller.scrollTop,
         selection: selJson,
       });
     } catch {
       // toJSON 极少失败；失败时仅落 scrollTop
       setViewSnapshot(tabKey, tabId, 'editor', {
-        scrollTop: view.scrollDOM.scrollTop,
+        scrollTop: scroller.scrollTop,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ref read inside callback only
@@ -107,6 +125,7 @@ export function useEditorViewSnapshot({
 
   // 视图状态（快照 / 光标 / AI 工具栏）的发布策略独立成 hook：组字期整体延后，
   // 见 `viewStatePublisher.ts` 的模块头（为什么这些读布局/写全局 store 的动作必须合并）。
+  // `publish` 调的就是上面的 `saveSnapshot`，I1/I2 一次收口到唯一写入函数。
   const viewStateExt = useViewStatePublisher({
     saveSnapshot: useCallback(() => snapshotRef.current(), []),
     setSelectionLines,
@@ -153,42 +172,8 @@ export function useEditorViewSnapshot({
         snapshotVisible ? (snapshotSession?.status ?? null) : null,
       );
       applyDebugCurrentLine(view, hl);
-      if (editorRestoredRef.current) return;
-
-      // 用户意图导航目标优先于快照恢复（刚因跳转创建的视图不该被旧快照拉回旧位置）；
-      // 兑现机制（就绪屏障 + 货币性）在 useNavigateGoal。
-      if (consumeOnViewCreate()) {
-        editorRestoredRef.current = true;
-        return;
-      }
-
-      const snap = getViewSnapshot(tabKey, tabId, 'editor');
-      if (!snap) {
-        editorRestoredRef.current = true;
-        return;
-      }
-
-      // 等下一帧让 CodeMirror 完成首屏 measure 再 scroll，避免被覆盖
-      requestAnimationFrame(() => {
-        try {
-          if (snap.selection) {
-            const docLen = view.state.doc.length;
-            const safe = snap.selection.ranges.every((r) => r.anchor <= docLen && r.head <= docLen);
-            if (safe) {
-              view.dispatch({
-                selection: EditorSelection.fromJSON(snap.selection),
-                scrollIntoView: false,
-              });
-            }
-          }
-          const maxScroll = Math.max(0, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight);
-          view.scrollDOM.scrollTop = Math.min(snap.scrollTop, maxScroll);
-        } catch (e) {
-          console.warn('[FileEditor] restore editor view failed', e);
-        } finally {
-          editorRestoredRef.current = true;
-        }
-      });
+      // 新视图挂载：恢复状态机回到 pending 并立即判定一次（重建 / 重挂载都走这里）。
+      resetEditorRestored();
     },
     [
       tabKey,
@@ -199,7 +184,7 @@ export function useEditorViewSnapshot({
       editorViewRef,
       lastSyncedBpKeyRef,
       setEditorViewEpoch,
-      consumeOnViewCreate,
+      resetEditorRestored,
     ],
   );
 
@@ -235,9 +220,9 @@ export function useEditorViewSnapshot({
       registeredIdentityRef.current = null;
       unregisterEditorInsertPort(tabKey, tabId);
       editorViewRef.current = null;
-      editorRestoredRef.current = false;
+      markRestorePending();
     };
-  }, [saveEditorSnapshot, editorViewRef, tabKey, tabId]);
+  }, [saveEditorSnapshot, editorViewRef, tabKey, tabId, markRestorePending]);
 
   return { handleCreateEditor, viewStateExt, resetEditorRestored };
 }

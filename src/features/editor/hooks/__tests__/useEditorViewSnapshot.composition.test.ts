@@ -10,10 +10,12 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { editorCompositionGate } from '@/features/editor/api/editorComposition';
+import type { BreakpointEntry } from '@/features/runner/types';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { FileTab } from '@/shared/types';
 import { getViewSnapshot } from '@/shared/utils/editorViewState';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { stubLayout } from '@/testing/layout';
 
 import { useEditorViewSnapshot } from '../useEditorViewSnapshot';
 
@@ -36,6 +38,11 @@ function fileTab(): FileTab {
 function composition(type: 'compositionstart' | 'compositionend'): CompositionEvent {
   return new CompositionEvent(type, { bubbles: true, data: '' });
 }
+
+// 写快照现要求「有布局盒 + 恢复完成（done）」。jsdom 无布局，必须造布局盒并走一次
+// handleCreateEditor（无快照时它直接置 done）—— 只补夹具，不放宽生产守卫。
+const bpSyncType = StateEffect.define<readonly BreakpointEntry[]>();
+const bpSyncEffect = (entries: readonly BreakpointEntry[]) => bpSyncType.of(entries);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -73,6 +80,7 @@ describe('useEditorViewSnapshot — IME 组字期间延后视图状态发布', (
       state: EditorState.create({ doc: '', extensions: [editorCompositionGate] }),
     });
     document.body.appendChild(view.dom);
+    stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
     const editorViewRef = { current: view };
     const setSelectionLines = vi.fn();
     const setToolbarPos = vi.fn();
@@ -83,16 +91,21 @@ describe('useEditorViewSnapshot — IME 组字期间延后视图状态发布', (
         tabId: TAB_ID,
         tab: fileTab(),
         absFilePath: '/repo/a.ts',
-        bpSyncEffect: (() => ({}) as StateEffect<never>) as never,
+        bpSyncEffect,
         lastSyncedBpKeyRef: { current: '' },
         setSelectionLines,
         setToolbarPos,
         editorViewRef,
         setEditorViewEpoch: vi.fn(),
         consumeOnViewCreate: () => false,
+        isActive: true,
       }),
     );
     view.dispatch({ effects: StateEffect.appendConfig.of(hook.result.current.viewStateExt) });
+    // 进入 done 状态：无快照时 handleCreateEditor 直接置 done（写守卫放行）。
+    act(() => {
+      hook.result.current.handleCreateEditor(view);
+    });
 
     const setCursor = vi.spyOn(useEditorStore.getState(), 'setCursorPosition');
 
