@@ -16,13 +16,14 @@ export function computeRowOffsets(
   rowCount: number,
   selectedRowIndex: number,
   expandHeight: number,
+  rowHeight: number = ROW_HEIGHT,
 ): number[] {
   const offsets: number[] = [];
   let y = 0;
   const hasExpand = selectedRowIndex >= 0 && expandHeight > 0;
   for (let i = 0; i < rowCount; i++) {
     offsets[i] = y;
-    y += ROW_HEIGHT;
+    y += rowHeight;
     if (hasExpand && i === selectedRowIndex) {
       y += expandHeight;
     }

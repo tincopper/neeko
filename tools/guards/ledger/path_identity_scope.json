@@ -50,6 +50,13 @@
       "kind": "legit",
       "note": "commit 行「文件名 + 目录」"
     },
+    "src/features/git/components/log-page/fileChangeUtils.ts": {
+      "counts": {
+        "backslash": 1
+      },
+      "kind": "legit",
+      "note": "扩展名映射：取文件名用于文件类型图标"
+    },
     "src/features/git/hooks/useUntrackedDirExpansion.ts": {
       "counts": {
         "strip": 1

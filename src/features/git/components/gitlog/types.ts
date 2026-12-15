@@ -17,6 +17,7 @@ export interface CommitDetailData {
   files: CommitFileChange[];
   loading: boolean;
   error: string | null;
+  retry: () => void;
 }
 
 /** Action types for commit context menu */

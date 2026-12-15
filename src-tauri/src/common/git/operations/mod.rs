@@ -22,6 +22,8 @@ pub mod files;
 pub mod info;
 /// 提交历史与 ahead-behind。
 pub mod log;
+/// Git 日志面板的过滤查询 / ref tree / 作者 / 所在分支。
+pub mod log_query;
 /// 暂存区：stage / unstage（单文件与全量）。
 pub mod stage;
 /// Stash 栈操作。
@@ -44,6 +46,7 @@ pub use discard::*;
 pub use files::*;
 pub use info::*;
 pub use log::*;
+pub use log_query::*;
 pub use stage::*;
 pub use stash::*;
 pub use sync::*;

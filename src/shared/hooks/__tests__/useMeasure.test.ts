@@ -32,9 +32,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makeEl(clientHeight: number): HTMLDivElement {
+function makeEl(clientHeight: number, clientWidth = 0): HTMLDivElement {
   const el = document.createElement('div');
   Object.defineProperty(el, 'clientHeight', { value: clientHeight, configurable: true });
+  Object.defineProperty(el, 'clientWidth', { value: clientWidth, configurable: true });
   return el;
 }
 
@@ -45,14 +46,15 @@ describe('useMeasure', () => {
     expect(result.current.node).toBeNull();
   });
 
-  it('容器挂载：callback ref 立即测量高度并创建 ResizeObserver', () => {
+  it('容器挂载：callback ref 立即测量高度与宽度并创建 ResizeObserver', () => {
     const { result } = renderHook(() => useMeasure());
-    const el = makeEl(400);
+    const el = makeEl(400, 640);
     act(() => {
       result.current.containerRef(el);
     });
     expect(result.current.node).toBe(el);
     expect(result.current.height).toBe(400);
+    expect(result.current.width).toBe(640);
     expect(ROMock.instances).toHaveLength(1);
     expect(ROMock.instances[0]!.observed).toContain(el);
   });
@@ -78,10 +80,12 @@ describe('useMeasure', () => {
     });
     const ro = ROMock.instances[0]!;
     Object.defineProperty(el, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(el, 'clientWidth', { value: 900, configurable: true });
     act(() => {
       ro.callback([{} as ResizeObserverEntry], ro as unknown as ResizeObserver);
     });
     expect(result.current.height).toBe(800);
+    expect(result.current.width).toBe(900);
   });
 
   it('容器卸载（ref(null)）断开 ResizeObserver 并归零', () => {
@@ -97,6 +101,7 @@ describe('useMeasure', () => {
     expect(ro.disconnected).toBe(true);
     expect(result.current.node).toBeNull();
     expect(result.current.height).toBe(0);
+    expect(result.current.width).toBe(0);
   });
 
   it('hook 卸载时断开 ResizeObserver', () => {

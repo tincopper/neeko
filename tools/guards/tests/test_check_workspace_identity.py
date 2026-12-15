@@ -311,6 +311,7 @@ class WorkspaceIdentityTest(unittest.TestCase):
                     "fetch",
                     "fetch_with_credentials",
                     "stash_drop",
+                    "query_commit_log",
                 }
             ),
         )

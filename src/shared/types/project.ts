@@ -5,7 +5,11 @@ import type {
   CommitDetail,
   CommitEntry,
   CommitFileChange,
+  CommitLogFilterOptions,
+  CommitLogPage,
+  CommitLogQuery,
   CommitResult,
+  GitRefTree,
   DiffResult,
   GitBranchRef,
   GitInfo,
@@ -178,6 +182,11 @@ export interface ProjectCommands {
   getCommitLog(count: number, skip?: number): Promise<CommitEntry[]>;
   getCommitDetail(commitHash: string): Promise<CommitDetail>;
   getCommitFiles(commitHash: string): Promise<CommitFileChange[]>;
+  /** Git 日志面板：引用树 / 过滤分页查询 / 作者选项 / 所在分支 */
+  getGitRefTree(): Promise<GitRefTree>;
+  queryCommitLog(query: CommitLogQuery): Promise<CommitLogPage>;
+  getGitLogFilterOptions(revision?: string | null): Promise<CommitLogFilterOptions>;
+  getCommitBranches(commitHash: string): Promise<string[]>;
   getStashList(): Promise<StashEntry[]>;
   getStashFiles(selector: string): Promise<CommitFileChange[]>;
   getStashFileDiff(selector: string, filePath: string, collapse?: boolean): Promise<DiffResult>;

@@ -238,6 +238,18 @@ explicit 动作，用它会造成「点了没反应」。新起点用 `beginFlow
 4. **测试文件名 PascalCase**：`__tests__/` 下受 `check-file/filename-naming-convention`
    约束，新增测试文件用 `StatusBarXxx.test.tsx` 形式。
 
+
+## 底部面板 toggle 动作项（GitLogItem 实例）
+
+`GitLogItem`（right, order=25，位于 `console`(20) 与 `debug`(30) 之间）是「toggle 固定底部面板」的
+又一个实例：
+
+- 无 props、自订阅；hooks 全量调用后再做自守卫；`activeProject == null || active_project.git_info == null`
+  时 `return null`（非 Git 项目不可见）；
+- `active` 判据唯一：`selectBottomPanelOwner(state, activeProjectId) === 'git-log'`；
+- 点击 `togglePanel(activeProjectId, 'git-log')`，面板本身由 `PanelHost` 按槽位占用挂载/卸载；
+- 图标走 `@/shared/components/icons`（12px），文案 `Git 日志`，`aria-pressed` 反映占用态。
+
 ---
 
 ## 范本索引

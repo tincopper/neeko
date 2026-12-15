@@ -381,6 +381,7 @@ NO_STATUS_IMPACT_OPERATIONS = {
     "fetch": "只更新 remote-tracking ref，工作树与当前分支的 HEAD 不变",
     "fetch_with_credentials": "同 fetch",
     "stash_drop": "删 stash 条目不触碰当前工作树（apply / pop 会，故它们不在此列）",
+    "query_commit_log": "只读过滤查询（git log / rev-list --count），不写工作树 / index / HEAD",
 }
 # 挂载唯一入口：生产代码里 `WatcherManager::watch` 的合法调用文件（管理器自身实现与测试除外）。
 MOUNT_ALLOWLIST = ("src-tauri/src/git/services/status.rs",)  # 服务层改走 `reconcile_mounted`

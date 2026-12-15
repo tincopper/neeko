@@ -13,6 +13,28 @@ export const NODE_RADIUS = 4; // commit dot 半径
  */
 export const DOT_CENTER_Y = 9;
 
+/** 可参数化的图谱几何（默认值保持既有 Git Control History 行为逐字节不变）。 */
+export interface GraphMetrics {
+  rowHeight: number;
+  dotCenterY: number;
+  branchSpacing: number;
+  nodeRadius: number;
+}
+
+export const DEFAULT_GRAPH_METRICS: GraphMetrics = {
+  rowHeight: ROW_HEIGHT,
+  dotCenterY: DOT_CENTER_Y,
+  branchSpacing: BRANCH_SPACING,
+  nodeRadius: NODE_RADIUS,
+};
+
+/** 底部 Git 日志面板的单行紧凑行高。 */
+export const LOG_PAGE_GRAPH_METRICS: GraphMetrics = {
+  ...DEFAULT_GRAPH_METRICS,
+  rowHeight: 28,
+  dotCenterY: 14,
+};
+
 const LANE_COLORS = [
   'var(--accent-blue)',
   'var(--accent-green)',
@@ -242,8 +264,8 @@ export function computeLayout(commits: CommitEntry[]): {
 // ── 坐标转换 ───────────────────────────────────────────────────────────────
 
 /** 列号 → dot 中心 X（像素）。 */
-export function nodeX(col: number): number {
-  return col * BRANCH_SPACING + NODE_RADIUS * 2;
+export function nodeX(col: number, metrics: GraphMetrics = DEFAULT_GRAPH_METRICS): number {
+  return col * metrics.branchSpacing + metrics.nodeRadius * 2;
 }
 
 /**
@@ -256,13 +278,19 @@ export function nodeXY(
   row: number,
   expandAfterRow = -1,
   expandOffsetY = 0,
+  metrics: GraphMetrics = DEFAULT_GRAPH_METRICS,
 ): [number, number] {
   const extraY = expandAfterRow >= 0 && row > expandAfterRow ? expandOffsetY : 0;
-  return [nodeX(col), row * ROW_HEIGHT + DOT_CENTER_Y + extraY];
+  return [nodeX(col, metrics), row * metrics.rowHeight + metrics.dotCenterY + extraY];
 }
 
 /** 行中心 Y（用于线段端点），含 expand 偏移 */
-export function rowCenterY(row: number, expandAfterRow = -1, expandOffsetY = 0): number {
+export function rowCenterY(
+  row: number,
+  expandAfterRow = -1,
+  expandOffsetY = 0,
+  metrics: GraphMetrics = DEFAULT_GRAPH_METRICS,
+): number {
   const extraY = expandAfterRow >= 0 && row > expandAfterRow ? expandOffsetY : 0;
-  return row * ROW_HEIGHT + DOT_CENTER_Y + extraY;
+  return row * metrics.rowHeight + metrics.dotCenterY + extraY;
 }

@@ -204,6 +204,21 @@ if (seg.start === endRow) {
 }
 ```
 
+
+## GraphMetrics 参数化（Git 日志面板单行页）
+
+`commitGraphLayout.ts` 导出 `GraphMetrics`（`rowHeight` / `dotCenterY` / `branchSpacing` / `nodeRadius`）
+与两份常量：
+
+- `DEFAULT_GRAPH_METRICS`（32 / 9）—— Git Control History tab 的默认几何，所有既有调用不传
+  metrics 时输出与旧实现逐字节等价；
+- `LOG_PAGE_GRAPH_METRICS`（28 / 14）—— 底部 Git 日志面板的单行紧凑行高。
+
+`nodeX` / `nodeXY` / `rowCenterY` / `computeRowMaxX` 接受可选的 metrics 参数；`CommitGraph` 接受
+`metrics?: GraphMetrics`。**不得**在单行页复制第二套 DAG 布局或曲线算法；行高变化只走 metrics 参数。
+`computeRowMaxX` 的曲线采样必须用 `metrics.rowHeight` / `metrics.dotCenterY` 定位行中心线（与
+`CommitGraph` 的 y 坐标同源），否则新增行高下文字避让会漂移。
+
 ---
 
 ## 测试要求

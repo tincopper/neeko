@@ -5,12 +5,16 @@ import type { CommitEntry } from '@/features/git/types';
 
 import {
   BRANCH_SPACING,
+  DEFAULT_GRAPH_METRICS,
   DOT_CENTER_Y,
+  LOG_PAGE_GRAPH_METRICS,
   NODE_RADIUS,
   ROW_HEIGHT,
   computeLayout,
   computeRowMaxX,
   bezierXAtY,
+  nodeXY,
+  rowCenterY,
 } from '../CommitGraph';
 
 function makeCommit(hash: string, parents: string[], shortHash = hash.slice(0, 7)): CommitEntry {
@@ -281,5 +285,44 @@ describe('computeRowMaxX', () => {
     // base 前一行：只剩曲线经过（介于两列之间），不再有延长竖线的满列 X
     expect(rowMaxX[2]).toBeGreaterThan(colX(0));
     expect(rowMaxX[2]).toBeLessThan(colX(feat.x));
+  });
+});
+
+describe('GraphMetrics parameterization', () => {
+  it('default metrics reproduce the existing 32/9 geometry', () => {
+    expect(DEFAULT_GRAPH_METRICS).toEqual({
+      rowHeight: ROW_HEIGHT,
+      dotCenterY: DOT_CENTER_Y,
+      branchSpacing: BRANCH_SPACING,
+      nodeRadius: NODE_RADIUS,
+    });
+    expect(nodeXY(1, 2)).toEqual(nodeXY(1, 2, -1, 0, DEFAULT_GRAPH_METRICS));
+    expect(rowCenterY(3)).toBe(3 * ROW_HEIGHT + DOT_CENTER_Y);
+  });
+
+  it('log page metrics align dot center to single-row height 28', () => {
+    expect(LOG_PAGE_GRAPH_METRICS.rowHeight).toBe(28);
+    expect(LOG_PAGE_GRAPH_METRICS.dotCenterY).toBe(14);
+    expect(nodeXY(0, 0, -1, 0, LOG_PAGE_GRAPH_METRICS)[1]).toBe(14);
+    expect(nodeXY(2, 3, -1, 0, LOG_PAGE_GRAPH_METRICS)).toEqual([
+      2 * BRANCH_SPACING + NODE_RADIUS * 2,
+      3 * 28 + 14,
+    ]);
+    expect(rowCenterY(4, -1, 0, LOG_PAGE_GRAPH_METRICS)).toBe(4 * 28 + 14);
+  });
+
+  it('computeRowMaxX honors custom metrics row sampling', () => {
+    const commits = [
+      makeCommit('c1', ['c2', 'c3']),
+      makeCommit('c2', ['c4']),
+      makeCommit('c3', ['c4']),
+      makeCommit('c4', []),
+    ];
+    const rowMaxX = computeRowMaxX(commits, LOG_PAGE_GRAPH_METRICS);
+    expect(rowMaxX).toHaveLength(4);
+    const base = computeRowMaxX(commits);
+    expect(rowMaxX).toHaveLength(base.length);
+    // Every row has at least the lane-0 dot X
+    for (const x of rowMaxX) expect(x).toBeGreaterThanOrEqual(NODE_RADIUS * 2);
   });
 });

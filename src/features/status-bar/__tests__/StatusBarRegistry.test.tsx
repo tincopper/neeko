@@ -28,6 +28,7 @@ describe('statusBarRegistry', () => {
     expect(byId['conflicts']?.side).toBe('left');
     for (const id of [
       'console',
+      'gitLog',
       'problems',
       'debug',
       'hierarchy',
@@ -42,7 +43,7 @@ describe('statusBarRegistry', () => {
     expect(byId['project']!.order).toBeLessThan(byId['branch']!.order);
     expect(byId['problems']!.order).toBeGreaterThan(byId['debug']!.order);
     expect(byId['problems']!.order).toBeLessThan(byId['cursor']!.order);
-    expect(STATUS_BAR_ITEMS).toHaveLength(11);
+    expect(STATUS_BAR_ITEMS).toHaveLength(12);
   });
   it('order 稀疏递增且同 order 时按 id 确定性兜底', () => {
     for (const side of ['left', 'right'] as const) {

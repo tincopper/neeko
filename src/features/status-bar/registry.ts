@@ -5,6 +5,7 @@ import { ConflictsItem } from './items/ConflictsItem';
 import { ConsoleItem } from './items/ConsoleItem';
 import { CursorItem } from './items/CursorItem';
 import { DebugItem } from './items/DebugItem';
+import { GitLogItem } from './items/GitLogItem';
 import { HierarchyCursorItem } from './items/HierarchyCursorItem';
 import { LspSlotItem } from './items/LspSlotItem';
 import { ProblemsItem } from './items/ProblemsItem';
@@ -24,6 +25,7 @@ export const STATUS_BAR_ITEMS: StatusBarItemDef[] = [
   { id: 'conflicts', side: 'left', order: 50, component: ConflictsItem },
   { id: 'prompts', side: 'right', order: 10, component: PromptsStatusSection },
   { id: 'console', side: 'right', order: 20, component: ConsoleItem },
+  { id: 'gitLog', side: 'right', order: 25, component: GitLogItem },
   { id: 'debug', side: 'right', order: 30, component: DebugItem },
   { id: 'problems', side: 'right', order: 35, component: ProblemsItem },
   // 光标行的层级关系（1.4）：紧挨光标位置（order 38 < 40），两者同一行语义相邻。

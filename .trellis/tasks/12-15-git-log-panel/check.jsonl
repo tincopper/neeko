@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/status-bar.md", "reason": "验收状态栏入口 registry/显隐/高亮"}
+{"file": ".trellis/spec/frontend/git-graph.md", "reason": "验收单行行高下图谱对齐与默认几何不回退"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "验收组件拆分与规模红线"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "验收 workspace 隔离/防串台"}
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "验收新查询命令契约与安全校验"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "验收命令层薄化与 IPC 预算"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "验收前端测试"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "验收变异验证点"}

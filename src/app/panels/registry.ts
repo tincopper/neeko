@@ -29,6 +29,8 @@ const LazyProblemsPanel = lazy(() =>
   import('@/features/lsp').then((m) => ({ default: m.ProblemsPanel })),
 );
 
+const LazyGitLogPanelWrapper = lazy(() => import('@/app/dock/wrappers/GitLogPanelWrapper'));
+
 /**
  * 固定底部面板注册表（单一事实源）。
  *
@@ -40,4 +42,5 @@ export const fixedPanelRegistry: FixedPanelDef[] = [
   { id: 'task-console', placement: 'bottom', Component: LazyTaskConsolePanel },
   { id: 'debug', placement: 'bottom', Component: LazyDebugPanel },
   { id: 'problems', placement: 'bottom', Component: LazyProblemsPanel },
+  { id: 'git-log', placement: 'bottom', Component: LazyGitLogPanelWrapper },
 ];

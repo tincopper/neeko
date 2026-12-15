@@ -1,12 +1,12 @@
 import type { CommitEntry } from '@/features/git/types';
 
 import {
-  DOT_CENTER_Y,
-  ROW_HEIGHT,
+  DEFAULT_GRAPH_METRICS,
   computeLayout,
   nodeX,
   nodeXY,
   type CommitNode,
+  type GraphMetrics,
 } from './commitGraphLayout';
 
 // ── 曲线路径（DoltHub curvePath 公式） ────────────────────────────────────
@@ -101,7 +101,10 @@ export function mergeCurveEnd(
  * 该行所有 graph 元素（含交叉曲线）的右侧，不被遮挡。
  * 与 CommitGraph 渲染共用同一套几何（nodeXY / curveControlPoints / mergeCurveEnd）。
  */
-export function computeRowMaxX(commits: CommitEntry[]): number[] {
+export function computeRowMaxX(
+  commits: CommitEntry[],
+  metrics: GraphMetrics = DEFAULT_GRAPH_METRICS,
+): number[] {
   if (commits.length === 0) return [];
   const { nodes, segments } = computeLayout(commits);
   const n = commits.length;
@@ -110,7 +113,7 @@ export function computeRowMaxX(commits: CommitEntry[]): number[] {
   // 1. 竖线 segment 覆盖的行
   for (const seg of segments) {
     const endRow = seg.end === Infinity ? n - 1 : seg.end;
-    const x = nodeX(seg.col);
+    const x = nodeX(seg.col, metrics);
     for (let r = seg.start; r <= endRow; r++) {
       if (x > rowMaxX[r]) rowMaxX[r] = x;
     }
@@ -127,29 +130,30 @@ export function computeRowMaxX(commits: CommitEntry[]): number[] {
     const maxX = Math.max(p0[0], p1[0], p2[0], p3[0]);
     // 端点 Y 总在行中心线（row * ROW_HEIGHT + DOT_CENTER_Y）：只采样中心落在
     // [minY, maxY] 内的行，避免 ceil/floor 把相邻行也按端点 X 计入（会虚增下一行 textLeft）
-    const firstRow = Math.max(0, Math.round((minY - DOT_CENTER_Y) / ROW_HEIGHT));
-    const lastRow = Math.min(n - 1, Math.round((maxY - DOT_CENTER_Y) / ROW_HEIGHT));
+    const firstRow = Math.max(0, Math.round((minY - metrics.dotCenterY) / metrics.rowHeight));
+    const lastRow = Math.min(n - 1, Math.round((maxY - metrics.dotCenterY) / metrics.rowHeight));
     for (let r = firstRow; r <= lastRow; r++) {
       if (rowMaxX[r] >= maxX) continue; // 该行已比曲线最右点更靠右，跳过
-      const x = bezierXAtY(p0, p1, p2, p3, r * ROW_HEIGHT + DOT_CENTER_Y);
+      const x = bezierXAtY(p0, p1, p2, p3, r * metrics.rowHeight + metrics.dotCenterY);
       if (x > rowMaxX[r]) rowMaxX[r] = x;
     }
   };
 
+  const point = (col: number, row: number): [number, number] => nodeXY(col, row, -1, 0, metrics);
   for (const node of nodes) {
-    const start = nodeXY(node.x, node.y);
+    const start = point(node.x, node.y);
     // merge 曲线：node → parents[1..N]（同列由 segment 覆盖，不重复画曲线）
     for (let p = 1; p < node.parents.length; p++) {
       const parent = nodesMap.get(node.parents[p]);
       if (!parent || parent.x === node.x) continue;
-      sampleCurve(start, mergeCurveEnd(node, parent, nodeXY));
+      sampleCurve(start, mergeCurveEnd(node, parent, point));
     }
     // branch-out 曲线：node → branch children（跨列）
     for (const childHash of node.children) {
       const child = nodesMap.get(childHash);
       if (!child) continue;
       if (child.parents[0] === node.hash && child.x !== node.x) {
-        sampleCurve(start, nodeXY(child.x, child.y));
+        sampleCurve(start, point(child.x, child.y));
       }
     }
   }

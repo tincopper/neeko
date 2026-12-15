@@ -20,6 +20,15 @@ describe('computeRowOffsets', () => {
     const offsets = computeRowOffsets(0, -1, 0);
     expect(offsets).toEqual([0]);
   });
+
+  it('accepts a custom row height (compact single-row log page = 28)', () => {
+    const offsets = computeRowOffsets(5, -1, 0, 28);
+    expect(offsets).toEqual([0, 28, 56, 84, 112, 140]);
+    const win = getVirtualWindow(offsets, 56, 28);
+    expect(win.startIndex).toBe(0);
+    expect(win.offsetY).toBe(0);
+    expect(win.endIndex).toBeGreaterThanOrEqual(3);
+  });
 });
 
 describe('findRowIndex', () => {

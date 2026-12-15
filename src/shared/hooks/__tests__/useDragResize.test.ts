@@ -104,3 +104,55 @@ describe('useDragResize', () => {
     }
   });
 });
+
+describe('useDragResize invert (right-edge pane)', () => {
+  it('drags the left edge leftwards to grow the width', () => {
+    localStorage.clear();
+    const { result } = renderHook(() =>
+      useDragResize({
+        storageKey: 'test.invert',
+        defaultSize: 360,
+        min: 320,
+        max: 800,
+        axis: 'horizontal',
+        cursor: 'col-resize',
+        invert: true,
+      }),
+    );
+    act(() => {
+      result.current.startResize({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        clientX: 500,
+      } as unknown as React.MouseEvent);
+    });
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 400 }));
+    });
+    expect(result.current.size).toBe(460);
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup'));
+    });
+    expect(localStorage.getItem('test.invert')).toBe('460');
+  });
+});
+
+describe('useDragResize dragging state', () => {
+  it('reports dragging during the gesture only', () => {
+    localStorage.clear();
+    const { result } = renderHook(() => useDragResize(spec));
+    expect(result.current.dragging).toBe(false);
+    act(() => {
+      result.current.startResize({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        clientX: 100,
+      } as unknown as React.MouseEvent);
+    });
+    expect(result.current.dragging).toBe(true);
+    act(() => {
+      document.dispatchEvent(new MouseEvent('mouseup'));
+    });
+    expect(result.current.dragging).toBe(false);
+  });
+});

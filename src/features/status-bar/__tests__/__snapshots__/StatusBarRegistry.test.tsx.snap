@@ -33,6 +33,11 @@ exports[`statusBarRegistry > 快照：side/order 保持稳定 1`] = `
     "side": "right",
   },
   {
+    "id": "gitLog",
+    "order": 25,
+    "side": "right",
+  },
+  {
     "id": "debug",
     "order": 30,
     "side": "right",

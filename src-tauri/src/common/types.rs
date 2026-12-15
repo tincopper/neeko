@@ -299,6 +299,96 @@ pub struct AheadBehind {
     pub behind: u32,
 }
 
+/// A single ref (local branch / remote-tracking branch / tag) in the git log sidebar.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitRefEntry {
+    /// Short display name (`main`, `origin/main`, `v1.0.15`).
+    pub name: String,
+    /// `local` / `remote` / `tag`.
+    pub kind: String,
+    /// Full object hash the ref points at.
+    pub target_hash: String,
+    /// Upstream tracking branch short name (e.g. `origin/main`); only set for local branches.
+    #[serde(default)]
+    pub upstream: Option<String>,
+}
+
+/// Git reference tree for the log panel sidebar.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitRefTree {
+    /// Checked-out branch name; `None` for detached HEAD / unborn branch.
+    pub current_branch: Option<String>,
+    /// Local branches sorted by name.
+    pub locals: Vec<GitRefEntry>,
+    /// Remote-tracking branches sorted by name.
+    pub remotes: Vec<GitRefEntry>,
+    /// Tags sorted by name.
+    pub tags: Vec<GitRefEntry>,
+}
+
+fn default_commit_log_limit() -> usize {
+    50
+}
+
+/// Filter + pagination query for the git log panel commit list.
+///
+/// All string filters are optional; the backend trims them and rejects control
+/// characters, and validates `revision` / `path` before handing them to git.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CommitLogQuery {
+    /// Revision to walk (`None` / empty = `HEAD`).
+    #[serde(default)]
+    pub revision: Option<String>,
+    /// Branch scope selector (`all` / `local` / `remote`); mutually exclusive with `revision`.
+    #[serde(default)]
+    pub ref_scope: Option<String>,
+    /// Commit message substring or commit hash (4-40 hex chars).
+    #[serde(default)]
+    pub search: Option<String>,
+    /// Author filter (`--author`).
+    #[serde(default)]
+    pub author: Option<String>,
+    /// Lower bound timestamp (ISO 8601 / git date string).
+    #[serde(default)]
+    pub since: Option<String>,
+    /// Upper bound timestamp.
+    #[serde(default)]
+    pub until: Option<String>,
+    /// Repo-relative path filter.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// Number of rows to skip (default 0).
+    #[serde(default)]
+    pub skip: usize,
+    /// Page size; clamped to `1..=MAX_LOG_PAGE_SIZE` by the backend.
+    #[serde(default = "default_commit_log_limit")]
+    pub limit: usize,
+}
+
+/// One page of filtered commit history + the filtered total count.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommitLogPage {
+    /// Commits in this page (topological order).
+    pub commits: Vec<CommitEntry>,
+    /// Total number of commits matching the filters.
+    pub total: usize,
+    /// Whether more commits exist after this page.
+    pub has_more: bool,
+}
+
+/// Filter options available for the current revision range.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommitLogFilterOptions {
+    /// Unique author names, sorted.
+    pub authors: Vec<String>,
+    /// Current repository user name (`git config user.name`), if configured.
+    #[serde(default)]
+    pub current_author: Option<String>,
+    /// Top-level repository directory paths for the path filter, sorted.
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
 // ─── PR types ─────────────────────────────────────────────────────────────────
 
 fn extract_author_login(val: &serde_json::Value) -> String {

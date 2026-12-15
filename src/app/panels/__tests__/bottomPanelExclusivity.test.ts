@@ -18,7 +18,7 @@ import { resetBottomPanels, uiBottomPanelOwner } from '@/testing/uiState';
 const P_A = 'proj-a' as ProjectId;
 const P_B = 'proj-b' as ProjectId;
 
-const PANELS: BottomPanelId[] = ['task-console', 'debug', 'problems'];
+const PANELS: BottomPanelId[] = ['task-console', 'debug', 'problems', 'git-log'];
 
 const ownerOf = (projectId: ProjectId): BottomPanelId | null => uiBottomPanelOwner(projectId);
 

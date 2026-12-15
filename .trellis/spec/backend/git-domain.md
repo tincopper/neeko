@@ -1489,6 +1489,36 @@ let output = transport.run_git_script(&script, work_dir).await?;
 收口 / 空输出 / 升序去重）、`operations/blame.rs` 的 `tests`（argv 精确形态 / 无归属降级 / 鉴权与网络
 上抛 / 畸形输出隐藏）。变异基线：把 `self.author?` 改成 `unwrap_or_default()` 必红。
 
+
+## Git 日志面板查询（`operations/log_query.rs`）
+
+底部 Git 日志面板使用 4 个独立命令（`git/commands/history.rs`，只做 `resolve_workspace_target` +
+调度，红线 6；均已注册进 `lib.rs::neeko_invoke_handler!`）：
+
+| 命令 | 返回 | 说明 |
+| --- | --- | --- |
+| `get_git_ref_tree(workspace)` | `GitRefTree` | `for-each-ref` 一次列 `refs/heads` / `refs/remotes` / `refs/tags`（含 `%(upstream:short)` 供工具栏显示上游）+ `branch --show-current`；过滤 `refs/remotes/*/HEAD`（`%(refname:short)` 会把它缩成 remote 名，必须按完整 refname 判）；三组按名称排序 |
+| `query_commit_log(workspace, query: CommitLogQuery)` | `CommitLogPage` | 过滤 + 分页 + 总数（`rev-list --count` 与 `log` 共用同一组过滤参数）；`ref_scope` 支持 `all`/`local`/`remote`（映射 `--all`/`--branches`/`--remotes`，与 `revision` 互斥） |
+| `get_git_log_filter_options(workspace, revision?)` | `CommitLogFilterOptions` | 作者唯一列表（`git log --format=%an`）、当前 git 用户（`user.name` 回落 `user.email`）与顶层目录 `paths`（`ls-tree -d --name-only`） |
+| `get_commit_branches(workspace, commit_hash)` | `Vec<String>` | `branch --all --contains <hash> --format=%(refname:short)`，去重、剔除 `HEAD` / `*/HEAD` |
+
+**契约与安全校验**：
+
+- 全部 git 调用走 `GitTransport::run_git`（参数数组，无 shell 拼接；Local/WSL/SSH 同路径，红线 1/2）；
+- `validate_query_inputs` 纯函数：`revision` 去空白、空→`HEAD`、拒绝 leading `-` / 空白 / 控制字符；
+  `search`/`author`/`since`/`until` 拒绝控制字符；`path` 走 `path_guard` 词法校验，`query_commit_log`
+  再按 `transport.exec_target()` 调 `validate_repo_relative_path`（红线 8 canonical containment）；
+  `limit` clamp `1..=MAX_LOG_PAGE_SIZE(100)`（红线 4 IPC 预算）；
+- `search` 命中 4-40 位十六进制时优先按提交号解析（`rev-parse --verify --quiet <q>^{commit}`），并用
+  `merge-base --is-ancestor <hash> <revision>` 判定可达；不可达返回空页；解析失败/非 hex 回落到
+  `--grep=<search> --fixed-strings --regexp-ignore-case`。hash 命中时忽略其他过滤（单提交结果，
+  `total=1 / has_more=false`）；
+- 空仓库（`does not have any commits yet`）返回空页，不作为错误；
+- 既有 `get_commit_log` 契约保持不变（Git Control History tab 继续使用）。
+
+**测试锚点**：`operations/log_query/tests.rs`（参数构建顺序与 clamp、非法输入拒绝、hex 判定、
+ref tree 分组/过滤/排序、branches 去重、临时仓库真实 git 的过滤/分页/总数/hash 搜索/ref tree).
+
 ## 相关文件
 
 - `src-tauri/src/common/git/workspace_ref.rs` — Workspace身份（`WorkspaceRef` / `Checkout` / key 契约）

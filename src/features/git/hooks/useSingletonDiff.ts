@@ -73,12 +73,15 @@ export function useSingletonDiff(
   );
 
   const openCombined = useCallback(
-    (currentFile?: string) => {
+    (currentFile?: string, selectedFiles?: CommitFileChange[]) => {
       if (!commitHash || !connectionContext) return;
-      const targetPath = currentFile ?? files[0]?.path ?? '';
+      // Optional subset: the log panel multi-selection opens a combined diff of only the
+      // selected files; existing callers keep passing the full commit file list.
+      const chosenFiles = selectedFiles && selectedFiles.length > 0 ? selectedFiles : files;
+      const targetPath = currentFile ?? chosenFiles[0]?.path ?? '';
       if (!targetPath) return;
       const diffSource = commitDiffSource(session, commitHash);
-      const title = `History Commit \u00b7 ${commitHash.slice(0, 7)} \u00b7 ${files.length} files`;
+      const title = `History Commit \u00b7 ${commitHash.slice(0, 7)} \u00b7 ${chosenFiles.length} files`;
       const store = useEditorStore.getState();
       const existing = store.tabs[tabKey]?.tabs.find((t) => t.id === DIFF_TAB_ID);
       const partial = {
@@ -87,7 +90,7 @@ export function useSingletonDiff(
         fileName: fileNameOf(targetPath),
         diffSource,
         combined: true,
-        combinedFiles: files,
+        combinedFiles: chosenFiles,
         scrollToPath: currentFile ?? undefined,
       };
       if (existing) {
@@ -145,16 +148,22 @@ export function useSingletonDiff(
 
   /** Refresh singleton Diff tab after commit selection changes (if already open). */
   const refreshOpenDiff = useCallback(
-    (opts: { combined: boolean; preferredPath?: string | null }) => {
+    (opts: {
+      combined: boolean;
+      preferredPath?: string | null;
+      selectedFiles?: CommitFileChange[];
+    }) => {
       if (!commitHash || !connectionContext || !hasSingleton()) return;
-      if (files.length === 0) return;
+      const candidates =
+        opts.selectedFiles && opts.selectedFiles.length > 0 ? opts.selectedFiles : files;
+      if (candidates.length === 0) return;
 
       const preferred = opts.preferredPath ?? null;
       const activePath =
-        preferred && files.some((f) => f.path === preferred) ? preferred : files[0].path;
+        preferred && candidates.some((f) => f.path === preferred) ? preferred : candidates[0].path;
 
       if (opts.combined) {
-        openCombined(activePath);
+        openCombined(activePath, candidates);
       } else {
         openFileInDiff(activePath);
       }

@@ -1,0 +1,14 @@
+{"file": ".trellis/spec/frontend/status-bar.md", "reason": "新增状态栏 GitLogItem 的 registry/自守卫/图标契约"}
+{"file": ".trellis/spec/frontend/git-graph.md", "reason": "复用并参数化提交图布局与曲线几何"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "新增页面组件拆分与 300 行规模红线"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "查询/选择/键盘 hooks 设计约定"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "workspace 单源寻址、防串台与 store 直导"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "feature 目录组织与 appView/dock 接线位置"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "下拉菜单/键盘/焦点交互模式"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "invoke 封装与 commandFactory 委托契约"}
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "Git 后端命令/操作/Workspace 寻址契约"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新命令层极薄与 IPC 大文本边界"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "GitTransport 跨 Local/WSL/SSH 执行"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试层级与 mock 策略"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "后端命令/operations 测试"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "变异验证要求"}

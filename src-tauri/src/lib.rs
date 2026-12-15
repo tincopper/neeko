@@ -328,6 +328,10 @@ macro_rules! neeko_invoke_handler {
             $crate::git::commands::canonical_worktree_path,
             // commit log / history
             $crate::git::commands::get_commit_log,
+            $crate::git::commands::query_commit_log,
+            $crate::git::commands::get_git_ref_tree,
+            $crate::git::commands::get_git_log_filter_options,
+            $crate::git::commands::get_commit_branches,
             $crate::git::commands::get_commit_detail,
             $crate::git::commands::get_commit_files,
             $crate::git::commands::get_commit_file_diff,

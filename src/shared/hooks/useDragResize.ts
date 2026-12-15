@@ -27,10 +27,13 @@ export interface DragResizeSpec {
   axis: DragAxis;
   /** 拖动期间的光标（`row-resize` / `col-resize`）。 */
   cursor: string;
+  /** 反向：右缘面板（拖左缘改宽度）用，clientX - startPos 取反。 */
+  invert?: boolean;
 }
 
 export interface DragResize {
   size: number;
+  dragging: boolean;
   startResize: (e: React.MouseEvent) => void;
 }
 
@@ -53,8 +56,9 @@ function writeStored(key: string, value: number): void {
 }
 
 export function useDragResize(spec: DragResizeSpec): DragResize {
-  const { storageKey, defaultSize, min, max, axis, cursor } = spec;
+  const { storageKey, defaultSize, min, max, axis, cursor, invert = false } = spec;
   const [size, setSize] = useState(() => readStored(storageKey, defaultSize));
+  const [dragging, setDragging] = useState(false);
 
   // 拖动中卸载（关面板）→ 清掉挂在 body 上的拖动样式。
   useEffect(() => {
@@ -69,12 +73,14 @@ export function useDragResize(spec: DragResizeSpec): DragResize {
       e.preventDefault();
       e.stopPropagation();
       const startPos = axis === 'vertical' ? e.clientY : e.clientX;
+      setDragging(true);
       // 手势起点 = 按下时尺寸；`latest` 在闭包内跟踪，故不需要 ref。
       let latest = size;
       const limit = () => (typeof max === 'function' ? max() : max);
 
       const onMove = (ev: MouseEvent) => {
-        const delta = axis === 'vertical' ? startPos - ev.clientY : ev.clientX - startPos;
+        const rawDelta = axis === 'vertical' ? startPos - ev.clientY : ev.clientX - startPos;
+        const delta = invert ? -rawDelta : rawDelta;
         latest = Math.min(limit(), Math.max(min, size + delta));
         setSize(latest);
       };
@@ -83,6 +89,7 @@ export function useDragResize(spec: DragResizeSpec): DragResize {
         document.removeEventListener('mouseup', onUp);
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
+        setDragging(false);
         writeStored(storageKey, latest);
       };
 
@@ -91,8 +98,8 @@ export function useDragResize(spec: DragResizeSpec): DragResize {
       document.addEventListener('mousemove', onMove);
       document.addEventListener('mouseup', onUp);
     },
-    [axis, cursor, max, min, size, storageKey],
+    [axis, cursor, invert, max, min, size, storageKey],
   );
 
-  return { size, startResize };
+  return { size, dragging, startResize };
 }

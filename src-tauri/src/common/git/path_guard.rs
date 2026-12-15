@@ -66,6 +66,11 @@ pub fn validate_repo_relative_paths(
     Ok(())
 }
 
+/// 词法层的仓库相对路径校验（无 IO）。供纯参数构建函数（如 log 查询的 path 过滤）复用。
+pub(crate) fn lexical_repo_path_check(rel: &str) -> Result<()> {
+    lexical_check(rel)
+}
+
 // ─── 内部实现 ───────────────────────────────────────────────────────────────
 
 fn lexical_check(rel: &str) -> Result<()> {

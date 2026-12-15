@@ -158,6 +158,45 @@ describe('createProjectCommands (Local)', () => {
     });
   });
 
+  it('getGitRefTree should call get_git_ref_tree', async () => {
+    await commands.getGitRefTree();
+    expect(mockInvoke).toHaveBeenCalledWith('get_git_ref_tree', payload());
+  });
+
+  it('queryCommitLog should pass the query through', async () => {
+    const query = {
+      revision: 'main',
+      search: 'fix',
+      author: null,
+      since: null,
+      until: null,
+      path: null,
+      skip: 0,
+      limit: 50,
+    };
+    await commands.queryCommitLog(query);
+    expect(mockInvoke).toHaveBeenCalledWith('query_commit_log', {
+      ...payload(),
+      query,
+    });
+  });
+
+  it('getGitLogFilterOptions should call get_git_log_filter_options', async () => {
+    await commands.getGitLogFilterOptions('main');
+    expect(mockInvoke).toHaveBeenCalledWith('get_git_log_filter_options', {
+      ...payload(),
+      revision: 'main',
+    });
+  });
+
+  it('getCommitBranches should call get_commit_branches', async () => {
+    await commands.getCommitBranches('abc123');
+    expect(mockInvoke).toHaveBeenCalledWith('get_commit_branches', {
+      ...payload(),
+      commitHash: 'abc123',
+    });
+  });
+
   it('getCommitDetail should call get_commit_detail', async () => {
     await commands.getCommitDetail('abc123');
     expect(mockInvoke).toHaveBeenCalledWith('get_commit_detail', {

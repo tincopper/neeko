@@ -63,6 +63,7 @@ export { default as CommitDialog } from './components/CommitDialog';
 export { default as DiffView } from './components/diff';
 export { ConflictView } from './components/conflict';
 export { default as GitControlPanel } from './components/GitControlPanel';
+export { default as GitLogPanel } from './components/log-page/GitLogPanel';
 export { default as PullRequestsPanel } from './components/PullRequestsPanel';
 export { PRDetailView } from './components/pr-detail';
 /**

@@ -11,6 +11,10 @@ import type {
   CommitEntry,
   CommitDetail,
   CommitFileChange,
+  GitRefTree,
+  CommitLogPage,
+  CommitLogQuery,
+  CommitLogFilterOptions,
   GitBlameLine,
   CommitResult,
   AheadBehind,
@@ -372,6 +376,34 @@ export function getCommitLog(
   skip?: number | null,
 ): Promise<CommitEntry[]> {
   return invoke<CommitEntry[]>('get_commit_log', { workspace, count, skip });
+}
+
+export function getGitRefTree(workspace: WorkspaceSession): Promise<GitRefTree> {
+  return invoke<GitRefTree>('get_git_ref_tree', { workspace });
+}
+
+export function queryCommitLog(
+  workspace: WorkspaceSession,
+  query: CommitLogQuery,
+): Promise<CommitLogPage> {
+  return invoke<CommitLogPage>('query_commit_log', { workspace, query });
+}
+
+export function getGitLogFilterOptions(
+  workspace: WorkspaceSession,
+  revision?: string | null,
+): Promise<CommitLogFilterOptions> {
+  return invoke<CommitLogFilterOptions>('get_git_log_filter_options', {
+    workspace,
+    revision: revision ?? null,
+  });
+}
+
+export function getCommitBranches(
+  workspace: WorkspaceSession,
+  commitHash: string,
+): Promise<string[]> {
+  return invoke<string[]>('get_commit_branches', { workspace, commitHash });
 }
 
 export function getCommitDetail(

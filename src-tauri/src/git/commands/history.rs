@@ -3,8 +3,8 @@ use crate::common::git::path_guard::validate_repo_relative_path;
 use crate::common::git::types::DiffResult;
 use crate::common::git::WorkspaceSession;
 use crate::project::types::{
-    AheadBehind, CommitDetail, CommitEntry, CommitFileChange, GitBlameLine, StashActionResult,
-    StashEntry,
+    AheadBehind, CommitDetail, CommitEntry, CommitFileChange, CommitLogFilterOptions,
+    CommitLogPage, CommitLogQuery, GitBlameLine, GitRefTree, StashActionResult, StashEntry,
 };
 use crate::AppError;
 use crate::AppStateWrapper;
@@ -193,6 +193,59 @@ pub async fn default_branch(
 ) -> Result<String, AppError> {
     let (t, repo) = state.resolve_workspace_target(&workspace).await?;
     operations::default_branch(&t, repo.root())
+        .await
+        .map_err(AppError::from)
+}
+
+/// List the ref tree (local/remote branches, tags + current branch) for the git log panel.
+#[tauri::command]
+pub async fn get_git_ref_tree(
+    workspace: WorkspaceSession,
+    state: State<'_, AppStateWrapper>,
+) -> Result<GitRefTree, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    operations::get_git_ref_tree(&t, repo.root())
+        .await
+        .map_err(AppError::from)
+}
+
+/// Filtered + paginated commit history query for the git log panel.
+#[tauri::command]
+pub async fn query_commit_log(
+    workspace: WorkspaceSession,
+    query: CommitLogQuery,
+    state: State<'_, AppStateWrapper>,
+) -> Result<CommitLogPage, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    // Path canonical-containment needs the transport's ExecTarget (红线 8);
+    // `operations` re-validates lexical form too so pure builders stay safe.
+    operations::query_commit_log(&t, repo.root(), &query)
+        .await
+        .map_err(AppError::from)
+}
+
+/// Unique author options for the given revision range.
+#[tauri::command]
+pub async fn get_git_log_filter_options(
+    workspace: WorkspaceSession,
+    revision: Option<String>,
+    state: State<'_, AppStateWrapper>,
+) -> Result<CommitLogFilterOptions, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    operations::get_git_log_filter_options(&t, repo.root(), revision.as_deref())
+        .await
+        .map_err(AppError::from)
+}
+
+/// Branches (local + remote) that contain the given commit.
+#[tauri::command]
+pub async fn get_commit_branches(
+    workspace: WorkspaceSession,
+    commit_hash: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<Vec<String>, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    operations::get_commit_branches(&t, repo.root(), &commit_hash)
         .await
         .map_err(AppError::from)
 }

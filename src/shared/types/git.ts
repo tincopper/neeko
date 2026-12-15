@@ -104,6 +104,48 @@ export interface CommitFileChange {
   deletions: number;
 }
 
+/** Git 日志面板左侧引用树条目（kind 与后端 `GitRefEntry.kind` 一致）。 */
+export interface GitRefEntry {
+  name: string;
+  kind: 'local' | 'remote' | 'tag';
+  target_hash: string;
+  /** Upstream tracking branch short name (local branches only). */
+  upstream?: string | null;
+}
+
+export interface GitRefTree {
+  /** detached HEAD / unborn 时为 null */
+  current_branch: string | null;
+  locals: GitRefEntry[];
+  remotes: GitRefEntry[];
+  tags: GitRefEntry[];
+}
+
+export interface CommitLogQuery {
+  revision: string | null;
+  /** Branch scope selector (`all` / `local` / `remote`); mutually exclusive with revision. */
+  ref_scope?: 'all' | 'local' | 'remote' | null;
+  search: string | null;
+  author: string | null;
+  since: string | null;
+  until: string | null;
+  path: string | null;
+  skip: number;
+  limit: number;
+}
+
+export interface CommitLogPage {
+  commits: CommitEntry[];
+  total: number;
+  has_more: boolean;
+}
+
+export interface CommitLogFilterOptions {
+  authors: string[];
+  current_author?: string | null;
+  paths?: string[];
+}
+
 export interface CommitResult {
   success: boolean;
   hash: string;

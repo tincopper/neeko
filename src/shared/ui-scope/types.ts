@@ -13,13 +13,13 @@ import type { DockPlacement, DockSlot, DockZoneRuntime } from '@/shared/dock';
  */
 
 /**
- * 底部固定面板槽位：Console（task-console）/ Debug / Problems。
+ * 底部固定面板槽位：Console（task-console）/ Debug / Problems / Git 日志（git-log）。
  *
  * 定义点在这里而不是 store：`ui-scope` 是叶子层，store 反向依赖它。与
  * `app/panels/registry.ts` 的 `fixedPanelRegistry[].id` 同一值域 —— 注册表项 id 的类型
  * 就是这个联合，新增固定面板必须同时出现在两处（tsc 判）。
  */
-export type BottomPanelId = 'task-console' | 'debug' | 'problems';
+export type BottomPanelId = 'task-console' | 'debug' | 'problems' | 'git-log';
 
 /**
  * 一个项目的工作现场。**缺键 ⇒ `emptyContext()`，不是继承当前值**

@@ -7,6 +7,8 @@ export interface UseMeasureResult {
   node: HTMLElement | null;
   /** 容器当前高度（未挂载为 0） */
   height: number;
+  /** 容器当前宽度（未挂载为 0） */
+  width: number;
 }
 
 /**
@@ -20,23 +22,28 @@ export interface UseMeasureResult {
 export function useMeasure(): UseMeasureResult {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [height, setHeight] = useState(0);
+  const [width, setWidth] = useState(0);
 
   const containerRef = useCallback((el: HTMLElement | null) => {
     setNode(el);
     // 容器卸载时归零（ref 回调时机与卸载语义一致，避免 effect 内同步 setState）
     if (!el) {
       setHeight(0);
+      setWidth(0);
     }
   }, []);
 
   useLayoutEffect(() => {
     if (!node) return;
-    const measure = () => setHeight(node.clientHeight);
+    const measure = () => {
+      setHeight(node.clientHeight);
+      setWidth(node.clientWidth);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(node);
     return () => ro.disconnect();
   }, [node]);
 
-  return { containerRef, node, height };
+  return { containerRef, node, height, width };
 }

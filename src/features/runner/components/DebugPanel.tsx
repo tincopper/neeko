@@ -3,11 +3,11 @@ import React, { useCallback, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { X } from '@/shared/components/icons';
 import { useRunPreflight } from '@/shared/contexts';
+import { useDragResize } from '@/shared/hooks/useDragResize';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { Island } from '@/ui/Island';
 
 import { useDebugPanelShortcuts } from '../hooks/useDebugPanelShortcuts';
-import { useDragResize } from '../hooks/useDragResize';
 import { useSelectedDebugSession } from '../hooks/useSelectedDebugSession';
 import { useDebugStore } from '../store/debugStore';
 import type { DebugPanelTab } from '../types';
@@ -86,7 +86,7 @@ function DebugPanel() {
   const canRerun = !!session && !!lastLaunch && !isLaunching;
   const rerunLabel = lastLaunch?.label;
 
-  // 面板高度 / 侧栏宽度：同一套拖拽 + 持久化（实现见 hooks/useDragResize）。
+  // 面板高度 / 侧栏宽度：同一套拖拽 + 持久化（实现见 shared/hooks/useDragResize）。
   const { size: panelHeight, startResize: startPanelResize } = useDragResize({
     storageKey: 'neeko.debug.panelHeight',
     defaultSize: 260,
