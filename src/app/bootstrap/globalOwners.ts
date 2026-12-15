@@ -24,6 +24,7 @@ import { preloadRendererAddons } from '@/shared/utils/terminal';
 import { installWebKitInputGuard } from '@/shared/utils/webkitInputGuard';
 
 import { applyThemeHintBeforeRender } from './configProjection';
+import { installProjectUiScopePrune } from './projectUiScopePrune';
 
 /**
  * 安装时机：
@@ -58,6 +59,9 @@ export const GLOBAL_OWNERS = [
   { id: 'themeHint', phase: 'preRender', start: applyThemeHintBeforeRender },
   { id: 'quickOpenTracking', phase: 'preRender', start: startQuickOpenActivityTracking },
   { id: 'scrollAutoHide', phase: 'preRender', start: () => initScrollAutoHide() },
+  // 窗口视图状态的项目 prune（集合差 `byProject` 键 ∖ `projects[].id`）：只有一个装配点，
+  // 否则删项目会留下永久的孤儿现场（判据与「rehydrate 时 projects 为空必须 no-op」见该文件）。
+  { id: 'projectUiScopePrune', phase: 'preRender', start: installProjectUiScopePrune },
   // React-hook 型：hooks 规则要求静态调用顺序，实现见 useAppGlobalEffects 的适配器表
   { id: 'liveSessionsBridge', phase: 'reactHook' },
 ] as const satisfies readonly GlobalOwner[];

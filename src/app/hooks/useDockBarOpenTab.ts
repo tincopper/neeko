@@ -27,11 +27,13 @@ import {
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { notify } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
 import {
   activeWorkspaceSession,
   selectActiveWorkspaceKey,
   useWorkspaceStore,
 } from '@/shared/store/workspaceStore';
+import { selectZoneRuntime } from '@/shared/ui-scope';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import {
@@ -164,10 +166,13 @@ export function useDockBarOpenTab(selectProject: SelectProject): OpenTabHandler 
         // `slotVisibleView`（本槽是否在显示该宿主）+ `selectDockedActiveTab`（该宿主前台是谁）。
         // 共用不是洁癖：两处一旦分叉，就会出现「图标亮着但点一下不收起」这种无解释行为。
         const dockState = useDockStore.getState();
+        // 需要整份容器快照（`{ placements, byProject, initialContext }`）才能投影出
+        // 「当前项目各槽在显示谁」：`DockSlice` facade 刻意不含项目现场字段。
+        const zoneRuntime = selectZoneRuntime(useUiStateStore.getState(), projectId);
         if (
           existing.dockSlot &&
           layout &&
-          slotVisibleView(dockState, existing.dockSlot) === tabHostView(existing.dockSlot) &&
+          slotVisibleView(zoneRuntime, existing.dockSlot) === tabHostView(existing.dockSlot) &&
           selectDockedActiveTab(tabs, layout, existing.dockSlot)?.id === existing.tabId
         ) {
           dockState.toggleView(tabHostView(existing.dockSlot));

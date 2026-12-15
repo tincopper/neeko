@@ -16,10 +16,11 @@ import { useActiveProject } from '@/features/project';
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useAppContext } from '@/shared/contexts';
 import { isViewVisible, panelView } from '@/shared/dock';
-import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore, selectEntries } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
 import { activeWorkspaceSession, useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
+import { selectZoneRuntime } from '@/shared/ui-scope';
 import { filePathToFileUrl, openHtmlInBrowserPanel } from '@/shared/utils/browserUtils';
 import { canonicalFsPath } from '@/shared/utils/fileRef';
 import { findFileTabByPath } from '@/shared/utils/fileTabIdentity';
@@ -54,7 +55,9 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
   const { canLocateFile, filePath: locateTargetPath } = useLocateFileInTree(tabKey, fileRootPath);
 
   // 面板在 dock 中激活（任一 zone 激活且展开）才发起首次加载
-  const isActive = useDockStore((s) => isViewVisible(s, FILES_VIEW));
+  const isActive = useUiStateStore((s) =>
+    isViewVisible(selectZoneRuntime(s, activeProjectId), FILES_VIEW),
+  );
 
   // 目录加载 / file-tree-changed 事件刷新 / 手动刷新 / 懒加载展开（feature hook）
   // treeProjectId 同时是本面板的项目身份（拖拽 / CRUD 寻址）与树的寻求地址 ——

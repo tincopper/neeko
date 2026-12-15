@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mockStart = vi.hoisted(() => vi.fn());
 const mockStartWithConfig = vi.hoisted(() => vi.fn());
 const mockStartJavaDebug = vi.hoisted(() => vi.fn());
-const mockOpenDebugPanel = vi.hoisted(() => vi.fn());
+const mockBeginDebugFlow = vi.hoisted(() => vi.fn());
 const mockPushConsole = vi.hoisted(() => vi.fn());
 const mockPushLaunchConsole = vi.hoisted(() => vi.fn());
 const mockInvoke = vi.hoisted(() => vi.fn());
@@ -43,7 +43,7 @@ vi.mock('@/features/runner/store/debugStore', () => ({
       resetSession: vi.fn(),
       setPanelError: vi.fn(),
       attachSession: vi.fn(),
-      openPanel: mockOpenDebugPanel,
+      beginFlow: mockBeginDebugFlow,
       pushConsoleFor: mockPushConsole,
       pushLaunchConsole: mockPushLaunchConsole,
       beginLaunch: vi.fn(),
@@ -84,6 +84,7 @@ import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useTaskStore } from '@/shared/store/taskStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetBottomPanels } from '@/testing/uiState';
 
 import { benchmarkDebugLabel, benchmarkRunLabel } from '../../languages/go/labels';
 import { mainDebugLabel, mainRunLabel } from '../../languages/labels';
@@ -98,12 +99,12 @@ describe('useRunActions', () => {
     mockBeforeStart.mockReset().mockResolvedValue(true);
     mockStart.mockReset();
     mockStartWithConfig.mockReset();
-    mockOpenDebugPanel.mockReset();
+    mockBeginDebugFlow.mockReset();
     mockPushConsole.mockReset();
     mockPushLaunchConsole.mockReset();
     mockInvoke.mockReset();
     useNotificationStore.setState({ notifications: [], unreadCount: 0 });
-    useBottomPanelStore.setState({ ownerByProject: {} });
+    resetBottomPanels();
     clearCargoManifestCache();
     mockStartWithConfig.mockResolvedValue({
       sessionId: 'dap-1',
@@ -1257,7 +1258,7 @@ describe('useRunActions', () => {
       );
 
       // pending：点击瞬间 DebugPanel 打开（console tab + 构建中提示），Task Console 永不参与
-      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console'));
+      await waitFor(() => expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console'));
       expect(mockPushConsole).toHaveBeenCalledWith(
         'proj-1',
         'sys',
@@ -1439,7 +1440,7 @@ describe('useRunActions', () => {
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
       // 失败落 DebugPanel console（附构建日志尾部），Task Console 无会话
-      expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console');
+      expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console');
       expect(mockPushLaunchConsole).toHaveBeenCalledWith(
         'proj-1',
         'err',
@@ -1462,7 +1463,7 @@ describe('useRunActions', () => {
       await waitFor(() => expect(notifiedWith('No unique test binary')).toBe(true));
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console');
+      expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console');
       expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
     });
 
@@ -1483,7 +1484,7 @@ describe('useRunActions', () => {
       await waitFor(() => expect(notifiedWith('Multiple test binaries')).toBe(true));
       expect(mockStartWithConfig).not.toHaveBeenCalled();
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console');
+      expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console');
     });
 
     it('should_notify_with_command_and_cwd_when_headless_spawn_fails', async () => {
@@ -1578,7 +1579,7 @@ describe('useRunActions', () => {
       );
 
       // pending：DebugPanel 打开，Task Console 永不参与
-      await waitFor(() => expect(mockOpenDebugPanel).toHaveBeenCalledWith('proj-1', 'console'));
+      await waitFor(() => expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console'));
       expect(mockPushConsole).toHaveBeenCalledWith(
         'proj-1',
         'sys',

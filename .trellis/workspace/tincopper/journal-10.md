@@ -1870,3 +1870,34 @@ Three small fixes from device reports: a file rename with no open tab no longer 
 ### Next Steps
 
 - Manual verification in pnpm tauri dev: rename an unopened file, stream a long answer, and confirm the view sticks to the bottom until you scroll up
+
+
+## Session 565: 窗口视图状态按项目分槽 + 用户否决位（uiStateStore 单容器）
+<!-- trellis-session: v=2 fp=0a871a67e80ef215 -->
+
+**Date**: 2026-12-15
+**Task**: 窗口视图状态按项目分槽 + 用户否决位（uiStateStore 单容器）
+**Branch**: `feat/project-ui-scope`
+
+### Summary
+
+dock zones 与底部面板占用收拢进 uiStateStore 单容器（persist v6→v7 原地迁移），新增 bottomPanelLocked 否决位；eventsSlice 的 DAP 输出改回放语义（14 处新起点改 beginFlow）；prune 挂 bootstrap 组合根；删除 projectSwitchDock。check:quick 19/19 绿。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `59ba47a8` | feat(dock): scope window view state per project with dismissal lock |
+| `99d6a2db` | docs(spec): record per-project window view state and dismissal lock |
+
+### Testing
+
+- [OK] check:quick 19/19 护栏 + 改动相关单测全绿（uiStateStore 79 / ui-scope 15 / eventsSlice + prune 变异验证）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 新任务：编辑器视图现场（scroll/selection）跨 unmount 保真

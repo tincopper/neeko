@@ -142,9 +142,13 @@ export function MyFeatureItem() {
    （`ConsoleItem`/`DebugItem` 范本）。
 4. **激活态**：面板展开时按钮 `text-text-primary`，hover 同色。
    **底部面板开关类 item 的「展开」判据是槽位占用**（`selectBottomPanelOwner(state, activeProjectId) === '<id>'`），
-   不是某个 feature store 的布尔：可见性归 `shared/store/bottomPanelStore`，按项目记忆，
-   互斥由结构保证。点击走 `togglePanel(activeProjectId, '<id>')`。详见
-   `state-management.md`「底部固定面板单槽占用 + 按项目记忆」。
+   不是某个 feature store 的布尔：可见性归 `shared/store/uiStateStore`（`byProject[id].bottomPanel`，
+   按项目记忆，互斥由结构保证）。点击走 `togglePanel(activeProjectId, '<id>')`。
+
+   ⚠️ **点击必须用 `togglePanel`，不能用 `openPanel`**（2026-12-14）：`openPanel` 是「回放/
+   确保」语义，遇到用户否决位（`bottomPanelLocked`）会 no-op —— 状态栏按钮是用户的
+explicit 动作，用它会造成「点了没反应」。新起点用 `beginFlow`。详见
+   `state-management.md`「窗口视图状态按项目分槽 + 用户否决位」。
 5. **弹窗**：必须 portal 到 `document.body`（bar 高 `h-4`，z-index 层级复杂，非 portal 必被
    裁剪/遮挡），并用 `shared/components/AnchoredPopover` —— 定位规则（翻转 / 限高 / 夹紧）与
    宿主的实现见 `component-guidelines.md`「浮层定位」，此处不复述。

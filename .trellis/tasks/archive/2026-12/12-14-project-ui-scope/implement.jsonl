@@ -1,0 +1,9 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "核心：状态分类/单一事实源/禁止影子副本；重点读「底部固定面板单槽占用 + 按项目记忆 2026-11-25」「浏览器按项目隔离 2026-08-06」两节（文件超大，注入会截断，按节 grep）"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "shared/store 与 feature 的公开边界，判断 uiStateStore / ui-scope 该落在哪一层"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "useBrowserPanelSession 的 effect 依赖与订阅去重（切项目副作用的编排约束）"}
+{"file": ".trellis/spec/frontend/directory-structure.md", "reason": "新增 src/shared/ui-scope/ 与 ui-slices/ 的目录归属，收尾需同步更新"}
+{"file": ".trellis/spec/frontend/status-bar.md", "reason": "Debug/Console/Problems 三个状态栏 item 的面板开合契约与高亮判据"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "check:quick 的覆盖边界与收尾门禁分工"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "store 投影/迁移测试的分层与断言粒度"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "A4（缺键=默认）必须做变异验证，证明测试能红"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "store 内部解析 activeProjectId 后的 projectStore 替身注入策略"}

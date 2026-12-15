@@ -7,6 +7,7 @@ import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bott
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { deferred, flushMicrotasks } from '@/testing/async';
+import { resetBottomPanels } from '@/testing/uiState';
 
 import type * as DebugApi from '../api/debugApi';
 import { useDebugStore } from '../store/debugStore';
@@ -118,7 +119,7 @@ function expansionState(sessionId = 's1') {
 beforeEach(() => {
   vi.clearAllMocks();
   useWorkspaceStore.setState({ byProject: {} });
-  useBottomPanelStore.setState({ ownerByProject: {} });
+  resetBottomPanels();
   dapVariables.mockResolvedValue([]);
   useDebugStore.setState({
     sessionsById: {},

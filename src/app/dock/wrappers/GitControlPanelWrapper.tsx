@@ -5,10 +5,11 @@ import { useActiveProject } from '@/features/project';
 import { useAppContext } from '@/shared/contexts';
 import { isViewVisible, panelView } from '@/shared/dock';
 import { bumpGitRefresh } from '@/shared/hooks/useGitRefresh';
-import { useDockStore } from '@/shared/store/dockStore';
 import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore, selectBranch, selectEntries } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
+import { selectZoneRuntime } from '@/shared/ui-scope';
 
 /** 视图身份（ViewKey 只允许由 `shared/dock/viewKey` 铸造，模块级以便 selector 引用稳定）。 */
 const GIT_CONTROL_VIEW = panelView('gitControl');
@@ -33,7 +34,10 @@ const GitControlPanelWrapper: React.FC = React.memo(() => {
   } = useActiveProject();
 
   // 面板在 dock 中可见（任一 zone 激活且展开）才加载数据
-  const isPanelActive = useDockStore((s) => isViewVisible(s, GIT_CONTROL_VIEW));
+  const activeProjectId = useProjectStore((s) => s.activeProjectId);
+  const isPanelActive = useUiStateStore((s) =>
+    isViewVisible(selectZoneRuntime(s, activeProjectId), GIT_CONTROL_VIEW),
+  );
 
   const refreshGit = useRefreshGitInfo(project, commands);
 

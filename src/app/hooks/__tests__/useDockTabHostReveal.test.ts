@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { tabHostView, type DockSlot } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { unregisterTabSurfacePolicy } from '@/shared/store/tabSurfacePolicy';
@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createProject } from '@/testing/factories';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 import { registerNewTabDockPolicy } from '../../dock/registerNewTabDockPolicy';
 import { moveTabToSlot } from '../../utils/tabSurface';
@@ -68,12 +69,12 @@ function renderReveal() {
 }
 
 function zone(slot: DockSlot) {
-  return useDockStore.getState().zones[slot];
+  return uiZones()[slot];
 }
 
 beforeEach(() => {
   localStorage.clear();
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
   useWorkspaceStore.setState({ byProject: {} });
   useProjectStore.setState({
@@ -250,11 +251,11 @@ describe('useDockTabHostReveal — 到达（条数增加）即前置该槽', () 
       useEditorStore.getState().addTab(terminalTab('t1'));
       // 用户路径的编排点：dockTab → activateView(host)（显式展开）
       expect(moveTabToSlot(SPACE, 't1', 'right')).toBe(true);
-      zonesAfterMove = useDockStore.getState().zones;
+      zonesAfterMove = uiZones();
     });
 
     // 揭示 effect 已在 act 内跑完：若它再写一次，`zones` 会是一个新对象（applyActivate 的
     // 早退保证「前台已是该宿主且展开」时不写入）。
-    expect(useDockStore.getState().zones).toBe(zonesAfterMove);
+    expect(uiZones()).toBe(zonesAfterMove);
   });
 });

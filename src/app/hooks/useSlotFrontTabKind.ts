@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
 
 import type { DockSlot } from '@/shared/dock';
-import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
 import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
+import { selectContext } from '@/shared/ui-scope';
 
 import { selectSlotFrontTabKind } from '../utils/tabKind';
 
@@ -25,7 +26,7 @@ export function useSlotFrontTabKind(slot: DockSlot): string | null {
   const tabKey = useActiveWorkspaceKey(activeProjectId);
   const tabs = useEditorStore((s) => (tabKey ? s.tabs[tabKey] : undefined));
   const layout = useEditorStore((s) => (tabKey ? s.editorLayout[tabKey] : undefined));
-  const zones = useDockStore((s) => s.zones);
+  const zones = useUiStateStore((s) => selectContext(s, activeProjectId).zones);
 
   return useMemo(
     () => selectSlotFrontTabKind(tabs, layout, { zones }, slot),

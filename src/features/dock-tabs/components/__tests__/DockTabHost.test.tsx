@@ -36,10 +36,11 @@ import { EditorGroupPane, FileActionsProvider } from '@/features/editor';
 import type { EditorContextValue } from '@/shared/contexts';
 import { AppProvider, EditorProvider } from '@/shared/contexts';
 import { tabHostView } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { AgentConfig, Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 const SPACE = WorkspaceSession.of('p1', null).key;
 
@@ -148,7 +149,7 @@ describe('DockTabHost — 关光最后一条 ≠ 写布局 intent（P5 退役了
   beforeEach(() => {
     mockCheckAgentsInstalled.mockResolvedValue({});
     useEditorStore.setState({ tabs: {}, editorLayout: {} });
-    useDockStore.setState(createDefaultDockState());
+    resetUiState();
     // 宿主要可见才谈得上「关光」：这等价于用户点图标 / 拖 tab 把宿主展开
     useDockStore.getState().activateView(tabHostView('right'));
   });
@@ -163,7 +164,7 @@ describe('DockTabHost — 关光最后一条 ≠ 写布局 intent（P5 退役了
 
     // 旧行为：这里会被改成 expanded=false（写 intent 掩盖「容器比内容活得久」）。
     // 现在容器可见性从内容派生，所以关闭动作不需要也不能替布局做决定。
-    expect(useDockStore.getState().zones.right).toEqual({
+    expect(uiZones().right).toEqual({
       expanded: true,
       activeView: tabHostView('right'),
     });
@@ -175,7 +176,7 @@ describe('DockTabHost — 关光最后一条 ≠ 写布局 intent（P5 退役了
     );
 
     expect(container).toBeEmptyDOMElement();
-    expect(useDockStore.getState().zones.right.expanded).toBe(true);
+    expect(uiZones().right.expanded).toBe(true);
   });
 });
 

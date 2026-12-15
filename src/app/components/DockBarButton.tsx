@@ -6,6 +6,9 @@ import { cn } from '@/lib/utils';
 import { isViewVisible, type DockSlot, type ViewKey } from '@/shared/dock';
 import { useAppViewStore } from '@/shared/store/appViewStore';
 import { useDockStore } from '@/shared/store/dockStore';
+import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
+import { selectZoneRuntime } from '@/shared/ui-scope';
 import { Badge } from '@/ui/Badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/Tooltip';
 
@@ -60,7 +63,12 @@ const DockBarButton: React.FC<DockBarButtonProps> = ({
   const def = dockPanelRegistry[view];
   const activation = def?.activation;
 
-  const dockActive = useDockStore((s) => isViewVisible(s, view));
+  // 选中态 = 「**当前项目**的某个槽正在显示它」。项目身份必须单独订阅：切项目而没有任何
+  // zone 写入时，只订阅 dock store 不会重算。
+  const activeProjectId = useProjectStore((s) => s.activeProjectId);
+  const dockActive = useUiStateStore((s) =>
+    isViewVisible(selectZoneRuntime(s, activeProjectId), view),
+  );
   // 中心视图（host:'none'）永不进 zone：它的选中态由 appViewStore 给出
   const appViewActive = useAppViewStore((s) =>
     activation?.kind === 'appView' ? s.appView === activation.view : false,

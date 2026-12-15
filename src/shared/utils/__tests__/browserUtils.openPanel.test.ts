@@ -4,6 +4,7 @@ import { panelView, slotViews } from '@/shared/dock';
 import { useBrowserStore } from '@/shared/store/browserStore';
 import { useDockStore } from '@/shared/store/dockStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { uiLayout, uiZones } from '@/testing/uiState';
 
 import { openHtmlInBrowserPanel } from '../browserUtils';
 
@@ -25,7 +26,7 @@ describe('openHtmlInBrowserPanel — 导航 + 停靠', () => {
   it('导航到该文件的 file:// 地址并激活右侧 browser 视图', () => {
     // 前置：browser 必须有落位且在右槽 —— `activateView` 只切前台，不会凭空造落位；
     // 不先断言这条，「面板被激活」就成了可能因为 no-op 而假过（或假失败）的断言。
-    expect(slotViews(useDockStore.getState(), 'right')).toContain(BROWSER_VIEW);
+    expect(slotViews(uiLayout(), 'right')).toContain(BROWSER_VIEW);
 
     openHtmlInBrowserPanel('/repo/docs/index.html');
 
@@ -34,8 +35,8 @@ describe('openHtmlInBrowserPanel — 导航 + 停靠', () => {
     // 先 navigateTo 再 activateView：面板挂载的那一帧 store 里必须已有 url + isLoading，
     // 否则挂载 effect 读到空地址（函数注释里记的正是这个顺序约束）。
     expect(panel.isLoading).toBe(true);
-    expect(useDockStore.getState().zones.right.activeView).toBe(BROWSER_VIEW);
-    expect(useDockStore.getState().zones.right.expanded).toBe(true);
+    expect(uiZones().right.activeView).toBe(BROWSER_VIEW);
+    expect(uiZones().right.expanded).toBe(true);
   });
 
   it('Windows 盘符路径 → 三斜杠地址（盘符不得落到 host 位）', () => {
@@ -46,14 +47,16 @@ describe('openHtmlInBrowserPanel — 导航 + 停靠', () => {
     );
   });
 
-  it('无激活项目：不写任何项目的地址，但仍激活面板', () => {
+  it('无激活项目：不写任何项目的地址，且 zone 写入无人可归属（面板停在默认现场）', () => {
     useProjectStore.setState({ activeProjectId: null });
+    const zonesBefore = uiZones();
 
     openHtmlInBrowserPanel('/repo/docs/index.html');
 
     // navigateTo 的 1 参形态按「当前激活项目」定址，无激活项目时静默返回 ——
     // 这里钉住「不会把地址写进某个凭空的 projectId」。
     expect(useBrowserStore.getState().states).toEqual({});
-    expect(useDockStore.getState().zones.right.activeView).toBe(BROWSER_VIEW);
+    // 视图现场按项目分槽：没有当前项目就没有可写的那一格（不编造哨兵键）。
+    expect(uiZones()).toBe(zonesBefore);
   });
 });

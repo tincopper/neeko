@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openAgentChatTab } from '@/features/agent-chat/api/openChatTab';
 import { appViewKey, tabHostView, tabKindView } from '@/shared/dock';
 import { useAppViewStore } from '@/shared/store/appViewStore';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
@@ -14,6 +14,7 @@ import type { Project, Tab } from '@/shared/types';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { MAX_TERMINAL_TABS } from '@/shared/utils/terminalTabTitle';
 import { WorkspaceSession, type WorkspaceSession as Workspace } from '@/shared/utils/workspaceRef';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 import { useDockBarOpenTab } from '../useDockBarOpenTab';
 
@@ -109,7 +110,7 @@ beforeEach(() => {
   useLiveSessionsStore.setState({ version: 0, sessions: [], hydratedAt: null });
   useNotificationStore.setState({ notifications: [], unreadCount: 0 });
   useAppViewStore.setState({ appView: 'normal' });
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
   useWorkspaceStore.setState({ byProject: {} });
   useProjectStore.setState({ activeProjectId: null, activeProject: null });
@@ -150,7 +151,7 @@ describe('useDockBarOpenTab — 当前空间已有该 kind 的 tab', () => {
       open(CHAT_VIEW, 'right');
     });
 
-    expect(useDockStore.getState().zones.right).toEqual({
+    expect(uiZones().right).toEqual({
       expanded: true,
       activeView: tabHostView('right'),
     });
@@ -171,7 +172,7 @@ describe('useDockBarOpenTab — 当前空间已有该 kind 的 tab', () => {
       open(CHAT_VIEW, 'right');
     });
 
-    expect(useDockStore.getState().zones.right.expanded).toBe(false);
+    expect(uiZones().right.expanded).toBe(false);
     // tab 本身必须还在（收的是宿主，不是会话）
     expect(tabCount('p-toggle')).toBe(1);
     expect(useEditorStore.getState().editorLayout[space]!.docked.right.tabIds).toEqual([chatId]);
@@ -194,7 +195,7 @@ describe('useDockBarOpenTab — 当前空间已有该 kind 的 tab', () => {
       open(CHAT_VIEW, 'right'); // 再开
     });
 
-    expect(useDockStore.getState().zones.right).toEqual({
+    expect(uiZones().right).toEqual({
       expanded: true,
       activeView: tabHostView('right'),
     });
@@ -238,7 +239,7 @@ describe('useDockBarOpenTab — 当前空间没有该 kind 的 tab', () => {
     // 宿主展开为前台；容器**不**上工具栏（D10：回程入口由种类图标承担）
     const dock = useDockStore.getState();
     expect(dock.placements[tabHostView('left')].onBar).toBe(false);
-    expect(dock.zones.left).toEqual({ expanded: true, activeView: tabHostView('left') });
+    expect(uiZones().left).toEqual({ expanded: true, activeView: tabHostView('left') });
     expect(notifications()).toHaveLength(0);
   });
 
@@ -302,7 +303,7 @@ describe('useDockBarOpenTab — Terminal 图标 = 纯 shell（不默认拉起 ag
     });
 
     expect(tabCount('p-term-existing')).toBe(1);
-    expect(useDockStore.getState().zones.right).toEqual({
+    expect(uiZones().right).toEqual({
       expanded: true,
       activeView: tabHostView('right'),
     });
@@ -361,7 +362,7 @@ describe('useDockBarOpenTab — Terminal 图标 = 纯 shell（不默认拉起 ag
     });
 
     expect(tabCount('p-term-docked')).toBe(1);
-    expect(useDockStore.getState().zones.right.expanded).toBe(false); // 第二次点击 = 收起
+    expect(uiZones().right.expanded).toBe(false); // 第二次点击 = 收起
     expect(useEditorStore.getState().editorLayout[space]!.docked.right.tabIds).toEqual([dockedId]);
   });
 
@@ -383,7 +384,7 @@ describe('useDockBarOpenTab — Terminal 图标 = 纯 shell（不默认拉起 ag
 
     const layout = useEditorStore.getState().editorLayout[space]!;
     expect(layout.docked.right.activeTabId).toBe(second); // 前台没被切走
-    expect(useDockStore.getState().zones.right.expanded).toBe(false); // 一次点击就收起
+    expect(uiZones().right.expanded).toBe(false); // 一次点击就收起
     expect(tabCount('p-term-multi')).toBe(2);
   });
 
@@ -550,7 +551,7 @@ describe('useDockBarOpenTab — 会话命中：交给 live-sessions 的恢复链
       open(CHAT_VIEW, 'right');
     });
 
-    expect(useDockStore.getState().zones.right).toEqual({
+    expect(uiZones().right).toEqual({
       expanded: true,
       activeView: tabHostView('right'),
     });

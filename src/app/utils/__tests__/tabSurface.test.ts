@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { tabHostView } from '@/shared/dock';
 import { useAppViewStore } from '@/shared/store/appViewStore';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetUiState, uiZones } from '@/testing/uiState';
 
 import { moveTabToSlot } from '../tabSurface';
 
@@ -52,7 +53,7 @@ function seedCenter(ids: string[]): void {
 beforeEach(() => {
   localStorage.clear();
   useAppViewStore.setState({ appView: 'normal' });
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
 });
 
@@ -73,7 +74,7 @@ describe('moveTabToSlot — 停靠效果（真实 store）', () => {
     const dock = useDockStore.getState();
     // 容器不上工具栏：那里只放功能入口（D10）。sanitize 亦强制为 false。
     expect(dock.placements[TAB_HOST_RIGHT].onBar).toBe(false);
-    expect(dock.zones[dock.placements[TAB_HOST_RIGHT].slot]).toEqual({
+    expect(uiZones()[dock.placements[TAB_HOST_RIGHT].slot]).toEqual({
       expanded: true,
       activeView: TAB_HOST_RIGHT,
     });
@@ -83,10 +84,11 @@ describe('moveTabToSlot — 停靠效果（真实 store）', () => {
     seedCenter(['A', 'B']);
     moveTabToSlot(SPACE, 'B', 'right');
     const dockBefore = useDockStore.getState();
+    const zonesBefore = uiZones();
 
     expect(moveTabToSlot(SPACE, 'B', 'center')).toBe(true);
     expect(useDockStore.getState().placements).toBe(dockBefore.placements);
-    expect(useDockStore.getState().zones).toBe(dockBefore.zones);
+    expect(uiZones()).toBe(zonesBefore);
     const layout = useEditorStore.getState().editorLayout[SPACE]!;
     expect(layout.docked.right.tabIds).toEqual([]);
     expect(layout.groups[layout.activeGroupId].tabIds).toContain('B');
@@ -96,21 +98,22 @@ describe('moveTabToSlot — 停靠效果（真实 store）', () => {
 describe('moveTabToSlot — 前置校验失败 ⇒ false 且状态一字不动', () => {
   it('无 layout / 未知 tab ⇒ false，且不碰 dock 状态', () => {
     const before = useDockStore.getState();
+    const zonesBefore = uiZones();
 
     expect(moveTabToSlot('no-such-space', 'A', 'right')).toBe(false);
     seedCenter(['A']);
     expect(moveTabToSlot(SPACE, 'ghost', 'right')).toBe(false);
     expect(useDockStore.getState().placements).toBe(before.placements);
-    expect(useDockStore.getState().zones).toBe(before.zones);
+    expect(uiZones()).toBe(zonesBefore);
   });
 
   it('pinned tab ⇒ false（R9：拒绝，不静默 unpin，也不打开宿主）', () => {
     seedCenter(['A']);
     useEditorStore.getState().pinTab(SPACE, 'A');
-    const dockBefore = useDockStore.getState();
+    const zonesBefore = uiZones();
 
     expect(moveTabToSlot(SPACE, 'A', 'right')).toBe(false);
-    expect(useDockStore.getState().zones).toBe(dockBefore.zones);
+    expect(uiZones()).toBe(zonesBefore);
     expect(useEditorStore.getState().editorLayout[SPACE]!.pinnedTabIds).toEqual(['A']);
   });
 
@@ -119,20 +122,21 @@ describe('moveTabToSlot — 前置校验失败 ⇒ false 且状态一字不动',
     useEditorStore.getState().addTab(makeFileTab('F'));
     const layoutBefore = useEditorStore.getState().editorLayout[SPACE];
     const dockBefore = useDockStore.getState();
+    const zonesBefore = uiZones();
 
     expect(moveTabToSlot(SPACE, 'F', 'right')).toBe(false);
     expect(useEditorStore.getState().editorLayout[SPACE]).toBe(layoutBefore);
-    expect(useDockStore.getState().zones).toBe(dockBefore.zones);
+    expect(uiZones()).toBe(zonesBefore);
     expect(useDockStore.getState().placements).toBe(dockBefore.placements);
   });
 
   it('目标宿主未在声明表登记 ⇒ false（移进去也没有渲染点）', () => {
     seedCenter(['A']);
     const layoutBefore = useEditorStore.getState().editorLayout[SPACE];
-    const dockBefore = useDockStore.getState();
+    const zonesBefore = uiZones();
 
     expect(moveTabToSlot(SPACE, 'A', 'top' as never)).toBe(false);
     expect(useEditorStore.getState().editorLayout[SPACE]).toBe(layoutBefore);
-    expect(useDockStore.getState().zones).toBe(dockBefore.zones);
+    expect(uiZones()).toBe(zonesBefore);
   });
 });

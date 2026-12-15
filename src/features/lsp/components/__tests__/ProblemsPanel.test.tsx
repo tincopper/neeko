@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openProjectFile } from '@/features/quick-open';
 import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { seedBottomPanel, resetBottomPanels } from '@/testing/uiState';
 
 import { useLspStore } from '../../store/lspStore';
 import type { LspDiagnostic } from '../../types';
@@ -39,7 +40,7 @@ describe('ProblemsPanel', () => {
   beforeEach(() => {
     vi.mocked(openProjectFile).mockClear();
     useLspStore.setState({ diagnosticsByProject: {} });
-    useBottomPanelStore.setState({ ownerByProject: {} });
+    resetBottomPanels();
   });
 
   // 可见性不再是本组件的知识：PanelHost 只在槽位占用 problems 时挂载它。
@@ -84,7 +85,7 @@ describe('ProblemsPanel', () => {
   });
 
   it('close button releases the bottom slot for this project', () => {
-    useBottomPanelStore.setState({ ownerByProject: { [P1]: 'problems' } });
+    seedBottomPanel(P1, 'problems');
 
     render(<ProblemsPanel />);
     fireEvent.click(screen.getByTestId('problems-panel-close'));
@@ -94,7 +95,7 @@ describe('ProblemsPanel', () => {
 
   it('close button is a no-op when another panel owns the slot', () => {
     // 另一个面板占着槽位（理论上本组件此时不会挂载，但关闭动作必须带 id 守卫）
-    useBottomPanelStore.setState({ ownerByProject: { [P1]: 'debug' } });
+    seedBottomPanel(P1, 'debug');
 
     render(<ProblemsPanel />);
     fireEvent.click(screen.getByTestId('problems-panel-close'));

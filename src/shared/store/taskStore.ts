@@ -479,7 +479,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         activeConsoleId: running.id,
         selectedConfigId: configId,
       });
-      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
       return running.id;
     }
 
@@ -512,7 +512,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         selectedConfigId: configId,
         consoleSessions: sessions.map((s) => (s.id === finished.id ? updated : s)),
       });
-      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
       void launchProcessForRun(updated, workspace, options?.cwd);
       return finished.id;
     }
@@ -543,7 +543,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
       selectedConfigId: configId,
       consoleSessions: [...sessions, run],
     });
-    useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+    useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
     void launchProcessForRun(run, workspace, options?.cwd);
     return id;
   },
@@ -649,7 +649,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
 
     if (existing) {
       set({ activeConsoleId: id });
-      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
     } else {
       const run: TaskRun = {
         id,
@@ -671,7 +671,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         activeConsoleId: id,
         consoleSessions: [...sessions, run],
       });
-      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
     }
 
     try {
@@ -743,7 +743,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         ),
         activeConsoleId: id,
       }));
-      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
     } else {
       const run: TaskRun = {
         id,
@@ -764,7 +764,7 @@ export const useTaskStore = create<TaskStoreState>((set, get) => ({
         activeConsoleId: id,
         consoleSessions: [...sessions, run],
       });
-      useBottomPanelStore.getState().openPanel(projectId, 'task-console');
+      useBottomPanelStore.getState().beginFlow(projectId, 'task-console');
     }
     return id;
   },

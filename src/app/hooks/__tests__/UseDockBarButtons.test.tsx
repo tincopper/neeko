@@ -2,11 +2,12 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { appViewKey, panelView, tabHostView, tabKindView, type ViewKey } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { Project } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetUiState } from '@/testing/uiState';
 
 // Mock DockBarButton to a thin passthrough so the hook test focuses on
 // placement → bar derivation (slot / order / onBar) rather than registry/icon wiring.
@@ -32,7 +33,7 @@ function viewOf(entry: unknown): ViewKey {
 describe('useDockBarButtons', () => {
   beforeEach(() => {
     localStorage.clear();
-    useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+    resetUiState();
     useEditorStore.setState({ tabs: {}, editorLayout: {} });
     useProjectStore.setState({ activeProjectId: null, activeProject: null });
   });

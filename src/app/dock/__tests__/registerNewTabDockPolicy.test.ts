@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { tabKindView } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { unregisterTabSurfacePolicy } from '@/shared/store/tabSurfacePolicy';
 import type { Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { resetUiState } from '@/testing/uiState';
 
 import { registerNewTabDockPolicy } from '../registerNewTabDockPolicy';
 
@@ -39,7 +40,7 @@ function layoutOf() {
 
 beforeEach(() => {
   localStorage.clear();
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
   registerNewTabDockPolicy();
 });

@@ -4,11 +4,12 @@ import { PullRequestsPanel } from '@/features/git';
 import { useActiveProject } from '@/features/project';
 import { useAppContext } from '@/shared/contexts';
 import { isViewVisible, panelView } from '@/shared/dock';
-import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
+import { selectZoneRuntime } from '@/shared/ui-scope';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 /** 视图身份（ViewKey 只允许由 `shared/dock/viewKey` 铸造，模块级以便 selector 引用稳定）。 */
@@ -23,7 +24,10 @@ const PullRequestsPanelWrapper: React.FC = React.memo(() => {
   const { project, commands, capabilities, worktreePath } = useActiveProject();
 
   // Only load PR data when the panel is active — avoids gh CLI call on project switch.
-  const isActive = useDockStore((s) => isViewVisible(s, PULL_REQUESTS_VIEW));
+  const activeProjectId = useProjectStore((s) => s.activeProjectId);
+  const isActive = useUiStateStore((s) =>
+    isViewVisible(selectZoneRuntime(s, activeProjectId), PULL_REQUESTS_VIEW),
+  );
 
   const tabKey = useMemo(() => {
     if (!project) return '';

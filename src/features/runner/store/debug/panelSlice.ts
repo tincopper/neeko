@@ -14,9 +14,17 @@ export const createPanelSlice: DebugSliceCreator<DebugPanelSlice> = (set) => ({
 
   setPanelTab: (tab) => set({ panelTab: tab }),
 
+  // 两个入口都转发到 `bottomPanelStore`，差别只在**语义**：`openPanel` 尊重否决位
+  // （回放既有数据），`beginFlow` 解除否决位（用户刚发起的事必须看得见）。
+  // 分类判据与完整调用点清单见 `.trellis/tasks/12-14-project-ui-scope/research/repro-symptom2.md`。
   openPanel: (projectId, tab) => {
     if (tab) set({ panelTab: tab });
     useBottomPanelStore.getState().openPanel(projectId, 'debug');
+  },
+
+  beginFlow: (projectId, tab) => {
+    if (tab) set({ panelTab: tab });
+    useBottomPanelStore.getState().beginFlow(projectId, 'debug');
   },
 
   closePanel: (projectId) => {

@@ -3,6 +3,9 @@ import React, { Suspense, useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { zoneFrontView, zoneHostedViews, type DockSlot } from '@/shared/dock';
 import { useDockStore } from '@/shared/store/dockStore';
+import { useProjectStore } from '@/shared/store/projectStore';
+import { useUiStateStore } from '@/shared/store/uiStateStore';
+import { selectContext } from '@/shared/ui-scope';
 import { Island } from '@/ui/Island';
 
 import { useDockRegistry } from '../DockRegistryContext';
@@ -15,7 +18,10 @@ interface DockZoneProps {
 const DockZone: React.FC<DockZoneProps> = ({ zoneId }) => {
   const dockViewRegistry = useDockRegistry();
   const placements = useDockStore((s) => s.placements);
-  const zones = useDockStore((s) => s.zones);
+  // zone 运行态是**项目现场**（`byProject[*].zones`）：项目身份由消费侧单独订阅，
+  // 读口只走 `selectContext` 投影（缺键 = `initialContext`，不是上一个项目的值）。
+  const activeProjectId = useProjectStore((s) => s.activeProjectId);
+  const zones = useUiStateStore((s) => selectContext(s, activeProjectId).zones);
   const zone = zones[zoneId];
 
   // 渲染列表 = **有 zone 内容**的视图（声明表口径的唯一过滤器 `zoneHostedViews`）。

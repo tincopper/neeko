@@ -46,7 +46,8 @@ vi.mock('../DockZone', () => ({
 }));
 
 import { DOCK_VIEW_META, panelView, tabHostView } from '@/shared/dock';
-import { createDefaultDockState, useDockStore } from '@/shared/store/dockStore';
+import { useDockStore } from '@/shared/store/dockStore';
+import { resetUiState } from '@/testing/uiState';
 
 import { DockRegistryProvider, type DockViewRegistry } from '../../DockRegistryContext';
 import DockLayout from '../DockLayout';
@@ -84,7 +85,7 @@ function zoneTakesSpace(slot: 'left' | 'right'): boolean {
 }
 
 beforeEach(() => {
-  useDockStore.setState({ ...createDefaultDockState(), leftZoneExpandedBeforeLibrary: null });
+  resetUiState();
 });
 
 describe('DockLayout — 空宿主不占位（可见性从内容派生）', () => {
