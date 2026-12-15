@@ -10,6 +10,8 @@ interface JsonPreviewProps {
   /** JSON 文件原始内容（只读格式化展示，绝不回写源文件） */
   content: string;
   fileName: string;
+  /** 本 tab 是否活动（透传给滚动容器，变可见时补恢复）。 */
+  active?: boolean;
 }
 
 const TOKEN_CLASS: Record<JsonTokenType, string> = {
@@ -27,7 +29,7 @@ const HIGHLIGHT_LIMIT = 256 * 1024;
  * JSON 文件只读格式化预览：JSON.parse + 2 空格缩进 + 轻量语法高亮。
  * 源码非法时显示错误框；编辑仍在源码模式进行，预览不影响源文件格式。
  */
-function JsonPreview({ tabKey, tabId, content, fileName }: JsonPreviewProps) {
+function JsonPreview({ tabKey, tabId, content, fileName, active = true }: JsonPreviewProps) {
   const result = useMemo(() => formatJson(content), [content]);
   const highlight = result.ok && result.formatted.length <= HIGHLIGHT_LIMIT;
   const tokens = useMemo(
@@ -49,7 +51,13 @@ function JsonPreview({ tabKey, tabId, content, fileName }: JsonPreviewProps) {
   }
 
   return (
-    <MarkdownScrollContainer tabKey={tabKey} tabId={tabId} content={content} variant="json">
+    <MarkdownScrollContainer
+      tabKey={tabKey}
+      tabId={tabId}
+      content={content}
+      variant="json"
+      active={active}
+    >
       <pre className="text-xs leading-5 font-mono whitespace-pre" title={`Preview: ${fileName}`}>
         {highlight
           ? tokens.map((token, i) =>

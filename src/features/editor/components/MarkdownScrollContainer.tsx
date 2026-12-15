@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useCallback, useLayoutEffect, useRef } from 'react';
 
 import { useScrollbarCompensation } from '@/shared/hooks/useScrollbarCompensation';
 import type { ViewVariant } from '@/shared/utils/editorViewState';
-import { getViewSnapshot, setViewSnapshot } from '@/shared/utils/editorViewState';
+
+import { useScrollPortSnapshot, type ScrollPort } from '../hooks/useScrollPortSnapshot';
 
 interface MarkdownScrollContainerProps {
   tabKey: string;
@@ -11,11 +12,14 @@ interface MarkdownScrollContainerProps {
   children: React.ReactNode;
   /** editorViewState 快照 variant，默认 'markdown'（JSON 预览复用时传 'json'） */
   variant?: ViewVariant;
+  /** 本 tab 是否活动（隐藏挂载的容器在变可见时补一次挂起的恢复）。 */
+  active?: boolean;
 }
 
 /**
  * Markdown preview 滚动容器：在 tab 切换时保存/恢复 scrollTop。
- * 内容变化（content 改动）时，保留 scrollTop 但 clamp 到新的最大可滚动值。
+ * 快照纪律（有布局才写 / 恢复完成前不写 / 未测量挂起）统一收口到 `useScrollPortSnapshot`；
+ * 内容变化（content 改动）由 generation 触发重新 clamp 恢复。
  */
 function MarkdownScrollContainer({
   tabKey,
@@ -23,41 +27,45 @@ function MarkdownScrollContainer({
   content,
   children,
   variant = 'markdown',
+  active = true,
 }: MarkdownScrollContainerProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   // 经典滚动条只占右侧：实测自身占位并减右内边，让左右留白相等
   //（机制见 shared/utils/scrollbarCompensation.ts）
   useScrollbarCompensation(ref);
 
-  // 挂载 + 内容变化后恢复 scrollTop（用 layoutEffect 抢在浏览器绘制前）
-  useLayoutEffect(() => {
+  const port = useCallback((): ScrollPort | null => {
     const el = ref.current;
-    if (!el) return;
-    const snap = getViewSnapshot(tabKey, tabId, variant);
-    if (!snap) return;
-    // 内容渲染可能尚未完成（图片/mermaid 异步）；先尝试一次，再 rAF 兜底
-    const apply = () => {
-      const max = Math.max(0, el.scrollHeight - el.clientHeight);
-      el.scrollTop = Math.min(snap.scrollTop, max);
+    if (!el) return null;
+    return {
+      read: () => el.scrollTop,
+      viewport: () => el.clientHeight,
+      content: () => el.scrollHeight,
+      write: (top) => {
+        el.scrollTop = top;
+      },
     };
-    apply();
-    const raf = requestAnimationFrame(apply);
-    return () => cancelAnimationFrame(raf);
-  }, [tabKey, tabId, content, variant]);
+  }, []);
+
+  const { save } = useScrollPortSnapshot({
+    tabKey,
+    tabId,
+    variant,
+    active,
+    generation: content,
+    port,
+  });
 
   const handleScroll = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    setViewSnapshot(tabKey, tabId, variant, { scrollTop: el.scrollTop });
-  }, [tabKey, tabId, variant]);
+    save();
+  }, [save]);
 
-  useEffect(() => {
-    const el = ref.current;
+  // 卸载兜底保存。用 layoutEffect：cleanup 在 React 摘除 DOM ref 之前执行，`port()` 仍能读到容器。
+  useLayoutEffect(() => {
     return () => {
-      if (!el) return;
-      setViewSnapshot(tabKey, tabId, variant, { scrollTop: el.scrollTop });
+      save();
     };
-  }, [tabKey, tabId, variant]);
+  }, [save]);
 
   return (
     <div ref={ref} onScroll={handleScroll} className="h-full overflow-y-auto px-6 py-4">
