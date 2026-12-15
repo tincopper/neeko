@@ -29,7 +29,9 @@ export const createConfigSlice: DebugSliceCreator<DebugConfigSlice> = (set, get)
           : (configs[0]?.name ?? null);
       set({ configs, selectedConfigName: selected });
       const sessions = (await dapListSessions(projectId)) ?? [];
-      for (const session of sessions) get().registerSession(session, false);
+      // 回填是回放既有会话（不是用户刚发起调试）：`openPanel` 尊重用户否决位，
+      // 避免切回项目时把用户手动关闭的 debug 面板自动弹回。
+      for (const session of sessions) get().registerSession(session, false, undefined, 'openPanel');
       // Load persisted breakpoints whenever configs load
       await get().loadBreakpoints(projectId);
       void get().loadEntries(projectId);

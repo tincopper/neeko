@@ -82,7 +82,13 @@ export function createSessionLaunch(
   set: (patch: Partial<DebugStore>) => void,
   get: () => DebugStore,
 ) {
-  const registerSession = (info: DapSessionInfo, select = true, originSource?: string | null) => {
+  const registerSession = (
+    info: DapSessionInfo,
+    select = true,
+    originSource?: string | null,
+    /** 面板语义：新会话（启动 / attach）= `beginFlow`；回放既有会话（`loadConfigs` 回填）= `openPanel`（尊重否决位）。 */
+    panelFlow: 'beginFlow' | 'openPanel' = 'beginFlow',
+  ) => {
     const existing = get().sessionsById[info.sessionId];
     const record = existing
       ? {
@@ -103,8 +109,10 @@ export function createSessionLaunch(
         : {}),
     });
     // 记到**会话所属项目**的槽位（后台项目的事件不得抢当前视图）：显式传 `info.projectId`，
-    // 不是「当前 UI 的项目」。会话建立是新起点（用户刚发起调试 / attach），因此走 `beginFlow`。
-    get().beginFlow(info.projectId);
+    // 不是「当前 UI 的项目」。面板语义由调用方声明：只有新起点（用户刚发起调试 / attach）
+    // 才能走 `beginFlow`；回填既有会话是回放，必须走 `openPanel`，否则会解除用户手动
+    // 关闭面板时写下的否决位（切项目回来面板自动弹回）。
+    get()[panelFlow](info.projectId);
     return record;
   };
 

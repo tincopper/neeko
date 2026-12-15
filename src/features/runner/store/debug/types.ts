@@ -114,7 +114,12 @@ export interface DebugSessionSlice {
   selectedSessionIdByProject: Record<string, string | null>;
   launchingProjects: Record<string, boolean>;
   selectSession: (sessionId: string) => void;
-  registerSession: (info: DapSessionInfo, select?: boolean) => DebugSessionRecord;
+  registerSession: (
+    info: DapSessionInfo,
+    select?: boolean,
+    originSource?: string | null,
+    panelFlow?: 'beginFlow' | 'openPanel',
+  ) => DebugSessionRecord;
   sessionForId: (sessionId: string) => DebugSessionRecord | null;
   lastLaunchFor: (sessionId: string) => DebugLaunchIntent | null;
   setLastLaunch: (intent: DebugLaunchIntent | null, sessionId?: string) => void;
