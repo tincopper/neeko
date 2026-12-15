@@ -10,18 +10,24 @@
  * Mock 边界：只替换「被装配的 hook 与外部功能」，被测单位（`FileEditor` + `useFileEditorLsp`）
  * 保持真实 —— 否则测试就退化成对 mock 的断言。
  */
-import { render, renderHook, screen } from '@testing-library/react';
+import type { EditorView } from '@codemirror/view';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { editorIdentityOfTab, getEditorView } from '@/features/editor/api/editorViews';
 import { useLspStore } from '@/features/lsp/store/lspStore';
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { FileTab } from '@/shared/types';
+import { __resetForTest, getViewSnapshot, setViewSnapshot } from '@/shared/utils/editorViewState';
+import { sourceIdentityOf } from '@/shared/utils/fileRef';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
+import { stubLayout } from '@/testing/layout';
 
 const mocks = vi.hoisted(() => ({
   /** `useEditorExtensions` 的入参（钉「层级列在行号右侧」的唯一接线）。 */
@@ -201,7 +207,7 @@ function editorElement(tab: FileTab = makeTab(), isActive = true) {
     <FileEditor
       tab={tab}
       tabKey="p1"
-      tabId={TAB_ID}
+      tabId={tab.id}
       externallyModified={false}
       theme={'dark' as never}
       fontFamily="mono"
@@ -245,9 +251,11 @@ beforeEach(() => {
 
   // 必须用工厂：组合层里 useEditorSave → useActiveProject 会读 `environment.type`，
   // 手搭的最小 project 对象会在那里抛错（本冒烟测试第一次运行就抓到了这条隐式依赖）。
+  __resetForTest();
   useProjectStore.setState({
     activeProjectId: 'p1',
     activeProject: createProject({ id: 'p1', path: PROJECT_PATH }),
+    projects: [createProject({ id: 'p1', path: PROJECT_PATH })],
   });
   useDebugStore.setState({ session: null, breakpoints: {} });
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
@@ -419,5 +427,133 @@ describe('useFileEditorLsp — 交互态光标样式契约（cmd-held / lsp-jump
     expect(cmClassName).toContain('cmd-held');
     expect(cmClassName).toContain('lsp-jumping');
     expect(cmClassName).toContain('h-full overflow-hidden');
+  });
+});
+
+// ── 视图现场跨 unmount 保真（任务 12-15 Step 4 · A4）──────────────────────────
+// jsdom 无布局：靠 stubLayout 造布局盒；恢复走 view.requestMeasure 就绪屏障，手动冲刷 rAF。
+let rafCallbacks: Array<() => void> = [];
+
+function installRafStub(): void {
+  rafCallbacks = [];
+  vi.stubGlobal(
+    'requestAnimationFrame',
+    vi.fn((cb: FrameRequestCallback) => {
+      rafCallbacks.push(() => cb(0));
+      return rafCallbacks.length;
+    }),
+  );
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+}
+
+async function flushRafAndMicrotasks(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 4 && rafCallbacks.length > 0; i++) {
+      const cbs = rafCallbacks;
+      rafCallbacks = [];
+      for (const cb of cbs) cb();
+    }
+    await flushMicrotasks();
+  });
+}
+
+/** 当前 tab 在 editorViews 注册表里的活动视图（身份走与生产相同的派生点）。 */
+function currentView(tab: FileTab): EditorView {
+  const absFilePath = sourceIdentityOf(PROJECT_PATH, tab.filePath);
+  const identity = editorIdentityOfTab(tab.workspace.projectId, absFilePath);
+  if (!identity) throw new Error('editor identity unavailable');
+  const view = getEditorView(identity);
+  if (!view) throw new Error('editor view not registered');
+  return view;
+}
+
+describe('FileEditor 视图现场跨卸载恢复（A4）', () => {
+  beforeEach(() => {
+    installRafStub();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('模拟 Agent tab 抢走 PaneContent：卸载后重挂同一 tabId，选区与 scrollTop 保持', async () => {
+    const tab = makeTab();
+
+    // 初次挂载先隐藏（布局未就绪）→ 造布局盒 → 变可见。
+    const { rerender: rerenderFirst, unmount: unmountFirst } = renderEditor(tab, false);
+    const firstView = currentView(tab);
+    stubLayout(firstView.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
+    rerenderFirst(editorElement(tab, true));
+    await flushRafAndMicrotasks();
+
+    // 用户滚动 + 移动光标：updateListener 把现场写进快照。
+    firstView.scrollDOM.scrollTop = 600;
+    act(() => {
+      firstView.dispatch({ selection: { anchor: 3 } });
+    });
+    expect(getViewSnapshot('p1', TAB_ID, 'editor')).toMatchObject({
+      scrollTop: 600,
+      selection: { ranges: [{ anchor: 3, head: 3 }], main: 0 },
+    });
+
+    // Agent tab 激活 ⇒ PaneContent 卸载整个 FileViewer。
+    unmountFirst();
+
+    // 切回 file tab：同一 tabId 重新挂载（先隐藏，布局就绪后再变可见）。
+    const { rerender: rerenderSecond } = renderEditor(tab, false);
+    const secondView = currentView(tab);
+    expect(secondView).not.toBe(firstView);
+    stubLayout(secondView.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
+    rerenderSecond(editorElement(tab, true));
+    await flushRafAndMicrotasks();
+
+    expect(secondView.scrollDOM.scrollTop).toBe(600);
+    expect(secondView.state.selection.main.anchor).toBe(3);
+  });
+
+  it('同项目另一条隐藏 file tab（布局 0）卸载时快照不被清零', async () => {
+    const tabB = makeTab({
+      id: 'tab-b',
+      filePath: `${PROJECT_PATH}/src/b.ts`,
+      fileName: 'b.ts',
+      content: {
+        path: `${PROJECT_PATH}/src/b.ts`,
+        content: 'const b = 2;\n',
+        size: 13,
+        is_binary: false,
+      },
+    });
+    setViewSnapshot('p1', 'tab-b', 'editor', {
+      scrollTop: 456,
+      selection: { ranges: [{ anchor: 5, head: 5 }], main: 0 },
+    });
+
+    const { rerender, unmount } = renderEditor(tabB, false);
+    const view = currentView(tabB);
+    const setLayout = stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
+    rerender(editorElement(tabB, true));
+    await flushRafAndMicrotasks();
+    expect(view.scrollDOM.scrollTop).toBe(456);
+    expect(view.state.selection.main.anchor).toBe(5);
+
+    // 切到同项目另一条 tab ⇒ 本 tab display:none（布局归零），内容变化也不得写 0。
+    setLayout({ clientHeight: 0, scrollHeight: 0 });
+    view.scrollDOM.scrollTop = 0;
+    act(() => {
+      view.dispatch({ selection: { anchor: 1 } });
+    });
+    expect(getViewSnapshot('p1', 'tab-b', 'editor')).toEqual({
+      scrollTop: 456,
+      selection: { ranges: [{ anchor: 5, head: 5 }], main: 0 },
+    });
+
+    // 隐藏态卸载：不得用读到的 0 覆盖真实快照。
+    act(() => {
+      unmount();
+    });
+    expect(getViewSnapshot('p1', 'tab-b', 'editor')).toEqual({
+      scrollTop: 456,
+      selection: { ranges: [{ anchor: 5, head: 5 }], main: 0 },
+    });
   });
 });

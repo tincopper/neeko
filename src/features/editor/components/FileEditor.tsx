@@ -8,6 +8,7 @@ import { useBinaryImagePreview } from '../hooks/useBinaryImagePreview';
 import { useDebugStopReveal } from '../hooks/useDebugStopReveal';
 import { useEditorBreakpoints } from '../hooks/useEditorBreakpoints';
 import { useEditorExtensions } from '../hooks/useEditorExtensions';
+import { useEditorGitExtensions } from '../hooks/useEditorGitExtensions';
 import { useEditorSave } from '../hooks/useEditorSave';
 import { useEditorViewSnapshot } from '../hooks/useEditorViewSnapshot';
 import {
@@ -15,12 +16,10 @@ import {
   useFileEditorViewCallbacks,
 } from '../hooks/useFileEditorCallbacks';
 import { useFileEditorDocument } from '../hooks/useFileEditorDocument';
-import { useFileEditorGitBlame } from '../hooks/useFileEditorGitBlame';
 import { useFileEditorHierarchy } from '../hooks/useFileEditorHierarchy';
 import { useFileEditorLsp } from '../hooks/useFileEditorLsp';
 import { useFileEditorRunActions } from '../hooks/useFileEditorRunActions';
 import { useFileEditorState } from '../hooks/useFileEditorState';
-import { useGitChangeEditor } from '../hooks/useGitChangeEditor';
 import { useNavigateGoal } from '../hooks/useNavigateGoal';
 import { useUnifiedGutterExtension } from '../hooks/useUnifiedGutter';
 
@@ -144,6 +143,7 @@ function FileEditor({
     editorViewRef,
     setEditorViewEpoch,
     consumeOnViewCreate,
+    isActive,
   });
 
   // 调试停点跟随：从停点 `location` 派生（幂等重放 + 用户接管 + 结束时释放光标）。
@@ -185,18 +185,15 @@ function FileEditor({
     extraExtensions: hierarchy.extraExtensions,
   });
 
-  // 两个 Git 扩展的共同目标（项目 / 文件 / worktree / 视图）：唯一构造点，差异只在各自门控。
-  const gitTarget = {
+  // 两个 Git 扩展的共同目标（项目 / 文件 / worktree / 视图）：唯一构造点在 hook 内。
+  const { gitChangeExt, gitBlameExt } = useEditorGitExtensions({
     projectId: tab.workspace.projectId,
     filePath: tab.filePath,
     projectRoot: projectPath,
     worktreePath,
     editorViewRef,
     editorViewEpoch,
-  };
-  const gitChangeExt = useGitChangeEditor({ enabled: editorGitChangeHighlight, ...gitTarget });
-  const gitBlameExt = useFileEditorGitBlame({
-    ...gitTarget,
+    editorGitChangeHighlight,
     isDirty: tab.isDirty,
     canEdit,
     externallyModified,
@@ -278,6 +275,7 @@ function FileEditor({
         editorValue={editorValue}
         basePath={basePath}
         canEdit={canEdit}
+        isActive={isActive}
         editorViewRef={editorViewRef}
         extensions={extensions}
         cmTheme={cmTheme}

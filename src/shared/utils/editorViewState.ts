@@ -27,6 +27,25 @@ export interface ViewSnapshot {
   selection?: SerializedSelection;
 }
 
+/**
+ * 「有布局盒」的唯一判据：视口高与内容高都 > 0。
+ * `0` 是「没有布局」（隐藏 / 未测量 / detached），不是「滚在顶部」—— 把它当滚动位置写快照
+ * 会用 0 覆盖真实位置（任务 12-15 的 D1/D2）。
+ */
+export function hasLayoutBox(viewport: number, content: number): boolean {
+  return viewport > 0 && content > 0;
+}
+
+/**
+ * 快照要落到的 scrollTop。
+ * 未测量（无布局盒）返回 `null` = 挂起恢复，**不得** clamp 成 0；
+ * 视口比内容短时 max = 0 是真实值（正常 clamp）。
+ */
+export function targetScrollTop(snapTop: number, viewport: number, content: number): number | null {
+  if (!hasLayoutBox(viewport, content)) return null;
+  return Math.min(Math.max(0, snapTop), Math.max(0, content - viewport));
+}
+
 const cache = new Map<string, ViewSnapshot>();
 
 function key(tabKey: string, tabId: string, variant: ViewVariant): string {

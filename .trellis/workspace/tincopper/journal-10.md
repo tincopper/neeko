@@ -1901,3 +1901,35 @@ dock zones 与底部面板占用收拢进 uiStateStore 单容器（persist v6→
 ### Next Steps
 
 - 新任务：编辑器视图现场（scroll/selection）跨 unmount 保真
+
+
+## Session 566: 编辑器视图现场跨 unmount 保真（有布局盒才写 / 就绪屏障才恢复）
+<!-- trellis-session: v=2 fp=9af885d1afed7dd8 -->
+
+**Date**: 2026-12-15
+**Task**: 编辑器视图现场跨 unmount 保真（有布局盒才写 / 就绪屏障才恢复）
+**Branch**: `fix/editor-view-state-retention`
+
+### Summary
+
+视图快照条：新增 hasLayoutBox / targetScrollTop，恢复改为 requestMeasure 就绪屏障的状态机（写入需 done + 有布局）；预览容器（markdown/json/svg/inline-html）共用 useScrollPortSnapshot；测入职次 stubLayout；spec 记三条不变量。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2998794a` | fix(editor): keep view state across unmount and hidden tabs |
+| `ad74b489` | fix(editor): share scroll snapshot policy across preview containers |
+| `2100cf5e` | docs(spec): record editor view state retention invariants |
+
+### Testing
+
+- [OK] check:quick 16/16 护栏 + 改动相关单测全绿（restore 8 / scrollPort 7 / compose / markdown）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验证通过，已提交并归档；可开 PR 合并

@@ -3935,3 +3935,65 @@ if (output.category === 'stdout') get().beginFlow(owner, 'console');
 // Correct
 if (output.category === 'stdout') get().openPanel(owner, 'console');
 ```
+
+---
+
+## 场景：编辑器视图现场跨 unmount 保真 2026-12-15
+
+> 任务 `12-15-editor-view-state-retention`。症状：同项目开 Agent tab + file tab，从 Agent tab 切回
+> file tab 编辑器回到顶部、光标丢失；项目 A ↔ B 互切同样丢。
+> 机制位置：`shared/utils/editorViewState.ts`（快照缓存）、`useEditorViewSnapshot` +
+> `useEditorViewRestore`、`useScrollPortSnapshot`（预览容器）。
+
+### 1. 三条不变量
+
+`scrollTop === 0` 不是滚动事实 —— 隐藏（`display:none`）/ 未测量 / 已 detach 的元素没有布局盒，
+读到的 0 是**没有布局**。缺一条就复现症状：
+
+| # | 不变量 | 违反后果 |
+| --- | --- | --- |
+| I1 | **有布局盒才是事实**：`hasLayoutBox(viewport, content)`（两者皆 > 0）才允许写快照 | `FileViewer` 用 `display:none` 保活的隐藏 file tab，在更新/卸载时把 0 写进快照，覆盖真实位置 |
+| I2 | **恢复完成前不写**：刚挂载的 `scrollTop=0` / `selection=(0,0)` 是初值，不是用户状态 | 挂载期 `geometryChanged` 把初值写回缓存冲掉真快照 |
+| I3 | **测量完成才恢复**：`targetScrollTop` 在未测量时返回 `null`（挂起），**不得** clamp 成 0 | 恢复成 0，再被 I2 的写入锁死 |
+
+### 2. 判据与状态机（唯一）
+
+```ts
+hasLayoutBox(viewport, content)             // shared/utils/editorViewState.ts
+targetScrollTop(snapTop, viewport, content) // null = 挂起；否则 clamp 到 [0, content - viewport]
+
+// 每视图一个闩锁：pending ──(有布局盒 + requestMeasure)──▶ done
+// 写允许 iff restore === 'done' && hasLayoutBox(...)
+```
+
+- 恢复走 `view.requestMeasure({ read, write: () => queueMicrotask(apply) })`（就绪屏障，与
+  `useNavigateGoal` 同一手法）—— **不用 rAF 猜帧**。
+- 触发点三条：`handleCreateEditor`、`isActive` 由 false → true、`viewEpoch` 变化。
+- **`isActive` 只做触发、不做判据**：能否恢复统一由布局盒回答，避免两套判断分叉。
+- 用户意图导航目标（`useNavigateGoal`）仍优先于快照恢复。
+
+### 3. 为什么 FileViewer 会卸载（别去"修"成常驻）
+
+`PaneContent` 按 `activeTab.data.kind` 分派：激活 tab 是 agent-chat 时整个 `FileViewer` 卸载；
+切项目时 `tabKey` 变，换成另一项目的 tabs。**弹窗/编辑器的"按需挂载"结构是刻意保留的**（R4），
+保真靠快照恢复，不靠常驻。
+
+### 4. 预览容器的同族
+
+`MarkdownScrollContainer`（`markdown`/`json`）、`SvgPreview`、`InlineHtmlPreview` 都走
+`useScrollPortSnapshot`（`ScrollPort{read, viewport, content, write}` + `active` + `generation`），
+判据同上。
+
+### 5. 明确不做
+
+隐藏编辑器仍会写 `useEditorStore.setCursorPosition`（状态栏光标）。那是「状态栏该显示哪个 tab 的光标」
+的另一条规则，且 jsdom 无布局会让现有组字测试全灭 —— 本次未动。
+
+### 6. 测试要点
+
+- jsdom `clientHeight / scrollHeight` 恒 0 ⇒ 布局相关用例必须先 `stubLayout(el, {clientHeight, scrollHeight})`
+  （`src/testing/layout.ts`）；**不放宽生产守卫**。
+- 变异验证（必做）：去掉 `restore !== 'done'` 守卫 / 去掉 `hasLayoutBox` 守卫 / 把 `targetScrollTop`
+  换回 `Math.min(snap, max)` —— 三条各自必须变红。
+- 锚点：`useEditorViewSnapshot.restore.test.ts`、`useScrollPortSnapshot.test.ts`、
+  `FileEditor.compose.test.tsx`（A4 真实接线）。

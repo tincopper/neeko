@@ -49,6 +49,17 @@ export function unregisterEditorView(identity: string): void {
   else views.set(identity, { view: cur.view, count: cur.count - 1 });
 }
 
+/**
+ * CM 未公开 `destroyed`（d.ts 标 private），运行时字段存在：整对象收窄到含该字段的形状。
+ * 语义由 CM 源码（EditorView.destroyed = false 起始、destroy() 置 true）背书。
+ *
+ * 测量后微任务 / 异步回调在视图销毁后必须放弃写入 —— 单一判据只在此处实现。
+ */
+export function isViewDestroyed(view: EditorView): boolean {
+  const withDestroyed = view as unknown as { readonly destroyed: boolean };
+  return withDestroyed.destroyed;
+}
+
 export function getEditorView(identity: string): EditorView | null {
   return views.get(identity)?.view ?? null;
 }

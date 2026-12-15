@@ -664,3 +664,30 @@ expect(dapStopSession).toHaveBeenCalledWith('s1');         // ← 撤销修复�
 
 **同类先例**：`sessionSlice.test.ts`「无参动作的目标解析」、`debugStore.test.ts`
 「should_not_cross_attributes_between_concurrent_projects」。
+
+### 13. jsdom 的布局读数恒 0：布局相关用例必须先造布局盒
+
+**症状**：守卫写的是 `clientHeight > 0` / `scrollHeight > 0`（或 `scrollHeight - clientHeight` 的 clamp），
+jsdom 里读数**恒为 0** ⇒ 要么守卫永远为假（写快照 / 滚动恢复的用例全不执行），要么 clamp 把期望值
+压成 0（用例看似断言了，实际只断言了 0）。**两条路都不会红**，缺陷就藏在一套绿灯里
+（`useEditorViewSnapshot.*.test.ts` 的「恢复路径」此前就零覆盖）。
+
+**约定**：任何读 `clientHeight` / `scrollHeight` / `offsetHeight` 的路径，测试必须显式造布局：
+
+```ts
+import { stubLayout } from '@/testing/layout';
+
+const setLayout = stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
+// …断言「有布局时恢复 600」
+setLayout({ clientHeight: 0, scrollHeight: 0 });   // 切到隐藏态（display:none 的等价输入）
+// …断言「无布局不写 / 挂起」
+```
+
+`stubLayout` 还提供 `setLayout.restore()` 用于 `afterEach` 还原（`defineProperty` 覆写是**元素级**的，
+不清也不影响别的元素，但还原更干净）。
+
+**判据**：
+- 写完布局相关用例后做一次变异：把生产守卫去掉（应当红）—— 若测试仍是绿的，说明夹具没造出布局盒；
+- **不要**为了让旧用例全绿把生产守卫改成「jsdom 下放行」（`navigator` 判断、测试开关）—— 那是把缺陷
+  判据搬进生产代码；补夹具而不是放宽守卫；
+- 断言 `scrollTop` 时确认它被真的写过（可设成非 0 再改），`expect(0).toBe(0)` 式的恒等式没有信息量。

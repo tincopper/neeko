@@ -50,6 +50,8 @@ interface FileEditorViewProps {
   editorValue: string;
   basePath: string | undefined;
   canEdit: boolean;
+  /** 本 tab 是否为活动 tab（下传预览容器，变可见时补一次挂起的滚动恢复）。 */
+  isActive: boolean;
   /** 注释翻译入口需要它取 syntaxTree；与 CodeMirror 实例同一引用源。 */
   editorViewRef: React.MutableRefObject<EditorView | null>;
   extensions: unknown[];
@@ -90,6 +92,7 @@ function FileEditorView({
   editorValue,
   basePath,
   canEdit,
+  isActive,
   editorViewRef,
   extensions,
   cmTheme,
@@ -177,7 +180,12 @@ function FileEditorView({
           />
         ) : showPreview ? (
           isMd ? (
-            <MarkdownScrollContainer tabKey={tabKey} tabId={tabId} content={currentContent}>
+            <MarkdownScrollContainer
+              tabKey={tabKey}
+              tabId={tabId}
+              content={currentContent}
+              active={isActive}
+            >
               <MarkdownPreview
                 content={currentContent}
                 theme={theme}
@@ -191,6 +199,7 @@ function FileEditorView({
               tabId={tabId}
               content={currentContent}
               fileName={tab.fileName}
+              active={isActive}
             />
           ) : isJson ? (
             <JsonPreview
@@ -198,6 +207,7 @@ function FileEditorView({
               tabId={tabId}
               content={currentContent}
               fileName={tab.fileName}
+              active={isActive}
             />
           ) : (
             <InlineHtmlPreview
@@ -206,6 +216,7 @@ function FileEditorView({
               content={currentContent}
               basePath={basePath}
               fileName={tab.fileName}
+              active={isActive}
             />
           )
         ) : (

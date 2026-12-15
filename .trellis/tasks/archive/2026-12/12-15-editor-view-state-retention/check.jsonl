@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "核对 R6：非受控文档 / 回写 / 保存基线契约未被破坏"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "核对未新增 store 字段、未引入影子副本（红线 17）"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "核对新测试的布局夹具、环境边界（rAF 收口）与「不能靠 mock 自证」的写法"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "三条变异验证是否有记录"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "收尾只跑一次 check:quick；单测覆盖缺口要诚实说明"}

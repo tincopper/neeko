@@ -18,6 +18,7 @@ import { useCallback, useEffect } from 'react';
 
 import { useEditorStore } from '@/shared/store/editorStore';
 
+import { isViewDestroyed } from '../api/editorViews';
 import { applyNavigateCaret } from '../navigateCaret';
 
 interface UseNavigateGoalArgs {
@@ -26,14 +27,6 @@ interface UseNavigateGoalArgs {
   editorViewRef: React.MutableRefObject<EditorView | null>;
   /** 视图重建 / 文件 reload 时递增；变化时对仍匹配的 goal 重放（自愈，与停点跟随同一纪律）。 */
   viewEpoch: number;
-}
-
-/** CM 未公开 `destroyed`（d.ts 标 private），运行时字段存在：整对象收窄到含该字段的形状。 */
-function isViewDestroyed(view: EditorView): boolean {
-  // 编译器因 private 重载把交集塌缩成 never，只能经 unknown 收窄；运行时字段可读，
-  // 语义由 CM 源码（EditorView.destroyed = false 起始、destroy() 置 true）背书。
-  const withDestroyed = view as unknown as { readonly destroyed: boolean };
-  return withDestroyed.destroyed;
 }
 
 export function useNavigateGoal({ tabKey, tabId, editorViewRef, viewEpoch }: UseNavigateGoalArgs) {

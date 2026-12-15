@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "核心：非受控编辑器 + 回写快照、写入口、回写时机的既有契约（本次快照在它旁边）"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "模块级缓存 / 高频写不进 store 的判据；读「文件 Rename 与稳定 tab 实例身份 2026-12-14」相邻场景（按节 grep，文件超大）"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "effect 依赖、ref 同步、rAF/微任务清理纪律"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "FileEditorView / FileViewer 的 memo 与 props 稳定契约（按节 grep）"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "check:quick 覆盖边界与门禁分工"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "jsdom 无布局（clientHeight/scrollHeight 恒 0）、rAF/fake timers 收口、stub 必须放 beforeEach"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "三条变异验证（去写守卫 / 去布局盒判据 / 恢复改回 clamp）必须能红"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "store / 组件替身边界"}

@@ -1,8 +1,8 @@
 // eslint-disable-next-line no-restricted-imports -- convertFileSrc is needed for converting local file paths to asset URLs
 import { convertFileSrc } from '@tauri-apps/api/core';
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { getViewSnapshot, setViewSnapshot } from '@/shared/utils/editorViewState';
+import { useScrollPortSnapshot, type ScrollPort } from '../hooks/useScrollPortSnapshot';
 
 interface InlineHtmlPreviewProps {
   tabKey: string;
@@ -10,6 +10,8 @@ interface InlineHtmlPreviewProps {
   content: string;
   basePath?: string;
   fileName: string;
+  /** 本 tab 是否活动（隐藏挂载的预览在变可见时补一次挂起的恢复）。 */
+  active?: boolean;
 }
 
 /**
@@ -19,15 +21,27 @@ interface InlineHtmlPreviewProps {
  *   Tauri's asset protocol.
  * - Injects an anchor-click interceptor so in-page hash links scroll smoothly
  *   instead of triggering iframe navigation.
- * - Restores/saves scrollY across tab switches via editorViewState cache.
+ * - Restores/saves scrollY across tab switches via the shared `useScrollPortSnapshot`
+ *   hook (有布局才写 / load 后恢复).
  *
- * Security note: `allow-scripts allow-same-origin` is intentional �?the iframe
+ * Security note: `allow-scripts allow-same-origin` is intentional — the iframe
  * renders local HTML files authored by the user, so script execution is
  * expected. The combination allows the injected anchor-fix script to run while
  * still sandboxing external network requests.
  */
-function InlineHtmlPreview({ tabKey, tabId, content, basePath, fileName }: InlineHtmlPreviewProps) {
+function InlineHtmlPreview({
+  tabKey,
+  tabId,
+  content,
+  basePath,
+  fileName,
+  active = true,
+}: InlineHtmlPreviewProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  /** iframe 已 load（此时才构造滚动端口；load 前 port() 返回 null 让恢复挂起）。 */
+  const loadedRef = useRef(false);
+  /** load 计数作为 generation：每次（重新）load 都重放一次恢复。 */
+  const [loadCount, setLoadCount] = useState(0);
 
   const htmlContent = useMemo(() => {
     let html = content;
@@ -71,65 +85,99 @@ function InlineHtmlPreview({ tabKey, tabId, content, basePath, fileName }: Inlin
     return html;
   }, [content, basePath]);
 
-  // �?iframe load 完成后绑定滚动监�?+ 恢复上次 scrollY
+  const port = useCallback((): ScrollPort | null => {
+    if (!loadedRef.current) return null;
+    const iframe = iframeRef.current;
+    if (!iframe) return null;
+    try {
+      const win = iframe.contentWindow;
+      const doc = iframe.contentDocument;
+      if (!win || !doc) return null;
+      return {
+        read: () => {
+          try {
+            return win.scrollY || doc.documentElement.scrollTop || doc.body?.scrollTop || 0;
+          } catch {
+            return 0;
+          }
+        },
+        viewport: () => {
+          try {
+            return win.innerHeight || 0;
+          } catch {
+            return 0;
+          }
+        },
+        content: () => {
+          try {
+            return doc.documentElement.scrollHeight || 0;
+          } catch {
+            return 0;
+          }
+        },
+        write: (top) => {
+          try {
+            win.scrollTo(0, top);
+          } catch {
+            // sandbox 收紧或跨域时静默失败
+          }
+        },
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const { save } = useScrollPortSnapshot({
+    tabKey,
+    tabId,
+    variant: 'html',
+    active,
+    generation: loadCount,
+    port,
+  });
+
+  // iframe load 完成后绑定滚动监听（并递增代数触发恢复）
   const handleLoad = () => {
     const iframe = iframeRef.current;
     if (!iframe) return;
-    const win = iframe.contentWindow;
-    const doc = iframe.contentDocument;
-    if (!win || !doc) return;
+    // 重新 load（content 变化）前摘掉上一次监听，避免重复绑定
+    const previousCleanup = (iframe as unknown as { __neekoCleanup?: () => void }).__neekoCleanup;
+    if (previousCleanup) previousCleanup();
 
-    const snap = getViewSnapshot(tabKey, tabId, 'html');
-    if (snap) {
-      // 等下一帧让 iframe 完成首屏 layout
-      requestAnimationFrame(() => {
-        try {
-          const max = Math.max(0, (doc.documentElement.scrollHeight || 0) - (win.innerHeight || 0));
-          win.scrollTo(0, Math.min(snap.scrollTop, max));
-        } catch {
-          // sandbox 收紧或跨域时静默失败
-        }
-      });
+    try {
+      const win = iframe.contentWindow;
+      if (win) {
+        const onScroll = () => {
+          save();
+        };
+        win.addEventListener('scroll', onScroll, { passive: true });
+        (iframe as unknown as { __neekoCleanup?: () => void }).__neekoCleanup = () => {
+          try {
+            win.removeEventListener('scroll', onScroll);
+          } catch {
+            // ignore
+          }
+        };
+      }
+    } catch {
+      // ignore
     }
 
-    const onScroll = () => {
-      try {
-        const y = win.scrollY || doc.documentElement.scrollTop || doc.body?.scrollTop || 0;
-        setViewSnapshot(tabKey, tabId, 'html', { scrollTop: y });
-      } catch {
-        // ignore
-      }
-    };
-    win.addEventListener('scroll', onScroll, { passive: true });
-    // 把卸�?重载时的清理函数挂在 iframe 自身，下一�?load 之前调用
-    (iframe as unknown as { __neekoCleanup?: () => void }).__neekoCleanup = () => {
-      try {
-        win.removeEventListener('scroll', onScroll);
-      } catch {
-        // ignore
-      }
-    };
+    loadedRef.current = true;
+    setLoadCount((n) => n + 1);
   };
 
-  // 卸载时再保存一次（�?onScroll 节流丢最后一帧），并清理监听
-  useEffect(() => {
+  // 卸载时再保存一次（onScroll 可能丢最后一帧），并清理监听。
+  // 用 layoutEffect：cleanup 在 React 摘除 DOM ref 之前执行，`port()` 仍能读到 iframe。
+  useLayoutEffect(() => {
     const iframe = iframeRef.current;
     return () => {
-      if (!iframe) return;
-      try {
-        const win = iframe.contentWindow;
-        const doc = iframe.contentDocument;
-        if (win && doc) {
-          const y = win.scrollY || doc.documentElement.scrollTop || doc.body?.scrollTop || 0;
-          setViewSnapshot(tabKey, tabId, 'html', { scrollTop: y });
-        }
-      } catch {
-        // ignore
-      }
-      const cleanup = (iframe as unknown as { __neekoCleanup?: () => void }).__neekoCleanup;
+      save();
+      const cleanup = (iframe as unknown as { __neekoCleanup?: () => void } | null)?.__neekoCleanup;
       if (cleanup) cleanup();
     };
-  }, [tabKey, tabId]);
+  }, [save]);
 
   return (
     <div className="h-full min-h-0 overflow-hidden">
