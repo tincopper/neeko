@@ -1,6 +1,7 @@
 // Git operations — branch sub-module (split from operations.rs God File).
 
 use super::invalidate_caches;
+use super::normalize_commit_hash;
 use crate::common::git::transport::GitTransport;
 use crate::common::types::GitBranchRef;
 use anyhow::Result;
@@ -93,8 +94,9 @@ pub async fn checkout_detached(
     work_dir: &str,
     commit_hash: &str,
 ) -> Result<()> {
+    let hash = normalize_commit_hash(commit_hash)?;
     transport
-        .run_git(&["checkout", commit_hash], work_dir)
+        .run_git(&["checkout", hash.as_str()], work_dir)
         .await?;
     invalidate_caches(work_dir);
     Ok(())

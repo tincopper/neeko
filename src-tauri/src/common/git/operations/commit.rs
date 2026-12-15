@@ -1,8 +1,11 @@
 // Git operations — commit sub-module (split from operations.rs God File).
 
 use super::invalidate_caches;
+use super::normalize_commit_hash;
+use super::resolve_head_hash;
 use crate::common::git::operations::stage::stage_files;
 use crate::common::git::transport::{GitExecOptions, GitRunHooks, GitTransport};
+use crate::common::types::ResetMode;
 use crate::project::types::CommitResult;
 use anyhow::{bail, Result};
 
@@ -61,8 +64,9 @@ pub async fn cherry_pick(
     work_dir: &str,
     commit_hash: &str,
 ) -> Result<()> {
+    let hash = normalize_commit_hash(commit_hash)?;
     transport
-        .run_git(&["cherry-pick", commit_hash], work_dir)
+        .run_git(&["cherry-pick", hash.as_str()], work_dir)
         .await?;
     invalidate_caches(work_dir);
     Ok(())
@@ -70,22 +74,64 @@ pub async fn cherry_pick(
 
 /// Revert a commit: `git revert --no-edit <commit_hash>`
 pub async fn revert(transport: &dyn GitTransport, work_dir: &str, commit_hash: &str) -> Result<()> {
+    let hash = normalize_commit_hash(commit_hash)?;
     transport
-        .run_git(&["revert", "--no-edit", commit_hash], work_dir)
+        .run_git(&["revert", "--no-edit", hash.as_str()], work_dir)
         .await?;
     Ok(())
 }
 
-/// Create a tag: `git tag -a <name> -m <message>`
+/// Reset the current branch (HEAD) to a commit: `git reset --<mode> <commit_hash>`.
+pub async fn reset_to_commit(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+    commit_hash: &str,
+    mode: ResetMode,
+) -> Result<()> {
+    let hash = normalize_commit_hash(commit_hash)?;
+    let flag = match mode {
+        ResetMode::Soft => "--soft",
+        ResetMode::Mixed => "--mixed",
+        ResetMode::Hard => "--hard",
+    };
+    transport
+        .run_git(&["reset", flag, hash.as_str()], work_dir)
+        .await?;
+    invalidate_caches(work_dir);
+    Ok(())
+}
+
+/// Undo the current HEAD commit: `git reset --soft HEAD~1` (changes stay staged).
+pub async fn undo_commit(transport: &dyn GitTransport, work_dir: &str) -> Result<()> {
+    transport
+        .run_git(&["reset", "--soft", "HEAD~1"], work_dir)
+        .await?;
+    invalidate_caches(work_dir);
+    Ok(())
+}
+
+/// Create a tag: `git tag -a <name> -m <message> [<target>]`.
 pub async fn create_tag(
     transport: &dyn GitTransport,
     work_dir: &str,
     name: &str,
     message: &str,
+    target: Option<&str>,
 ) -> Result<()> {
-    transport
-        .run_git(&["tag", "-a", name, "-m", message], work_dir)
-        .await?;
+    let target = match target {
+        Some(raw) => Some(normalize_commit_hash(raw)?),
+        None => None,
+    };
+    let mut args: Vec<&str> = vec!["tag", "-a", name, "-m", message];
+    if let Some(target) = target.as_deref() {
+        args.push(target);
+    }
+    transport.run_git(&args, work_dir).await?;
     invalidate_caches(work_dir);
     Ok(())
+}
+
+/// Current HEAD commit hash; `None` for an unborn branch.
+pub async fn get_head_hash(transport: &dyn GitTransport, work_dir: &str) -> Result<Option<String>> {
+    resolve_head_hash(transport, work_dir).await
 }

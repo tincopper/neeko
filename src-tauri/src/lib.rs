@@ -298,10 +298,13 @@ macro_rules! neeko_invoke_handler {
             $crate::git::commands::pull_with_credentials,
             $crate::git::commands::push_with_credentials,
             $crate::git::commands::commit_files,
-            // cherry-pick / revert / tag
+            // cherry-pick / revert / tag / history rewrite
             $crate::git::commands::cherry_pick,
             $crate::git::commands::revert,
             $crate::git::commands::create_tag,
+            $crate::git::commands::reset_to_commit,
+            $crate::git::commands::undo_commit,
+            $crate::git::commands::get_head_hash,
             // branching
             $crate::git::commands::checkout_branch,
             $crate::git::commands::create_branch,

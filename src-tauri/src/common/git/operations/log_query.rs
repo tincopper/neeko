@@ -15,6 +15,8 @@ use crate::common::types::{
     CommitLogFilterOptions, CommitLogPage, CommitLogQuery, GitRefEntry, GitRefTree,
 };
 
+use super::normalize_commit_hash;
+
 /// NUL-separated `git log` format matching [`parse_commit_log_output`].
 pub(crate) const LOG_FORMAT: &str = "--format=%H%x00%h%x00%an%x00%aI%x00%s%x00%D%x00%P";
 
@@ -24,7 +26,7 @@ pub const MAX_LOG_PAGE_SIZE: usize = 100;
 const REF_TREE_FORMAT: &str =
     "--format=%(refname)%00%(refname:short)%00%(objectname)%00%(upstream:short)";
 
-fn empty_page() -> CommitLogPage {
+const fn empty_page() -> CommitLogPage {
     CommitLogPage {
         commits: Vec::new(),
         total: 0,
@@ -79,24 +81,6 @@ fn normalize_revision(value: &Option<String>) -> Result<Option<String>> {
         bail!("revision contains invalid characters");
     }
     Ok(Some(trimmed.to_string()))
-}
-
-/// Validate a commit-hash-like argument (no flags, no whitespace/control chars).
-fn normalize_commit_hash(input: &str) -> Result<String> {
-    if has_control_chars(input) {
-        bail!("commit hash contains control characters");
-    }
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        bail!("commit hash must not be empty");
-    }
-    if trimmed.starts_with('-') {
-        bail!("commit hash must not start with '-'");
-    }
-    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        bail!("commit hash contains invalid characters");
-    }
-    Ok(trimmed.to_string())
 }
 
 /// Normalize + validate query inputs, clamping `limit` into `1..=MAX_LOG_PAGE_SIZE`.
@@ -208,7 +192,7 @@ pub fn build_count_args(query: &CommitLogQuery) -> Result<Vec<String>> {
     Ok(args)
 }
 
-fn single_commit_args(hash: &str) -> [&str; 7] {
+const fn single_commit_args(hash: &str) -> [&str; 7] {
     [
         "log",
         LOG_FORMAT,

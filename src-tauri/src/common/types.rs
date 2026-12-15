@@ -131,6 +131,20 @@ pub enum GitBranchRef {
     },
 }
 
+/// `git reset` mode for "Reset Current Branch to Here...".
+///
+/// Serialized lowercase (`soft` / `mixed` / `hard`) to match the frontend union.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ResetMode {
+    /// Move HEAD only; index and working tree unchanged.
+    Soft,
+    /// Move HEAD and reset the index; working tree unchanged.
+    Mixed,
+    /// Move HEAD, reset the index, and discard working-tree changes.
+    Hard,
+}
+
 /// Git branch information including local and remote-tracking branches and worktrees.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitBranchInfo {
@@ -326,7 +340,7 @@ pub struct GitRefTree {
     pub tags: Vec<GitRefEntry>,
 }
 
-fn default_commit_log_limit() -> usize {
+const fn default_commit_log_limit() -> usize {
     50
 }
 

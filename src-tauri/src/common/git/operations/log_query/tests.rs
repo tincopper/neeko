@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::common::executor::factory::ExecTarget;
-use crate::common::git::transport::GitTransport;
 use crate::common::types::{CommitLogQuery, GitRefEntry};
 
 fn q() -> CommitLogQuery {

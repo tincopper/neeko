@@ -1750,3 +1750,247 @@ async fn branch_info_uses_the_same_cross_transport_guard() {
 
     assert_eq!(info.current_branch, "main");
 }
+
+// ── normalize_commit_hash / resolve_head_hash ─────────────────────────────
+
+#[test]
+fn normalize_commit_hash_accepts_hashes_and_revisions() {
+    let hash = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(normalize_commit_hash(hash).expect("full hash"), hash);
+    assert_eq!(
+        normalize_commit_hash("  HEAD~1 ").expect("revision"),
+        "HEAD~1"
+    );
+    assert_eq!(
+        normalize_commit_hash("abc1234").expect("short hash"),
+        "abc1234"
+    );
+}
+
+#[test]
+fn normalize_commit_hash_rejects_flags_and_invalid_input() {
+    for bad in [
+        "",
+        "   ",
+        "-x",
+        "--hard",
+        "abc 123",
+        "abc\ndef",
+        "abc\u{0007}",
+    ] {
+        assert!(normalize_commit_hash(bad).is_err(), "must reject {bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn resolve_head_hash_returns_none_on_unborn_repo() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().to_string_lossy().to_string();
+    let out = git_local(&path, &["init", "-q", "-b", "main"]).await;
+    assert_eq!(out.exit_code, 0, "git init failed");
+
+    let head = resolve_head_hash(&ExecTarget::Local, &path)
+        .await
+        .expect("unborn repo must not be an error");
+    assert!(head.is_none(), "unborn repo has no HEAD hash, got {head:?}");
+}
+
+#[tokio::test]
+async fn resolve_head_hash_returns_full_hash_with_commit() {
+    let (_dir, path) = init_repo().await;
+    let out = git_local(&path, &["rev-parse", "HEAD"]).await;
+    let expected = String::from_utf8_lossy(&out.stdout).trim().to_string();
+
+    let head = resolve_head_hash(&ExecTarget::Local, &path)
+        .await
+        .expect("head hash")
+        .expect("some head hash");
+    assert_eq!(head, expected);
+    assert_eq!(head.len(), 40);
+}
+
+// ── reset_to_commit / undo_commit / create_tag(target) / get_head_hash ─────
+
+async fn head_hash_of(path: &str) -> String {
+    let out = git_local(path, &["rev-parse", "HEAD"]).await;
+    assert_eq!(out.exit_code, 0, "rev-parse HEAD failed");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// 两提交仓库：base.txt 从 `base` 改为 `second`。返回 (TempDir, path, first, second)。
+async fn init_two_commit_repo() -> (tempfile::TempDir, String, String, String) {
+    let (dir, path) = init_repo().await;
+    let first = head_hash_of(&path).await;
+    std::fs::write(std::path::Path::new(&path).join("base.txt"), "second\n").expect("write base");
+    assert_eq!(git_local(&path, &["add", "-A"]).await.exit_code, 0);
+    assert_eq!(
+        git_local(&path, &["commit", "-qm", "second"])
+            .await
+            .exit_code,
+        0
+    );
+    let second = head_hash_of(&path).await;
+    (dir, path, first, second)
+}
+
+#[tokio::test]
+async fn reset_to_commit_soft_moves_head_and_keeps_changes_staged() {
+    let (dir, path, first, _second) = init_two_commit_repo().await;
+    let transport = ExecTarget::Local;
+
+    reset_to_commit(
+        &transport,
+        &path,
+        &first,
+        crate::common::types::ResetMode::Soft,
+    )
+    .await
+    .expect("reset soft");
+
+    assert_eq!(head_hash_of(&path).await, first);
+    let staged = git_local(&path, &["diff", "--cached", "--name-only"]).await;
+    assert!(
+        String::from_utf8_lossy(&staged.stdout).contains("base.txt"),
+        "soft reset must keep changes staged"
+    );
+    assert_worktree_eq(dir.path(), "base.txt", "second\n");
+}
+
+#[tokio::test]
+async fn reset_to_commit_mixed_moves_head_and_unstages_changes() {
+    let (dir, path, first, _second) = init_two_commit_repo().await;
+    let transport = ExecTarget::Local;
+
+    reset_to_commit(
+        &transport,
+        &path,
+        &first,
+        crate::common::types::ResetMode::Mixed,
+    )
+    .await
+    .expect("reset mixed");
+
+    assert_eq!(head_hash_of(&path).await, first);
+    let staged = git_local(&path, &["diff", "--cached", "--name-only"]).await;
+    assert!(
+        String::from_utf8_lossy(&staged.stdout).trim().is_empty(),
+        "mixed reset must unstage changes"
+    );
+    assert_worktree_eq(dir.path(), "base.txt", "second\n");
+    let status = git_local(&path, &["status", "--porcelain"]).await;
+    assert!(String::from_utf8_lossy(&status.stdout).contains("base.txt"));
+}
+
+#[tokio::test]
+async fn reset_to_commit_hard_discards_worktree_changes() {
+    let (dir, path, first, _second) = init_two_commit_repo().await;
+    let transport = ExecTarget::Local;
+
+    reset_to_commit(
+        &transport,
+        &path,
+        &first,
+        crate::common::types::ResetMode::Hard,
+    )
+    .await
+    .expect("reset hard");
+
+    assert_eq!(head_hash_of(&path).await, first);
+    assert_worktree_eq(dir.path(), "base.txt", "base\n");
+    let status = git_local(&path, &["status", "--porcelain"]).await;
+    assert!(
+        String::from_utf8_lossy(&status.stdout).trim().is_empty(),
+        "hard reset must leave a clean worktree"
+    );
+}
+
+#[tokio::test]
+async fn reset_to_commit_rejects_flag_like_hash() {
+    let (_dir, path) = init_repo().await;
+    let transport = ExecTarget::Local;
+    assert!(reset_to_commit(
+        &transport,
+        &path,
+        "--hard",
+        crate::common::types::ResetMode::Soft
+    )
+    .await
+    .is_err());
+}
+
+#[tokio::test]
+async fn undo_commit_soft_resets_head_and_keeps_changes_staged() {
+    let (dir, path, first, _second) = init_two_commit_repo().await;
+    let transport = ExecTarget::Local;
+
+    undo_commit(&transport, &path).await.expect("undo commit");
+
+    assert_eq!(head_hash_of(&path).await, first);
+    let staged = git_local(&path, &["diff", "--cached", "--name-only"]).await;
+    assert!(
+        String::from_utf8_lossy(&staged.stdout).contains("base.txt"),
+        "undo commit must keep changes staged"
+    );
+    assert_worktree_eq(dir.path(), "base.txt", "second\n");
+}
+
+#[tokio::test]
+async fn create_tag_with_target_points_at_target_commit() {
+    let (_dir, path, first, _second) = init_two_commit_repo().await;
+    let transport = ExecTarget::Local;
+
+    create_tag(&transport, &path, "v1.0.0", "release", Some(&first))
+        .await
+        .expect("create tag with target");
+    let out = git_local(&path, &["rev-list", "-n", "1", "v1.0.0"]).await;
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), first);
+
+    create_tag(&transport, &path, "v2.0.0", "head tag", None)
+        .await
+        .expect("create tag at HEAD");
+    let out = git_local(&path, &["rev-list", "-n", "1", "v2.0.0"]).await;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        head_hash_of(&path).await
+    );
+}
+
+#[tokio::test]
+async fn get_head_hash_reads_head_commit() {
+    let (_dir, path) = init_repo().await;
+    let head = get_head_hash(&ExecTarget::Local, &path)
+        .await
+        .expect("head hash")
+        .expect("some head hash");
+    assert_eq!(head, head_hash_of(&path).await);
+}
+
+#[tokio::test]
+async fn get_head_hash_is_none_on_unborn_repo() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().to_string_lossy().to_string();
+    assert_eq!(
+        git_local(&path, &["init", "-q", "-b", "main"])
+            .await
+            .exit_code,
+        0
+    );
+    let head = get_head_hash(&ExecTarget::Local, &path)
+        .await
+        .expect("unborn repo is not an error");
+    assert!(head.is_none());
+}
+
+#[test]
+fn reset_mode_serializes_lowercase_for_the_frontend_union() {
+    use crate::common::types::ResetMode;
+    for (mode, expected) in [
+        (ResetMode::Soft, "\"soft\""),
+        (ResetMode::Mixed, "\"mixed\""),
+        (ResetMode::Hard, "\"hard\""),
+    ] {
+        assert_eq!(serde_json::to_string(&mode).expect("serialize"), expected);
+    }
+    let parsed: ResetMode = serde_json::from_str("\"hard\"").expect("deserialize");
+    assert_eq!(parsed, ResetMode::Hard);
+}

@@ -2,6 +2,7 @@ use super::sync::begin_git_run;
 use crate::common::git::operations;
 use crate::common::git::path_guard::validate_repo_relative_paths;
 use crate::common::git::WorkspaceSession;
+use crate::common::types::ResetMode;
 use crate::project::types::CommitResult;
 use crate::AppError;
 use crate::AppStateWrapper;
@@ -68,10 +69,53 @@ pub async fn create_tag(
     workspace: WorkspaceSession,
     name: String,
     message: String,
+    target: Option<String>,
     state: State<'_, AppStateWrapper>,
 ) -> Result<(), AppError> {
     let (t, repo) = state.resolve_workspace_target(&workspace).await?;
-    operations::create_tag(&t, repo.root(), &name, &message)
+    operations::create_tag(&t, repo.root(), &name, &message, target.as_deref())
+        .await
+        .map_err(AppError::from)
+}
+
+/// Reset the current branch (HEAD) to a commit.
+#[tauri::command]
+pub async fn reset_to_commit(
+    workspace: WorkspaceSession,
+    commit_hash: String,
+    mode: ResetMode,
+    state: State<'_, AppStateWrapper>,
+) -> Result<(), AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    operations::reset_to_commit(&t, repo.root(), &commit_hash, mode)
+        .await
+        .map_err(AppError::from)?;
+    crate::git::services::status::wait_status_fresh(&state, &repo).await;
+    Ok(())
+}
+
+/// Undo the current HEAD commit (`reset --soft HEAD~1`).
+#[tauri::command]
+pub async fn undo_commit(
+    workspace: WorkspaceSession,
+    state: State<'_, AppStateWrapper>,
+) -> Result<(), AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    operations::undo_commit(&t, repo.root())
+        .await
+        .map_err(AppError::from)?;
+    crate::git::services::status::wait_status_fresh(&state, &repo).await;
+    Ok(())
+}
+
+/// Current HEAD commit hash (`None` for an unborn branch).
+#[tauri::command]
+pub async fn get_head_hash(
+    workspace: WorkspaceSession,
+    state: State<'_, AppStateWrapper>,
+) -> Result<Option<String>, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    operations::get_head_hash(&t, repo.root())
         .await
         .map_err(AppError::from)
 }
