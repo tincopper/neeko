@@ -12,7 +12,9 @@
 
 | 文件 | 职责 |
 |------|------|
-| `CommitGraph.tsx` | SVG 渲染（节点、线段、曲线） |
+| `CommitGraph.tsx` | SVG 渲染（节点、线段、曲线）；re-export 布局 API |
+| `commitGraphLayout.ts` | 纯几何层：列布局算法与坐标换算（无 React 依赖） |
+| `commitGraphCurves.ts` | 纯几何层：曲线路径、merge 衔接点、行最大 X 采样 |
 | `useCommitLayout.ts` | 布局状态管理（useMemo 缓存） |
 | `useGitLog.ts` | 数据加载（分页 overlap） |
 | `CommitList.tsx` | DOM 列表 + 虚拟化 |
@@ -32,12 +34,15 @@
 
 ### 边端点精确性（Edge Endpoint Precision）
 
-**规则**：所有曲线端点必须精确落在目标节点的中心坐标。
+**规则**：每条边的路径必须精确起止于对应节点中心坐标（跨多行的 merge 边可在目标列 lane 入口衔接竖线段，整体路径经由 segment 继续到 parent 节点中心）。
 
 **公式**：
 ```
-nodeCenter(hash) = (col * BRANCH_SPACING + NODE_RADIUS * 2, row * ROW_HEIGHT + ROW_HEIGHT / 2)
+nodeCenter(hash) = (col * BRANCH_SPACING + NODE_RADIUS * 2, row * ROW_HEIGHT + DOT_CENTER_Y)
 ```
+几何常量：`BRANCH_SPACING = 8`、`NODE_RADIUS = 4`、`ROW_HEIGHT = 32`、`DOT_CENTER_Y = 9`。
+
+**行内对齐**：dot / 线段 / 曲线端点与 commit **标题行（第一行）** 中心对齐，而不是行几何中心（`ROW_HEIGHT / 2`）；`DOT_CENTER_Y` 由默认字号 12px + leading-tight 的标题行中心推导（≈8.75px），`computeRowMaxX` 的曲线采样 Y 必须使用同一个偏移。
 
 **禁止**：
 - ❌ `endRow = node.y + 1` （估算）
@@ -49,7 +54,7 @@ nodeCenter(hash) = (col * BRANCH_SPACING + NODE_RADIUS * 2, row * ROW_HEIGHT + R
 
 **原因**：git graph 的视觉约定是"一条竖线 = 一个分支生命周期"。
 
-**实现**：segment 合并——同一列的多个 segment 在渲染时视觉上相连，不应出现断裂。
+**实现**：segment 合并——同一列的多个 segment 在渲染时视觉上相连，不应出现断裂。分支末端（branch child）所在的 lane，其 segment 结束在该 branch child 行；从 branch child 到 merge base 的跨行连线由 branch-out 曲线单独绘制，**禁止**把该 segment 延长到 merge base 前一行（会与曲线在中间行叠成双线）。
 
 ### 分页连续性（Pagination Continuity）
 
@@ -67,7 +72,7 @@ nodeCenter(hash) = (col * BRANCH_SPACING + NODE_RADIUS * 2, row * ROW_HEIGHT + R
 
 **公式**：
 ```
-rowMaxX(row) = max(覆盖该行的竖线 X, 所有曲线在 rowCenterY 处的贝塞尔 X)
+rowMaxX(row) = max(覆盖该行的竖线 X, 所有曲线在 row * ROW_HEIGHT + DOT_CENTER_Y 处的贝塞尔 X)
 textLeft(row) = rowMaxX(row) + TEXT_AFTER_DOT_GAP
 ```
 
@@ -121,7 +126,7 @@ height = commits.length * ROW_HEIGHT + expandOffsetY
 3. **节点**（`<circle>`）— commit 圆点，画在最上层遮住线端
 4. **截断标记**（`<polygon>`）— 分页边界指示
 
-### 曲线路径
+### 曲线路径与连线去重
 
 贝塞尔曲线公式（来自 DoltHub）：
 
@@ -131,6 +136,14 @@ cy1 = start[1] * 0.6 + end[1] * 0.4
 cx2 = start[0] * 0.03 + end[0] * 0.97
 cy2 = start[1] * 0.4 + end[1] * 0.6
 ```
+
+连线去重规则（避免双线叠加 / 毛边）：
+
+- **branch-out 边**（parent → 跨列 branch child）：segment 只画到 branch child 行，曲线从 parent 节点中心连到 child 节点中心，承担余下竖直段与入点弯曲。
+- **merge 边**（merge commit → 第 2+ parent，跨列）：parent 紧邻下一行时直连 parent 节点中心；跨多行时曲线只弯到 `(parent.x, node.y + 1)` 的 lane 入口，余下竖直段由 parent 列 segment 承担。
+- **同列边**（`parent.x === node.x`）：完全由 segment 覆盖，不绘制曲线（否则与竖线重叠加粗）。
+- `computeRowMaxX` 采样与渲染共用 `mergeCurveEnd` 等几何助手；曲线只采样中心 Y 落在端点行区间内的行（按行中心四舍五入），不得把端点 X 溢出计入相邻行的 `textLeft`。
+- `bezierXAtY` 必须同时支持 Y 递增（merge/向下）与递减（branch-out/向上）方向：二分的比较方向随端点 Y 方向翻转。
 
 ---
 

@@ -3,7 +3,15 @@ import { describe, it, expect } from 'vitest';
 
 import type { CommitEntry } from '@/features/git/types';
 
-import { computeLayout, computeRowMaxX, bezierXAtY } from '../CommitGraph';
+import {
+  BRANCH_SPACING,
+  DOT_CENTER_Y,
+  NODE_RADIUS,
+  ROW_HEIGHT,
+  computeLayout,
+  computeRowMaxX,
+  bezierXAtY,
+} from '../CommitGraph';
 
 function makeCommit(hash: string, parents: string[], shortHash = hash.slice(0, 7)): CommitEntry {
   return {
@@ -161,11 +169,19 @@ describe('bezierXAtY', () => {
     const p2: [number, number] = [200 / 3, 200 / 3];
     expect(bezierXAtY(p0, p1, p2, p3, 50)).toBeCloseTo(50, 2);
   });
+
+  it('works when the curve goes upward (decreasing Y, branch-out direction)', () => {
+    const p0: [number, number] = [0, 100];
+    const p3: [number, number] = [100, 0];
+    const p1: [number, number] = [100 / 3, 200 / 3];
+    const p2: [number, number] = [200 / 3, 100 / 3];
+    expect(bezierXAtY(p0, p1, p2, p3, 50)).toBeCloseTo(50, 2);
+    expect(bezierXAtY(p0, p1, p2, p3, 100)).toBeCloseTo(0, 2);
+    expect(bezierXAtY(p0, p1, p2, p3, 0)).toBeCloseTo(100, 2);
+  });
 });
 
 describe('computeRowMaxX', () => {
-  const NODE_RADIUS = 4;
-  const BRANCH_SPACING = 6;
   const colX = (col: number) => col * BRANCH_SPACING + NODE_RADIUS * 2;
 
   it('empty commits', () => {
@@ -225,5 +241,45 @@ describe('computeRowMaxX', () => {
     expect(rowMaxX).toHaveLength(2);
     expect(rowMaxX[0]).toBe(colX(0));
     expect(rowMaxX[1]).toBe(colX(0));
+  });
+
+  it('aligns dot center with commit title line instead of row geometry center', () => {
+    // 标题行中心默认 ≈8.75px（字号 12 / leading-tight + meta 行），必须小于行高一半
+    expect(DOT_CENTER_Y).toBeGreaterThan(0);
+    expect(DOT_CENTER_Y).toBeLessThan(ROW_HEIGHT / 2);
+  });
+
+  it('regression: branch lane segment ends at its tip row instead of extending to merge base', () => {
+    // x(merge) → main → base，feat 分支独占一列，其 parent 也是 base（与主线下方的行跨越多行）
+    const commits = [
+      makeCommit('x', ['main', 'feat']),
+      makeCommit('feat', ['base']),
+      makeCommit('main', ['base']),
+      makeCommit('base', []),
+    ];
+    const { nodes, segments } = computeLayout(commits);
+    const feat = nodes.find((n) => n.hash === 'feat')!;
+    const base = nodes.find((n) => n.hash === 'base')!;
+    const featSeg = segments.find((s) => s.col === feat.x && s.start === feat.y)!;
+
+    // 旧实现会把该列 segment 延长到 base 前一行，与 branch-out 曲线叠成双线
+    expect(feat.y).toBeLessThan(base.y - 1);
+    expect(featSeg.end).toBe(feat.y);
+  });
+
+  it('regression: row above merge base only carries the branch-out curve, no lane segment', () => {
+    const commits = [
+      makeCommit('x', ['main', 'feat']),
+      makeCommit('feat', ['base']),
+      makeCommit('main', ['base']),
+      makeCommit('base', []),
+    ];
+    const { nodes } = computeLayout(commits);
+    const feat = nodes.find((n) => n.hash === 'feat')!;
+    const rowMaxX = computeRowMaxX(commits);
+
+    // base 前一行：只剩曲线经过（介于两列之间），不再有延长竖线的满列 X
+    expect(rowMaxX[2]).toBeGreaterThan(colX(0));
+    expect(rowMaxX[2]).toBeLessThan(colX(feat.x));
   });
 });

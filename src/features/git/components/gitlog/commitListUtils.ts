@@ -218,8 +218,8 @@ export function splitFilePath(filePath: string): { name: string; dir: string } {
 /** Graph lane cap so multi-branch history does not starve commit text. */
 export const MAX_GRAPH_LANES = 5;
 
-/** Default gap between commit dot right edge and text. */
-export const TEXT_AFTER_DOT_GAP = 4;
+/** Gap between commit dot right edge and commit text (dot center → text left = NODE_RADIUS + gap). */
+export const TEXT_AFTER_DOT_GAP = 8;
 
 /**
  * Horizontal inset so commit text sits just after its own graph dot
