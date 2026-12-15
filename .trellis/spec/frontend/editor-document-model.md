@@ -162,6 +162,10 @@ commitSavedContent(tabKey, tabId, saved);
 settle 后一次性发布最终状态；非组字路径保持原语义。`setCursorPosition` 对相同
 `{line, col}` 直接返回原 state（不通知订阅者）。
 
+> 视图现场（scrollTop / selection）的**写入判据**与**恢复时机**（有布局盒才写 / 就绪屏障才恢复，
+> 2026-12-15）见 `state-management.md`「编辑器视图现场跨 unmount 保真」：本节的「发布策略」只管
+> **何时发布**，那节管**能不能算事实**。两者边界：组字期延后发布归本节；隐藏态不得写快照归那节。
+
 **禁止**在 CodeMirror `updateListener` 里逐事务读取布局（`scrollTop` / `coordsAtPos` /
 `getBoundingClientRect`）或写全局 store；这类工作要么等 settle，要么合并到 rAF。
 
