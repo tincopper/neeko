@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 564
-- **Last Active**: 2026-12-14
+- **Total Sessions**: 565
+- **Last Active**: 2026-12-15
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1872 | Active |
+| `journal-10.md` | ~1903 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 565 | 2026-12-15 | 窗口视图状态按项目分槽 + 用户否决位（uiStateStore 单容器） | `59ba47a8`, `99d6a2db` | `feat/project-ui-scope` |
 | 564 | 2026-12-14 | Agent chat composer and streaming follow-up | `1cc9d4c`, `66d1937`, `5b08577` | `main` |
 | 563 | 2026-12-14 | Rename an open file without losing the tab | `a4d67868` | `fix/opened-file-rename-tab-identity` |
 | 562 | 2026-12-14 | Editor Git blame annotation | `90371c1`, `fc4f6d5`, `e3b40ad`, `3ad8d66`, `51a1994`, `cdd81b9` | `main` |
