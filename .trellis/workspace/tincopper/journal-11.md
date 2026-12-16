@@ -332,3 +332,27 @@ useLspLinkHighlight: clearLinkHighlight 改为无高亮时 no-op（读 linkDecoF
 ### Next Steps
 
 - 用户实机验证（含测试的文件里点击/移动 CPU 下降）；随后 T3 发布合帧 + 派生统一调度
+
+
+## Session 580: T3 发布合帧 + 派生请求统一调度
+<!-- trellis-session: v=2 fp=461faa94d8c3c966 -->
+
+**Date**: 2026-12-16
+**Task**: T3 发布合帧 + 派生请求统一调度
+**Branch**: `main`
+
+### Summary
+
+viewStatePublisher 改 rAF 合帧（一帧一次发布/布局读；等值不写 store/setState；隐藏 tab 不发布）；hierarchyCursorProjection 同合帧；新增 shared/utils/postEditScheduler（per-view 单定时器、按 id 排期、priority 10/20/30）统一 run codelens/blocked-lines(debouncedRefresh)、hierarchy lens、LSP didChange(lspPostEditSync 替换 lsp-client autoSync)；git-changed 驱动 blame 加 300ms 尾随防抖并与 diff 共用窗口；blame/diff/发布加 isActive 可见性门；新增/更新测试
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户实机复测四级台阶 CPU（重点阶段 4 打字/中文）；之后为 T4 评估
