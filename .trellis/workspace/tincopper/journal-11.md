@@ -284,3 +284,27 @@ Session summary was not supplied.
 ### Next Steps
 
 - 按 P0 项（read_file_content 上限 / 呼吸环合成动画）另立实现任务；补抓 11.3s 尖峰调用树
+
+
+## Session 578: T1 事件分级：hover/链接高亮不进 CodeMirror 事务
+<!-- trellis-session: v=2 fp=efba9c1a3ade3bc9 -->
+
+**Date**: 2026-12-16
+**Task**: T1 事件分级：hover/链接高亮不进 CodeMirror 事务
+**Branch**: `main`
+
+### Summary
+
+useLspLinkHighlight: clearLinkHighlight 改为无高亮时 no-op（读 linkDecoField 判存在，不另存影子布尔）；断掉 mousemove→dispatch→HoverPlugin 20ms 重试→hover 请求风暴。新增 4 条回归测试（无修饰键移动 0 dispatch / 高亮后只清一次 / mouseleave 守卫）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户实机验证（打开文件晃鼠标 CPU 是否回落）；随后做 T2 gutter 增量求值
