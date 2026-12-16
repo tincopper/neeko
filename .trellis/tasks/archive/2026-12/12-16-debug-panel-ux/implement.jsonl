@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Debug store 分片状态与单一派生点约定"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Vitest 组件与 store 测试规范"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件 props/展示层与 store 注入约定"}
+{"file": ".trellis/spec/frontend/session-naming.md", "reason": "Debug 会话显示名与全称/短名投影"}
