@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/updater-domain.md", "reason": "核对后台静默检查语义与 changelog 契约是否同步进 spec"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试分层与组件测试（mock invoke）要求"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 单测落点与测试仓库/夹具规范"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "mock 策略与环境隔离"}
+{"file": ".trellis/spec/frontend/design-tokens.md", "reason": "复核样式是否只使用 token"}
+{"file": ".trellis/spec/security/allowlist.md", "reason": "确认未新增 capability / allow-all"}

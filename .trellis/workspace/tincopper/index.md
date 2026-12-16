@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-10.md`
-- **Total Sessions**: 567
-- **Last Active**: 2026-12-15
+- **Total Sessions**: 568
+- **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-10.md` | ~1971 | Active |
+| `journal-10.md` | ~1991 | Active |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
 | `journal-7.md` | ~2009 | Archived |
@@ -38,6 +38,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 568 | 2026-12-16 | 自动更新提示修复 + changelog 聚合 + 更新弹窗重做 | - | `main` |
 | 567 | 2026-12-15 | git log commit context menu | - | `main` |
 | 566 | 2026-12-15 | 编辑器视图现场跨 unmount 保真（有布局盒才写 / 就绪屏障才恢复） | `2998794a`, `ad74b489`, `2100cf5e` | `fix/editor-view-state-retention` |
 | 565 | 2026-12-15 | 窗口视图状态按项目分槽 + 用户否决位（uiStateStore 单容器） | `59ba47a8`, `99d6a2db` | `feat/project-ui-scope` |

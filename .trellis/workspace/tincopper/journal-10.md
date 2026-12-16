@@ -1969,3 +1969,23 @@ dock zones 与底部面板占用收拢进 uiStateStore 单容器（persist v6→
 ### Next Steps
 
 - P1 项（Create Patch / Compare with Local / Edit Message / Push up to Here / View in browser）待后续任务
+
+
+## Session 568: 自动更新提示修复 + changelog 聚合 + 更新弹窗重做
+<!-- trellis-session: v=2 fp=14de8231ec2f5631 -->
+
+**Date**: 2026-12-16
+**Task**: 自动更新提示修复 + changelog 聚合 + 更新弹窗重做
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**

@@ -1,0 +1,11 @@
+{"file": ".trellis/spec/backend/updater-domain.md", "reason": "更新域状态机/错误分类/前端快照投影契约与自动检查触发集"}
+{"file": ".trellis/spec/backend/type-safety.md", "reason": "结构体/枚举 serde camelCase 与 Rust-TS 类型同步约定"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "GatewayError 分类与命令边界错误转换"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增命令层保持极薄与 lib.rs 注册要求"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "clippy/missing_docs/禁止模式与平台代码规范"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件模式、Dialog/Radix 复用与 Props 约定"}
+{"file": ".trellis/spec/frontend/design-tokens.md", "reason": "样式唯一来源 token，禁止裸色值"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "状态单源与红线 17 禁止影子副本"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "IPC 包装层与命令名对应约定"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "useChangelog 局部状态与异步 dispose 模式"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端代码规范与禁止模式"}
