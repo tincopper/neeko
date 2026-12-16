@@ -27,3 +27,43 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 570: 右侧 dock 会话不进入左侧列表（跨重启）
+<!-- trellis-session: v=2 fp=b1daa3d4721d17c0 -->
+
+**Date**: 2026-12-16
+**Task**: 右侧 dock 会话不进入左侧列表（跨重启）
+**Branch**: `main`
+
+### Summary
+
+把「只由 dock 承载」从内存布局派生改为会话持久字段：后端 SessionEntry/ResumeCursor/SQLite 列 + SessionView.dockedOnly + sync_live_session_surfaces 命令；前端 sessionSurfaceSync 写回者 + 左侧判据唯一化 + 规范改写。
+
+### Main Changes
+
+- 后端：SessionEntry.docked_only / ResumeCursor 双向投影 / agent_sessions.db 幂等补列 / Registry::apply_surface_entries（相等即 no-op）/ sync_live_session_surfaces 命令注册
+- 前端：SessionView.dockedOnly 类型 / isDockedOnlySession 读字段 / selectSessionSurfaceEntries 写回派生点 / sessionSurfaceSync（preRender owner）/ 删除 selectDockedOnlySessionRefs 与两处布局订阅
+- 规范：state-management.md 重写 surface 判据一节；persistence-and-cache.md 与 live-sessions-state.md 补字段归属
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b59a315e` | feat(live-sessions): persist dock-only surface so docked sessions stay out of the sidebar |
+| `18bc69ec` | chore(task): archive 12-16-sidebar-docked-session-persistence |
+
+### Testing
+
+- [OK] cargo test --lib live_sessions (226 passed) / session_store (27 passed)
+- [OK] vitest 相关域 158 files / 1544 tests passed
+- [OK] pnpm check:quick 31 条护栏全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 人工验收：右侧开 Agent Chat / Terminal 输入内容 → 左侧不出现 → 重启后仍不出现；中心区开会照常出现（PRD 已标注这三条只能整机验证）。
+- 后续可选：`sync_live_session_surfaces` 与同文件既有 `notify()` 两种等价收尾函数可归一（非必要）。
