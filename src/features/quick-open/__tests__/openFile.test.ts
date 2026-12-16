@@ -14,6 +14,7 @@ const { readFileContentMock, langExtMock } = vi.hoisted(() => ({
 
 vi.mock('@/features/file/api/fileApi', () => ({
   readFileContent: readFileContentMock,
+  readExternalFileContent: vi.fn(),
 }));
 
 vi.mock('@/shared/utils/codemirror', () => ({

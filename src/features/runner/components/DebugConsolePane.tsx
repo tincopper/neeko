@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 
+import { createConsoleLinkSession } from '@/features/quick-open';
+import ConsoleLinkText from '@/shared/components/ConsoleLinkText';
 import { useAppContext } from '@/shared/contexts/AppContext';
 import { resolveTerminalType } from '@/shared/utils/terminal';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import type { ConsoleLine } from '../types';
 
@@ -13,11 +16,19 @@ interface DebugConsolePaneProps {
    * 归属比较，出现「判定说有行、渲染却没行」。
    */
   lines: readonly ConsoleLine[];
+  /** 链接解析所属项目；null = 未选定项目，不解析链接。 */
+  projectId: ProjectId | null;
+  /** 项目主仓根（workspace 根缺失时的回落基准）。 */
+  projectPath: string;
 }
 
 /** Debug console — same bg / fg / size / typeface as Task Console (xterm). */
-function DebugConsolePane({ lines }: DebugConsolePaneProps) {
+function DebugConsolePane({ lines, projectId, projectPath }: DebugConsolePaneProps) {
   const { config } = useAppContext();
+  const linkSession = useMemo(
+    () => (projectId ? createConsoleLinkSession({ projectId, projectPath }) : null),
+    [projectId, projectPath],
+  );
 
   const consoleEndRef = useRef<HTMLDivElement>(null);
 
@@ -80,7 +91,13 @@ function DebugConsolePane({ lines }: DebugConsolePaneProps) {
                         : 'var(--terminal-fg, var(--text-secondary))',
               }}
             >
-              {line.kind === 'in' ? `› ${line.text}` : line.text}
+              {line.kind === 'in' ? (
+                <>
+                  › <ConsoleLinkText text={line.text} session={linkSession} />
+                </>
+              ) : (
+                <ConsoleLinkText text={line.text} session={linkSession} />
+              )}
             </div>
           ))
         )}

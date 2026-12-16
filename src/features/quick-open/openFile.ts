@@ -11,13 +11,13 @@
  * 基准若用项目根而读取用 worktree 根，后端 `InProject` containment 会拒绝
  * （worktree 激活时 quick-open 静默打不开任何文件）。
  */
-import { readFileContent } from '@/features/file/api/fileApi';
+import { readExternalFileContent, readFileContent } from '@/features/file/api/fileApi';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { Tab } from '@/shared/types';
 import { getLanguageExtension } from '@/shared/utils/codemirror';
-import { sourceIdentityOf } from '@/shared/utils/fileRef';
+import { canonicalFsPath, sourceIdentityOf } from '@/shared/utils/fileRef';
 import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
 import { getFileName } from '@/shared/utils/fileTree';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
@@ -74,6 +74,62 @@ export async function openProjectFile(opts: {
       content,
       isDirty: false,
       initialPreviewMode: opts.defaultPreviewMode,
+    },
+  };
+  store.setNavigateGoal({ tabKey, tabId, line, col });
+  store.addTab(newTab);
+}
+
+/**
+ * 打开工作区外的只读文件（Console/Debug 外部路径跳转，VS Code 式只读 tab）。
+ *
+ * 身份/键空间/已开 tab 复用与 [`openProjectFile`] 同源（`sourceIdentityOf` + `findFileTabByPath`），
+ * 差异仅在内容通道（`readExternalFileContent` 只读，绝对路径，目标环境由 WorkspaceSession 解析）
+ * 与 `readOnly: true`（不可编辑、不进入保存流程）。
+ */
+export async function openExternalReadOnlyFile(opts: {
+  projectId: ProjectId;
+  filePath: string;
+  line?: number;
+  column?: number;
+}): Promise<void> {
+  const { projectId, filePath: rawPath } = opts;
+  const line = Math.max(1, opts.line ?? 1);
+  const col = Math.max(0, opts.column ?? 0);
+
+  const projectPath =
+    useProjectStore.getState().projects.find((p) => p.id === projectId)?.path ?? '';
+  const workspace = activeWorkspaceSession(projectId);
+  const root = workspace.worktreePath ?? projectPath;
+  // tab 身份走身份所有者（jdt 缓存路径会归为 jdt:/… 虚拟身份，与断点/停点同一身份）；
+  // 读取地址必须是真实绝对路径（后端只接受绝对文件路径，不认 jdt:/ 身份串）。
+  const filePath = sourceIdentityOf(root, rawPath);
+  const absolutePath = canonicalFsPath(root, rawPath);
+  const tabKey = WorkspaceSession.of(projectId, workspace.worktreePath ?? null).key;
+  const store = useEditorStore.getState();
+  const space = store.tabs[tabKey];
+  const existing = space ? findFileTabByPath(space.tabs, root, filePath) : undefined;
+
+  if (existing) {
+    store.setNavigateGoal({ tabKey, tabId: existing.id, line, col });
+    store.activateTab(tabKey, existing.id);
+    return;
+  }
+
+  await getLanguageExtension(filePath);
+  const content = await readExternalFileContent(workspace, absolutePath);
+  const tabId = createFileTabId();
+  const newTab: Tab = {
+    id: tabId,
+    scope: { kind: 'workspace', session: workspace },
+    title: getFileName(filePath),
+    data: {
+      kind: 'file',
+      filePath,
+      fileName: getFileName(filePath),
+      content,
+      isDirty: false,
+      readOnly: true,
     },
   };
   store.setNavigateGoal({ tabKey, tabId, line, col });

@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "审查代码规范、禁止模式与门禁清单"}
+{"file": ".trellis/spec/frontend/navigation-goal.md", "reason": "核对跳转意图是否走 navigateGoal / openProjectFile 既有契约"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "核对路径身份/Workspace 身份派生是否符合红线 12"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "核对测试层级与独立性/耗时要求"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "核对 IPC/xterm mock 方式"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "核对测试断言是否真能变红（变异验证）"}
+{"file": ".trellis/tasks/12-16-console-debug-path-links/research/vscode-console-links.md", "reason": "对照 VS Code 三段式解析与交互约定"}

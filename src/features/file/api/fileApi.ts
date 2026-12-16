@@ -12,6 +12,25 @@ export function fileExists(path: string): Promise<boolean> {
   return invoke<boolean>('file_exists', { path });
 }
 
+/**
+ * 探测工作区外的绝对路径是否为可读普通文件（Console/Debug 链接校验，不读内容）。
+ * 目标环境（Local/WSL/SSH）由 `workspace` 解析，仅接受绝对路径。
+ */
+export function probeExternalFile(workspace: WorkspaceSession, filePath: string): Promise<boolean> {
+  return invoke<boolean>('probe_external_file', { workspace, filePath });
+}
+
+/**
+ * 只读读取工作区外的绝对路径（Console/Debug 外部源文件跳转）。
+ * 上限 512 KiB；二进制/不存在/非绝对路径由后端拒绝。
+ */
+export function readExternalFileContent(
+  workspace: WorkspaceSession,
+  filePath: string,
+): Promise<FileContent> {
+  return invoke<FileContent>('read_external_file_content', { workspace, filePath });
+}
+
 // ── 文件读写：地址是一个 `WorkspaceSession` 值对象（首个参数，**必填**）────────────
 //
 // `worktreePath === null` = 主 checkout。后端由 `resolve_workspace_target` 唯一解析出工作树根，

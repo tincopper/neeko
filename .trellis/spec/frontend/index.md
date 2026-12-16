@@ -28,6 +28,7 @@
 | [层级标识（接口↔实现 lens）](./hierarchy-lens.md) | gutter lens 分层、G1–G5 共存契约、调度（门控/并发/丢弃）与光标行提示的计数一致性 | 已填写 |
 | [注释翻译](./comment-translation.md) | 代码编辑器内注释/docstring 翻译：三层抽象、代码不翻铁律、内容寻址、StateField 投影、实测踩坑表 | 已填写 |
 | [会话显示名](./session-naming.md) | Run/Debug 会话标签：语言模块唯一构造点、形态与退化规则单源、全称/短名两投影、`RunPlan.label` 必填 | 已填写 |
+| [Console 路径链接](./console-links.md) | Console/Debug 输出路径跳转：纯解析 / 校验动作 / 适配器三层、声明式格式规则、工作区范围与交互约定 | 已填写 |
 
 ---
 

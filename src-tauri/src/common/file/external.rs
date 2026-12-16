@@ -1,0 +1,136 @@
+//! 外部文件（项目根之外）只读访问 —— Console / Debug 路径跳转（VS Code 式）的后端通道。
+//!
+//! 为什么独立于 `InProject` 的 `read_file_content`：调试/运行输出里的标准库、依赖源路径
+//! 在项目根之外，`InProject` scope 必然拒绝。本通道只接受**绝对路径**、**只读**，并且
+//! 读取复用统一 `read_file` 核心（Local / WSL / SSH 目标环境由 `ExecTarget` 决定），
+//! 文件大小上限与 DAP 虚拟源码 / 编辑器可编辑阈值一致（512 KiB，红线 4）。
+
+use std::path::Path;
+
+use crate::common::executor::factory::ExecTarget;
+use crate::common::file::reader::{read_file, FileAccessScope, FileAddress, FileReadRequest};
+use crate::core::exec::collect;
+use crate::project::types::FileContent;
+use crate::AppError;
+
+/// 外部只读读取上限：单次 IPC JSON 载荷远低于红线 4 的 2MB 边界。
+pub const MAX_EXTERNAL_READ_BYTES: u64 = 512 * 1024;
+
+/// 绝对路径判定（平台无关）：POSIX `/…` 或 Windows 盘符 `C:\` / `C:/`。
+///
+/// 相对路径不得进入外部通道：调用方必须先把相对路径按 Workspace 根归一到项目内路径。
+#[must_use]
+pub fn is_absolute_external_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    if bytes.first() == Some(&b'/') {
+        return true;
+    }
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// 探测绝对路径是否是**普通文件**（不存在 / 目录 / 非法路径一律 false，不抛错）。
+///
+/// 供前端在渲染可点击链接前做存在性校验：不读内容，仅 stat / 远端 `test -f`。
+pub async fn probe_regular_file(target: &ExecTarget, path: &str) -> bool {
+    if !is_absolute_external_path(path) {
+        return false;
+    }
+    match target {
+        ExecTarget::Local => {
+            let owned = path.to_string();
+            tokio::task::spawn_blocking(move || {
+                // 先 canonicalize（红线 8）再取 metadata；失败视为不存在。
+                std::fs::canonicalize(Path::new(&owned))
+                    .and_then(std::fs::metadata)
+                    .map(|meta| meta.is_file())
+                    .unwrap_or(false)
+            })
+            .await
+            .unwrap_or(false)
+        }
+        ExecTarget::Wsl { .. } | ExecTarget::Remote { .. } => {
+            // 远端 `test -f`（argv 直传经统一 exec，绝不拼 shell 串）。
+            collect(target, "test", &["-f", path], None)
+                .await
+                .map(|out| out.exit_code == 0)
+                .unwrap_or(false)
+        }
+    }
+}
+
+/// 只读读取项目根之外的绝对路径。
+///
+/// 路径非绝对直接拒绝（不落盘、不探测）；存在性/文本/二进制由统一 reader 决定。
+pub async fn read_external_file(target: ExecTarget, path: String) -> Result<FileContent, AppError> {
+    if !is_absolute_external_path(&path) {
+        return Err(AppError::InvalidInput(format!(
+            "External file path must be absolute: {path}"
+        )));
+    }
+    read_file(
+        FileAccessScope::Trusted,
+        FileReadRequest {
+            address: FileAddress::absolute(target, path),
+            max_bytes: Some(MAX_EXTERNAL_READ_BYTES),
+            detect_binary: true,
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use tempfile::TempDir;
+
+    #[test]
+    fn accepts_posix_and_windows_absolute_paths() {
+        assert!(is_absolute_external_path(
+            "/usr/local/go/src/testing/testing.go"
+        ));
+        assert!(is_absolute_external_path("C:\\repo\\std\\testing.go"));
+        assert!(is_absolute_external_path("c:/repo/std/testing.go"));
+        assert!(!is_absolute_external_path("src/main.rs"));
+        assert!(!is_absolute_external_path("C:relative.go"));
+        assert!(!is_absolute_external_path(""));
+    }
+
+    #[tokio::test]
+    async fn local_probe_detects_file_but_rejects_dir_missing_and_relative() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("external.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+
+        let file_str = file.to_str().unwrap();
+        assert!(probe_regular_file(&ExecTarget::Local, file_str).await);
+        assert!(!probe_regular_file(&ExecTarget::Local, dir.path().to_str().unwrap()).await);
+        let missing = dir.path().join("missing.rs");
+        assert!(!probe_regular_file(&ExecTarget::Local, missing.to_str().unwrap()).await);
+        assert!(!probe_regular_file(&ExecTarget::Local, "relative.rs").await);
+    }
+
+    #[tokio::test]
+    async fn local_read_reads_text_file() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("external.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+
+        let content = read_external_file(ExecTarget::Local, file.to_str().unwrap().to_string())
+            .await
+            .unwrap();
+        assert_eq!(content.content, "fn main() {}\n");
+        assert!(!content.is_binary);
+    }
+
+    #[tokio::test]
+    async fn read_rejects_relative_path_without_touching_fs() {
+        let err = read_external_file(ExecTarget::Local, "relative.rs".to_string())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::InvalidInput(_)));
+    }
+}

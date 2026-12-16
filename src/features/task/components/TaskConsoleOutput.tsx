@@ -10,10 +10,12 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal } from '@xterm/xterm';
 import React, { useEffect, useRef } from 'react';
 
+import { createConsoleLinkSession } from '@/features/quick-open';
 import { useAppContext } from '@/shared/contexts/AppContext';
 import { panelView } from '@/shared/dock';
 import { useBrowserStore } from '@/shared/store/browserStore';
 import { useDockStore } from '@/shared/store/dockStore';
+import { installXtermConsoleLinks } from '@/shared/utils/console-links/xterm';
 import { observeContainerSize } from '@/shared/utils/containerObserver';
 import { createScrollIdleTag } from '@/shared/utils/scrollAutoHide';
 import { applyRenderer, buildTerminalOptions, safeDisposeTerminal } from '@/shared/utils/terminal';
@@ -21,7 +23,6 @@ import { setupTerminalInput, type TerminalInputController } from '@/shared/utils
 
 import { writeTaskInput } from '../taskRunner';
 import type { TaskRun } from '../types';
-import { setupConsoleLinks } from '../utils/consoleLinks';
 
 import '@xterm/xterm/css/xterm.css';
 
@@ -78,7 +79,13 @@ function TaskConsoleOutput({ run, active }: Props) {
       useBrowserStore.getState().navigateTo(uri);
     });
     term.loadAddon(webLinksAddon);
-    setupConsoleLinks(term, { projectPath: run.projectPath, projectId: run.projectId });
+    const linkSession = createConsoleLinkSession({
+      projectId: run.projectId,
+      projectPath: run.projectPath,
+    });
+    const disposeConsoleLinks = installXtermConsoleLinks(term, linkSession, {
+      plainClickReveal: true,
+    });
 
     termRef.current = term;
     fitRef.current = fit;
@@ -117,6 +124,7 @@ function TaskConsoleOutput({ run, active }: Props) {
       scrollDisposable.dispose();
       scrollIdle.dispose();
       containerObserver.disconnect();
+      disposeConsoleLinks();
       inputControllerRef.current?.dispose();
       inputControllerRef.current = null;
       safeDisposeTerminal(term);

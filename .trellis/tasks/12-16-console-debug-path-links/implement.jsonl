@@ -1,0 +1,9 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端开发指南入口与规范清单"}
+{"file": ".trellis/spec/frontend/navigation-goal.md", "reason": "跳转目标状态模型（setNavigateGoal / 兑现器）契约，路径跳转必须复用"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "Workspace 分槽/激活态身份派生与路径身份红线 12 约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "代码规范、禁止模式、feature 防火墙与质量门禁"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件模式与 Props/渲染规范（ConsoleLinkText / DebugConsolePane）"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "Tauri IPC API 调用边界与 mock 约定"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试层级与组件/hook 测试写法"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "invoke / xterm mock 策略"}
+{"file": ".trellis/tasks/12-16-console-debug-path-links/research/vscode-console-links.md", "reason": "VS Code console/terminal 链接解析参考调研"}

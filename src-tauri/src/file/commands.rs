@@ -125,6 +125,31 @@ async fn resolve_file_target(
     ))
 }
 
+/// Read a file outside the workspace（只读，仅绝对路径）：Console/Debug 路径跳转通道。
+///
+/// 相对路径必须由前端先按 Workspace 根归一到项目内；外部路径走统一 reader 的 Trusted 通道
+/// + 512 KiB 上限（红线 4），目标环境（Local / WSL / SSH）由 WorkspaceSession 解析。
+#[tauri::command]
+pub async fn read_external_file_content(
+    workspace: WorkspaceSession,
+    file_path: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<FileContent, AppError> {
+    let (target, _) = state.resolve_workspace_target(&workspace).await?;
+    crate::common::file::external::read_external_file(target, file_path).await
+}
+
+/// 探测外部绝对路径是否为可读普通文件（Console/Debug 链接存在性校验，不读内容）。
+#[tauri::command]
+pub async fn probe_external_file(
+    workspace: WorkspaceSession,
+    file_path: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<bool, AppError> {
+    let (target, _) = state.resolve_workspace_target(&workspace).await?;
+    Ok(crate::common::file::external::probe_regular_file(&target, &file_path).await)
+}
+
 /// Read file content.
 #[tauri::command]
 pub async fn read_file_content(

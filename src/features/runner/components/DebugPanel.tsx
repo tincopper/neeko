@@ -4,6 +4,7 @@ import { cn } from '@/lib/utils';
 import { X } from '@/shared/components/icons';
 import { useRunPreflight } from '@/shared/contexts';
 import { useDragResize } from '@/shared/hooks/useDragResize';
+import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { Island } from '@/ui/Island';
 
@@ -43,6 +44,8 @@ function DebugPanel() {
   const sessions = useMemo(() => sessionRecords.map((item) => item.info), [sessionRecords]);
   const session = record?.info ?? null;
   const activeProjectId = projectId;
+  const activeProjectPath = useProjectStore((s) => s.activeProject?.path ?? '');
+  const projectPath = record?.info.projectPath ?? activeProjectPath;
   const selectSession = useDebugStore((s) => s.selectSession);
 
   const panelTab = useDebugStore((s) => s.panelTab);
@@ -257,7 +260,11 @@ function DebugPanel() {
 
         {panelTab === 'console' &&
           (projectConsoleLines.length > 0 ? (
-            <DebugConsolePane lines={projectConsoleLines} />
+            <DebugConsolePane
+              lines={projectConsoleLines}
+              projectId={projectId}
+              projectPath={projectPath}
+            />
           ) : (
             <div className="flex-1 flex items-center justify-center">
               <EmptyHint>No debug output yet for this project</EmptyHint>

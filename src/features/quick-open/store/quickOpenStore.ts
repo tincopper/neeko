@@ -6,13 +6,11 @@
  */
 import { create } from 'zustand';
 
-import { readDirTree } from '@/features/file/api/fileApi';
 import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useProjectStore } from '@/shared/store/projectStore';
-import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import { flattenFilePaths } from '../fileIndex';
+import { loadProjectFileIndex } from '../fileIndexLoader';
 import { fuzzyFilter } from '../fuzzy';
 import { openProjectFile } from '../openFile';
 
@@ -91,16 +89,6 @@ function recomputeItems(
   }
 }
 
-async function loadFileIndex(projectId: ProjectId): Promise<string[]> {
-  try {
-    const { nodes } = await readDirTree(activeWorkspaceSession(projectId), null, 12);
-    return flattenFilePaths(nodes);
-  } catch (e) {
-    console.warn('[quick-open] failed to load file index', e);
-    return [];
-  }
-}
-
 export const useQuickOpenStore = create<QuickOpenState>((set, get) => ({
   open: false,
   mode: 'gotoFile',
@@ -126,7 +114,8 @@ export const useQuickOpenStore = create<QuickOpenState>((set, get) => ({
     });
 
     if (mode === 'gotoFile' && projectId) {
-      void loadFileIndex(projectId).then((idx) => {
+      // parity: 每次打开 Quick Open 重新读取一份新鲜索引（共享 loader 缓存按 key 去重并发）。
+      void loadProjectFileIndex(projectId, { refresh: true }).then((idx) => {
         if (!get().open || get().mode !== 'gotoFile') return;
         const nextItems = recomputeItems('gotoFile', get().query, idx, projectId);
         set({ fileIndex: idx, items: nextItems, loading: false, selectedIndex: 0 });
