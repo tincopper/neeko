@@ -308,3 +308,27 @@ useLspLinkHighlight: clearLinkHighlight 改为无高亮时 no-op（读 linkDecoF
 ### Next Steps
 
 - 用户实机验证（打开文件晃鼠标 CPU 是否回落）；随后做 T2 gutter 增量求值
+
+
+## Session 579: T2 gutter 增量求值：推模型 + RangeSet 归并
+<!-- trellis-session: v=2 fp=b4697317e84ae430 -->
+
+**Date**: 2026-12-16
+**Task**: T2 gutter 增量求值：推模型 + RangeSet 归并
+**Branch**: `main`
+
+### Summary
+
+统一 gutter 从拉模型(linesOf+逐行markersOf O(M²))改推模型：贡献声明 dependencies + 一次 O(M) markers(state)；合并器用 StateField 快照按依赖引用缓存（无关事务 zero-work）；ComposedMarker.eq 改结构化 payloadValueEqual（去 JSON.stringify）；changeGutter / hierarchyGutterColumn 同样加 state 引用快照；测试由红转绿
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户实机验证（含测试的文件里点击/移动 CPU 下降）；随后 T3 发布合帧 + 派生统一调度

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 578
+- **Total Sessions**: 579
 - **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~310 | Active |
+| `journal-11.md` | ~334 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 579 | 2026-12-16 | T2 gutter 增量求值：推模型 + RangeSet 归并 | - | `main` |
 | 578 | 2026-12-16 | T1 事件分级：hover/链接高亮不进 CodeMirror 事务 | - | `main` |
 | 577 | 2026-12-16 | 前端性能审计：主线程阻塞与 CPU 热点 | - | `main` |
 | 576 | 2026-12-16 | Debug 面板优化：进度/清理/历史删除/重复提交防护/终态修复 | `cf1a026f`, `26465b86` | `main` |
