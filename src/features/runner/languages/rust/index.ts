@@ -79,7 +79,8 @@ export const RUST: LanguageModule = {
     };
   },
 
-  planDebug: (input) => runNativeDebug(RUST_DEBUG_HOOKS, input.target, input.ctx),
+  planDebug: (input) =>
+    runNativeDebug(RUST_DEBUG_HOOKS, input.target, input.ctx, input.submissionKey),
   // Rust 走 lldb 系适配器（`lldb` / `codelldb`）：安装指引由本模块给出。
   debugHooks: {
     adapterHint: () => 'Install lldb-dap (LLVM) or codelldb and ensure it is on PATH',

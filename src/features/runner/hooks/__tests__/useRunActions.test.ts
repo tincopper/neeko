@@ -47,6 +47,8 @@ vi.mock('@/features/runner/store/debugStore', () => ({
       pushConsoleFor: mockPushConsole,
       pushLaunchConsole: mockPushLaunchConsole,
       beginLaunch: vi.fn(),
+      beginBuild: vi.fn(),
+      endBuild: vi.fn(),
       completeLaunch: vi.fn(),
       failLaunch: vi.fn(),
       refreshStackAndVars: vi.fn(),
@@ -55,6 +57,7 @@ vi.mock('@/features/runner/store/debugStore', () => ({
       sessionsById: {},
       selectedSessionIdByProject: {},
       launchingProjects: {},
+      buildProgressByProject: {},
     }),
   },
 }));
@@ -1080,7 +1083,11 @@ describe('useRunActions', () => {
           args: [],
           stopOnEntry: false,
         },
-        { originSource: 'cmd/agent/main.go' },
+        {
+          originSource: 'cmd/agent/main.go',
+          reset: false,
+          submissionKey: 'proj-1|main|go|cmd/agent/main.go|3',
+        },
       );
       expect(mockStart).not.toHaveBeenCalled();
     });
@@ -1127,7 +1134,11 @@ describe('useRunActions', () => {
           args: [],
           stopOnEntry: false,
         },
-        { originSource: '/tmp/proj/cmd/agent/main.go' },
+        {
+          originSource: '/tmp/proj/cmd/agent/main.go',
+          reset: false,
+          submissionKey: 'proj-1|main|go|/tmp/proj/cmd/agent/main.go|3',
+        },
       );
     });
 
@@ -1206,7 +1217,11 @@ describe('useRunActions', () => {
           args: [],
           stopOnEntry: false,
         },
-        { originSource: 'src/main.rs' },
+        {
+          originSource: 'src/main.rs',
+          reset: false,
+          submissionKey: 'proj-1|main|rust|src/main.rs|1',
+        },
       );
     });
   });
@@ -1289,7 +1304,11 @@ describe('useRunActions', () => {
           args: ['parse_simple'],
           stopOnEntry: false,
         },
-        { originSource: 'src/lib.rs' },
+        {
+          originSource: 'src/lib.rs',
+          reset: false,
+          submissionKey: 'proj-1|test|rust|src/lib.rs|parse_simple',
+        },
       );
     });
 
@@ -1408,6 +1427,8 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
+      // 等首条启动链完成后再点第二次：每次点击独立构建、无复用。
+      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
       act(() =>
         result.current.handleDebug({
           kind: 'test',
@@ -1415,7 +1436,6 @@ describe('useRunActions', () => {
         }),
       );
 
-      // 二次点击 = 第二次独立构建，无复用、无挂起
       await waitFor(() =>
         expect(
           mockInvoke.mock.calls.filter((c) => c[0] === 'debug_build_test_binary'),
@@ -1611,8 +1631,54 @@ describe('useRunActions', () => {
           args: ['^TestAdd$'],
           stopOnEntry: false,
         },
-        { originSource: 'pkg/math/add_test.go' },
+        {
+          originSource: 'pkg/math/add_test.go',
+          reset: false,
+          submissionKey: 'proj-1|test|go|pkg/math/add_test.go|TestAdd',
+        },
       );
+    });
+
+    it('ignores a duplicate Debug click while a launch chain is already in flight', async () => {
+      mockInvoke.mockImplementation((cmd: string) =>
+        cmd === 'debug_build_test_binary'
+          ? Promise.resolve({ exit_code: 0, stdout: '' })
+          : Promise.resolve(false),
+      );
+      let release!: (value: boolean) => void;
+      const savePromise = new Promise<boolean>((resolve) => {
+        release = resolve;
+      });
+      mockBeforeStart.mockReturnValueOnce(savePromise);
+      const { result } = renderHook(() =>
+        useRunActions({
+          saveDirtyFiles: mockBeforeStart,
+          projectId: 'proj-1',
+          filePath: 'pkg/math/add_test.go',
+          projectPath: '/tmp/proj',
+        }),
+      );
+
+      act(() => {
+        result.current.handleDebug({
+          kind: 'test',
+          testCase: { name: 'TestAdd', line: 3, lang: 'go' },
+        });
+        result.current.handleDebug({
+          kind: 'test',
+          testCase: { name: 'TestAdd', line: 3, lang: 'go' },
+        });
+      });
+
+      expect(mockBeforeStart).toHaveBeenCalledTimes(1);
+      release(true);
+      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() =>
+        expect(
+          mockInvoke.mock.calls.filter(([cmd]) => cmd === 'debug_build_test_binary'),
+        ).toHaveLength(1),
+      );
+      expect(mockStartWithConfig).toHaveBeenCalledTimes(1);
     });
 
     it('should_not_start_go_session_when_go_build_fails', async () => {

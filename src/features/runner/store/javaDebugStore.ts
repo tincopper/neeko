@@ -18,6 +18,7 @@ import { activeWorkspaceRoot } from '../exec/context';
 import { failDebugSession } from '../exec/debugConsole';
 import type { DapSessionInfo, JavaDebugStartResult, JavaJdtlsTarget } from '../types';
 
+import { hasLiveSubmission, isProjectLaunchBusy } from './debug/sessionSelectors';
 import { useDebugStore } from './debugStore';
 
 interface JavaDebugState {
@@ -35,6 +36,7 @@ interface JavaDebugState {
   startJavaDebug: (
     projectId: ProjectId,
     target: JavaJdtlsTarget,
+    submissionKey?: string,
   ) => Promise<JavaDebugStartResult | undefined>;
 }
 
@@ -64,9 +66,10 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
       zeroTestReportedBySession: { ...state.zeroTestReportedBySession, [sessionId]: true },
     })),
 
-  startJavaDebug: async (projectId, target) => {
-    // 互斥位：JDTLS 是独立链（不经过 startWithConfig），自行 check+set+finally（评审 P3）。
-    if (useDebugStore.getState().launchingProjects[projectId]) return undefined;
+  startJavaDebug: async (projectId, target, submissionKey) => {
+    // 互斥位 + 重复提交校验：JDTLS 是独立链（不经过 startWithConfig），自行 check+set+finally（评审 P3）。
+    if (isProjectLaunchBusy(useDebugStore.getState(), projectId)) return undefined;
+    if (hasLiveSubmission(useDebugStore.getState(), projectId, submissionKey)) return undefined;
     useDebugStore.getState().setLaunchingFor(projectId, true);
     try {
       const debug = useDebugStore.getState();
@@ -75,7 +78,7 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
       const result = await debugJavaStart(projectId, activeWorkspaceRoot(projectId), target);
       if (result.kind === 'session') {
         const session: DapSessionInfo = result.session;
-        debug.attachSession(session, target.originSource ?? null);
+        debug.attachSession(session, target.originSource ?? null, submissionKey ?? null);
         debug.completeLaunch(projectId, session.sessionId);
         debug.pushSessionConsole(
           session.sessionId,
@@ -88,7 +91,7 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
             projectId,
             label: target.testName,
             replay: async () => {
-              await get().startJavaDebug(projectId, target);
+              await get().startJavaDebug(projectId, target, submissionKey);
             },
           },
           session.sessionId,

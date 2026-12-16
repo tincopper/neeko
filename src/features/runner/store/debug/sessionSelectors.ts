@@ -4,6 +4,17 @@ import type { DapSessionInfo } from '../../types';
 
 import type { DebugSessionRecord, DebugStore } from './types';
 
+/** 项目是否有在途的调试启动链（构建中或 DAP 启动中）。 */
+export function isProjectLaunchBusy(
+  state: Pick<DebugStore, 'launchingProjects' | 'buildProgressByProject'>,
+  projectId: ProjectId | null,
+): boolean {
+  return (
+    !!projectId &&
+    (!!state.launchingProjects?.[projectId] || !!state.buildProgressByProject?.[projectId])
+  );
+}
+
 export function isLiveDebugSession(
   info: Pick<DapSessionInfo, 'sessionId' | 'status'> | null | undefined,
 ): boolean {
@@ -45,4 +56,34 @@ export function selectedSessionInfoForProject(
   projectId: ProjectId | null,
 ): DapSessionInfo | null {
   return selectedSessionForProject(state, projectId)?.info ?? null;
+}
+
+/** 同项目同 configName 是否已有 live 会话（重复提交 DAP 启动的校验）。 */
+export function hasLiveSessionForConfig(
+  state: Pick<DebugStore, 'sessionsById'>,
+  projectId: ProjectId | null,
+  configName: string,
+): boolean {
+  if (!projectId || !configName || !state.sessionsById) return false;
+  return Object.values(state.sessionsById).some(
+    (record) =>
+      record.info.projectId === projectId &&
+      record.info.configName === configName &&
+      isLiveDebugSession(record.info),
+  );
+}
+
+/** 同项目同提交目标（`submissionKey`）是否已有 live 会话。 */
+export function hasLiveSubmission(
+  state: Pick<DebugStore, 'sessionsById'>,
+  projectId: ProjectId | null,
+  submissionKey: string | null | undefined,
+): boolean {
+  if (!projectId || !submissionKey || !state.sessionsById) return false;
+  return Object.values(state.sessionsById).some(
+    (record) =>
+      record.info.projectId === projectId &&
+      record.submissionKey === submissionKey &&
+      isLiveDebugSession(record.info),
+  );
 }

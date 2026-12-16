@@ -61,6 +61,11 @@ export interface DebugSessionRecord {
    * 有帧时不用它：停点位置才是用户要看的行。
    */
   originSource: string | null;
+  /**
+   * 调试提交身份（目标 key，如 `project|lang|file|testCase`）。
+   * 同一 key 已有 live 会话时拒绝重复提交 —— 一次运行只跑一次，不覆盖上一轮记录。
+   */
+  submissionKey: string | null;
   frames: StackFrameDto[];
   variables: VariableDto[];
   selectedFrameId: number | null;
@@ -76,15 +81,30 @@ export interface DebugSessionRecord {
   lastLaunch: DebugLaunchIntent | null;
 }
 
+/** 无头构建/启动期的进度态（不确定进度条 + 已用时间）。 */
+export interface DebugLaunchProgress {
+  label: string;
+  startedAt: number;
+}
+
 export interface DebugConsoleSlice {
   /** Diagnostics emitted before a DAP session has an identity. */
   projectDiagnostics: Record<string, ConsoleLine[]>;
   /** Project-level pre-session error banner; session errors live on DebugSessionRecord. */
   projectErrors: Record<string, string>;
   pendingLaunchLinesByProject: Record<string, ConsoleLine[]>;
+  /** 每个项目当前的无头构建进度；key 存在即表示正在构建。 */
+  buildProgressByProject: Record<string, DebugLaunchProgress | undefined>;
   beginLaunch: (projectId: ProjectId) => void;
   completeLaunch: (projectId: ProjectId, sessionId: string) => void;
   failLaunch: (projectId: ProjectId) => void;
+  beginBuild: (projectId: ProjectId, label: string) => void;
+  endBuild: (projectId: ProjectId) => void;
+  /**
+   * 清理当前项目 Debug Console 的可见输出：项目诊断 + 待并入的启动日志 + 目标会话的 consoleLines。
+   * `sessionId` 缺省时取该项目当前选中会话；无选中会话时只清项目级。
+   */
+  clearConsole: (projectId: ProjectId, sessionId?: string | null) => void;
   pushLaunchConsole: (projectId: ProjectId, kind: ConsoleLine['kind'], text: string) => void;
   pushSessionConsole: (sessionId: string, kind: ConsoleLine['kind'], text: string) => void;
   /**
@@ -113,6 +133,12 @@ export interface DebugSessionSlice {
   sessionsById: Record<string, DebugSessionRecord>;
   selectedSessionIdByProject: Record<string, string | null>;
   launchingProjects: Record<string, boolean>;
+  /**
+   * 会话建立前到达的终态事件（`sessionId → true`）。
+   * 快速退出的测试进程可能在 `dap_start_session_config` 响应回来前就发完 `exited`/`terminated`；
+   * 先记墓碑，`registerSession` 消费后把会话落成终态，避免 UI 永远 Running。
+   */
+  earlyTerminalSessionIds: Record<string, true>;
   selectSession: (sessionId: string) => void;
   registerSession: (
     info: DapSessionInfo,
@@ -133,13 +159,22 @@ export interface DebugSessionSlice {
       reset?: boolean;
       /** 会话发起源文件（语言模块给出）；切换会话时用作无帧回退的跳转目标。 */
       originSource?: string | null;
+      /** 调试提交身份（目标 key）；同 key 已有 live 会话或存在同 configName live 会话时拒绝重复提交。 */
+      submissionKey?: string | null;
     },
   ) => Promise<DapSessionInfo | null>;
-  attachSession: (session: DapSessionInfo, originSource?: string | null) => void;
+  attachSession: (
+    session: DapSessionInfo,
+    originSource?: string | null,
+    submissionKey?: string | null,
+  ) => void;
   setPanelError: (projectId: ProjectId | null, message: string | null) => void;
   stopSilent: (projectId?: ProjectId) => Promise<void>;
   setLaunchingFor: (projectId: ProjectId, value: boolean) => void;
   resetSession: (sessionId?: string) => void;
+  markSessionTerminatedEarly: (sessionId: string) => void;
+  /** 删除一条终态历史会话；live 会话与不存在的 id 为 no-op（不产生孤儿后端会话）。 */
+  deleteSession: (sessionId: string) => void;
   debugEntry: (
     projectId: ProjectId,
     entry: EntryPoint,

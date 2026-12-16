@@ -273,7 +273,13 @@ export interface LanguageModule {
   /** main 入口 Run 计划。 */
   planMainRun(input: MainRunPlanInput): Promise<PlanResult>;
   /** Debug 执行（无 Debug 能力的语言省略；与 `capabilities.debug` 一一对应）。 */
-  planDebug?(input: { ctx: TestActionContext; target: RunTarget; io: LangIo }): Promise<void>;
+  planDebug?(input: {
+    ctx: TestActionContext;
+    target: RunTarget;
+    io: LangIo;
+    /** 本次 Debug 提交的目标 key（重复提交校验 + 会话绑定）。 */
+    submissionKey?: string;
+  }): Promise<void>;
   /** 结果解析（Run 终点）：产物格式与命令形态同源，故同住语言模块。 */
   readResults?(input: ReadResultsInput): Promise<ReaderOutput>;
   /**

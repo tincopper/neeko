@@ -113,7 +113,7 @@ export const JAVA: LanguageModule = {
     };
   },
 
-  planDebug: (input) => debugJava(input.target, input.ctx),
+  planDebug: (input) => debugJava(input.target, input.ctx, input.submissionKey),
   /**
    * 会话生命周期的 Java 专属判定（原先散落在通用 store 里）：
    * - adapter 指引与门控：Java 调试由 JDTLS 提供，没有独立适配器进程 —— 恒跳过门控；

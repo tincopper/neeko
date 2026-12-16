@@ -51,6 +51,11 @@ export function isLiveSession(session: DapSessionInfo | null | undefined): boole
   return !!session?.sessionId && session.status !== 'terminated' && session.status !== 'ended';
 }
 
+/** 会话是否已进入终态（terminated / ended）—— 只有终态历史可被删除/去重。 */
+export function isTerminalSessionStatus(status: string): boolean {
+  return status === 'terminated' || status === 'ended';
+}
+
 export function patchSessionRecord(
   state: DebugStore,
   sessionId: string,

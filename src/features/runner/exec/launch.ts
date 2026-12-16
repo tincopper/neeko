@@ -19,6 +19,7 @@ import { capabilitiesFor, runnerFor } from '../languages';
 import type { LanguageOverlay } from '../languages/contract';
 import { langIo } from '../languages/io';
 import { targetLang, type RunTarget } from '../runTarget';
+import { hasLiveSubmission, isProjectLaunchBusy } from '../store/debug/sessionSelectors';
 import { useTestResultsStore } from '../store/testResults';
 import type { MainEntry, TestCaseInfo } from '../syntax/contract';
 
@@ -137,6 +138,23 @@ export function runTarget(
  * Debug：pending 开面板 → 交语言模块（native：lldb/dlv；attach：Java jdwp）。
  * 无 Debug 能力的语言（如 TS）直接返回（UI 已隐藏按钮，防御兜底，非失败路径）。
  */
+/**
+ * 整个 Debug 启动链（preflight 保存 → 构建 → DAP 启动）的项目级单飞位。
+ *
+ * 同步占位（早于首个 await）：双击 / 连点 / 菜单重复触发在 preflight 阶段就被吞掉，
+ * 不会各写一遍盘、各构建一次、各起一条会话（`launchingProjects` 要等构建完成后才置位，
+ * 覆盖不到保存与构建窗口）。
+ */
+const debugChainsInFlight = new Set<string>();
+
+/** 调试提交身份：同项目 + 语言 + 文件 + 目标（测试名/行号）唯一；用于重复提交校验。 */
+export function debugSubmissionKey(target: RunTarget, ctx: TestActionContext): string {
+  if (target.kind === 'test') {
+    return `${ctx.projectId}|test|${target.testCase.lang}|${ctx.filePath}|${target.testCase.name}`;
+  }
+  return `${ctx.projectId}|main|${target.entry.language}|${ctx.filePath}|${target.entry.line}`;
+}
+
 export function debugTarget(
   target: RunTarget,
   ctx: TestActionContext,
@@ -146,12 +164,32 @@ export function debugTarget(
   const runner = runnerFor(lang);
   const planDebug = runner.planDebug;
   if (!capabilitiesFor(lang).debug || !planDebug) return;
+  const submissionKey = debugSubmissionKey(target, ctx);
+  const initialStore = useDebugStore.getState();
+  if (
+    debugChainsInFlight.has(ctx.projectId) ||
+    isProjectLaunchBusy(initialStore, ctx.projectId) ||
+    hasLiveSubmission(initialStore, ctx.projectId, submissionKey)
+  ) {
+    return;
+  }
+  debugChainsInFlight.add(ctx.projectId);
   void (async () => {
-    if (!ctx.workspace || !(await beforeStart(ctx.workspace))) return;
-    if (activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
-    // Debug 的唯一前门：开面板并建好 pending bucket（归属由每次 pushConsoleFor 显式给出）。
-    useDebugStore.getState().beginLaunch(ctx.projectId);
-    useDebugStore.getState().beginFlow(ctx.projectId, 'console');
-    await planDebug({ ctx, target, io: langIo });
+    try {
+      if (!ctx.workspace || !(await beforeStart(ctx.workspace))) return;
+      if (activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
+      // 保存期间可能已有别的入口（TitleBar/另一次点击）起了启动链或对应会话：再判一次。
+      const store = useDebugStore.getState();
+      if (
+        isProjectLaunchBusy(store, ctx.projectId) ||
+        hasLiveSubmission(store, ctx.projectId, submissionKey)
+      )
+        return;
+      // Debug 面板前置：各语言入口（native / java）自己负责 beginLaunch 与构建日志。
+      store.beginFlow(ctx.projectId, 'console');
+      await planDebug({ ctx, target, io: langIo, submissionKey });
+    } finally {
+      debugChainsInFlight.delete(ctx.projectId);
+    }
   })();
 }

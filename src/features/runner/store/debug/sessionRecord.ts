@@ -30,6 +30,7 @@ export function createSessionRecord(info: DapSessionInfo): DebugSessionRecord {
     info,
     createdSeq: ++createdSeq,
     originSource: null,
+    submissionKey: null,
     frames: [],
     variables: [],
     selectedFrameId: null,

@@ -4,7 +4,7 @@
  * 2026-10-27 从 `components/` 迁出，独立为 `motion/` 层。
  *
  * 理由：动效是**跨域横切关注点**，不属于任何单一组件域 —— 本文件的
- * keyframes 服务 5 个域：
+ * keyframes 服务 6 个域：
  *
  * | 前缀 | 消费域 |
  * | --- | --- |
@@ -13,6 +13,7 @@
  * | `toast-` / `slide-up` | 全局 Toast |
  * | `agents-expand` | Settings agent 列表行内展开 |
  * | `cm-nav` | CodeMirror 跳转行闪烁 |
+ * | `debug-` | Debug 无头构建 / 启动不确定进度条 |
  *
  * 放进 `components/` 会让「一个文件 = 一个功能域」这条判据失效
  * （见 `src/styles/README.md`）。`motion/` 与 `base/` / `components/` 平级，
@@ -65,4 +66,11 @@
     100% { box-shadow: 0 0 0 0 transparent; }
   }
   .live-dot-running { animation: live-dot-pulse 1.9s ease-out infinite; }
+
+  /* Debug 无头构建 / 启动期不确定进度条：滑块循环平移，表达「仍在进行」。 */
+  @keyframes debug-build-slide {
+    0% { transform: translateX(-120%); }
+    100% { transform: translateX(320%); }
+  }
+  .debug-build-indeterminate { animation: debug-build-slide 1.2s ease-in-out infinite; }
 }

@@ -202,3 +202,51 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
     expect(replay).not.toHaveBeenCalled();
   });
 });
+
+describe('DebugPanel Console 清理与启动进度', () => {
+  it('clears rendered console output and shows the empty state', () => {
+    seed({
+      lines: [line('c1', 'build failed', 'p1')],
+    });
+    render(<DebugPanel />);
+    expect(screen.getAllByText('build failed').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear debug console' }));
+
+    expect(screen.queryByText('build failed')).not.toBeInTheDocument();
+    expect(screen.getByText('No debug output yet for this project')).toBeInTheDocument();
+  });
+
+  it('clears selected session output too', () => {
+    seed({
+      sessionProjectId: 'p1',
+      lines: [line('c1', 'session output', 'p1')],
+    });
+    render(<DebugPanel />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear debug console' }));
+
+    expect(useDebugStore.getState().sessionsById.s1.consoleLines).toEqual([]);
+    expect(screen.getByText('No debug output yet for this project')).toBeInTheDocument();
+  });
+
+  it('shows a build progress bar while compiling and hides it afterwards', () => {
+    seed();
+    act(() => {
+      useDebugStore.setState({
+        buildProgressByProject: {
+          p1: { label: 'Building test binary…', startedAt: Date.now() - 2000 },
+        },
+      });
+    });
+    render(<DebugPanel />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Building test binary…');
+    expect(screen.getByRole('status')).toHaveTextContent(/\d+s/);
+
+    act(() => {
+      useDebugStore.setState({ buildProgressByProject: {} });
+    });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});

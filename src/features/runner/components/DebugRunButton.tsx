@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-import { Square, ChevronDown, Bug } from '@/shared/components/icons';
+import { Square, ChevronDown, Bug, Loader2 } from '@/shared/components/icons';
 import { useRunPreflight } from '@/shared/contexts';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { selectActiveTab } from '@/shared/store/editorTabSelectors';
@@ -57,6 +57,8 @@ function DebugRunButton() {
     stop,
     subscribeEvents,
     clearError,
+    launchingProjects,
+    buildProgressByProject,
   } = useDebugStore();
   // 启动/停止判定只认当前项目会话：跨项目残留会话不得让本项目的按钮误判为「运行中」（#14）。
   const session = useVisibleDebugSession();
@@ -96,9 +98,12 @@ function DebugRunButton() {
 
   const isActive =
     !!session?.sessionId && session.status !== 'terminated' && session.status !== 'ended';
+  const isBusy =
+    !!projectId && (!!launchingProjects?.[projectId] || !!buildProgressByProject?.[projectId]);
   const selectedConfig = configs.find((c) => c.name === selectedConfigName);
   // Can start with a config OR discovered entries (auto-resolve on start)
-  const canStart = !!projectId && !isActive && (configs.length > 0 || entries.length > 0);
+  const canStart =
+    !!projectId && !isActive && !isBusy && (configs.length > 0 || entries.length > 0);
 
   const handlePlayStop = useCallback(async () => {
     if (!projectId) return;
@@ -218,11 +223,13 @@ function DebugRunButton() {
             title={
               isActive
                 ? 'Stop debugging'
-                : selectedConfig
-                  ? `Debug: ${selectedConfig.name}`
-                  : entries.length > 0
-                    ? `Debug entry: ${entries[0].name}`
-                    : 'No entry points — open menu to add a config'
+                : isBusy
+                  ? 'Building / launching debug session…'
+                  : selectedConfig
+                    ? `Debug: ${selectedConfig.name}`
+                    : entries.length > 0
+                      ? `Debug entry: ${entries[0].name}`
+                      : 'No entry points — open menu to add a config'
             }
             disabled={!canStart && !isActive}
           >
@@ -233,6 +240,8 @@ function DebugRunButton() {
                 fill="currentColor"
                 strokeWidth={0}
               />
+            ) : isBusy ? (
+              <Loader2 size={13} className="text-accent-blue shrink-0 animate-spin" />
             ) : (
               <Bug size={13} className="text-accent-blue shrink-0" />
             )}

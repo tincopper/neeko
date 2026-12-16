@@ -56,7 +56,8 @@ export const GO: LanguageModule = {
     };
   },
 
-  planDebug: (input) => runNativeDebug(GO_DEBUG_HOOKS, input.target, input.ctx),
+  planDebug: (input) =>
+    runNativeDebug(GO_DEBUG_HOOKS, input.target, input.ctx, input.submissionKey),
   debugHooks: {
     adapterHint: () => 'Install Delve: go install github.com/go-delve/delve/cmd/dlv@latest',
   },

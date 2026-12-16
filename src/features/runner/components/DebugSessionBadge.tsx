@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { cn } from '@/lib/utils';
-import { Bug } from '@/shared/components/icons';
+import { Bug, TrashIcon } from '@/shared/components/icons';
 import { fullSessionLabel, shortSessionLabel } from '@/shared/utils/sessionLabel';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/Select';
 
@@ -13,6 +13,8 @@ interface DebugSessionBadgeProps {
   /** 当前项目选中的 session ID；无选择时为 null。 */
   selectedSessionId: string | null;
   onSelectSession: (sessionId: string) => void;
+  /** 删除一条终态历史会话（不提供则不渲染删除按钮）。 */
+  onDeleteSession?: (sessionId: string) => void;
 }
 
 const STATUS_DOT: Record<string, string> = {
@@ -39,11 +41,16 @@ function statusLabel(status: string): string {
   }
 }
 
+function isTerminalStatus(status: string): boolean {
+  return status === 'terminated' || status === 'ended';
+}
+
 /** Debug 品牌与当前 session selector。 */
 function DebugSessionBadge({
   sessions,
   selectedSessionId,
   onSelectSession,
+  onDeleteSession,
 }: DebugSessionBadgeProps) {
   const selected = sessions.find((session) => session.sessionId === selectedSessionId) ?? null;
 
@@ -106,6 +113,29 @@ function DebugSessionBadge({
                 <span className="ml-auto pl-2 shrink-0 text-[10px] text-text-muted">
                   {statusLabel(session.status)}
                 </span>
+                {onDeleteSession && isTerminalStatus(session.status) ? (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${fullSessionLabel(session.configName)} from history`}
+                    title="Remove from history"
+                    className="ml-1 inline-flex items-center justify-center h-4 w-4 rounded text-text-muted hover:text-accent-red hover:bg-accent-red/10 cursor-pointer shrink-0"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onPointerUp={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDeleteSession(session.sessionId);
+                    }}
+                  >
+                    <TrashIcon size={12} />
+                  </button>
+                ) : null}
               </SelectItem>
             ))}
           </SelectContent>

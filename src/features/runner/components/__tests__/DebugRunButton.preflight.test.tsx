@@ -28,6 +28,8 @@ const { mockSave, mockStart, mockDebugEntry, mockRunEntry, debugState } = vi.hoi
       stop: vi.fn(async () => {}),
       subscribeEvents: vi.fn(async () => () => {}),
       clearError: vi.fn(),
+      launchingProjects: {},
+      buildProgressByProject: {},
     },
   };
 });

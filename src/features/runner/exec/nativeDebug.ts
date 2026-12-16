@@ -13,6 +13,7 @@ import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 
 import { langIo } from '../languages/io';
 import type { RunTarget } from '../runTarget';
+import { hasLiveSubmission, isProjectLaunchBusy } from '../store/debug/sessionSelectors';
 
 import type { TestActionContext } from './context';
 import { runCwdOf } from './context';
@@ -91,14 +92,20 @@ export async function runNativeDebug(
   hooks: NativeDebugHooks,
   target: RunTarget,
   ctx: TestActionContext,
+  submissionKey?: string,
 ): Promise<void> {
   const debug = useDebugStore.getState();
+  // 构建期也属于启动链：与 DAP 启动共用忙判定，避免并发点击产生重复构建/重复会话。
+  if (isProjectLaunchBusy(debug, ctx.projectId)) return;
+  // 重复提交校验：同目标已有 live 会话时直接拒绝，不重新构建、不覆盖上一轮记录/日志。
+  if (hasLiveSubmission(debug, ctx.projectId, submissionKey)) return;
+  const label = target.kind === 'test' ? 'Building test binary…' : 'Building main binary…';
+  // 新起点：清空上一轮启动缓冲 + 打开面板（构建进度必须立即可见）。
+  debug.beginLaunch(ctx.projectId);
+  debug.beginFlow(ctx.projectId, 'console');
+  debug.beginBuild(ctx.projectId, label);
   // 本模块要推的第一行也必须有归属：显式带 `ctx.projectId`，不依赖调用方先「认领」。
-  debug.pushConsoleFor(
-    ctx.projectId,
-    'sys',
-    target.kind === 'test' ? 'Building test binary…' : 'Building main binary…',
-  );
+  debug.pushConsoleFor(ctx.projectId, 'sys', label);
   let build: NativeDebugBuild;
   try {
     build = await hooks.build(target, ctx);
@@ -106,6 +113,8 @@ export async function runNativeDebug(
     const message = e instanceof Error ? e.message : String(e);
     failDebugSession({ projectId: ctx.projectId, message });
     return;
+  } finally {
+    useDebugStore.getState().endBuild(ctx.projectId);
   }
   if (build.exitCode !== 0) {
     failDebugSession({
@@ -148,7 +157,8 @@ export async function runNativeDebug(
       hooks.launchConfig(target, parsed.path, cwd, build.sessionScope),
       // 会话发起源：切换会话时若还没有停点帧（main 会话 stopOnEntry=false），
       // 就用它把编辑器带回「这次调试是从哪个文件发起的」。
-      { originSource: ctx.filePath },
+      // reset:false 保留构建期日志，completeLaunch 会把它并入新会话的 console。
+      { originSource: ctx.filePath, reset: false, submissionKey },
     );
   } catch {
     // DAP 启动失败：launchSession 错误路径已处理，此处不重复通知

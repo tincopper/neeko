@@ -8,14 +8,17 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { Island } from '@/ui/Island';
 
+import { useDebugPanelProgress } from '../hooks/useDebugPanelProgress';
 import { useDebugPanelShortcuts } from '../hooks/useDebugPanelShortcuts';
 import { useSelectedDebugSession } from '../hooks/useSelectedDebugSession';
 import { useDebugStore } from '../store/debugStore';
 import type { DebugPanelTab } from '../types';
 
 import DebugBreakpointsPane from './DebugBreakpointsPane';
+import DebugConsoleClearButton from './DebugConsoleClearButton';
 import DebugConsolePane from './DebugConsolePane';
 import DebugFramesColumn from './DebugFramesColumn';
+import DebugLaunchProgress from './DebugLaunchProgress';
 import DebugSessionBadge from './DebugSessionBadge';
 import DebugToolbar, { type DebugToolbarAction } from './DebugToolbar';
 import DebugVariablesPane from './DebugVariablesPane';
@@ -47,6 +50,7 @@ function DebugPanel() {
   const activeProjectPath = useProjectStore((s) => s.activeProject?.path ?? '');
   const projectPath = record?.info.projectPath ?? activeProjectPath;
   const selectSession = useDebugStore((s) => s.selectSession);
+  const deleteSession = useDebugStore((s) => s.deleteSession);
 
   const panelTab = useDebugStore((s) => s.panelTab);
   const closePanel = useDebugStore((s) => s.closePanel);
@@ -56,7 +60,7 @@ function DebugPanel() {
   const rerun = useDebugStore((s) => s.rerun);
   const saveDirtyFiles = useRunPreflight();
   const lastLaunch = record?.lastLaunch ?? null;
-  const isLaunching = useDebugStore((s) => (projectId ? !!s.launchingProjects[projectId] : false));
+  const { isLaunching, progress } = useDebugPanelProgress(projectId);
   const setBreakpointsMuted = useDebugStore((s) => s.setBreakpointsMuted);
 
   const listAllBreakpoints = useDebugStore((s) => s.listAllBreakpoints);
@@ -176,6 +180,7 @@ function DebugPanel() {
             sessions={sessions}
             selectedSessionId={selectedSessionId}
             onSelectSession={selectSession}
+            onDeleteSession={deleteSession}
           />
 
           <div className="w-px h-3.5 bg-border shrink-0" />
@@ -225,6 +230,10 @@ function DebugPanel() {
             })}
           </div>
 
+          {panelTab === 'console' && projectConsoleLines.length > 0 ? (
+            <DebugConsoleClearButton projectId={projectId} selectedSessionId={selectedSessionId} />
+          ) : null}
+
           <button
             type="button"
             className="ml-0.5 mr-1 inline-flex items-center justify-center h-6 w-6 rounded text-text-muted hover:text-text-primary hover:bg-bg-hover cursor-pointer transition-colors shrink-0"
@@ -241,6 +250,10 @@ function DebugPanel() {
           <div className="shrink-0 px-3 py-1 text-[calc(var(--font-size)-1px)] text-accent-red bg-accent-red/8 border-b border-border truncate">
             {visibleError}
           </div>
+        ) : null}
+
+        {progress ? (
+          <DebugLaunchProgress label={progress.label} startedAt={progress.startedAt} />
         ) : null}
 
         {/* Body —— session 页签以「当前项目可见会话」为门控；console 页签以「当前项目有行」

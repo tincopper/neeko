@@ -54,7 +54,11 @@ function info(sessionId: string, status: string): DapSessionInfo {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useDebugStore.setState({ sessionsById: {}, selectedSessionIdByProject: {} });
+  useDebugStore.setState({
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    earlyTerminalSessionIds: {},
+  });
   // 底部槽位状态是真实容器（`bottomPanelStore` 只是无状态 facade），不复位会串用例。
   resetUiState('p1' as ProjectId);
 });
@@ -136,5 +140,67 @@ describe('eventsSlice — DAP 输出尊重用户否决位', () => {
 
     // 输出到达仍会打开（不是「永远不开」）；debug 的 openPanel 落在 'debug' 槽
     expect(uiBottomPanelOwner('p1' as ProjectId)).toBe('debug');
+  });
+});
+
+describe('eventsSlice terminal status is sticky', () => {
+  it('ignores late non-terminal session-status updates after termination', async () => {
+    useDebugStore.getState().registerSession(info('s1', 'running'));
+    const statusHandler = await grabStatusListener();
+
+    statusHandler({ payload: info('s1', 'terminated') });
+    statusHandler({ payload: info('s1', 'running') });
+
+    expect(useDebugStore.getState().sessionsById.s1.info.status).toBe('terminated');
+  });
+
+  it('ignores late continued / stopped events after termination', async () => {
+    useDebugStore.getState().registerSession(info('s1', 'running'));
+    const dapHandler = await grabDapListener();
+
+    dapHandler({
+      payload: { sessionId: 's1', projectId: 'p1', kind: 'terminated', body: {} },
+    });
+    dapHandler({
+      payload: { sessionId: 's1', projectId: 'p1', kind: 'continued', body: {} },
+    });
+    dapHandler({
+      payload: {
+        sessionId: 's1',
+        projectId: 'p1',
+        kind: 'stopped',
+        body: { reason: 'breakpoint' },
+      },
+    });
+
+    expect(useDebugStore.getState().sessionsById.s1.info.status).toBe('terminated');
+  });
+});
+
+describe('eventsSlice early terminal tombstones', () => {
+  it('applies a terminated status event that arrives before the session is registered', async () => {
+    const statusHandler = await grabStatusListener();
+
+    statusHandler({ payload: info('early-1', 'terminated') });
+    expect(useDebugStore.getState().sessionsById['early-1']).toBeUndefined();
+
+    useDebugStore.getState().registerSession(info('early-1', 'running'));
+
+    const record = useDebugStore.getState().sessionsById['early-1'];
+    expect(record.info.status).toBe('terminated');
+    expect(record.consoleLines.map((line) => line.text)).toContain('Session terminated');
+    expect(useDebugStore.getState().earlyTerminalSessionIds['early-1']).toBeUndefined();
+  });
+
+  it('applies a terminated DAP event that arrives before the session is registered', async () => {
+    const dapHandler = await grabDapListener();
+
+    dapHandler({
+      payload: { sessionId: 'early-2', projectId: 'p1', kind: 'terminated', body: {} },
+    });
+
+    useDebugStore.getState().registerSession(info('early-2', 'running'));
+
+    expect(useDebugStore.getState().sessionsById['early-2'].info.status).toBe('terminated');
   });
 });

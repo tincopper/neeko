@@ -7,6 +7,7 @@
  * IO 一律经 `languages/io` 的 [`langIo`]（LSP bundle / 重启、文件与构建），
  * 故本模块不直接 import lsp / settings / shared store。
  */
+import { hasLiveSubmission } from '@/features/runner/store/debug/sessionSelectors';
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useJavaDebugStore } from '@/features/runner/store/javaDebugStore';
 import type { JavaJdtlsTarget } from '@/features/runner/types';
@@ -115,6 +116,7 @@ async function debugJavaViaJdtls(
   target: RunTarget,
   ctx: TestActionContext,
   javaRoot: string,
+  submissionKey?: string,
 ): Promise<void> {
   const isTest = target.kind === 'test';
   const fqcn = deriveJavaFqcn(ctx.filePath);
@@ -174,7 +176,9 @@ async function debugJavaViaJdtls(
     // 会话发起源：切换会话时若还没有停点帧，用它把编辑器带回发起调试的文件。
     originSource: ctx.filePath,
   };
-  const result = await useJavaDebugStore.getState().startJavaDebug(ctx.projectId, jdtlsTarget);
+  const result = await useJavaDebugStore
+    .getState()
+    .startJavaDebug(ctx.projectId, jdtlsTarget, submissionKey);
   // undefined = 被在途启动链拦截（评审 P3 互斥）——视同无事发生。
   if (!result || result.kind !== 'unavailable') return;
 
@@ -186,7 +190,9 @@ async function debugJavaViaJdtls(
       try {
         await javaIo.ensureDebugBundle();
         if (ctx.projectPath) await javaIo.restartLspSession(ctx.projectPath);
-        const retry = await useJavaDebugStore.getState().startJavaDebug(ctx.projectId, jdtlsTarget);
+        const retry = await useJavaDebugStore
+          .getState()
+          .startJavaDebug(ctx.projectId, jdtlsTarget, submissionKey);
         if (!retry || retry.kind === 'session') return;
         const note =
           retry.kind === 'warming'
@@ -205,8 +211,15 @@ async function debugJavaViaJdtls(
   }
 }
 
-export async function debugJava(target: RunTarget, ctx: TestActionContext): Promise<void> {
+export async function debugJava(
+  target: RunTarget,
+  ctx: TestActionContext,
+  submissionKey?: string,
+): Promise<void> {
   const debug = useDebugStore.getState();
+  // 重复提交校验：同目标已有会话仍在运行（或旧版本 record 无 submissionKey 时同 configName）
+  // 时直接拒绝，不重编译、不覆盖上一轮日志。
+  if (hasLiveSubmission(debug, ctx.projectId, submissionKey)) return;
   // 本入口自己推出的行（如 `Compiling test classes once: …`）必须有归属：不依赖前门先认领。
   debug.beginLaunch(ctx.projectId);
   const cwd = runCwdOf(ctx);
@@ -230,5 +243,5 @@ export async function debugJava(target: RunTarget, ctx: TestActionContext): Prom
     });
     return;
   }
-  await debugJavaViaJdtls(target, ctx, javaRoot);
+  await debugJavaViaJdtls(target, ctx, javaRoot, submissionKey);
 }

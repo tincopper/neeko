@@ -55,6 +55,11 @@ beforeEach(() => {
     projectDiagnostics: {},
     projectErrors: {},
     pendingLaunchLinesByProject: {},
+    buildProgressByProject: {},
+    launchingProjects: {},
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    earlyTerminalSessionIds: {},
     panelTab: 'session',
   });
   useBottomPanelStore.setState({ ownerByProject: {} });
@@ -144,5 +149,85 @@ describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
     expect(errorLines()).toEqual(['Headless build failed: go not found']);
     expect(useDebugStore.getState().projectErrors.p1).toContain('Headless build failed');
     expect(useDebugStore.getState().panelTab).toBe('console');
+  });
+});
+
+describe('runNativeDebug — 构建进度与互斥', () => {
+  it('exposes build progress while building and blocks re-entry for the same project', async () => {
+    let release!: (value: { exitCode: number; stdout: string; stderr: string }) => void;
+    const pending = new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
+      release = resolve;
+    });
+    const build = vi.fn(() => pending);
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
+
+    const first = runNativeDebug(hooks(build), target, ctx);
+    const state = useDebugStore.getState();
+    expect(state.buildProgressByProject[P1]?.label).toContain('Building test binary');
+    expect(slotOwner(P1)).toBe('debug');
+    expect(state.panelTab).toBe('console');
+
+    const second = runNativeDebug(hooks(build), target, ctx);
+    await Promise.resolve();
+    expect(build).toHaveBeenCalledTimes(1);
+
+    release({ exitCode: 1, stdout: '', stderr: 'compile error' });
+    await Promise.all([first, second]);
+
+    expect(useDebugStore.getState().buildProgressByProject[P1]).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+    start.mockRestore();
+  });
+
+  it('keeps build log and passes reset:false when launching the DAP session', async () => {
+    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
+
+    await runNativeDebug(
+      hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
+      target,
+      ctx,
+    );
+
+    expect(start).toHaveBeenCalledWith(
+      P1,
+      expect.objectContaining({ name: 'Debug test' }),
+      expect.objectContaining({ reset: false, originSource: ctx.filePath }),
+    );
+    expect(diagnostics().map((line) => line.text)).toContain('Building test binary…');
+    start.mockRestore();
+  });
+
+  it('rejects a duplicate submission while the same target session is live', async () => {
+    useDebugStore.getState().registerSession(
+      {
+        sessionId: 'live-1',
+        projectId: P1,
+        projectPath: '/repo',
+        configName: 'Debug test: Test1',
+        status: 'running',
+      },
+      true,
+      null,
+      'beginFlow',
+      'target-key',
+    );
+    const build = vi.fn();
+
+    await runNativeDebug(hooks(build), target, ctx, 'target-key');
+
+    expect(build).not.toHaveBeenCalled();
+    expect(diagnostics()).toEqual([]);
+  });
+
+  it('clears progress even when build cannot start', async () => {
+    await runNativeDebug(
+      hooks(async () => {
+        throw new Error('Headless build failed: go not found');
+      }),
+      target,
+      ctx,
+    );
+
+    expect(useDebugStore.getState().buildProgressByProject[P1]).toBeUndefined();
   });
 });

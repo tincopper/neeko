@@ -11,8 +11,19 @@ import { mainSessionLabel } from '../../languages/sessionName';
 
 import { activeTargetId, createSessionLaunch, targetId } from './sessionLaunch';
 import { resetSessionRecord } from './sessionRecord';
-import { selectedSessionIdForProject } from './sessionSelectors';
-import { endedSessionRecord, isLiveSession, notifyError, patchSessionRecord } from './shared';
+import {
+  hasLiveSessionForConfig,
+  hasLiveSubmission,
+  isProjectLaunchBusy,
+  selectedSessionIdForProject,
+} from './sessionSelectors';
+import {
+  endedSessionRecord,
+  isLiveSession,
+  isTerminalSessionStatus,
+  notifyError,
+  patchSessionRecord,
+} from './shared';
 import type { DebugSessionSlice, DebugSliceCreator } from './types';
 
 export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, get) => {
@@ -24,6 +35,13 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     sessionsById: {},
     selectedSessionIdByProject: {},
     launchingProjects: {},
+    earlyTerminalSessionIds: {},
+    markSessionTerminatedEarly: (sessionId) => {
+      if (!sessionId || get().earlyTerminalSessionIds[sessionId]) return;
+      set({
+        earlyTerminalSessionIds: { ...get().earlyTerminalSessionIds, [sessionId]: true },
+      });
+    },
     selectSession,
     registerSession,
     sessionForId: (sessionId) => get().sessionsById[sessionId] ?? null,
@@ -40,7 +58,8 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     rerun: async (projectId, sessionId) => {
       const id = targetId(get(), projectId, sessionId);
       const intent = id ? get().sessionsById[id]?.lastLaunch : null;
-      if (!intent || intent.projectId !== projectId || get().launchingProjects[projectId]) return;
+      if (!intent || intent.projectId !== projectId || isProjectLaunchBusy(get(), projectId))
+        return;
       await intent.replay();
     },
     resetSession: (sessionId) => {
@@ -52,10 +71,9 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       });
     },
     start: async (projectId, currentFile) => {
-      if (get().launchingProjects[projectId]) return;
+      if (isProjectLaunchBusy(get(), projectId)) return;
       const workspaceRoot = activeWorkspaceRoot(projectId);
-      get().beginLaunch(projectId);
-      get().setLaunchingFor(projectId, true);
+      let prepared = false;
       try {
         const name = get().selectedConfigName;
         let config = get().configs.find((entry) => entry.name === name);
@@ -64,23 +82,35 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           config = get().configs.find((entry) => entry.name === get().selectedConfigName);
         }
         if (!config) throw new Error('No launch configuration or entry point found.');
-        const info = await launchSession(projectId, config, () =>
-          dapStartSession(projectId, workspaceRoot, config!.name, currentFile),
-        );
-        setIntent(info.sessionId, config);
+        // 重复提交校验：同 configName 已有 live 会话 → 拒绝，不动现有会话/日志。
+        if (hasLiveSessionForConfig(get(), projectId, config.name)) return;
+        get().beginLaunch(projectId);
+        prepared = true;
+        get().setLaunchingFor(projectId, true);
+        try {
+          const info = await launchSession(projectId, config, () =>
+            dapStartSession(projectId, workspaceRoot, config!.name, currentFile),
+          );
+          setIntent(info.sessionId, config);
+        } finally {
+          get().setLaunchingFor(projectId, false);
+        }
       } catch (error) {
+        if (!prepared) get().beginLaunch(projectId);
         const message = String(error).replace(/^Error:\s*/, '');
         get().pushLaunchConsole(projectId, 'err', message);
         get().failLaunch(projectId);
         set({ projectErrors: { ...get().projectErrors, [projectId]: message } });
         get().beginFlow(projectId, 'console');
         throw error;
-      } finally {
-        get().setLaunchingFor(projectId, false);
       }
     },
     startWithConfig: async (projectId, config, opts) => {
-      if (get().launchingProjects[projectId]) return null;
+      if (isProjectLaunchBusy(get(), projectId)) return null;
+      // 重复提交校验（启动前、任何状态变更之前）：同 configName 或同提交目标已有 live 会话
+      // → 拒绝本次提交，不覆盖上一轮会话与日志（一次运行只跑一次）。
+      if (hasLiveSessionForConfig(get(), projectId, config.name)) return null;
+      if (hasLiveSubmission(get(), projectId, opts?.submissionKey)) return null;
       const workspaceRoot = activeWorkspaceRoot(projectId);
       if (opts?.reset !== false) get().beginLaunch(projectId);
       get().setLaunchingFor(projectId, true);
@@ -90,6 +120,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           config,
           opts?.starter ?? (() => dapStartSessionConfig(projectId, workspaceRoot, config)),
           opts?.originSource,
+          opts?.submissionKey,
         );
         setIntent(info.sessionId, config, opts?.starter);
         return info;
@@ -97,8 +128,20 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         get().setLaunchingFor(projectId, false);
       }
     },
-    attachSession: (info, originSource) => {
-      registerSession(info, true, originSource);
+    deleteSession: (sessionId) => {
+      const record = get().sessionsById[sessionId];
+      if (!record || !isTerminalSessionStatus(record.info.status)) return;
+      const sessionsById = { ...get().sessionsById };
+      delete sessionsById[sessionId];
+      const selectedSessionIdByProject = { ...get().selectedSessionIdByProject };
+      const { projectId } = record.info;
+      if (selectedSessionIdByProject[projectId] === sessionId) {
+        selectedSessionIdByProject[projectId] = null;
+      }
+      set({ sessionsById, selectedSessionIdByProject });
+    },
+    attachSession: (info, originSource, submissionKey) => {
+      registerSession(info, true, originSource, 'beginFlow', submissionKey);
       if (info.status === 'stopped' || info.status === 'starting')
         void get().refreshStackAndVars(info.sessionId);
     },

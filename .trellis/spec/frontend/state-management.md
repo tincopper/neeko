@@ -3109,6 +3109,35 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
    运行中永远没有帧；切换会话时若 `frames.length === 0` 就用 `originSource` 合成一个
    **位置载体**（`SYNTHETIC_FRAME_ID = -1`）复用同一条 tab 生命周期。
    合成帧只回答"打开哪个文件"，**不得**写 `location` / `navigateGoal`（否则会伪造停点）。
+8. **历史保留，不覆盖上一轮**：`registerSession` 不再自动剔除同 `configName` 的旧终态记录
+   （历史供查看/手动删除）；`deleteSession(sessionId)` 只删除终态记录（live no-op），删除当前
+   选中项后把 `selectedSessionIdByProject[projectId]` 置 `null`，由 selector 回退到剩余最新会话。
+   重复执行靠提交校验在启动前拦截（见第 11 条），不是「最近一次覆盖上一次」。
+9. **启动忙判定单一来源** `isProjectLaunchBusy(state, projectId) = launchingProjects ||
+   buildProgressByProject`。`start` / `startWithConfig` / `rerun` / `startJavaDebug` /
+   `runNativeDebug` 全部复用它（构建期同样互斥，避免重复点击产生重复构建与会话）。
+   无头构建期间 `buildProgressByProject[projectId]` 驱动面板不确定进度条；构建成功后
+   `startWithConfig({ reset: false })` 保留 pending 构建日志，`completeLaunch` 将其并入会话 console。
+10. **Console 清理只清当前可见范围** `clearConsole(projectId, sessionId?)`：清
+    `projectDiagnostics[projectId]`、`pendingLaunchLinesByProject[projectId]` 与目标（缺省=选中）
+    会话的 `consoleLines`；**不动** `projectErrors`、其他项目与其他会话。
+11. **重复提交校验（一次运行只跑一次）**：
+    - 提交身份 `debugSubmissionKey(target, ctx)`（`project|test|lang|file|name` / `project|main|lang|file|line`）
+      随 `debugTarget` → 语言 `planDebug` → `startWithConfig` → `registerSession` 落到
+      `DebugSessionRecord.submissionKey`；
+    - 三道闸门：`debugTarget` 项目级 in-flight 集合（同步占位覆盖 preflight→构建→启动）+
+      `hasLiveSubmission`（同提交身份已有 live 会话）+ `hasLiveSessionForConfig`（同
+      `configName` 已有 live 会话，覆盖 TitleBar 等无 key 入口）；任一命中直接拒绝，**不触碰
+      现有会话/console/构建**（不覆盖上一轮）。
+    - `rerun` / Java replay 先停旧 live 会话再重新提交（否则会被当作重复请求拒绝）；
+      `deleteSession` 之外的旧终态记录保留。
+    - 会话建立前到达的终态事件（`session_status` terminated / `debug_event` terminated）记入
+      `earlyTerminalSessionIds` 墓碑；`registerSession` 消费墓碑落成 `terminated`，避免快速退出
+      的测试进程 UI 永远 Running（事件早于 invoke 响应到达时不再被丢弃）。
+    - `registerSession` 遇到「旧记录终态、新 info 为 live」的同 id 视为 sessionId 复用
+      （后端重启 / HMR），重建空 record 而不是合并旧 `consoleLines`。
+12. **Console Clear 按钮不占独立行**：按钮放在 Debug 面板标题栏（console 页签且有输出时显示），
+    `DebugConsolePane` 不再自带工具条行。
 
 ### 4. Validation & Error Matrix
 
@@ -3153,6 +3182,15 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
 | Rust Run 用文件所属 crate | 同上「workspace member 的 Run label 用该文件所属 crate」 |
 | 短名投影（含 `$` 嵌套类 / TS 文件段） | `shared/utils/__tests__/sessionLabel.test.ts` |
 | Console tab 短名 + 全名 title | `features/task/__tests__/TaskConsolePanel.tabs.test.tsx` |
+| 历史保留（不覆盖上一轮）与 `deleteSession` 仅终态 | `store/debug/__tests__/sessionSlice.test.ts`「session history dedupe and deletion」 |
+| 构建期忙判定 / 进度态 / `reset:false` 保留构建日志 | `exec/__tests__/nativeDebug.test.ts`「构建进度与互斥」 |
+| `clearConsole` 只清当前项目与选中会话 | `store/debug/__tests__/consoleSlice.test.ts`「consoleSlice clearConsole」 |
+| 下拉列表终态会话删除按钮（不触发选中） | `components/__tests__/DebugSessionBadge.test.tsx`「history deletion」 |
+| Console Clear 按钮与空态 / 启动进度条 | `components/__tests__/DebugPanel.test.tsx`「Console 清理与启动进度」 |
+| 调试双击单飞 / 串行重跑仍独立构建 | `hooks/__tests__/useRunActions.test.ts`「ignores a duplicate Debug click…」/「should_build_independently_on_repeated_clicks_without_reuse」 |
+| 同 configName / submissionKey 重复提交拒绝、结束后可重跑且保留旧历史 | `store/debug/__tests__/sessionSlice.test.ts`「rejects a duplicate launch…」/「rejects a duplicate submissionKey…」 |
+| 早期终态事件墓碑（register 前到达的 terminated 仍落终态） | `store/debug/__tests__/eventsSlice.test.ts`「early terminal tombstones」 |
+| sessionId 复用（终态→live）重建 record 不继承旧输出 | `store/debug/__tests__/sessionSlice.test.ts`「resets stale terminal record…」 |
 
 **变异验证**：上述每条都先验证过"撤销修复即红"。特别地，`stop()` 与 `clearError()` 的回归
 在修复前**没有任何用例覆盖** —— 现有 `DebugRunButton` 测试把 `stop` mock 成 `vi.fn()`，

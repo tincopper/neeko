@@ -92,3 +92,45 @@ describe('DebugSessionBadge session selector', () => {
     expect(screen.getByRole('option', { name: /ArrayTest#test1.*Stopped/ })).toBeInTheDocument();
   });
 });
+
+describe('DebugSessionBadge history deletion', () => {
+  const withHistory: DapSessionInfo[] = [
+    ...SESSIONS,
+    {
+      sessionId: 'dap-3',
+      projectId: 'p1',
+      projectPath: '/repo',
+      configName: 'Debug test: com.acme.ArrayTest#test2',
+      status: 'terminated',
+    },
+  ];
+
+  it('renders a remove button only for terminal sessions and deletes without selecting', () => {
+    const onDeleteSession = vi.fn();
+    const onSelectSession = vi.fn();
+    render(
+      <DebugSessionBadge
+        sessions={withHistory}
+        selectedSessionId="dap-1"
+        onSelectSession={onSelectSession}
+        onDeleteSession={onDeleteSession}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Debug session' }));
+    const removeButtons = screen.getAllByRole('button', { name: /Remove .* from history/ });
+    expect(removeButtons).toHaveLength(1);
+
+    fireEvent.click(removeButtons[0]);
+    expect(onDeleteSession).toHaveBeenCalledWith('dap-3');
+    expect(onSelectSession).not.toHaveBeenCalled();
+  });
+
+  it('hides remove buttons when no delete handler is provided', () => {
+    setup({ sessions: withHistory });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Debug session' }));
+    expect(
+      screen.queryByRole('button', { name: /Remove .* from history/ }),
+    ).not.toBeInTheDocument();
+  });
+});

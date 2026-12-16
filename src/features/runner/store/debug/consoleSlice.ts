@@ -2,6 +2,7 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import type { ConsoleLine } from '../../types';
 
+import { selectedSessionIdForProject } from './sessionSelectors';
 import { nextConsoleSeq } from './shared';
 import type { DebugConsoleSlice, DebugSliceCreator } from './types';
 
@@ -22,12 +23,49 @@ export const createConsoleSlice: DebugSliceCreator<DebugConsoleSlice> = (set, ge
   projectDiagnostics: {},
   projectErrors: {},
   pendingLaunchLinesByProject: {},
+  buildProgressByProject: {},
 
   beginLaunch: (projectId) =>
     set({
       pendingLaunchLinesByProject: { ...get().pendingLaunchLinesByProject, [projectId]: [] },
       projectDiagnostics: { ...get().projectDiagnostics, [projectId]: [] },
     }),
+
+  beginBuild: (projectId, label) =>
+    set({
+      buildProgressByProject: {
+        ...get().buildProgressByProject,
+        [projectId]: { label, startedAt: Date.now() },
+      },
+    }),
+
+  endBuild: (projectId) => {
+    const buildProgressByProject = { ...get().buildProgressByProject };
+    delete buildProgressByProject[projectId];
+    set({ buildProgressByProject });
+  },
+
+  clearConsole: (projectId, sessionId) => {
+    const state = get();
+    const targetSessionId =
+      sessionId === undefined ? selectedSessionIdForProject(state, projectId) : sessionId;
+    const pending = { ...state.pendingLaunchLinesByProject };
+    delete pending[projectId];
+    const diagnostics = { ...state.projectDiagnostics };
+    delete diagnostics[projectId];
+    const sessionsById = { ...state.sessionsById };
+    if (targetSessionId && sessionsById[targetSessionId]) {
+      sessionsById[targetSessionId] = {
+        ...sessionsById[targetSessionId],
+        consoleLines: [],
+      };
+    }
+    set({
+      projectDiagnostics: diagnostics,
+      pendingLaunchLinesByProject: pending,
+      sessionsById,
+    });
+  },
 
   pushLaunchConsole: (projectId, kind, text) =>
     set((state) => {

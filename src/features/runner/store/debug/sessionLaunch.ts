@@ -8,7 +8,7 @@ import { languageHooks } from '../languageHooks';
 
 import { createSessionRecord } from './sessionRecord';
 import { selectedSessionIdForProject } from './sessionSelectors';
-import { notifyError, patchSessionRecord } from './shared';
+import { isTerminalSessionStatus, notifyError, patchSessionRecord } from './shared';
 import type { DebugLaunchIntent, DebugSessionRecord, DebugStore } from './types';
 
 /** 目标 session：显式传入且存在则用它，否则回退到该项目当前选择。 */
@@ -88,32 +88,63 @@ export function createSessionLaunch(
     originSource?: string | null,
     /** 面板语义：新会话（启动 / attach）= `beginFlow`；回放既有会话（`loadConfigs` 回填）= `openPanel`（尊重否决位）。 */
     panelFlow: 'beginFlow' | 'openPanel' = 'beginFlow',
+    submissionKey?: string | null,
   ) => {
-    const existing = get().sessionsById[info.sessionId];
-    const record = existing
+    const state = get();
+    // 会话建立前已收到终态事件（快速退出的测试进程）：以墓碑为准落成终态，避免 UI 停在 Running。
+    const earlyTerminal = !!state.earlyTerminalSessionIds[info.sessionId];
+    const effectiveInfo: DapSessionInfo = earlyTerminal
       ? {
-          ...existing,
-          info: { ...existing.info, ...info },
-          ...(originSource ? { originSource } : {}),
+          ...info,
+          status: 'terminated',
+          statusMessage: info.statusMessage ?? 'Session terminated',
         }
-      : { ...createSessionRecord(info), ...(originSource ? { originSource } : {}) };
+      : info;
+    const existing = state.sessionsById[info.sessionId];
+    // 同 id 但上一份记录已终态、新 info 仍为 live（或命中早期终态墓碑）⇒ 后端重启 / HMR 的
+    // sessionId 复用：必须开新记录，不能把旧会话的 consoleLines / frames 合并进新会话。
+    const reusedId =
+      !!existing &&
+      isTerminalSessionStatus(existing.info.status) &&
+      (!isTerminalSessionStatus(effectiveInfo.status) || earlyTerminal);
+    const record =
+      existing && !reusedId
+        ? {
+            ...existing,
+            info: { ...existing.info, ...effectiveInfo },
+            submissionKey: submissionKey ?? existing.submissionKey,
+            ...(originSource ? { originSource } : {}),
+          }
+        : {
+            ...createSessionRecord(effectiveInfo),
+            submissionKey: submissionKey ?? null,
+            ...(originSource ? { originSource } : {}),
+          };
+    // 不自动删除同 configName 的旧终态会话：历史保留供查看/手动删除；
+    // 重复执行由提交校验（hasLiveSubmission / hasLiveSessionForConfig）在启动前拦截。
+    const earlyTerminalSessionIds = { ...state.earlyTerminalSessionIds };
+    if (earlyTerminal) delete earlyTerminalSessionIds[info.sessionId];
     set({
-      sessionsById: { ...get().sessionsById, [info.sessionId]: record },
+      sessionsById: { ...state.sessionsById, [info.sessionId]: record },
+      earlyTerminalSessionIds,
       ...(select
         ? {
             selectedSessionIdByProject: {
-              ...get().selectedSessionIdByProject,
-              [info.projectId]: info.sessionId,
+              ...state.selectedSessionIdByProject,
+              [effectiveInfo.projectId]: info.sessionId,
             },
           }
         : {}),
     });
+    if (earlyTerminal) {
+      get().pushSessionConsole(info.sessionId, 'sys', 'Session terminated');
+    }
     // 记到**会话所属项目**的槽位（后台项目的事件不得抢当前视图）：显式传 `info.projectId`，
     // 不是「当前 UI 的项目」。面板语义由调用方声明：只有新起点（用户刚发起调试 / attach）
     // 才能走 `beginFlow`；回填既有会话是回放，必须走 `openPanel`，否则会解除用户手动
     // 关闭面板时写下的否决位（切项目回来面板自动弹回）。
-    get()[panelFlow](info.projectId);
-    return record;
+    get()[panelFlow](effectiveInfo.projectId);
+    return earlyTerminal ? get().sessionsById[info.sessionId] : record;
   };
 
   /**
@@ -165,6 +196,7 @@ export function createSessionLaunch(
     config: LaunchConfig,
     starter: () => Promise<DapSessionInfo>,
     originSource?: string | null,
+    submissionKey?: string | null,
   ): Promise<DapSessionInfo> => {
     const languageHook = languageHooks()?.adapterHookFor(config.type) ?? null;
     const skipAdapterGate =
@@ -185,7 +217,7 @@ export function createSessionLaunch(
       get().pushLaunchConsole(projectId, 'sys', `preLaunchTask: ${config.preLaunchTask}`);
     get().pushLaunchConsole(projectId, 'sys', `Starting: ${config.name}…`);
     const info = await starter();
-    registerSession(info, true, originSource);
+    registerSession(info, true, originSource, 'beginFlow', submissionKey);
     get().completeLaunch(projectId, info.sessionId);
     get().pushSessionConsole(info.sessionId, 'sys', `Started: ${info.configName} (${info.status})`);
     if (info.status === 'stopped' || info.status === 'starting')
@@ -204,6 +236,11 @@ export function createSessionLaunch(
       projectId: get().sessionsById[sessionId]?.info.projectId ?? ('' as ProjectId),
       label: config.name,
       replay: async () => {
+        // 重跑 = 先停掉旧 live 会话，再重新提交；否则重复提交校验会把它当重复请求拒绝。
+        const previous = get().sessionsById[sessionId];
+        if (previous && !isTerminalSessionStatus(previous.info.status)) {
+          await get().stop(sessionId);
+        }
         await get().startWithConfig(
           get().sessionsById[sessionId]?.info.projectId ?? ('' as ProjectId),
           snapshot,
