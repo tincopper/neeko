@@ -130,6 +130,34 @@ export function pushWithCredentials(
   });
 }
 
+export function pushBranch(
+  workspace: WorkspaceSession,
+  branchName: string,
+  consoleRunId?: string | null,
+): Promise<PushOutcome> {
+  return invoke<PushOutcome>('push_branch', {
+    workspace,
+    branchName,
+    consoleRunId: consoleRunId ?? null,
+  });
+}
+
+export function pushBranchWithCredentials(
+  workspace: WorkspaceSession,
+  branchName: string,
+  username: string,
+  password: string,
+  consoleRunId?: string | null,
+): Promise<PushOutcome> {
+  return invoke<PushOutcome>('push_branch_with_credentials', {
+    workspace,
+    branchName,
+    username,
+    password,
+    consoleRunId: consoleRunId ?? null,
+  });
+}
+
 export function commitFiles(
   workspace: WorkspaceSession,
   filePaths: string[],
@@ -225,6 +253,14 @@ export function renameBranch(
   newName: string,
 ): Promise<void> {
   return invoke<void>('rename_branch', { workspace, oldName, newName });
+}
+
+export function mergeBranch(workspace: WorkspaceSession, branchRef: string): Promise<void> {
+  return invoke<void>('merge_branch', { workspace, branchRef });
+}
+
+export function rebaseBranch(workspace: WorkspaceSession, branchRef: string): Promise<void> {
+  return invoke<void>('rebase_branch', { workspace, branchRef });
 }
 
 export function createAndSwitchBranch(

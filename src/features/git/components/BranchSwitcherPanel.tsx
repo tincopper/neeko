@@ -8,7 +8,15 @@ import type { GitBranchRef } from '@/shared/types';
 import { branchRefKey, branchRefLabel, isCurrentBranch } from '@/shared/utils';
 import { Input } from '@/ui/Input';
 
-import { buildBranchContextMenuItems } from './branchContextMenuItems';
+import type { BranchMenuActionHandlers } from '../hooks/useBranchMenuActions';
+
+import { BranchActionDialogs, type BranchActionDialogState } from './BranchActionDialogs';
+import {
+  buildBranchContextMenuItems,
+  buildEffectiveBranchMenuActions,
+  type BranchDialogKind,
+  type BranchMenuActions,
+} from './branchContextMenuItems';
 import BranchSwitcherActions from './BranchSwitcherActions';
 
 export interface BranchSwitcherPanelProps {
@@ -21,6 +29,10 @@ export interface BranchSwitcherPanelProps {
   /** 不传 = 当前宿主无此能力（如状态栏无弹窗宿主）→ 底部动作栏不渲染，不摆死按钮。 */
   onNewBranch?: () => void;
   onNewWorktree?: () => void;
+  /** 直接执行面（Pull/Push/Merge/Rebase）；缺席字段对应项禁用。状态栏不注入 Pull/Push。 */
+  menuActions?: BranchMenuActions;
+  /** 对话框提交面；存在时面板本地生成「开对话框」回调，缺席时对话框类项禁用。 */
+  handlers?: BranchMenuActionHandlers;
   onClose: () => void;
 }
 
@@ -63,6 +75,8 @@ function BranchSwitcherPanel({
   onToggleFavorite,
   onNewBranch,
   onNewWorktree,
+  menuActions,
+  handlers,
   onClose,
 }: BranchSwitcherPanelProps) {
   const searchRef = useRef<HTMLInputElement>(null);
@@ -74,6 +88,7 @@ function BranchSwitcherPanel({
     x: number;
     y: number;
   } | null>(null);
+  const [dialog, setDialog] = useState<BranchActionDialogState | null>(null);
   const copyToClipboard = useCopyToClipboard();
 
   useEffect(() => {
@@ -207,6 +222,26 @@ function BranchSwitcherPanel({
     setContextMenu({ branch, x: e.clientX, y: e.clientY });
   }, []);
 
+  const openDialog = useCallback((kind: BranchDialogKind, branch: GitBranchRef) => {
+    setDialog({ kind, branch } as BranchActionDialogState);
+    setContextMenu(null);
+  }, []);
+
+  const closeDialog = useCallback(() => setDialog(null), []);
+
+  // 对话框类回调由面板本地生成（开 dialog 状态）；Merge/Rebase/Pull/Push 透传宿主面。
+  const effectiveActions = useMemo<BranchMenuActions>(
+    () =>
+      buildEffectiveBranchMenuActions({
+        hasHandlers: handlers !== undefined,
+        menuActions,
+        handlersMerge: handlers?.onMergeBranch,
+        handlersRebase: handlers?.onRebaseBranch,
+        openDialog,
+      }),
+    [handlers, menuActions, openDialog],
+  );
+
   // 右键菜单项是**数据**：构建规则收在纯函数里（可直测「哪些项禁用」），
   // 定位/夹紧/portal/Escape 收在 `shared/components/ContextMenu`。
   const contextMenuItems = useMemo(
@@ -218,9 +253,10 @@ function BranchSwitcherPanel({
             onCheckout,
             onClose,
             onCopyName: (name) => void copyToClipboard(name, 'branch name'),
+            actions: effectiveActions,
           })
         : [],
-    [contextMenu, currentBranch, onCheckout, onClose, copyToClipboard],
+    [contextMenu, currentBranch, onCheckout, onClose, copyToClipboard, effectiveActions],
   );
 
   const hasItems = totalItems > 0;
@@ -386,6 +422,11 @@ function BranchSwitcherPanel({
           position={{ x: contextMenu.x, y: contextMenu.y }}
           onClose={() => setContextMenu(null)}
         />
+      ) : null}
+
+      {/* 分支动作对话框（Radix portal，不受 popover 裁剪）；无 handlers 时不渲染。 */}
+      {handlers ? (
+        <BranchActionDialogs dialog={dialog} onClose={closeDialog} handlers={handlers} />
       ) : null}
     </div>
   );

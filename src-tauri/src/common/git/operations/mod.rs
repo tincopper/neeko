@@ -35,6 +35,7 @@ pub mod worktree;
 
 pub(crate) use support::has_head;
 pub(crate) use support::invalidate_caches;
+pub(crate) use support::normalize_branch_ref;
 pub(crate) use support::normalize_commit_hash;
 pub(crate) use support::resolve_head_hash;
 pub use support::resolve_worktree_path;

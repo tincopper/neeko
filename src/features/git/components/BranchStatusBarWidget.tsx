@@ -10,7 +10,9 @@ import { useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
 import type { GitBranchRef, GitInfo } from '@/shared/types';
 
 import { useBranchDisplay } from '../hooks/useBranchDisplay';
+import type { BranchMenuActionHandlers } from '../hooks/useBranchMenuActions';
 
+import type { BranchMenuActions } from './branchContextMenuItems';
 import BranchSwitcherPanel from './BranchSwitcherPanel';
 
 interface BranchStatusBarWidgetProps {
@@ -18,12 +20,18 @@ interface BranchStatusBarWidgetProps {
   onNewBranch?: () => void;
   onNewWorktree?: () => void;
   onCheckoutBranch: (branch: GitBranchRef) => void;
+  /** 分支菜单动作面（透传面板）；状态栏宿主不注入 Pull/Push ⇒ 两项禁用。 */
+  menuActions?: BranchMenuActions;
+  /** 分支菜单对话框提交面（透传面板）。 */
+  handlers?: BranchMenuActionHandlers;
 }
 
 function BranchStatusBarWidget({
   onNewBranch,
   onNewWorktree,
   onCheckoutBranch,
+  menuActions,
+  handlers,
 }: BranchStatusBarWidgetProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
@@ -141,6 +149,8 @@ function BranchStatusBarWidget({
                 }
               : undefined
           }
+          menuActions={menuActions}
+          handlers={handlers}
           onClose={() => setPanelOpen(false)}
         />
       </AnchoredPopover>

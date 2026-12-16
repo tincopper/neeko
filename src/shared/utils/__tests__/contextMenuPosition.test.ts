@@ -27,18 +27,20 @@ describe('computeContextMenuPosition', () => {
     ).toEqual({ left: 1200 - 220 - 4, top: 120 });
   });
 
-  it('flips above the pointer when overflowing bottom and space above fits', () => {
-    expect(
-      computeContextMenuPosition({
-        anchor: { x: 100, y: 700 },
-        size: { width: 220, height: 300 },
-        itemCount: 10,
-        viewport: VIEWPORT,
-      }),
-    ).toEqual({ left: 100, top: 400 });
+  it('clamps to the bottom margin on overflow, keeping the pointer inside the menu', () => {
+    const pos = computeContextMenuPosition({
+      anchor: { x: 100, y: 700 },
+      size: { width: 220, height: 300 },
+      itemCount: 10,
+      viewport: VIEWPORT,
+    });
+    // 底部溢出只上移溢出量：top = 800 - 300 - 4 = 496（不翻到光标上方）
+    expect(pos).toEqual({ left: 100, top: 800 - 300 - 4 });
+    expect(pos.top).toBeLessThanOrEqual(700);
+    expect(pos.top + 300).toBeGreaterThanOrEqual(700);
   });
 
-  it('clamps to the bottom margin when neither below nor above fits', () => {
+  it('clamps to the bottom margin when the menu nearly fills the viewport height', () => {
     expect(
       computeContextMenuPosition({
         anchor: { x: 100, y: 300 },
@@ -68,8 +70,10 @@ describe('computeContextMenuPosition', () => {
       viewport: { width: 1200, height: 800 },
     });
     expect(pos.left).toBe(100);
-    // 9 * 28 = 252 ⇒ 700 + 252 > 796 ⇒ 翻到光标上方 700 - 252 = 448
-    expect(pos.top).toBe(448);
+    // 9 * 28 = 252 ⇒ 700 + 252 > 796 ⇒ 夹紧到底边 800 - 252 - 4 = 544（不翻到光标上方）
+    expect(pos.top).toBe(800 - 252 - 4);
+    expect(pos.top).toBeLessThanOrEqual(700);
+    expect(pos.top + 252).toBeGreaterThanOrEqual(700);
   });
 
   it('never returns negative coordinates', () => {

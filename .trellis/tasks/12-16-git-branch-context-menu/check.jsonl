@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "核对新命令是否满足 Workspace 寻址与写后快照收口契约（§10/§12）"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "后端测试规范：tempdir 夹具（红线 13）、换行断言边界（红线 11）、变异验证要求"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试规范：builder 直测、hook renderHook、组件 mock invoke 策略"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "变异验证点清单的执行判据（design §6）"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "审查回调稳定性/memo 是否被内联对象击穿"}
+{"file": ".trellis/tasks/archive/2026-12/12-15-git-log-commit-context-menu/design.md", "reason": "与先例任务的模式一致性对照（builder/hook/dialog/runWrite）"}

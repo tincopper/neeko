@@ -112,6 +112,57 @@ describe('GitLogRefSidebar', () => {
     expect(props.onSelectRef).toHaveBeenCalledWith(TREE.locals[1]);
   });
 
+  it('right-clicking a local branch fires onBranchContextMenu with the converted ref and does not select it', () => {
+    const onBranchContextMenu = vi.fn();
+    const { props } = setup({ onBranchContextMenu });
+    fireEvent.click(screen.getByTestId('ref-group-locals'));
+    fireEvent.contextMenu(screen.getByTestId('ref-row-feature/x'), { clientX: 40, clientY: 50 });
+    expect(onBranchContextMenu).toHaveBeenCalledWith(
+      { kind: 'local', name: 'feature/x' },
+      { x: 40, y: 50 },
+    );
+    expect(props.onSelectRef).not.toHaveBeenCalled();
+  });
+
+  it('right-clicking a remote branch converts origin/<name> at the first slash', () => {
+    const onBranchContextMenu = vi.fn();
+    const { props } = setup({ onBranchContextMenu });
+    fireEvent.click(screen.getByTestId('ref-group-remotes'));
+    fireEvent.contextMenu(screen.getByTestId('ref-row-origin/main'), { clientX: 10, clientY: 20 });
+    expect(onBranchContextMenu).toHaveBeenCalledWith(
+      { kind: 'remote', remote: 'origin', name: 'main' },
+      { x: 10, y: 20 },
+    );
+    expect(props.onSelectRef).not.toHaveBeenCalled();
+  });
+
+  it('right-clicking a tag row fires no branch context menu', () => {
+    const onBranchContextMenu = vi.fn();
+    const { props } = setup({ onBranchContextMenu });
+    fireEvent.click(screen.getByTestId('ref-group-tags'));
+    fireEvent.contextMenu(screen.getByTestId('ref-row-v1.0.0'), { clientX: 10, clientY: 20 });
+    expect(onBranchContextMenu).not.toHaveBeenCalled();
+    expect(props.onSelectRef).not.toHaveBeenCalled();
+  });
+
+  it('right-clicking the HEAD row opens no branch menu and does not select head', () => {
+    const onBranchContextMenu = vi.fn();
+    const { props } = setup({ onBranchContextMenu });
+    fireEvent.contextMenu(screen.getByTestId('ref-row-head'), { clientX: 10, clientY: 20 });
+    expect(onBranchContextMenu).not.toHaveBeenCalled();
+    expect(props.onSelectHead).not.toHaveBeenCalled();
+    expect(props.onSelectRef).not.toHaveBeenCalled();
+  });
+
+  it('right-clicking a folder row opens no branch menu and does not select a ref', () => {
+    const onBranchContextMenu = vi.fn();
+    const { props } = setup({ onBranchContextMenu });
+    fireEvent.click(screen.getByTestId('ref-group-locals'));
+    fireEvent.contextMenu(screen.getByTestId('ref-folder-feature'), { clientX: 10, clientY: 20 });
+    expect(onBranchContextMenu).not.toHaveBeenCalled();
+    expect(props.onSelectRef).not.toHaveBeenCalled();
+  });
+
   it('highlights the clicked revision', () => {
     setup({ revision: 'v1.0.0' });
     fireEvent.click(screen.getByTestId('ref-group-tags'));

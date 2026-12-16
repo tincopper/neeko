@@ -149,6 +149,69 @@ describe('createProjectCommands (Local)', () => {
     });
   });
 
+  it('deleteBranch forwards force', async () => {
+    await commands.deleteBranch('feature/foo', true);
+    expect(mockInvoke).toHaveBeenCalledWith('delete_branch', {
+      ...payload(),
+      branchName: 'feature/foo',
+      force: true,
+    });
+  });
+
+  it('renameBranch should call rename_branch', async () => {
+    await commands.renameBranch('dev', 'develop');
+    expect(mockInvoke).toHaveBeenCalledWith('rename_branch', {
+      ...payload(),
+      oldName: 'dev',
+      newName: 'develop',
+    });
+  });
+
+  it('mergeBranch should call merge_branch with branchRef', async () => {
+    await commands.mergeBranch('origin/feature');
+    expect(mockInvoke).toHaveBeenCalledWith('merge_branch', {
+      ...payload(),
+      branchRef: 'origin/feature',
+    });
+  });
+
+  it('rebaseBranch should call rebase_branch with branchRef', async () => {
+    await commands.rebaseBranch('dev');
+    expect(mockInvoke).toHaveBeenCalledWith('rebase_branch', {
+      ...payload(),
+      branchRef: 'dev',
+    });
+  });
+
+  it('pushBranch should call push_branch with consoleRunId', async () => {
+    await commands.pushBranch('feature/foo', 'run-1');
+    expect(mockInvoke).toHaveBeenCalledWith('push_branch', {
+      ...payload(),
+      branchName: 'feature/foo',
+      consoleRunId: 'run-1',
+    });
+  });
+
+  it('pushBranch defaults consoleRunId to null', async () => {
+    await commands.pushBranch('feature/foo');
+    expect(mockInvoke).toHaveBeenCalledWith('push_branch', {
+      ...payload(),
+      branchName: 'feature/foo',
+      consoleRunId: null,
+    });
+  });
+
+  it('pushBranchWithCredentials should call push_branch_with_credentials', async () => {
+    await commands.pushBranchWithCredentials('feature/foo', 'user', 'pass', 'run-2');
+    expect(mockInvoke).toHaveBeenCalledWith('push_branch_with_credentials', {
+      ...payload(),
+      branchName: 'feature/foo',
+      username: 'user',
+      password: 'pass',
+      consoleRunId: 'run-2',
+    });
+  });
+
   it('getCommitLog should call get_commit_log', async () => {
     await commands.getCommitLog(10, 0);
     expect(mockInvoke).toHaveBeenCalledWith('get_commit_log', {

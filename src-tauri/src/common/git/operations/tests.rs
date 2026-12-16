@@ -1982,6 +1982,248 @@ async fn get_head_hash_is_none_on_unborn_repo() {
 }
 
 #[test]
+fn normalize_branch_ref_accepts_branch_names_and_remote_refs() {
+    assert_eq!(normalize_branch_ref("feat/x").expect("feat/x"), "feat/x");
+    assert_eq!(
+        normalize_branch_ref("origin/main").expect("origin/main"),
+        "origin/main"
+    );
+    assert_eq!(
+        normalize_branch_ref("  feature/login  ").expect("trimmed"),
+        "feature/login"
+    );
+}
+
+#[test]
+fn normalize_branch_ref_rejects_flags_and_invalid_input() {
+    for bad in ["", "   ", "-x", "--hard", "a b", "abc\ndef", "abc\u{0007}"] {
+        assert!(normalize_branch_ref(bad).is_err(), "must reject {bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn merge_branch_fast_forwards_head_to_target() {
+    let (dir, path) = init_repo().await;
+    let transport = ExecTarget::Local;
+    create_branch(&transport, &path, "feature-merge", None)
+        .await
+        .expect("create feature");
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "feature-merge".to_string(),
+        },
+    )
+    .await
+    .expect("checkout feature");
+    std::fs::write(dir.path().join("feature.txt"), "feature\n").expect("write feature file");
+    assert_eq!(git_local(&path, &["add", "-A"]).await.exit_code, 0);
+    assert_eq!(
+        git_local(&path, &["commit", "-qm", "feature commit"])
+            .await
+            .exit_code,
+        0
+    );
+    let feature_tip = head_hash_of(&path).await;
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "main".to_string(),
+        },
+    )
+    .await
+    .expect("checkout main");
+
+    merge_branch(&transport, &path, "feature-merge")
+        .await
+        .expect("merge feature into main");
+
+    assert_eq!(
+        head_hash_of(&path).await,
+        feature_tip,
+        "fast-forward merge must move HEAD to the target tip"
+    );
+}
+
+#[tokio::test]
+async fn merge_branch_conflict_returns_err_and_leaves_merging_state() {
+    let (dir, path) = init_repo().await;
+    let transport = ExecTarget::Local;
+    create_branch(&transport, &path, "feature-conflict", None)
+        .await
+        .expect("create feature");
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "feature-conflict".to_string(),
+        },
+    )
+    .await
+    .expect("checkout feature");
+    std::fs::write(dir.path().join("base.txt"), "feature\n").expect("edit base on feature");
+    assert_eq!(git_local(&path, &["add", "-A"]).await.exit_code, 0);
+    assert_eq!(
+        git_local(&path, &["commit", "-qm", "feature change"])
+            .await
+            .exit_code,
+        0
+    );
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "main".to_string(),
+        },
+    )
+    .await
+    .expect("checkout main");
+    std::fs::write(dir.path().join("base.txt"), "main\n").expect("edit base on main");
+    assert_eq!(git_local(&path, &["add", "-A"]).await.exit_code, 0);
+    assert_eq!(
+        git_local(&path, &["commit", "-qm", "main change"])
+            .await
+            .exit_code,
+        0
+    );
+
+    let result = merge_branch(&transport, &path, "feature-conflict").await;
+    assert!(result.is_err(), "conflicting merge must surface Err");
+    assert!(
+        dir.path().join(".git/MERGE_HEAD").exists(),
+        "conflicting merge must leave the repo in merging state (MERGE_HEAD)"
+    );
+    let unmerged = git_local(&path, &["ls-files", "-u"]).await;
+    assert_eq!(unmerged.exit_code, 0);
+    assert!(
+        !unmerged.stdout.is_empty(),
+        "conflicting merge must leave unmerged index entries"
+    );
+}
+
+#[tokio::test]
+async fn rebase_branch_replays_current_branch_onto_target() {
+    let (dir, path) = init_repo().await;
+    let transport = ExecTarget::Local;
+    // feature 携带一个独立文件提交；main 随后推进另一个文件。rebase 后 feature 提交应被重写到 main 之上。
+    create_branch(&transport, &path, "feature-rebase", None)
+        .await
+        .expect("create feature");
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "feature-rebase".to_string(),
+        },
+    )
+    .await
+    .expect("checkout feature");
+    std::fs::write(dir.path().join("feature.txt"), "feature\n").expect("write feature file");
+    assert_eq!(git_local(&path, &["add", "-A"]).await.exit_code, 0);
+    assert_eq!(
+        git_local(&path, &["commit", "-qm", "feature commit"])
+            .await
+            .exit_code,
+        0
+    );
+    let original_feature_tip = head_hash_of(&path).await;
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "main".to_string(),
+        },
+    )
+    .await
+    .expect("checkout main");
+    std::fs::write(dir.path().join("main.txt"), "main\n").expect("write main file");
+    assert_eq!(git_local(&path, &["add", "-A"]).await.exit_code, 0);
+    assert_eq!(
+        git_local(&path, &["commit", "-qm", "main commit"])
+            .await
+            .exit_code,
+        0
+    );
+    let main_tip = head_hash_of(&path).await;
+    checkout_branch(
+        &transport,
+        &path,
+        &GitBranchRef::Local {
+            name: "feature-rebase".to_string(),
+        },
+    )
+    .await
+    .expect("checkout feature again");
+
+    rebase_branch(&transport, &path, "main")
+        .await
+        .expect("rebase feature onto main");
+
+    let ancestor = git_local(&path, &["merge-base", "--is-ancestor", &main_tip, "HEAD"]).await;
+    assert_eq!(
+        ancestor.exit_code, 0,
+        "rebased HEAD must descend from the target tip"
+    );
+    let old = git_local(
+        &path,
+        &["merge-base", "--is-ancestor", &original_feature_tip, "HEAD"],
+    )
+    .await;
+    assert_ne!(
+        old.exit_code, 0,
+        "pre-rebase commit must have been rewritten away"
+    );
+}
+
+#[tokio::test]
+async fn push_branch_pushes_non_current_branch_to_bare_remote() {
+    let (_dir, path) = init_repo().await;
+    let remote_dir = tempdir().expect("remote tempdir");
+    let remote = remote_dir.path().to_string_lossy().to_string();
+    assert_eq!(
+        git_local(&remote, &["init", "--bare", "-q", "-b", "main"])
+            .await
+            .exit_code,
+        0,
+        "bare init failed"
+    );
+    assert_eq!(
+        git_local(&path, &["remote", "add", "origin", &remote])
+            .await
+            .exit_code,
+        0,
+        "remote add failed"
+    );
+    let transport = ExecTarget::Local;
+    create_branch(&transport, &path, "feature-push", None)
+        .await
+        .expect("create feature");
+    let feature_tip = {
+        let out = git_local(&path, &["rev-parse", "feature-push"]).await;
+        assert_eq!(out.exit_code, 0);
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+
+    let outcome = push_branch(&transport, &path, "feature-push", GitRunHooks::none())
+        .await
+        .expect("push non-current branch");
+    assert!(
+        matches!(outcome, crate::common::git::types::PushOutcome::Success {}),
+        "push_branch must succeed, got {outcome:?}"
+    );
+
+    let out = git_local(&remote, &["rev-parse", "refs/heads/feature-push"]).await;
+    assert_eq!(out.exit_code, 0, "bare remote must contain the pushed ref");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        feature_tip,
+        "bare ref must point at the local branch tip"
+    );
+}
+
+#[test]
 fn reset_mode_serializes_lowercase_for_the_frontend_union() {
     use crate::common::types::ResetMode;
     for (mode, expected) in [

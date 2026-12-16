@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/git-domain.md", "reason": "Git 写操作契约唯一事实源：Workspace 身份寻址（§12）、写后 wait_status_fresh 收口（§10）、冲突决议的 merge/rebase 语义边界"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "命令层极薄约定（红线 6）与新增命令的注册/调度形态"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "useBranchMenuActions 的 hook 形态与 runWrite 编排约定（仿 useCommitContextMenu）"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "BranchActionDialogs 与面板改动的组件规范（memo/useCallback 稳定回调）"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "gitApi 单一 invoke 面与 ProjectCommands 委托约定"}
+{"file": ".trellis/spec/frontend/interaction-patterns.md", "reason": "右键菜单走共享 ContextMenu、对话框触发时机等交互约定"}
+{"file": ".trellis/tasks/archive/2026-12/12-15-git-log-commit-context-menu/design.md", "reason": "同栈先例任务设计：纯函数 builder + 共享 hook + 对话框 + runWrite 模式的已落地形态"}

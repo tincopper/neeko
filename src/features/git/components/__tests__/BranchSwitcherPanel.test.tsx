@@ -231,10 +231,10 @@ describe('BranchSwitcherPanel', () => {
     const onClose = vi.fn();
     renderPanel({ onCheckout, onClose });
     fireEvent.contextMenu(screen.getByText('dev'));
-    expect(screen.getByText('Checkout')).toBeInTheDocument();
-    expect(screen.getByText('Delete')).toBeInTheDocument();
-    expect(screen.getByText('Copy Name')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Checkout'));
+    expect(screen.getByText('Check Out')).toBeInTheDocument();
+    expect(screen.getByText('Delete Branch')).toBeInTheDocument();
+    expect(screen.getByText('Copy Branch Name')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Check Out'));
     expect(onCheckout).toHaveBeenCalledWith(DEV);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -242,17 +242,17 @@ describe('BranchSwitcherPanel', () => {
   it('右键菜单 Escape 关闭', () => {
     renderPanel();
     fireEvent.contextMenu(screen.getByText('dev'));
-    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    expect(screen.getByText('Check Out')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
-    expect(screen.queryByText('Checkout')).not.toBeInTheDocument();
+    expect(screen.queryByText('Check Out')).not.toBeInTheDocument();
   });
 
   it('右键非当前分支', () => {
     const onCheckout = vi.fn();
     renderPanel({ onCheckout });
     fireEvent.contextMenu(screen.getByText('main'));
-    expect(screen.getByText('Checkout')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Checkout'));
+    expect(screen.getByText('Check Out')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Check Out'));
     expect(onCheckout).not.toHaveBeenCalled();
   });
 
@@ -260,7 +260,7 @@ describe('BranchSwitcherPanel', () => {
     pluginWriteText.mockResolvedValue(undefined);
     renderPanel();
     fireEvent.contextMenu(screen.getByText('dev'));
-    fireEvent.click(screen.getByText('Copy Name'));
+    fireEvent.click(screen.getByText('Copy Branch Name'));
     expect(pluginWriteText).toHaveBeenCalledWith('dev');
   });
 
@@ -307,7 +307,7 @@ describe('右键菜单契约', () => {
     setViewportHeight(768);
   });
 
-  it('列表底部右键时菜单向上夹紧，而不是继续往下长', () => {
+  it('列表底部右键时菜单只上移溢出量夹紧到视口底边（不翻到光标上方）', () => {
     setViewportHeight(800);
     renderPanel();
     fireEvent.contextMenu(screen.getByText('origin/feature-b'), {
@@ -316,7 +316,7 @@ describe('右键菜单契约', () => {
     });
 
     const top = Number.parseFloat(getComputedStyle(menuNode()).top);
-    // 指针在 700：菜单高度放不下 ⇒ 必须被推到指针之上，且不越过视口顶。
+    // 指针在 700：放不下时仅上移溢出量（top = vh - height - margin < 700），指针仍在菜单纵向范围内，且不越过视口顶。
     expect(top).toBeLessThan(700);
     expect(top).toBeGreaterThanOrEqual(4);
     // 极端情况（菜单高于视口）由 max-height + 滚动兜住，而不是溢出。
@@ -343,24 +343,112 @@ describe('右键菜单契约', () => {
       .filter((item) => item.getAttribute('aria-disabled') === 'true')
       .map((item) => item.textContent);
     expect(disabled).toEqual([
-      'Compare with Current',
-      'Merge into Current',
-      'Rebase onto Current',
-      'Delete',
+      'Check Out in New Worktree',
+      'New Branch from This Branch...',
+      'Compare with Current Branch',
+      'Pull',
+      'Push',
+      'Merge into Current Branch',
+      'Rebase Current Branch onto This Branch',
+      'Rename Branch...',
+      'Delete Branch',
     ]);
+    expect(screen.getByText('Check Out')).toBeInTheDocument();
+    expect(screen.getByText('Copy Branch Name')).toBeInTheDocument();
   });
 
   it('Escape 先关菜单、面板仍在；再 Escape 才关面板', () => {
     const onClose = vi.fn();
     renderPanel({ onClose });
     fireEvent.contextMenu(screen.getByText('dev'));
-    expect(screen.getByText('Checkout')).toBeInTheDocument();
+    expect(screen.getByText('Check Out')).toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
-    expect(screen.queryByText('Checkout')).not.toBeInTheDocument();
+    expect(screen.queryByText('Check Out')).not.toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('分支菜单动作接线（menuActions / handlers）', () => {
+  function makeHandlers() {
+    return {
+      submitNewBranchFrom: vi.fn().mockResolvedValue(true),
+      submitRename: vi.fn().mockResolvedValue(true),
+      submitDelete: vi.fn().mockResolvedValue('ok' as const),
+      submitCheckoutInNewWorktree: vi.fn().mockResolvedValue(true),
+      onMergeBranch: vi.fn(),
+      onRebaseBranch: vi.fn(),
+    };
+  }
+
+  it('无 menuActions/handlers 时仅 Check Out 与 Copy 可用（其余禁用）', () => {
+    renderPanel();
+    fireEvent.contextMenu(screen.getByText('dev'));
+    const disabled = screen
+      .getAllByRole('menuitem')
+      .filter((item) => item.getAttribute('aria-disabled') === 'true')
+      .map((item) => item.textContent);
+    expect(disabled).toContain('Pull');
+    expect(disabled).toContain('Push');
+    expect(disabled).toContain('Merge into Current Branch');
+    expect(disabled).not.toContain('Check Out');
+    expect(disabled).not.toContain('Copy Branch Name');
+  });
+
+  it('点击 Merge 调用 handlers.onMergeBranch', () => {
+    const handlers = makeHandlers();
+    renderPanel({ handlers });
+    fireEvent.contextMenu(screen.getByText('dev'));
+    fireEvent.click(screen.getByText('Merge into Current Branch'));
+    expect(handlers.onMergeBranch).toHaveBeenCalledWith(DEV);
+  });
+
+  it('点击 Rename Branch... 打开预填对话框并可提交', async () => {
+    const handlers = makeHandlers();
+    renderPanel({ handlers });
+    fireEvent.contextMenu(screen.getByText('dev'));
+    fireEvent.click(screen.getByText('Rename Branch...'));
+    const input = await screen.findByLabelText('New branch name');
+    expect(input).toHaveValue('dev');
+    fireEvent.change(input, { target: { value: 'develop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Branch' }));
+    await vi.waitFor(() => expect(handlers.submitRename).toHaveBeenCalledWith(DEV, 'develop'));
+  });
+
+  it('点击 Delete Branch 打开确认框', async () => {
+    const handlers = makeHandlers();
+    renderPanel({ handlers });
+    fireEvent.contextMenu(screen.getByText('dev'));
+    fireEvent.click(screen.getByText('Delete Branch'));
+    expect(await screen.findByText(/Delete branch/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await vi.waitFor(() => expect(handlers.submitDelete).toHaveBeenCalledWith(DEV, false));
+  });
+
+  it('menuActions 注入 pull/push 时当前分支行 Pull/Push 可用并触发回调', () => {
+    const onPullCurrent = vi.fn();
+    const onPushBranch = vi.fn();
+    const handlers = makeHandlers();
+    renderPanel({ handlers, menuActions: { onPullCurrent, onPushBranch } });
+    fireEvent.contextMenu(screen.getByText('main'));
+    fireEvent.click(screen.getByText('Pull'));
+    expect(onPullCurrent).toHaveBeenCalledTimes(1);
+  });
+
+  it('状态栏形态（有 handlers、无 pull/push）Pull/Push 禁用', () => {
+    const handlers = makeHandlers();
+    renderPanel({ handlers });
+    fireEvent.contextMenu(screen.getByText('main'));
+    const disabled = screen
+      .getAllByRole('menuitem')
+      .filter((item) => item.getAttribute('aria-disabled') === 'true')
+      .map((item) => item.textContent);
+    expect(disabled).toContain('Pull');
+    expect(disabled).toContain('Push');
+    // 当前分支的 Rename / Push-by-host... Push 无 host 回调禁用，但 Rename 可用
+    expect(disabled).not.toContain('Rename Branch...');
   });
 });

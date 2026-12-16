@@ -8,13 +8,14 @@
  * 现在读写两侧共用 `WorkspaceSession.of(projectId, (worktreePath) ?? null).key`：主仓与 linked worktree 各显示
  * **自己那个单元**的待推送数 —— 这正是 ahead/behind 作为 per 工作树 事实的落地点。
  */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
 
 import BranchStatusBarWidget from '../BranchStatusBarWidget';
 
@@ -103,5 +104,57 @@ describe('BranchStatusBarWidget — ahead/behind 按Workspace读取', () => {
     render(<BranchStatusBarWidget {...ACTIONS} />);
 
     expect(screen.getByTitle('Current branch: main')).toBeInTheDocument();
+  });
+});
+
+describe('BranchStatusBarWidget — 分支菜单（状态栏宿主：无 Pull/Push）', () => {
+  function seedWithBranches() {
+    useProjectStore.setState({
+      activeProjectId: 'p1',
+      activeProject: {
+        id: 'p1',
+        git_info: {
+          current_branch: 'main',
+          branches: [
+            { kind: 'local', name: 'main' },
+            { kind: 'local', name: 'dev' },
+          ],
+          worktrees: [],
+          git_provider: '',
+        },
+      } as never,
+    });
+    useWorkspaceStore.setState({ byProject: {} });
+  }
+
+  it('handlers 在场但无 pull/push 回调时，Pull/Push 禁用、Merge 可用', async () => {
+    seedWithBranches();
+    const handlers = {
+      submitNewBranchFrom: vi.fn().mockResolvedValue(true),
+      submitRename: vi.fn().mockResolvedValue(true),
+      submitDelete: vi.fn().mockResolvedValue('ok' as const),
+      submitCheckoutInNewWorktree: vi.fn().mockResolvedValue(true),
+      onMergeBranch: vi.fn(),
+      onRebaseBranch: vi.fn(),
+    };
+    render(
+      <BranchStatusBarWidget
+        {...ACTIONS}
+        handlers={handlers}
+        menuActions={{
+          onMergeBranch: handlers.onMergeBranch,
+          onRebaseBranch: handlers.onRebaseBranch,
+        }}
+      />,
+      { wrapper: createAppProviderWrapper() },
+    );
+    fireEvent.click(screen.getByTitle('Current branch: main'));
+    fireEvent.contextMenu(await screen.findByText('dev'));
+    const disabled = (await screen.findAllByRole('menuitem'))
+      .filter((item) => item.getAttribute('aria-disabled') === 'true')
+      .map((item) => item.textContent);
+    expect(disabled).toContain('Pull');
+    expect(disabled).toContain('Push');
+    expect(disabled).not.toContain('Merge into Current Branch');
   });
 });

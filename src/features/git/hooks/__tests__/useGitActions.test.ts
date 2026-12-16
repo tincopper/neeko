@@ -474,3 +474,66 @@ describe('useGitActions — Git Console 接线', () => {
     expect(onShowToast).not.toHaveBeenCalled();
   });
 });
+
+describe('useGitActions — handlePushBranch（右键 Push）', () => {
+  it('非当前分支走 pushBranch(branchName, runId)，不走普通 push', async () => {
+    const commands = {
+      push: vi.fn().mockResolvedValue({ Success: {} }),
+      pushBranch: vi.fn().mockResolvedValue({ Success: {} }),
+    } as unknown as ProjectCommands;
+    const { result, onRefreshGit } = setup({ commands, currentBranch: 'main' });
+
+    await act(async () => {
+      await result.current.handlePushBranch({ kind: 'local', name: 'dev' });
+    });
+
+    expect(commands.pushBranch).toHaveBeenCalledWith('dev', gitConsoleSessionId(REPO_PATH));
+    expect(commands.push).not.toHaveBeenCalled();
+    expect(onRefreshGit).toHaveBeenCalled();
+  });
+
+  it('当前分支走既有普通 push，不走 pushBranch', async () => {
+    const commands = {
+      push: vi.fn().mockResolvedValue({ Success: {} }),
+      pushBranch: vi.fn().mockResolvedValue({ Success: {} }),
+    } as unknown as ProjectCommands;
+    const { result } = setup({ commands, currentBranch: 'main' });
+
+    await act(async () => {
+      await result.current.handlePushBranch({ kind: 'local', name: 'main' });
+    });
+
+    expect(commands.push).toHaveBeenCalledWith(false, gitConsoleSessionId(REPO_PATH));
+    expect(commands.pushBranch).not.toHaveBeenCalled();
+  });
+
+  it('pushBranch 遇 AuthRequired 打开凭据对话框并保留 branchName，提交走 pushBranchWithCredentials', async () => {
+    const commands = {
+      pushBranch: vi.fn().mockResolvedValue({
+        AuthRequired: { remote_url: 'https://x/y.git', username_hint: 'alice', ssh: false },
+      }),
+      pushBranchWithCredentials: vi.fn().mockResolvedValue({ Success: {} }),
+      pushWithCredentials: vi.fn().mockResolvedValue({ Success: {} }),
+    } as unknown as ProjectCommands;
+    const { result } = setup({ commands, currentBranch: 'main' });
+
+    await act(async () => {
+      await result.current.handlePushBranch({ kind: 'local', name: 'dev' });
+    });
+
+    expect(result.current.credentialDialog.open).toBe(true);
+    expect(result.current.credentialDialog.branchName).toBe('dev');
+
+    await act(async () => {
+      await result.current.handleCredentialSubmit('alice', 'secret');
+    });
+
+    expect(commands.pushBranchWithCredentials).toHaveBeenCalledWith(
+      'dev',
+      'alice',
+      'secret',
+      gitConsoleSessionId(REPO_PATH),
+    );
+    expect(commands.pushWithCredentials).not.toHaveBeenCalled();
+  });
+});

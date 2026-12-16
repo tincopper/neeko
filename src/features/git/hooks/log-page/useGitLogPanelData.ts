@@ -10,6 +10,7 @@ import type { ProjectCommands } from '@/shared/types/activeProject';
 import { WorkspaceSession, type ProjectId, type WorkspaceKey } from '@/shared/utils/workspaceRef';
 
 import { useCommitDetail } from '../../components/gitlog/useCommitDetail';
+import { useBranchContextMenu } from '../useBranchContextMenu';
 import { useCommitContextMenu } from '../useCommitContextMenu';
 
 import { useCommitBranches } from './useCommitBranches';
@@ -168,6 +169,14 @@ export function useGitLogPanelData({
     onRefresh: handleRefresh,
     onSelectCommit: handleSelectCommit,
   });
+  // Ref-tree branch-row right-click: same builder/write orchestration as the
+  // branch switcher, without push/pull (no credential/console host here).
+  const branchMenu = useBranchContextMenu({
+    commands,
+    projectId,
+    currentBranch: refTree.tree?.current_branch ?? '',
+    onRefresh: handleRefresh,
+  });
   const toggleFilesCollapsed = useCallback(() => setFilesCollapsed((v) => !v), []);
   const toggleSidebar = useCallback(() => {
     const panel = sidebarPanelRef.current;
@@ -237,6 +246,7 @@ export function useGitLogPanelData({
     handleSelectHead,
     handleRefresh,
     commitMenu,
+    branchMenu,
     toggleFilesCollapsed,
     toggleSidebar,
     openPaths,

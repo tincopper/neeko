@@ -1,6 +1,6 @@
 /** Pure tree building / filtering for the Git log panel ref sidebar. */
 
-import type { GitRefEntry } from '@/features/git/types';
+import type { GitBranchRef, GitRefEntry } from '@/features/git/types';
 
 export interface RefTreeFolderNode {
   kind: 'folder';
@@ -100,6 +100,31 @@ export function filterRefTree(nodes: RefTreeNode[], query: string): RefTreeNode[
     if (children.length > 0) out.push({ ...node, children });
   }
   return out;
+}
+
+/**
+ * Convert a ref-tree entry to the structured branch ref consumed by the
+ * branch context menu. Local names map directly; remote names split at the
+ * first `/` (`origin/feature/login` → remote `origin`, name `feature/login`).
+ * Tags have no branch-menu equivalent and slash-less remotes cannot be split,
+ * so both return `null` (no menu).
+ */
+export function branchRefFromRefEntry(entry: GitRefEntry): GitBranchRef | null {
+  switch (entry.kind) {
+    case 'local':
+      return { kind: 'local', name: entry.name };
+    case 'remote': {
+      const slash = entry.name.indexOf('/');
+      if (slash <= 0 || slash === entry.name.length - 1) return null;
+      return {
+        kind: 'remote',
+        remote: entry.name.slice(0, slash),
+        name: entry.name.slice(slash + 1),
+      };
+    }
+    default:
+      return null;
+  }
 }
 
 /** Count branches (leaves) in the local tree, ignoring folder nodes. */

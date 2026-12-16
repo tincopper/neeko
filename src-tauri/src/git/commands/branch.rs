@@ -82,6 +82,39 @@ pub async fn create_and_switch_branch(
     Ok(())
 }
 
+/// Merge a branch/ref into the current branch.
+#[tauri::command]
+pub async fn merge_branch(
+    workspace: WorkspaceSession,
+    branch_ref: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<(), AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    let result = operations::merge_branch(&t, repo.root(), &branch_ref)
+        .await
+        .map_err(AppError::from);
+    // 无条件收口（§10）：合并冲突时仓库留在 merging 进行态，必须让快照先
+    // 收敛到冲突态，前端收到错误后读到的才是真实状态。
+    crate::git::services::status::wait_status_fresh(&state, &repo).await;
+    result
+}
+
+/// Rebase the current branch onto a branch/ref.
+#[tauri::command]
+pub async fn rebase_branch(
+    workspace: WorkspaceSession,
+    branch_ref: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<(), AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    let result = operations::rebase_branch(&t, repo.root(), &branch_ref)
+        .await
+        .map_err(AppError::from);
+    // 同 merge_branch：rebase 冲突时仓库留在 rebase 进行态，先收口再上抛（§10）。
+    crate::git::services::status::wait_status_fresh(&state, &repo).await;
+    result
+}
+
 /// Checkout a commit in detached HEAD state.
 #[tauri::command]
 pub async fn checkout_detached(

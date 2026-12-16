@@ -507,7 +507,9 @@ watcher**——不主动通知，快照停留在写前状态，读接口把陈�
 `stash_apply` / `stash_pop`、`pull*` 同样要收口；命令只接受 `project_id` 时走
 `wait_main_status_fresh`（被写入的单元必然是主仓单元），已带 `worktree_path` 的命令直接戳解析出的
 那个 `WorkspaceRef`。**不**收口的操作必须进护栏的显式台账并写清理由（`push` / `fetch` 只动 remote-tracking、
-`create_branch` / `delete_branch` 不触碰 HEAD 与工作树、`create_tag` 不进 status、`stash_drop` 不改工作树）。
+`create_branch` / `delete_branch` 不触碰 HEAD 与工作树、`create_tag` 不进 status、`stash_drop` 不改工作树）。`push_branch` / `push_branch_with_credentials` 同 `push` 只上传对象、本地 HEAD/index/workdir 不变，进同一显式台账（`NO_STATUS_IMPACT_OPERATIONS`），不收口。
+
+**merge/rebase 分支操作例外（2026-12-16 分支右键菜单）**：`merge_branch` / `rebase_branch` 改变 HEAD/index/工作区，但失败（冲突）时同样必须先 `wait_status_fresh` 再上抛错误——与「成功后收口」不同，冲突时仓库处于 merge/rebase 进行态，快照必须先收敛到冲突态前端才能呈现冲突文件（先报错后收口会让用户看到写前快照）。命令层形态：`let result = operations::…().await; wait_status_fresh(…).await; result.map_err(AppError::from)`。
 
 **单元生命周期**：`remove_worktree` / `rename_worktree` 除收口外还必须 `release_workspace`
 （释放该单元的挂载）。目录已不存在却留着挂载 = 线程与句柄白占 + 一份永不更新的快照继续被当权威

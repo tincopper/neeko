@@ -99,6 +99,23 @@ pub async fn push(
         .map_err(AppError::from)
 }
 
+/// Push a specific (possibly non-current) branch to remote.
+#[tauri::command]
+pub async fn push_branch(
+    workspace: WorkspaceSession,
+    branch_name: String,
+    console_run_id: Option<String>,
+    state: State<'_, AppStateWrapper>,
+    app_handle: AppHandle,
+) -> Result<PushOutcome, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    let repo_path = repo.root();
+    let (hooks, _slot) = begin_git_run(&state, &repo, &app_handle, console_run_id.as_deref())?;
+    operations::push_branch(&t, repo_path, &branch_name, hooks)
+        .await
+        .map_err(AppError::from)
+}
+
 /// Fetch from remote with authentication.
 #[tauri::command]
 pub async fn fetch_with_credentials(
@@ -136,6 +153,33 @@ pub async fn pull_with_credentials(
     // pull 会改写工作树/HEAD ⇒ 被拉取的那个单元必须同步收口。
     crate::git::services::status::wait_status_fresh(&state, &repo).await;
     Ok(outcome)
+}
+
+/// Push a specific branch to remote with authentication.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // 参数构成 invoke 契约（分组会改变前端 payload 形状）
+pub async fn push_branch_with_credentials(
+    workspace: WorkspaceSession,
+    branch_name: String,
+    username: String,
+    password: String,
+    console_run_id: Option<String>,
+    state: State<'_, AppStateWrapper>,
+    app_handle: AppHandle,
+) -> Result<PushOutcome, AppError> {
+    let (t, repo) = state.resolve_workspace_target(&workspace).await?;
+    let repo_path = repo.root();
+    let (hooks, _slot) = begin_git_run(&state, &repo, &app_handle, console_run_id.as_deref())?;
+    operations::push_branch_with_credentials(
+        &t,
+        repo_path,
+        &branch_name,
+        &username,
+        &password,
+        hooks,
+    )
+    .await
+    .map_err(AppError::from)
 }
 
 /// Push to remote with authentication.

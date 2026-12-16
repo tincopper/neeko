@@ -14,6 +14,7 @@ import {
   SIDEBAR_PANEL_ID,
   useGitLogPanelData,
 } from '../../hooks/log-page/useGitLogPanelData';
+import { BranchContextMenuHost } from '../BranchContextMenuHost';
 import { CommitContextMenuHost } from '../commit-menu/CommitContextMenuHost';
 
 import { CommitDetailPane } from './CommitDetailPane';
@@ -79,6 +80,7 @@ export default function GitLogPanel(props: GitLogPanelProps) {
     handleSelectHead,
     handleRefresh,
     commitMenu,
+    branchMenu,
     toggleFilesCollapsed,
     toggleSidebar,
     openPaths,
@@ -136,6 +138,7 @@ export default function GitLogPanel(props: GitLogPanelProps) {
                     aheadBehind={aheadBehind}
                     onSelectRef={handleSelectRef}
                     onSelectHead={handleSelectHead}
+                    onBranchContextMenu={branchMenu.openMenu}
                   />
                 </div>
               </ResizablePanel>
@@ -225,6 +228,7 @@ export default function GitLogPanel(props: GitLogPanelProps) {
         </div>
       </Island>
       <CommitContextMenuHost {...commitMenu} />
+      <BranchContextMenuHost {...branchMenu} />
     </div>
   );
 }

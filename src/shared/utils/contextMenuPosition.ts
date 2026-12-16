@@ -6,9 +6,11 @@
  *
  * 规则：
  * - 菜单默认左上角对齐指针；
- * - 右侧/底部放不下时向视口内夹紧（留 `margin` 边距）；
- * - 底部放不下且光标上方放得下 ⇒ 翻到光标上方（`y - height`）；
- * - 上下都放不下（或菜单高于视口）⇒ 夹到 `margin`，溢出部分由 max-height + 滚动兜住。
+ * - 右侧放不下时向视口内夹紧（留 `margin` 边距）；
+ * - 纵向优先贴光标向下展开：底部放不下时只上移溢出量，
+ *   `top = clamp(y, margin, max(margin, vh - height - margin))` —— 夹紧到底边，
+ *   指针仍在菜单纵向范围内，禁止翻到光标上方（底边贴光标向上展开会盖住上方行、观感不跟随鼠标）；
+ * - 菜单高于视口时 `top = margin`，溢出部分由 max-height + 滚动兜住。
  */
 export interface ContextMenuPositionOptions {
   anchor: { x: number; y: number };
@@ -35,12 +37,8 @@ export function computeContextMenuPosition({
   }
   if (left < margin) left = margin;
 
-  let top = anchor.y;
-  if (top + height > viewport.height - margin) {
-    const above = anchor.y - height;
-    top = above >= margin ? above : Math.max(margin, viewport.height - height - margin);
-  }
-  if (top < margin) top = margin;
+  const maxTop = Math.max(margin, viewport.height - height - margin);
+  const top = Math.min(Math.max(anchor.y, margin), maxTop);
 
   return { left, top };
 }

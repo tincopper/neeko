@@ -11,6 +11,7 @@ import type {
 } from '@/shared/types/activeProject';
 import type { WorkspaceKey } from '@/shared/utils/workspaceRef';
 
+import { useBranchMenuActions } from '../hooks/useBranchMenuActions';
 import {
   useAiCommitMessage,
   useCommitPanelDiffStats,
@@ -101,6 +102,7 @@ const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
     handleFetch,
     handlePull,
     handlePush,
+    handlePushBranch,
     handleStageFile,
     handleStageAllUntracked,
     handleConfirmDiscard,
@@ -119,6 +121,7 @@ const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
     onSelectedFilesClear: clearSelected,
     onSelectedFilesRemove: removeSelected,
     changedFiles,
+    currentBranch: project.gitInfo?.current_branch ?? '',
   });
 
   const { changedFilesWithStats } = useCommitPanelDiffStats({
@@ -163,6 +166,16 @@ const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
       setLoading(false);
     }
   }, [setLoading, onRefreshGit]);
+
+  // 分支右键菜单写编排：Pull/Push 走本面板既有处理器（含凭据/console 流），
+  // 其余经 commands 同一路径；成功后刷新 git info（分支列表随之更新）。
+  const branchMenu = useBranchMenuActions({
+    commands,
+    projectId: project.id,
+    onRefresh: handleRefreshBranchInfo,
+    onPullCurrent: handlePull,
+    onPushBranch: handlePushBranch,
+  });
 
   const handleStageAllUntrackedClick = useCallback(() => {
     void handleStageAllUntracked(
@@ -218,6 +231,17 @@ const GitCommitPanel: React.FC<GitCommitPanelProps> = ({
         onNewBranch={handleNewBranch}
         onNewWorktree={handleNewWorktree}
         onCheckoutBranch={handleCheckoutBranch}
+        menuActions={
+          branchMenu
+            ? {
+                onPullCurrent: branchMenu.onPullCurrent,
+                onPushBranch: branchMenu.onPushBranch,
+                onMergeBranch: branchMenu.onMergeBranch,
+                onRebaseBranch: branchMenu.onRebaseBranch,
+              }
+            : undefined
+        }
+        handlers={branchMenu ?? undefined}
       />
 
       <DiscardConfirmDialog

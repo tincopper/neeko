@@ -14,7 +14,9 @@ import type { GitBranchRef, GitInfo, AheadBehind } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useBranchDisplay } from '../hooks/useBranchDisplay';
+import type { BranchMenuActionHandlers } from '../hooks/useBranchMenuActions';
 
+import type { BranchMenuActions } from './branchContextMenuItems';
 import BranchSwitcherPanel from './BranchSwitcherPanel';
 
 interface BranchInfoProps {
@@ -29,6 +31,10 @@ interface BranchInfoProps {
   onNewBranch: () => void;
   onNewWorktree: () => void;
   onCheckoutBranch: (branch: GitBranchRef) => void;
+  /** 分支菜单动作面（透传面板）；缺席时仅 Check Out / Copy 可用。 */
+  menuActions?: BranchMenuActions;
+  /** 分支菜单对话框提交面（透传面板）。 */
+  handlers?: BranchMenuActionHandlers;
 }
 
 const BranchInfo: React.FC<BranchInfoProps> = ({
@@ -43,6 +49,8 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
   onNewBranch,
   onNewWorktree,
   onCheckoutBranch,
+  menuActions,
+  handlers,
 }) => {
   const [branchDropdownOpen, setBranchDropdownOpen] = useState(false);
   const branchChipRef = useRef<HTMLSpanElement>(null);
@@ -131,6 +139,8 @@ const BranchInfo: React.FC<BranchInfoProps> = ({
                   setBranchDropdownOpen(false);
                   onNewWorktree();
                 }}
+                menuActions={menuActions}
+                handlers={handlers}
                 onClose={handleClose}
               />
             </AnchoredPopover>

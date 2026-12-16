@@ -177,10 +177,20 @@ export interface ProjectCommands {
     password: string,
     consoleRunId?: string | null,
   ): Promise<PushOutcome>;
+  pushBranch(branchName: string, consoleRunId?: string | null): Promise<PushOutcome>;
+  pushBranchWithCredentials(
+    branchName: string,
+    username: string,
+    password: string,
+    consoleRunId?: string | null,
+  ): Promise<PushOutcome>;
   checkoutBranch(branch: GitBranchRef): Promise<void>;
   checkoutDetached(commitHash: string): Promise<void>;
   createBranch(branchName: string, startPoint?: string): Promise<void>;
-  deleteBranch(branchName: string): Promise<void>;
+  deleteBranch(branchName: string, force?: boolean): Promise<void>;
+  renameBranch(oldName: string, newName: string): Promise<void>;
+  mergeBranch(branchRef: string): Promise<void>;
+  rebaseBranch(branchRef: string): Promise<void>;
   getCommitLog(count: number, skip?: number): Promise<CommitEntry[]>;
   getCommitDetail(commitHash: string): Promise<CommitDetail>;
   getCommitFiles(commitHash: string): Promise<CommitFileChange[]>;

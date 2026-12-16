@@ -308,6 +308,8 @@ class WorkspaceIdentityTest(unittest.TestCase):
                     "create_tag",
                     "push",
                     "push_with_credentials",
+                    "push_branch",
+                    "push_branch_with_credentials",
                     "fetch",
                     "fetch_with_credentials",
                     "stash_drop",

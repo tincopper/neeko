@@ -67,7 +67,10 @@ vi.mock('@/features/symbol-nav', () => ({
   SymbolNavPalette: () => null,
   ReferencesPeekDialog: () => null,
 }));
-vi.mock('@/features/git', () => ({ BranchStatusBarWidget: () => null }));
+vi.mock('@/features/git', () => ({
+  BranchStatusBarWidget: () => null,
+  useBranchMenuActions: () => null,
+}));
 
 describe('App 组合层', () => {
   beforeEach(() => {

@@ -1,12 +1,13 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
-import type { GitRefEntry, GitRefTree } from '@/features/git/types';
+import type { GitBranchRef, GitRefEntry, GitRefTree } from '@/features/git/types';
 import { cn } from '@/lib/utils';
 import { Search } from '@/shared/components/icons';
 import { Input } from '@/ui/Input';
 
 import { RefGroupHeader, RefRow, RefTreeNodes, type TreeContext } from './RefTreeParts';
 import {
+  branchRefFromRefEntry,
   buildRefTreeHierarchy,
   countTreeBranches,
   filterRefEntries,
@@ -23,6 +24,8 @@ export interface GitLogRefSidebarProps {
   aheadBehind: { ahead: number; behind: number } | null;
   onSelectRef: (entry: GitRefEntry) => void;
   onSelectHead: () => void;
+  /** Branch-row right-click (locals/remotes only); absent = no branch menu. */
+  onBranchContextMenu?: (branch: GitBranchRef, position: { x: number; y: number }) => void;
 }
 
 type GroupKey = 'locals' | 'remotes' | 'tags';
@@ -37,6 +40,7 @@ function GitLogRefSidebarComponent({
   aheadBehind,
   onSelectRef,
   onSelectHead,
+  onBranchContextMenu,
 }: GitLogRefSidebarProps) {
   const [query, setQuery] = useState('');
   const [groups, setGroups] = useState<Record<GroupKey, boolean>>({
@@ -57,7 +61,7 @@ function GitLogRefSidebarComponent({
   const filteredTags = useMemo(() => filterRefEntries(tree?.tags ?? [], query), [tree, query]);
 
   const currentBranch = tree?.current_branch ?? null;
-  const selectedEntry = (entry: GitRefEntry) => revision === entry.name;
+  const selectedEntry = useCallback((entry: GitRefEntry) => revision === entry.name, [revision]);
 
   const noMatches =
     searching &&
@@ -66,23 +70,54 @@ function GitLogRefSidebarComponent({
     filteredTags.length === 0;
 
   const toggleGroup = (key: GroupKey) => setGroups((prev) => ({ ...prev, [key]: !prev[key] }));
-  const toggleFolder = (path: string) =>
+  const toggleFolder = useCallback((path: string) => {
     setCollapsedFolders((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
       else next.add(path);
       return next;
     });
+  }, []);
 
-  const treeCtx: TreeContext = {
-    selectedEntry,
-    currentBranch,
-    aheadBehind,
-    searching,
-    collapsedFolders,
-    onToggleFolder: toggleFolder,
-    onSelectRef,
-  };
+  // Entry → structured branch ref conversion lives here (the single seam the
+  // ref tree feeds): unconvertible entries (tags handled in RefRow, slash-less
+  // remotes) simply never open a menu.
+  const handleBranchContextMenu = useCallback(
+    (entry: GitRefEntry, position: { x: number; y: number }) => {
+      if (!onBranchContextMenu) return;
+      const branch = branchRefFromRefEntry(entry);
+      if (branch) onBranchContextMenu(branch, position);
+    },
+    [onBranchContextMenu],
+  );
+
+  // Absent host capability = no handler attached at all, so the native
+  // context menu stays available instead of a handler that suppresses it
+  // and does nothing.
+  const branchContextMenu = onBranchContextMenu ? handleBranchContextMenu : undefined;
+
+  const treeCtx = useMemo<TreeContext>(
+    () => ({
+      selectedEntry,
+      currentBranch,
+      aheadBehind,
+      searching,
+      collapsedFolders,
+      onToggleFolder: toggleFolder,
+      onSelectRef,
+      onBranchContextMenu: branchContextMenu,
+    }),
+    [
+      selectedEntry,
+      currentBranch,
+      aheadBehind,
+      searching,
+      collapsedFolders,
+      toggleFolder,
+      onSelectRef,
+      branchContextMenu,
+    ],
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="git-log-ref-sidebar">
@@ -183,6 +218,7 @@ function GitLogRefSidebarComponent({
                     isCurrentBranch={false}
                     aheadBehind={null}
                     onSelect={onSelectRef}
+                    onBranchContextMenu={branchContextMenu}
                     testId={`ref-row-${entry.name}`}
                   />
                 ))

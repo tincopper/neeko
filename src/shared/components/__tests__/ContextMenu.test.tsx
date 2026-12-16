@@ -43,12 +43,12 @@ describe('ContextMenu positioning', () => {
     expect(menu).toHaveStyle({ left: '100px', top: '120px', visibility: 'visible' });
   });
 
-  it('flips above the pointer when the measured menu overflows the bottom', () => {
+  it('clamps to the bottom margin when the measured menu overflows the bottom', () => {
     mockMenuRect(220, 300);
     const menu = showMenu({ x: 100, y: 700 });
 
-    // 700 + 300 > 768 - 4 ⇒ 翻到光标上方 700 - 300 = 400
-    expect(menu).toHaveStyle({ left: '100px', top: '400px' });
+    // 700 + 300 > 768 - 4 ⇒ 只上移溢出量夹紧到底边 768 - 300 - 4 = 464（指针 700 仍在菜单内，不翻到光标上方）
+    expect(menu).toHaveStyle({ left: '100px', top: '464px' });
   });
 
   it('clamps to the right edge when the measured menu overflows horizontally', () => {

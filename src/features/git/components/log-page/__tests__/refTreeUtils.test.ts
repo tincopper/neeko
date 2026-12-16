@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { GitRefEntry } from '@/features/git/types';
 
 import {
+  branchRefFromRefEntry,
   buildRefTreeHierarchy,
   countTreeBranches,
   filterRefEntries,
@@ -80,6 +81,36 @@ describe('filterRefTree', () => {
     const tree = buildRefTreeHierarchy([ref('feature/x'), ref('feature/y'), ref('main')]);
     const filtered = filterRefTree(tree, 'feature');
     expect(flatten(filtered)).toEqual(['feature/', 'feature/x', 'feature/y']);
+  });
+});
+
+describe('branchRefFromRefEntry', () => {
+  it('maps a local entry directly, preserving slashes in the name', () => {
+    expect(branchRefFromRefEntry(ref('feature/login', 'local'))).toEqual({
+      kind: 'local',
+      name: 'feature/login',
+    });
+  });
+
+  it('splits a remote entry at the first slash', () => {
+    expect(branchRefFromRefEntry(ref('origin/feature/login', 'remote'))).toEqual({
+      kind: 'remote',
+      remote: 'origin',
+      name: 'feature/login',
+    });
+    expect(branchRefFromRefEntry(ref('upstream/main', 'remote'))).toEqual({
+      kind: 'remote',
+      remote: 'upstream',
+      name: 'main',
+    });
+  });
+
+  it('returns null for tags and for remotes without a slash', () => {
+    expect(branchRefFromRefEntry(ref('v1.0.0', 'tag'))).toBeNull();
+    expect(branchRefFromRefEntry(ref('origin', 'remote'))).toBeNull();
+    // Leading/trailing slash would yield an empty remote or branch name.
+    expect(branchRefFromRefEntry(ref('/main', 'remote'))).toBeNull();
+    expect(branchRefFromRefEntry(ref('origin/', 'remote'))).toBeNull();
   });
 });
 

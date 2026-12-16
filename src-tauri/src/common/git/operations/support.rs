@@ -63,6 +63,28 @@ pub(crate) fn normalize_commit_hash(input: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
+/// Validate a branch ref argument (no flags, no whitespace/control chars).
+///
+/// merge/rebase 的目标 ref 与 push_branch 的分支名在消费前统一过这一道：
+/// 拒绝空串、`-` 前缀（防参数注入）与空白/控制字符。语义与
+/// [`normalize_commit_hash`] 同族，但独立函数以免分支名形态误伤合法 hash 校验。
+pub(crate) fn normalize_branch_ref(input: &str) -> Result<String> {
+    if input.chars().any(char::is_control) {
+        bail!("branch ref contains control characters");
+    }
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        bail!("branch ref must not be empty");
+    }
+    if trimmed.starts_with('-') {
+        bail!("branch ref must not start with '-'");
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!("branch ref contains invalid characters");
+    }
+    Ok(trimmed.to_string())
+}
+
 /// 解析 worktree_path：空字符串视为「未指定 worktree」，回落项目根目录。
 #[must_use]
 pub fn resolve_worktree_path<'a>(worktree_path: &'a Option<String>, wd: &'a str) -> &'a str {

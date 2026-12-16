@@ -52,6 +52,12 @@ export {
 export type { GlabProbe } from './api/glabCli';
 
 // Hooks
+export { useBranchMenuActions } from './hooks/useBranchMenuActions';
+export type {
+  BranchMenuActionHandlers,
+  BranchMenuController,
+  UseBranchMenuActionsOptions,
+} from './hooks/useBranchMenuActions';
 export { useAheadBehindSync } from './hooks/useAheadBehindSync';
 export { useFileChangedEvent } from './hooks/useFileChangedEvent';
 export { useGitConsoleBridge } from './hooks/useGitConsoleBridge';

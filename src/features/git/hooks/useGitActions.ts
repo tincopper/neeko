@@ -5,16 +5,13 @@ import type { ProjectCommands } from '@/shared/types/activeProject';
 import { withTimeout } from '@/shared/utils/withTimeout';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import {
-  beginGitConsoleRun,
-  GIT_BUSY_MESSAGE,
-  SSH_AUTH_FAILED_MESSAGE,
-  isAuthRequired,
-  runGitConsoleOp,
-} from '../api/gitConsoleRun';
-import { formatGitHost } from '../formatGitHost';
+import { beginGitConsoleRun, GIT_BUSY_MESSAGE, runGitConsoleOp } from '../api/gitConsoleRun';
 import type { DiscardIntent } from '../utils/discardIntent';
 import { isConflictedEntry } from '../utils/gitStatusGroups';
+
+import { useGitNetworkOps } from './useGitNetworkOps';
+
+export type { CredentialDialogState } from './useGitNetworkOps';
 
 /**
  * 本地快操作（discard/stage）的超时。
@@ -24,19 +21,6 @@ import { isConflictedEntry } from '../utils/gitStatusGroups';
  * `.trellis/spec/backend/git-domain.md`「长操作超时策略」。
  */
 const TIMEOUT_LOCAL_MS = 30_000;
-export interface CredentialDialogState {
-  open: boolean;
-  host: string;
-  usernameHint: string | null;
-  setUpstream: boolean;
-}
-
-const CREDENTIAL_DIALOG_CLOSED: CredentialDialogState = {
-  open: false,
-  host: '',
-  usernameHint: null,
-  setUpstream: false,
-};
 
 /**
  * 选中文件是否含未解决冲突（commit/commit-and-push 前的提交拦截）。
@@ -72,6 +56,8 @@ interface UseGitActionsParams {
   onSelectedFilesRemove: (paths: readonly string[]) => void;
   /** 当前文件变更快照（含 porcelain XY；提交前冲突校验用，见 hasConflictedSelected）。 */
   changedFiles: FileChange[];
+  /** 当前 checkout 分支名（右键 Push 区分当前/非当前路径；缺省 = 无当前分支）。 */
+  currentBranch?: string;
 }
 
 /**
@@ -90,103 +76,25 @@ export function useGitActions({
   onSelectedFilesClear,
   onSelectedFilesRemove,
   changedFiles,
+  currentBranch = '',
 }: UseGitActionsParams) {
   const [loading, setLoading] = useState(false);
-  const [credentialDialog, setCredentialDialog] =
-    useState<CredentialDialogState>(CREDENTIAL_DIALOG_CLOSED);
-
-  /** Handle the result of push/pull/fetch. Returns true if caller should stop further processing. */
-  const handlePushOutcome = useCallback(
-    (outcome: PushOutcome, _opName: string, setUpstream = false): boolean => {
-      if (!isAuthRequired(outcome)) return false; // Success
-      const { remote_url, ssh, username_hint } = outcome.AuthRequired;
-      if (ssh) onShowToast?.(SSH_AUTH_FAILED_MESSAGE, 'error');
-      else
-        setCredentialDialog({
-          open: true,
-          host: formatGitHost(remote_url),
-          usernameHint: username_hint,
-          setUpstream,
-        });
-      return true; // caller should stop / not treat as success
-    },
-    [onShowToast],
-  );
-
-  const handleCredentialSubmit = useCallback(
-    async (username: string, password: string) => {
-      const setUpstream = credentialDialog.setUpstream;
-      setCredentialDialog((prev) => ({ ...prev, open: false }));
-      setLoading(true);
-      try {
-        const result = await runGitConsoleOp({
-          header: 'git push',
-          projectId,
-          projectPath,
-          run: (runId) => commands.pushWithCredentials(setUpstream, username, password, runId),
-          isAuthRequired,
-        });
-        if (result.status === 'busy') {
-          onShowToast?.(GIT_BUSY_MESSAGE, 'error');
-          return;
-        }
-        if (result.status === 'stopped') return; // 用户取消
-        if (!handlePushOutcome(result.value, 'push', setUpstream)) {
-          await onRefreshGit();
-          onSelectedFilesClear();
-          onCommitMessageClear();
-          onShowToast?.('Pushed successfully', 'info');
-        }
-      } catch (e: unknown) {
-        onShowToast?.(String(e), 'error');
-      } finally {
-        setLoading(false);
-      }
-    },
-    [
-      commands,
-      projectId,
-      projectPath,
-      onRefreshGit,
-      onShowToast,
-      handlePushOutcome,
-      credentialDialog.setUpstream,
-      onSelectedFilesClear,
-      onCommitMessageClear,
-    ],
-  );
-
-  const runNetworkOp = useCallback(
-    async (
-      opName: string,
-      op: (consoleRunId: string) => Promise<PushOutcome>,
-      successMessage: string,
-    ): Promise<void> => {
-      setLoading(true);
-      try {
-        const result = await runGitConsoleOp({
-          header: `git ${opName}`,
-          projectId,
-          projectPath,
-          run: op,
-          isAuthRequired,
-        });
-        if (result.status === 'busy') {
-          onShowToast?.(GIT_BUSY_MESSAGE, 'error');
-          return;
-        }
-        if (result.status === 'stopped') return; // 用户取消
-        if (handlePushOutcome(result.value, opName)) return; // 凭据对话接管
-        await onRefreshGit();
-        onShowToast?.(successMessage, 'info');
-      } catch (e: unknown) {
-        onShowToast?.(String(e), 'error');
-      } finally {
-        setLoading(false);
-      }
-    },
-    [projectId, projectPath, handlePushOutcome, onRefreshGit, onShowToast],
-  );
+  const {
+    credentialDialog,
+    setCredentialDialog,
+    handleCredentialSubmit,
+    handlePushOutcome,
+    runNetworkOp,
+  } = useGitNetworkOps({
+    commands,
+    projectId,
+    projectPath,
+    onRefreshGit,
+    onShowToast,
+    onSelectedFilesClear,
+    onCommitMessageClear,
+    setLoading,
+  });
 
   const handleFetch = useCallback(
     () => runNetworkOp('fetch', (runId) => commands.fetch(runId), 'Fetched successfully'),
@@ -201,6 +109,28 @@ export function useGitActions({
   const handlePush = useCallback(
     () => runNetworkOp('push', (runId) => commands.push(false, runId), 'Pushed successfully'),
     [commands, runNetworkOp],
+  );
+
+  /**
+   * 右键菜单 Push：当前分支走既有普通 push（setUpstream=false 语义不变），
+   * 非当前 local 分支走 pushBranch（后端按 upstream 有无决定 -u，远端恒 origin）；
+   * AuthRequired 时凭据对话框保留 branchName 以便重试分流。
+   */
+  const handlePushBranch = useCallback(
+    async (branch: GitBranchRef): Promise<void> => {
+      if (branch.kind !== 'local') return;
+      if (currentBranch && branch.name === currentBranch) {
+        await handlePush();
+        return;
+      }
+      await runNetworkOp(
+        'push',
+        (runId) => commands.pushBranch(branch.name, runId),
+        'Pushed successfully',
+        branch.name,
+      );
+    },
+    [commands, currentBranch, handlePush, runNetworkOp],
   );
 
   const handleCheckoutBranch = useCallback(
@@ -428,6 +358,7 @@ export function useGitActions({
     handleFetch,
     handlePull,
     handlePush,
+    handlePushBranch,
     handleStageFile,
     handleCheckoutBranch,
     handleExpandUntrackedDir,

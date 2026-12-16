@@ -1,6 +1,7 @@
 // Git operations — sync sub-module (split from operations.rs God File).
 
 use super::invalidate_caches;
+use super::normalize_branch_ref;
 use crate::common::git::credential::{
     credential_approve, credential_reject, resolve_credential_helper, Credential,
 };
@@ -75,6 +76,71 @@ pub async fn push(
             Ok(PushOutcome::Success {})
         }
         Err(e) => classify_git_error(transport, work_dir, e).await,
+    }
+}
+
+/// Push a specific (possibly non-current) branch: `git push origin <name>`
+/// （无 upstream 时 `git push -u origin <name>`）。
+pub async fn push_branch(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+    branch_name: &str,
+    hooks: GitRunHooks,
+) -> Result<PushOutcome> {
+    let owned = push_branch_args(transport, work_dir, branch_name).await?;
+    let args: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+    let result = run_git_streaming(transport, &args, work_dir, hooks).await;
+    match result {
+        Ok(_) => {
+            invalidate_caches(work_dir);
+            Ok(PushOutcome::Success {})
+        }
+        Err(e) => classify_git_error(transport, work_dir, e).await,
+    }
+}
+
+/// Push a specific branch with pre-approved credentials.
+pub async fn push_branch_with_credentials(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+    branch_name: &str,
+    username: &str,
+    password: &str,
+    hooks: GitRunHooks,
+) -> Result<PushOutcome> {
+    let owned = push_branch_args(transport, work_dir, branch_name).await?;
+    let args: Vec<&str> = owned.iter().map(|s| s.as_str()).collect();
+    exec_with_credentials(transport, work_dir, &args, username, password, hooks).await?;
+    invalidate_caches(work_dir);
+    Ok(PushOutcome::Success {})
+}
+
+/// 构造 push_branch 参数列表：先探测目标分支的 upstream
+/// （`rev-parse --abbrev-ref <name>@{upstream}` 失败即无 upstream）。
+/// 返回 String 避免生命周期问题。
+async fn push_branch_args(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+    branch_name: &str,
+) -> Result<Vec<String>> {
+    let branch_name = normalize_branch_ref(branch_name)?;
+    let upstream_probe = format!("{branch_name}@{{upstream}}");
+    let has_upstream = transport
+        .run_git(
+            &["rev-parse", "--abbrev-ref", upstream_probe.as_str()],
+            work_dir,
+        )
+        .await
+        .is_ok();
+    if has_upstream {
+        Ok(vec!["push".to_string(), "origin".to_string(), branch_name])
+    } else {
+        Ok(vec![
+            "push".to_string(),
+            "-u".to_string(),
+            "origin".to_string(),
+            branch_name,
+        ])
     }
 }
 

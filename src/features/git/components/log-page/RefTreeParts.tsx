@@ -36,6 +36,8 @@ export interface TreeContext {
   collapsedFolders: ReadonlySet<string>;
   onToggleFolder: (path: string) => void;
   onSelectRef: (entry: GitRefEntry) => void;
+  /** Right-click on a branch row (never fires for tags); must not change the log filter. */
+  onBranchContextMenu?: (entry: GitRefEntry, position: { x: number; y: number }) => void;
 }
 
 export function RefGroupHeader({
@@ -71,6 +73,7 @@ export function RefRow({
   isCurrentBranch,
   aheadBehind,
   onSelect,
+  onBranchContextMenu,
   testId,
 }: {
   entry: GitRefEntry;
@@ -80,6 +83,7 @@ export function RefRow({
   isCurrentBranch: boolean;
   aheadBehind: { ahead: number; behind: number } | null;
   onSelect: (entry: GitRefEntry) => void;
+  onBranchContextMenu?: (entry: GitRefEntry, position: { x: number; y: number }) => void;
   testId: string;
 }) {
   return (
@@ -98,6 +102,16 @@ export function RefRow({
       )}
       style={{ paddingLeft: ITEM_BASE_PADDING + depth * ITEM_DEPTH_STEP }}
       onClick={() => onSelect(entry)}
+      onContextMenu={
+        entry.kind !== 'tag' && onBranchContextMenu
+          ? (e) => {
+              // Right-click opens the branch menu only — it must not change
+              // the log filter (that is the left-click `onSelectRef` semantic).
+              e.preventDefault();
+              onBranchContextMenu(entry, { x: e.clientX, y: e.clientY });
+            }
+          : undefined
+      }
     >
       <span
         aria-hidden="true"
@@ -164,6 +178,7 @@ export function RefTreeNodes({
               isCurrentBranch={node.entry.name === ctx.currentBranch}
               aheadBehind={ctx.aheadBehind}
               onSelect={ctx.onSelectRef}
+              onBranchContextMenu={ctx.onBranchContextMenu}
               testId={`ref-row-${node.fullName}`}
             />
           );

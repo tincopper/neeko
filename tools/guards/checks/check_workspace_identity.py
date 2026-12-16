@@ -378,6 +378,8 @@ NO_STATUS_IMPACT_OPERATIONS = {
     "create_tag": "写的是 tag，不进 status",
     "push": "只上传对象，本地工作树/索引/HEAD 不变",
     "push_with_credentials": "同 push",
+    "push_branch": "同 push（推指定 ref，本地 HEAD / index / workdir 不变）",
+    "push_branch_with_credentials": "同 push_branch",
     "fetch": "只更新 remote-tracking ref，工作树与当前分支的 HEAD 不变",
     "fetch_with_credentials": "同 fetch",
     "stash_drop": "删 stash 条目不触碰当前工作树（apply / pop 会，故它们不在此列）",

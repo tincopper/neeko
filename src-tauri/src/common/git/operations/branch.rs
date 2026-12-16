@@ -1,6 +1,7 @@
 // Git operations — branch sub-module (split from operations.rs God File).
 
 use super::invalidate_caches;
+use super::normalize_branch_ref;
 use super::normalize_commit_hash;
 use crate::common::git::transport::GitTransport;
 use crate::common::types::GitBranchRef;
@@ -83,6 +84,34 @@ pub async fn create_and_switch_branch(
 ) -> Result<()> {
     transport
         .run_git(&["checkout", "-b", branch_name], work_dir)
+        .await?;
+    invalidate_caches(work_dir);
+    Ok(())
+}
+
+/// Merge a branch/ref into the current branch: `git merge <ref>`
+pub async fn merge_branch(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+    branch_ref: &str,
+) -> Result<()> {
+    let branch_ref = normalize_branch_ref(branch_ref)?;
+    transport
+        .run_git(&["merge", branch_ref.as_str()], work_dir)
+        .await?;
+    invalidate_caches(work_dir);
+    Ok(())
+}
+
+/// Rebase the current branch onto a branch/ref: `git rebase <ref>`
+pub async fn rebase_branch(
+    transport: &dyn GitTransport,
+    work_dir: &str,
+    branch_ref: &str,
+) -> Result<()> {
+    let branch_ref = normalize_branch_ref(branch_ref)?;
+    transport
+        .run_git(&["rebase", branch_ref.as_str()], work_dir)
         .await?;
     invalidate_caches(work_dir);
     Ok(())
