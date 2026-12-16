@@ -67,3 +67,38 @@
 
 - 人工验收：右侧开 Agent Chat / Terminal 输入内容 → 左侧不出现 → 重启后仍不出现；中心区开会照常出现（PRD 已标注这三条只能整机验证）。
 - 后续可选：`sync_live_session_surfaces` 与同文件既有 `notify()` 两种等价收尾函数可归一（非必要）。
+
+
+## Session 571: console/debug 面板路径跳转与多语言统一解析
+<!-- trellis-session: v=2 fp=540a44549cd54d1e -->
+
+**Date**: 2026-12-16
+**Task**: console/debug 面板路径跳转与多语言统一解析
+**Branch**: `main`
+
+### Summary
+
+Task Console 与 Debug Console 支持路径（含行列）识别与 Cmd/Ctrl+点击跳转；三层抽象（纯解析规则数据 / quick-open 校验动作 / xterm 与 DOM 适配器），支持 Go/Java/Rust/Python/C/C++ 格式、工作区裸文件名索引匹配、工作区外绝对路径只读打开。
+
+### Main Changes
+
+- 新增 shared/utils/console-links 纯解析引擎与声明式规则表、xterm 适配器、ConsoleLinkText
+- quick-open 新增文件索引 loader 与 ConsoleLinkSession（readFileStat/probeExternalFile 校验 + openProjectFile/openExternalReadOnlyFile）
+- 后端新增 external.rs 与 read_external_file_content / probe_external_file 命令（512KiB 只读上限）
+- Task Console 换用统一适配器并删除旧 consoleLinks；Debug Console 接入行内链接
+- 新增 spec/frontend/console-links.md 并更新索引
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `4768956` | feat(console): add console and debug path links with external read-only support |
+
+### Testing
+
+- [OK] cargo test common::file::external（4 passed）
+- [OK] pnpm check:quick 通过（32 护栏 + 改动单测 + rust fmt/clippy）
+
+### Status
+
+[OK] **Completed**

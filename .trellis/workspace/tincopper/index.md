@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 570
+- **Total Sessions**: 571
 - **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~65 | Active |
+| `journal-11.md` | ~104 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 571 | 2026-12-16 | console/debug 面板路径跳转与多语言统一解析 | `4768956` | `main` |
 | 570 | 2026-12-16 | 右侧 dock 会话不进入左侧列表（跨重启） | - | `main` |
 | 569 | 2026-12-16 | 分支右键菜单（切换面板/状态栏/Git Log ref 树）与菜单向下展开定位 | `4dcea2fe` | `main` |
 | 568 | 2026-12-16 | 自动更新提示修复 + changelog 聚合 + 更新弹窗重做 | - | `main` |
