@@ -399,7 +399,10 @@ impl DapSession {
         if let Some(tid) = body.get("threadId").and_then(|t| t.as_i64()) {
             *self.last_thread_id.lock().await = tid;
         }
-        self.set_status(SessionStatus::Stopped, None).await;
+        // 终态粘滞：已 terminated 后迟到的 stopped 事件不得改写状态或再广播 stopped。
+        if !self.set_status(SessionStatus::Stopped, None).await {
+            return;
+        }
         self.emit_event("stopped", body);
         let waiters = std::mem::take(&mut *self.stopped_waiters.lock().await);
         for tx in waiters {
@@ -408,7 +411,10 @@ impl DapSession {
     }
 
     async fn handle_continued(&self, body: Value) {
-        self.set_status(SessionStatus::Running, None).await;
+        // 终态粘滞：已 terminated 后迟到的 continued 不得把 UI 写回 Running。
+        if !self.set_status(SessionStatus::Running, None).await {
+            return;
+        }
         self.emit_event("continued", body);
     }
 
@@ -564,6 +570,14 @@ impl DapSession {
         {
             return;
         }
+        // 先落终态 + 广播，再做清理：cleanup 是同步目录遍历（`spawn_blocking` 仍可能耗时），
+        // 若放在前面会让 `info()` 快照仍是 running、UI 停在运行中（尤其快速退出的测试进程，
+        // 其 terminated 事件可能早于 launch 响应到达）。
+        self.set_status(SessionStatus::Terminated, message).await;
+        // 唤醒等待 stopped 的握手（stopOnEntry / 快速退出）：终态已达成，不必再等超时。
+        let waiters = std::mem::take(&mut *self.stopped_waiters.lock().await);
+        drop(waiters);
+        self.emit_event("terminated", body);
         // Drop Delve leftovers (`__debug_bin*` / `debug.test`) under the project tree.
         //
         // 两条约束：
@@ -583,8 +597,6 @@ impl DapSession {
                 log::info!("[dap] removed {removed} debug artifact(s) under {label}");
             }
         }
-        self.set_status(SessionStatus::Terminated, message).await;
-        self.emit_event("terminated", body);
     }
 
     /// Send updated breakpoints for a file to the adapter.
@@ -800,10 +812,23 @@ impl DapSession {
         }
     }
 
-    async fn set_status(&self, status: SessionStatus, message: Option<String>) {
-        *self.status.lock().await = status;
+    /// 写入状态并广播快照。返回 `true` = 已应用。
+    ///
+    /// **终态粘滞**：一旦进入 `Terminated`，任何非终态写入都被拒绝（返回 `false`，
+    /// 不广播）。快速退出的测试进程会在握手收尾前发来 `exited`/`terminated`——
+    /// 若允许握手尾部或无序事件把状态写回 `Running`，`terminated_emitted` 已置位，
+    /// 不会再有第二次终止事件，UI 就永远停在 Running。
+    async fn set_status(&self, status: SessionStatus, message: Option<String>) -> bool {
+        {
+            let mut current = self.status.lock().await;
+            if *current == SessionStatus::Terminated && status != SessionStatus::Terminated {
+                return false;
+            }
+            *current = status;
+        }
         *self.status_message.lock().await = message;
         self.sink.session_status(self.info().await);
+        true
     }
 
     /// Forward an external source's line (e.g. a build note) as a
@@ -940,6 +965,61 @@ fn parse_variable_list(body: &Value) -> Vec<VariableDto> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 快速退出的测试进程（Go `mode:exec`）：`exited` / `terminated` 事件可能早于握手
+    /// 收尾到达。终态必须**粘滞** —— 握手尾部的 `set_status(Running)` 与迟到的
+    /// `stopped` / `continued` 都不得把会话写回 live，否则 UI 永远显示 Running。
+    #[tokio::test]
+    async fn termination_during_handshake_is_sticky_against_later_status_updates() {
+        use crate::dap::testing::{go_launch_config, FakeAdapter, RecordingSink};
+
+        let adapter = FakeAdapter::start_terminated_on_configuration_done().await;
+        let sink = RecordingSink::new();
+        let session = DapSession::connect(
+            adapter.addr(),
+            sink.clone(),
+            "p1".to_string(),
+            "/proj".to_string(),
+            ExecTarget::Local,
+            go_launch_config("Go"),
+            Vec::new(),
+        )
+        .await
+        .expect("connect");
+
+        assert_eq!(
+            session.info().await.status,
+            "terminated",
+            "handshake completion must not overwrite termination to running"
+        );
+
+        adapter.emit_continued();
+        adapter.emit_stopped();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        assert_eq!(session.info().await.status, "terminated");
+        let statuses = sink.statuses();
+        let term_idx = statuses
+            .iter()
+            .position(|s| s == "terminated")
+            .expect("terminated status emitted");
+        assert!(
+            statuses[term_idx..].iter().all(|s| s == "terminated"),
+            "no status may follow terminated: {statuses:?}"
+        );
+        let kinds = sink.kinds();
+        assert!(kinds.iter().any(|k| k == "terminated"));
+        let kind_idx = kinds
+            .iter()
+            .position(|k| k == "terminated")
+            .expect("terminated kind");
+        assert!(
+            kinds[kind_idx + 1..]
+                .iter()
+                .all(|k| k != "continued" && k != "stopped"),
+            "late events must not emit after terminated: {kinds:?}"
+        );
+    }
 
     #[test]
     fn unresolved_breakpoint_lines_flags_unverified_and_lineless_entries() {

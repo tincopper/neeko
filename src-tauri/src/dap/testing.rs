@@ -204,6 +204,19 @@ impl FakeAdapter {
     /// `verify_breakpoints = false` 时 `setBreakpoints` 一律回 `verified:false`
     /// （模拟适配器未解析断点 ⇒ 必须有 Console 诊断）。
     pub async fn start_with(verify_breakpoints: bool) -> Self {
+        Self::start_configured(verify_breakpoints, false).await
+    }
+
+    /// 在 `configurationDone` 响应前派发 `exited` + `terminated`（模拟快速跑完的
+    /// 测试进程：事件到达早于握手收尾）。用于验证终态不可被后续状态写回覆盖。
+    pub async fn start_terminated_on_configuration_done() -> Self {
+        Self::start_configured(true, true).await
+    }
+
+    async fn start_configured(
+        verify_breakpoints: bool,
+        terminate_on_configuration_done: bool,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind fake adapter");
@@ -314,6 +327,22 @@ impl FakeAdapter {
                         "body": {},
                     }));
                 }
+                // 终态先于 configurationDone 响应到达：握手收尾还没 set_status(Running)，
+                // finish_terminated 已经写过 Terminated —— 旧实现会把它覆盖回 Running。
+                if command == "configurationDone" && terminate_on_configuration_done {
+                    for (event, body) in [
+                        ("exited", json!({ "exitCode": 0 })),
+                        ("terminated", json!({})),
+                    ] {
+                        let _ = server_outbox.send(json!({
+                            "seq": 9_001,
+                            "type": "event",
+                            "event": event,
+                            "body": body,
+                        }));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                }
                 for msg in out {
                     if server_outbox.send(msg).is_err() {
                         break;
@@ -364,6 +393,11 @@ impl FakeAdapter {
     /// 推一个 `stopped` 事件（`resolve_external_source` 要求会话处于 Stopped）。
     pub fn emit_stopped(&self) {
         self.emit_event("stopped", json!({ "reason": "breakpoint", "threadId": 1 }));
+    }
+
+    /// 推一个 `continued` 事件（验证终态后迟到事件不得复活状态）。
+    pub fn emit_continued(&self) {
+        self.emit_event("continued", json!({ "threadId": 1 }));
     }
 
     fn emit_event(&self, event: &str, body: Value) {

@@ -245,6 +245,30 @@ set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
 `service::migration_pushes_empty_to_old_path_and_effective_to_new`、
 `app/file_rename.rs` 的四条编排用例（含「坏 breakpoints.json 时改名不落盘」）。
 
+### 2.15 会话状态终态粘滞（`DapSession::set_status`）
+
+**终态 `terminated` 不可被写回**（`set_status` 拒绝任何非终态写入并返回 `false`，不广播）。
+`handle_stopped` / `handle_continued` 在写入被拒时直接返回，不再广播迟到事件。
+
+原因：快速退出的进程（Go `mode:exec` 的 test binary）在 `configurationDone` 响应后几毫秒就发出
+`exited`/`terminated`。`DapClient` 的读循环把这些事件交给 `tokio::spawn`，而 `run_handshake`
+仍在继续；若握手尾部（或事件任务乱序）执行 `set_status(Running)` / `Stopped(continued)`，
+状态会被覆盖回 live。`terminated_emitted` 已置位 ⇒ 不会再发第二次终止事件，前端永远停在
+Running（单元测试跑完了，Debug 仍显示运行中）。前端 `eventsSlice` 同源守卫：
+已终态记录的 `updateStatus` / `stopped` / `continued` 事件一律忽略（Tauri 事件乱序兜底）。
+
+补丁 ①：`finish_terminated` 先落 `Terminated` + 唤醒 `stopped_waiters` + 广播 `terminated`，
+再做 Delve 产物清理（`spawn_blocking` 遍历项目树不能拦住 `info()` 快照变终态）。
+补丁 ②（跨栈）：`terminated` 事件可能早于 `dap_start_session_config` 的 invoke 响应到达前端。
+前端不能丢弃「未知 session 的终态事件」——`eventsSlice` 记入 `earlyTerminalSessionIds` 墓碑，
+`registerSession` 消费墓碑把会话落成 `terminated` 并补 `Session terminated` 日志（详见
+`frontend/state-management.md` 第 11 条），否则快速退出的测试进程会让 UI 永远停在 Running。
+
+验证：`dap::session::tests::termination_during_handshake_is_sticky_against_later_status_updates`
+（`FakeAdapter::start_terminated_on_configuration_done` 在 `configurationDone` 响应前发
+`exited` + `terminated`，并补发迟到的 `continued` / `stopped`）；
+前端 `eventsSlice.test.ts`「eventsSlice terminal status is sticky」/「early terminal tombstones」。
+
 ---
 
 ## 3. 常见坑
@@ -259,6 +283,7 @@ set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
 | 给 launch 配置回落第一个配置 | 点 A 文件却跑 B 的配置 | 已回传 `DapSessionInfo.config_name`；如需显式提示，走 route 级 note 通道（待做） |
 | 用例测试经门面（`state.dap_manager.*`） | 门面被迫长测试专用 API，断言绑在转调层 | 用 `DapFixture` + `ctx()` 直调模块函数 |
 | 删除方法时按"缩进处"定位 | 残留孤儿 `///` 文档（clippy `empty_line_after_doc_comments` 拦截） | 删除时按**行首**定位并连同 `#[attr]`/`///` 一起摘除 |
+| 握手/迟到事件把 `terminated` 写回 `running`/`stopped` | 测试跑完 UI 仍显示 Running（不会再收到第二次 terminated） | 终态粘滞：`set_status` 拒绝非终态写入，事件处理器提前返回（2.15） |
 | 用 `first_for_project` / `take_project` 找"这个项目的会话" | 多 session 下静默只处理到一条（另一条既不停也不更新断点） | `snapshot_for_project` + 逐条遍历（2.12） |
 | 实时断点路径翻译按 project 根重新 `resolve_project` | worktree 会话的断点翻到主仓目录 ⇒ 永不命中 | `session.execution_target()`（2.12） |
 | 把某个适配器的 `verified`/remap 回显写回项目意图 | 用户断点行号被静默改写，且随"最后一条会话"抖动 | 回传项目意图快照；适配器视图只留 session 内（2.13） |
@@ -269,8 +294,10 @@ set_breakpoints_pushes_effective_lines_and_returns_canonical_identity}`、
 ## 4. 测试支撑（`dap/testing.rs`，仅 `#[cfg(test)]`）
 
 - `FakeAdapter`：TCP 上说 DAP 帧协议的假适配器（应答 initialize / launch|attach /
-  setBreakpoints / configurationDone / stackTrace / source，并可推 `stopped` 事件）。
-  可配置 `verify_breakpoints=false` 模拟"适配器未解析断点"。
+  setBreakpoints / configurationDone / stackTrace / source，并可推 `stopped` / `continued` 事件）。
+  可配置 `verify_breakpoints=false` 模拟"适配器未解析断点"；
+  `start_terminated_on_configuration_done()` 模拟快速退出进程（`configurationDone` 响应前发
+  `exited` + `terminated`）。
 - `RecordingSink`：`DapEventSink` 的记录实现（断言事件 kind / Console 输出 / 状态序列）。
 - 夹具：`isolated_state`（隔离 `~/.neeko`）、`plain_project_state`、
   `go_launch_config`、`bp` / `bp_disabled`、`wait_until`（事件异步派发的等待）。
