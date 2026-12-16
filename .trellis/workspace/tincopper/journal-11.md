@@ -260,3 +260,27 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 577: 前端性能审计：主线程阻塞与 CPU 热点
+<!-- trellis-session: v=2 fp=4275030757cd5241 -->
+
+**Date**: 2026-12-16
+**Task**: 前端性能审计：主线程阻塞与 CPU 热点
+**Branch**: `main`
+
+### Summary
+
+审计 tauri://localhost 高 CPU：113 个同步 Rust 命令在主线程、read_file_content 无上限（红线 4）、终端 chunk 512KB 主线程 parse、agent chat 流式 markdown 全量重解析、git-status-snapshot 4 监听者 eval 放大、box-shadow 呼吸环等；产出 analysis.md + Top 修复清单
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 按 P0 项（read_file_content 上限 / 呼吸环合成动画）另立实现任务；补抓 11.3s 尖峰调用树

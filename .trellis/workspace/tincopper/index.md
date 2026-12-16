@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 576
+- **Total Sessions**: 577
 - **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~262 | Active |
+| `journal-11.md` | ~286 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 577 | 2026-12-16 | 前端性能审计：主线程阻塞与 CPU 热点 | - | `main` |
 | 576 | 2026-12-16 | Debug 面板优化：进度/清理/历史删除/重复提交防护/终态修复 | `cf1a026f`, `26465b86` | `main` |
 | 575 | 2026-12-16 | 修复 Debug 运行不退出 + 重复提交校验（纠正历史覆盖/隐藏） | - | `main` |
 | 574 | 2026-12-16 | Debug 面板：Clear 移入标题栏 + 重复启动防护 | - | `main` |
