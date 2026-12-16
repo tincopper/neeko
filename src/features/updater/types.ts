@@ -27,3 +27,31 @@ export type UpdateStatus =
   | { kind: 'ready'; release: ReleaseInfo }
   | { kind: 'installing' }
   | { kind: 'failed'; message: string; retryable: boolean };
+
+/** 一条更新内容条目的类别。 */
+export type ChangelogCategory = 'feature' | 'improvement' | 'fix';
+
+/** 一条更新内容条目（`text` 已去除 markdown bullet 前缀）。 */
+export interface ChangelogEntry {
+  category: ChangelogCategory;
+  text: string;
+}
+
+/** 某个版本聚合后的更新内容。 */
+export interface ChangelogRelease {
+  version: string;
+  pubDateUnix: number | null;
+  entries: ChangelogEntry[];
+}
+
+/** changelog 数据来源（远端发布列表聚合 / 仅 `latest.json` 的 notes）。 */
+export type ChangelogSource = 'releases' | 'latestNotes';
+
+/** 弹窗展示用的聚合 changelog（`(currentVersion, latestVersion]` 区间）。 */
+export interface Changelog {
+  currentVersion: string;
+  latestVersion: string;
+  totalVersions: number;
+  releases: ChangelogRelease[];
+  source: ChangelogSource;
+}

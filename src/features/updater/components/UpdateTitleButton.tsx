@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 import { ArrowDown, Download, RotateCw } from '@/shared/components/icons';
@@ -7,7 +7,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/T
 import { useUpdater } from '../hooks/useUpdater';
 import type { UpdateStatus } from '../types';
 
-import { UpdateCard } from './UpdateCard';
+import { UpdateDialog } from './UpdateDialog';
 
 const iconButton =
   'relative flex items-center justify-center w-6 h-6 rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue';
@@ -15,15 +15,15 @@ const iconButton =
 function tooltipText(status: UpdateStatus): string {
   switch (status.kind) {
     case 'available':
-      return `Update available · v${status.release.version}`;
+      return `发现新版本 · v${status.release.version}`;
     case 'downloading':
-      return `Downloading v${status.release.version}`;
+      return `正在下载 v${status.release.version}`;
     case 'ready':
-      return `v${status.release.version} ready · Restart to update`;
+      return `v${status.release.version} 已就绪 · 重启以更新`;
     case 'installing':
-      return 'Installing update…';
+      return '正在安装更新…';
     default:
-      return 'Update';
+      return '更新';
   }
 }
 
@@ -60,52 +60,15 @@ const ProgressRing: React.FC<{ percent: number | null }> = ({ percent }) => {
   );
 };
 
-/**
- * 顶部栏应用图标旁的更新入口（仅 `shouldShowIndicator` 为真时渲染）。
- *
- * 自订阅 `useUpdater()`，不给 `TitleBar` 加任何业务 prop —— 布局层只提供
- * `leftActions` 插槽（`layout/` 不依赖业务域）。
- */
-export const UpdateTitleButton: React.FC = React.memo(() => {
-  const {
-    status,
-    visible,
-    busy,
-    percent,
-    skippedVersion,
-    actionError,
-    check,
-    download,
-    installAndRestart,
-    skipVersion,
-    unskipVersion,
-  } = useUpdater();
+interface EntryProps {
+  status: UpdateStatus;
+  percent: number | null;
+}
+
+/** 入口按钮 + 模态弹窗（仅入口可见时挂载：隐藏即卸载，开合状态随之复位）。 */
+const UpdateEntry: React.FC<EntryProps> = ({ status, percent }) => {
   const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  // 入口消失（升级完成 / 被跳过）时卡片随组件一起不渲染 —— 用派生而非 effect 回写 state。
-  const cardOpen = open && visible;
-
-  useEffect(() => {
-    if (!cardOpen) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [cardOpen]);
-
-  const toggle = useCallback(() => setOpen((value) => !value), []);
-
-  if (!visible) return null;
+  const openDialog = useCallback(() => setOpen(true), []);
 
   const tone =
     status.kind === 'ready'
@@ -115,7 +78,7 @@ export const UpdateTitleButton: React.FC = React.memo(() => {
         : 'text-accent-blue';
 
   return (
-    <div className="relative flex items-center" ref={rootRef}>
+    <div className="relative flex items-center">
       <TooltipProvider delayDuration={300}>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -126,11 +89,11 @@ export const UpdateTitleButton: React.FC = React.memo(() => {
                 tone,
                 status.kind === 'available' && 'bg-accent-blue/15',
                 status.kind === 'ready' && 'bg-accent-green/15',
-                cardOpen && 'bg-bg-hover',
+                open && 'bg-bg-hover',
               )}
-              onClick={toggle}
+              onClick={openDialog}
               aria-haspopup="dialog"
-              aria-expanded={cardOpen}
+              aria-expanded={open}
               aria-label={tooltipText(status)}
             >
               {status.kind === 'available' ? (
@@ -157,23 +120,22 @@ export const UpdateTitleButton: React.FC = React.memo(() => {
         </Tooltip>
       </TooltipProvider>
 
-      {cardOpen ? (
-        <UpdateCard
-          className="absolute left-0 top-[calc(100%+6px)] z-50 w-80"
-          status={status}
-          busy={busy}
-          percent={percent}
-          skippedVersion={skippedVersion}
-          actionError={actionError}
-          onCheck={check}
-          onDownload={download}
-          onInstall={installAndRestart}
-          onSkip={skipVersion}
-          onUnskip={unskipVersion}
-        />
-      ) : null}
+      <UpdateDialog open={open} onOpenChange={setOpen} />
     </div>
   );
+};
+
+/**
+ * 顶部栏应用图标旁的更新入口（仅 `shouldShowIndicator` 为真时渲染）。
+ *
+ * 自订阅 `useUpdater()`，不给 `TitleBar` 加任何业务 prop —— 布局层只提供
+ * `leftActions` 插槽（`layout/` 不依赖业务域）。点击打开居中模态 `UpdateDialog`，
+ * Esc / 遮罩关闭由 Radix Dialog 负责。
+ */
+export const UpdateTitleButton: React.FC = React.memo(() => {
+  const { status, visible, percent } = useUpdater();
+  if (!visible) return null;
+  return <UpdateEntry status={status} percent={percent} />;
 });
 
 UpdateTitleButton.displayName = 'UpdateTitleButton';

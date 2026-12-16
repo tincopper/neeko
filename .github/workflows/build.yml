@@ -34,6 +34,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 需要完整历史与 tag：`tools/release/release_notes.py` 用 `<上一 tag>..HEAD` 生成分类更新内容。
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -65,6 +68,24 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install
 
+      # python 只用于下面一步的 release notes 生成（三平台统一版本，不依赖 runner 自带 python）。
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 分类更新内容（新功能 / 改进 / 修复）是应用内 changelog 的唯一来源：
+      # 章节标题由 `src-tauri/src/updater/changelog.rs::parse_release_notes` 消费，改文案须同步两侧。
+      - name: Generate release notes
+        id: notes
+        shell: bash
+        run: |
+          {
+            echo 'body<<__NEEKO_RELEASE_NOTES_EOF__'
+            python3 tools/release/release_notes.py
+            echo '__NEEKO_RELEASE_NOTES_EOF__'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0.6.2
         env:
@@ -75,26 +96,13 @@ jobs:
         with:
           tagName: 'v__VERSION__'
           releaseName: 'Neeko v__VERSION__'
-          releaseBody: |
-            ## Installation
-
-            ### Windows
-            Download and run the `.exe` or `.msi` installer.
-
-            ### macOS
-            Download the `.dmg` file, open it and drag **Neeko** to Applications.
-
-            **First launch**: If you see "Neeko is damaged" or "Cannot verify developer":
-            1. Open Terminal
-            2. Run: `xattr -cr /Applications/Neeko.app`
-            3. Open Neeko again
-
-            ### Linux
-            Download the `.AppImage` or `.deb` file.
+          # 更新内容 + Installation 说明，由 release_notes.py 生成（不再手写 releaseBody）。
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           retryAttempts: 3
-          generateReleaseNotes: true
+          # releaseBody 已包含分类更新内容；再由 GitHub 自动生成会盖掉/重复它。
+          generateReleaseNotes: false
 
       - name: Upload artifacts (Windows)
         if: matrix.platform == 'windows'

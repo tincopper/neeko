@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
-import type { UpdateStatus } from '../types';
+import type { Changelog, UpdateStatus } from '../types';
 
 /**
  * 更新域 IPC 包装。
@@ -11,6 +11,8 @@ import type { UpdateStatus } from '../types';
 export const updaterApi = {
   getStatus: (): Promise<UpdateStatus> => invoke<UpdateStatus>('updater_get_status'),
   check: (): Promise<UpdateStatus> => invoke<UpdateStatus>('updater_check'),
+  checkBackground: (): Promise<UpdateStatus> => invoke<UpdateStatus>('updater_check_background'),
   download: (): Promise<UpdateStatus> => invoke<UpdateStatus>('updater_download'),
   installAndRestart: (): Promise<void> => invoke<void>('updater_install_and_restart'),
+  changelog: (): Promise<Changelog> => invoke<Changelog>('updater_changelog'),
 };

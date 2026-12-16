@@ -90,6 +90,77 @@ pub enum UpdateStatus {
     },
 }
 
+/// 一条更新内容条目的类别（序列化为 `feature` / `improvement` / `fix`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangelogCategory {
+    /// 新功能。
+    Feature,
+    /// 改进。
+    Improvement,
+    /// 修复。
+    Fix,
+}
+
+/// 一条更新内容条目（`text` 已去除 markdown bullet 前缀）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangelogEntry {
+    /// 条目类别。
+    pub category: ChangelogCategory,
+    /// 条目文本（已去掉 markdown bullet 前缀）。
+    pub text: String,
+}
+
+/// 某个版本聚合后的更新内容。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangelogRelease {
+    /// 版本号（不带 `v` 前缀，与 [`ReleaseInfo::version`] 同形）。
+    pub version: String,
+    /// 发布时间（Unix 秒）。
+    pub pub_date_unix: Option<i64>,
+    /// 该版本的分类条目。
+    pub entries: Vec<ChangelogEntry>,
+}
+
+/// changelog 数据来源（`releases` / `latestNotes`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangelogSource {
+    /// 来自 GitHub 发布列表聚合。
+    Releases,
+    /// 远端发布列表不可用，仅来自 `latest.json` 的 notes。
+    LatestNotes,
+}
+
+/// 弹窗展示用的聚合 changelog（`(current_version, latest_version]` 区间）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changelog {
+    /// 当前本地版本号。
+    pub current_version: String,
+    /// 最新可升级版本号。
+    pub latest_version: String,
+    /// 区间内命中的版本总数（截断前）。
+    pub total_versions: usize,
+    /// 最新在前，至多 `MAX_CHANGELOG_RELEASES` 条。
+    pub releases: Vec<ChangelogRelease>,
+    /// 数据来源标记。
+    pub source: ChangelogSource,
+}
+
+/// 远端发布列表的一条（`notes` 为 Release 正文原文）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteRelease {
+    /// 版本号（不带 `v` 前缀）。
+    pub version: String,
+    /// 发布时间（Unix 秒）。
+    pub pub_date_unix: Option<i64>,
+    /// Release 正文原文。
+    pub notes: String,
+}
+
 /// 网关层错误：按「调用方怎么处理」分类，而不是按来源分类。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GatewayError {
@@ -167,5 +238,53 @@ mod tests {
         assert!(!GatewayError::TargetUnsupported.retryable());
         assert!(!GatewayError::Integrity("bad sig".into()).retryable());
         assert!(!GatewayError::Other("boom".into()).retryable());
+    }
+
+    #[test]
+    fn changelog_serializes_camel_case_fields_and_category_tags() {
+        let value = serde_json::to_value(Changelog {
+            current_version: "1.0.12".into(),
+            latest_version: "1.0.13".into(),
+            total_versions: 2,
+            releases: vec![ChangelogRelease {
+                version: "1.0.13".into(),
+                pub_date_unix: Some(1_800_000_000),
+                entries: vec![
+                    ChangelogEntry {
+                        category: ChangelogCategory::Feature,
+                        text: "new thing".into(),
+                    },
+                    ChangelogEntry {
+                        category: ChangelogCategory::Improvement,
+                        text: "better thing".into(),
+                    },
+                    ChangelogEntry {
+                        category: ChangelogCategory::Fix,
+                        text: "fixed thing".into(),
+                    },
+                ],
+            }],
+            source: ChangelogSource::LatestNotes,
+        })
+        .expect("changelog must serialize");
+        assert_eq!(value["currentVersion"], "1.0.12");
+        assert_eq!(value["latestVersion"], "1.0.13");
+        assert_eq!(value["totalVersions"], 2);
+        assert_eq!(value["source"], "latestNotes");
+        assert_eq!(value["releases"][0]["version"], "1.0.13");
+        assert_eq!(value["releases"][0]["pubDateUnix"], 1_800_000_000i64);
+        assert_eq!(value["releases"][0]["entries"][0]["category"], "feature");
+        assert_eq!(value["releases"][0]["entries"][0]["text"], "new thing");
+        assert_eq!(
+            value["releases"][0]["entries"][1]["category"],
+            "improvement"
+        );
+        assert_eq!(value["releases"][0]["entries"][2]["category"], "fix");
+    }
+
+    #[test]
+    fn changelog_source_serializes_releases_tag() {
+        let value = serde_json::to_value(ChangelogSource::Releases).expect("source");
+        assert_eq!(value, "releases");
     }
 }

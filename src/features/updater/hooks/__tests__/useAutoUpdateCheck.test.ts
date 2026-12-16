@@ -14,8 +14,10 @@ vi.mock('../../api/updaterApi', () => ({
   updaterApi: {
     getStatus: vi.fn(),
     check: vi.fn(),
+    checkBackground: vi.fn(),
     download: vi.fn(),
     installAndRestart: vi.fn(),
+    changelog: vi.fn(),
   },
 }));
 
@@ -34,7 +36,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   }),
 }));
 
-const mockCheck = vi.mocked(updaterApi.check);
+const mockCheck = vi.mocked(updaterApi.checkBackground);
 
 /** 推进假时钟并让已排队的微任务（`check()` 的 promise 链）跑完。 */
 async function advance(ms: number): Promise<void> {
@@ -101,6 +103,36 @@ describe('useAutoUpdateCheck', () => {
     renderHook(() => useAutoUpdateCheck(true));
     await advance(AUTO_CHECK_STARTUP_DELAY_MS);
     expect(mockCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('backs off when the background check returns a retryable failure', async () => {
+    mockCheck
+      .mockResolvedValueOnce({ kind: 'failed', message: 'offline', retryable: true })
+      .mockResolvedValue({ kind: 'idle' });
+    renderHook(() => useAutoUpdateCheck(true));
+    await advance(AUTO_CHECK_STARTUP_DELAY_MS);
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+
+    await advance(AUTO_CHECK_RETRY_DELAYS_MS[0] - 1);
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mockCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not back off on a non-retryable failure', async () => {
+    mockCheck
+      .mockResolvedValueOnce({ kind: 'failed', message: 'bad signature', retryable: false })
+      .mockResolvedValue({ kind: 'idle' });
+    renderHook(() => useAutoUpdateCheck(true));
+    await advance(AUTO_CHECK_STARTUP_DELAY_MS);
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+
+    await advance(AUTO_CHECK_RETRY_DELAYS_MS[0] - 1);
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(mockCheck).toHaveBeenCalledTimes(1);
+    await advance(AUTO_CHECK_INTERVAL_MS - AUTO_CHECK_RETRY_DELAYS_MS[0]);
+    expect(mockCheck).toHaveBeenCalledTimes(2);
   });
 
   it('retries a failed check after the first backoff instead of the full interval', async () => {

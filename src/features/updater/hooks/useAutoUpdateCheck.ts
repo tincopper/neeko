@@ -92,8 +92,10 @@ export function useAutoUpdateCheck(enabled: boolean, timing: AutoCheckTiming = {
       inFlight = true;
       window.clearTimeout(timer);
       try {
-        await updaterApi.check();
-        failures = 0;
+        // 后台静默检查不透出 `Checking`，也不会让已知可用更新消失；失败按可重试性计次。
+        const status = await updaterApi.checkBackground();
+        if (status.kind === 'failed' && status.retryable) failures += 1;
+        else failures = 0;
       } catch {
         // 自动检查失败保持静默（离线 / 发布中不该打扰用户）；状态由后端推进为 `Failed`，
         // About 页仍会如实展示。这里只决定下一次何时重试。

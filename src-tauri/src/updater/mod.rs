@@ -6,6 +6,7 @@
 //!
 //! 平台差异（安装形态探测）落在 [`crate::platform::updater`]（红线 10）。
 
+mod changelog;
 pub mod commands;
 mod events;
 mod gateway;
@@ -18,7 +19,10 @@ pub use commands::*;
 pub use events::{TauriStatusSink, UPDATER_STATUS_EVENT};
 pub use gateway::{PendingUpdate, TauriGateway, UpdateGateway};
 pub use manager::{StatusSink, UpdaterError, UpdaterManager};
-pub use types::{GatewayError, InstallMode, ReleaseInfo, UpdateStatus, RELEASES_BASE_URL};
+pub use types::{
+    Changelog, ChangelogCategory, ChangelogEntry, ChangelogRelease, ChangelogSource, GatewayError,
+    InstallMode, ReleaseInfo, RemoteRelease, UpdateStatus, RELEASES_BASE_URL,
+};
 
 /// 生产装配类型：Tauri 网关 + 管理器。
 pub type AppUpdater = UpdaterManager<TauriGateway>;

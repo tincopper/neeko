@@ -1,14 +1,15 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 
 import { useUpdater } from '../hooks/useUpdater';
 
 import { UpdateCard } from './UpdateCard';
+import { UpdateDialog } from './UpdateDialog';
 
 /**
- * About 页的 Updates 区块：手动检查 + 更新卡片。
+ * About 页的 Updates 区块：手动检查 + 更新卡片 + 更新详情弹窗。
  *
  * 与顶部栏入口消费同一份 store 快照（`useUpdater`），卡片复用 `UpdateCard` ——
- * 状态展示与按钮语义只写一次。
+ * 状态展示与按钮语义只写一次；弹窗按需拉取 changelog。
  */
 export const UpdateSection: React.FC = React.memo(() => {
   const {
@@ -23,15 +24,15 @@ export const UpdateSection: React.FC = React.memo(() => {
     skipVersion,
     unskipVersion,
   } = useUpdater();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const openDialog = useCallback(() => setDialogOpen(true), []);
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-4 py-2">
-        <span className="text-[0.86em] text-text-secondary">Check for updates</span>
+        <span className="text-[0.86em] text-text-secondary">检查更新</span>
         <span className="text-[0.86em] text-text-muted">
-          {status.kind === 'checking'
-            ? 'Checking…'
-            : 'Checks on launch, every 6 hours, and when the window regains focus'}
+          {status.kind === 'checking' ? '正在检查…' : '启动时、每 6 小时以及窗口重新获得焦点时检查'}
         </span>
       </div>
       <UpdateCard
@@ -45,7 +46,9 @@ export const UpdateSection: React.FC = React.memo(() => {
         onInstall={installAndRestart}
         onSkip={skipVersion}
         onUnskip={unskipVersion}
+        onOpenChangelog={openDialog}
       />
+      <UpdateDialog open={dialogOpen} onOpenChange={setDialogOpen} />
     </div>
   );
 });

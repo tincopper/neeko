@@ -92,3 +92,69 @@
 - 启动那一刻的聚焦事件**不得**绕过启动延迟：`lastFinishedAt` 以「现在」为起点初始化。
 
 护栏：`useAutoUpdateCheck.test.ts` —— 启动/周期/退避两档/成功复位/聚焦去抖/启动不绕过延迟。
+
+## 8. 后台静默检查（`check_background`，2026-12-16）
+
+**问题**：自动检查（启动 / 周期 / 聚焦）原先与手动检查共用 `updater_check`，状态机会先广播
+`Checking`、失败再广播 `Failed`。前端入口只在 `available | downloading | ready` 显示
+（`notifyPolicy.ts::shouldShowIndicator`），于是**已发现的可用更新会凭空消失**：检查进行中隐藏一次，
+网络抖动则隐藏到下一次 6h 周期；且 `useAutoUpdateCheck` 只对 `invoke` 抛错计次，网络失败返回的是
+`Ok(Failed)` ⇒ 退避重试（5m/15m/1h）从未真正触发。
+
+**契约**：
+
+- `UpdaterManager::check_background()` 是**单调**检查：只可能把状态推进到 `Available`（或新的可用版本），
+  **绝不会让已知可用的更新消失**：
+  - `Ready` → 直接返回当前快照（不打扰已下载待安装的更新）；
+  - `Checking | Downloading | Installing` → `Err(Busy)`（沿用状态机闸门，不另加布尔锁）；
+  - 其余状态：`apply_silent(BeginCheck)`（**不广播** `Checking`）→ `gateway.check()`；
+    - `Ok(Some)` → 存 `pending` / 清 `payload` → `apply(Found)` 广播 `Available`；
+    - `Ok(None)` / `Err(TargetUnsupported)` / `Err(err)`：若检查前是 `Available{release, install_mode}`，
+      则 `apply_silent(RestoreAvailable{..})` 并返回该 `Available`（`Inner::pending` 保持不动）；
+      否则按可见检查同样处理（`UpToDate` / `Unsupported` / `Failed`）。
+- 状态机新增且只新增一条转移：`(Checking, RestoreAvailable) → Available`（只允许从 `Checking` 回滚，
+  不是通配）。
+- 命令：`updater_check_background`（后台）与 `updater_check`（手动，行为不变，仍广播 `Checking`）。
+- 前端 `useAutoUpdateCheck` 调 `checkBackground()`，并按返回值 `status.kind === 'failed' && retryable`
+  计入退避失败次数（`Busy` 等 `invoke` 拒绝仍按失败计次）。`shouldShowIndicator` 语义不变 ——
+  **不**在前端记「上一次是否有可用更新」（红线 17）。
+- 静默检查期间内部状态短暂是 `Checking`（闸门态），但不广播事件；`Ready` 上发起检查是 no-op。
+
+## 9. changelog 数据源（CI 正文 + GitHub 发布列表 + 缓存，2026-12-16）
+
+**来源**：GitHub Release 正文。用户可见内容由发版流水线生成（不是 GitHub 自动 notes，也不是仅
+`latest.json`）：
+
+- `tools/release/release_notes.py` 以 `<上一 tag>..HEAD` 的 conventional commits 生成分类正文
+  （`## 新功能` / `## 改进` / `## 修复`，后附 `## Installation`）：`feat` → 新功能、`fix` → 修复、
+  `perf|refactor` → 改进；排除 merge commit、非 conventional 提交与 chore/docs/test/ci/build/style；
+  条目文本为 `scope: description`。`.github/workflows/build.yml` 的 `Generate release notes` 步骤
+  把它写进 `tauri-action` 的 `releaseBody`（`generateReleaseNotes: false`；`fetch-depth: 0` +
+  `setup-python` 是必需前置）。脚本单测：`python3 -m unittest tools/release/test_release_notes.py`。
+- **跨语言契约**：`## 新功能` / `## 改进` / `## 修复` 三个二级标题由
+  `src-tauri/src/updater/changelog.rs::parse_release_notes` 解析（兼容 `Features/Improvements/Fixes`；
+  其它章节如 `Installation`、`What's Changed` 一律跳过）。**改标题文案必须同时改两侧**
+  （`release_notes.py` 的 `CATEGORY_*` 常量与 `changelog.rs::category_for_title`）。
+
+**后端聚合**（`updater/changelog.rs` 纯函数 + `manager.rs`）：
+
+- `gateway.releases()` → `GET https://api.github.com/repos/tincopper/neeko/releases?per_page=100`
+  （URL 由 `RELEASES_BASE_URL` 派生，`releases_api_url()`）；未鉴权，**不引入 token**；
+  限流 / 网络失败归 `Transient`，解析失败归 `Other`；`parse_releases_json` 为纯函数
+  （`tag_name` 去 `v`、`published_at` RFC3339→unix、`body: null` 取空串）。
+- `manager.changelog()` → `Changelog`：取当前 `Available | Downloading | Ready` 的 `release`（否则
+  `NothingPending`）；按 `(current_version, latest_version)` **缓存**在 `Inner::changelog`（同一对版本
+  只拉一次发布列表）；远端返回 `Option`（`.ok()` 降级），`build_changelog` 合并本地 `latest.json`
+  的 `notes` 作为兜底条目。
+- `build_changelog` 规则：过滤 `(current, latest]`、按版本号倒序去重、截断到
+  `MAX_CHANGELOG_RELEASES = 40`、每版本条目上限 `MAX_ENTRIES_PER_RELEASE = 60`（红线 4）；
+  `total_versions` 记录截断前的命中总数；`source`：远端实际命中 → `releases`，
+  仅本地 notes 兜底 → `latestNotes`。
+- 命令：`updater_changelog`（`Commands` 一行转发；无 release 时 `NothingPending` → `AppError::Conflict`）。
+- **历史版本**（v1.0.16 及更早，正文只有 Installation）解析结果为空 —— 不是错误，弹窗展示
+  「此版本未提供更新内容 / 打开发布页面」。这些历史 Release 没有 changelog（要回溯只能另开 compare API 从提交反推的方案）。
+
+**前端**：`useChangelog(enabled)`（局部状态，不入全局 store；后端已缓存）、`groupChangelog`
+（跨版本摊平 → 固定顺序 `feature → improvement → fix` → 空类别省略 → 组内保持版本倒序）、
+`formatChangelogRange`（汇总行）；`UpdateDialog`（居中模态，基于 `ui/Dialog`）是富展示面，
+`UpdateCard` 只留紧凑状态行 + `查看更新内容` 入口。UI 文案为中文。

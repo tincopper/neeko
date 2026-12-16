@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::app_state::AppStateWrapper;
 use crate::updater::manager::UpdaterError;
-use crate::updater::types::UpdateStatus;
+use crate::updater::types::{Changelog, UpdateStatus};
 use crate::updater::AppUpdater;
 use crate::AppError;
 
@@ -34,6 +34,20 @@ pub fn updater_get_status(updater: State<'_, Arc<AppUpdater>>) -> UpdateStatus {
 #[tauri::command]
 pub async fn updater_check(updater: State<'_, Arc<AppUpdater>>) -> Result<UpdateStatus, AppError> {
     updater.check().await.map_err(Into::into)
+}
+
+/// 后台静默检查（自动触发）：不广播 `Checking`，且不会让已知可用更新消失。
+#[tauri::command]
+pub async fn updater_check_background(
+    updater: State<'_, Arc<AppUpdater>>,
+) -> Result<UpdateStatus, AppError> {
+    updater.check_background().await.map_err(Into::into)
+}
+
+/// 聚合 `(current, latest]` 区间的 changelog（后端按版本对缓存）。
+#[tauri::command]
+pub async fn updater_changelog(updater: State<'_, Arc<AppUpdater>>) -> Result<Changelog, AppError> {
+    updater.changelog().await.map_err(Into::into)
 }
 
 /// 下载并验签（不安装）。

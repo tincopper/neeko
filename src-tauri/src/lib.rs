@@ -131,6 +131,8 @@ macro_rules! neeko_invoke_handler {
             // ── updater ──────────────────────────────────────────────────────
             $crate::updater::commands::updater_get_status,
             $crate::updater::commands::updater_check,
+            $crate::updater::commands::updater_check_background,
+            $crate::updater::commands::updater_changelog,
             $crate::updater::commands::updater_download,
             $crate::updater::commands::updater_install_and_restart,
             // ── terminal ─────────────────────────────────────────────────────

@@ -1,18 +1,27 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { updaterApi } from '../../api/updaterApi';
 import { useUpdaterStore } from '../../store/updaterStore';
-import type { ReleaseInfo } from '../../types';
+import type { Changelog, ReleaseInfo } from '../../types';
 import { UpdateTitleButton } from '../UpdateTitleButton';
 
 vi.mock('../../api/updaterApi', () => ({
   updaterApi: {
     getStatus: vi.fn(),
     check: vi.fn(),
+    checkBackground: vi.fn(),
     download: vi.fn(),
     installAndRestart: vi.fn(),
+    changelog: vi.fn(),
   },
 }));
+
+vi.mock('@/features/browser/api/browserApi', () => ({
+  openInDefaultBrowser: vi.fn(),
+}));
+
+const mockChangelog = vi.mocked(updaterApi.changelog);
 
 const release: ReleaseInfo = {
   version: '1.0.13',
@@ -22,7 +31,23 @@ const release: ReleaseInfo = {
   releaseUrl: 'https://github.com/tincopper/neeko/releases/tag/v1.0.13',
 };
 
+const changelog: Changelog = {
+  currentVersion: '1.0.12',
+  latestVersion: '1.0.13',
+  totalVersions: 1,
+  source: 'releases',
+  releases: [
+    {
+      version: '1.0.13',
+      pubDateUnix: null,
+      entries: [{ category: 'fix', text: 'crash on quit' }],
+    },
+  ],
+};
+
 beforeEach(() => {
+  mockChangelog.mockReset();
+  mockChangelog.mockResolvedValue(changelog);
   useUpdaterStore.setState({ status: { kind: 'idle' }, skippedVersion: null });
 });
 
@@ -38,20 +63,21 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    expect(
-      screen.getByRole('button', { name: /Update available · v1\.0\.13/ }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /发现新版本 · v1\.0\.13/ })).toBeInTheDocument();
   });
 
-  it('opens the card with release notes on click', () => {
+  it('opens the modal update dialog on click', async () => {
     useUpdaterStore.setState({
       status: { kind: 'available', release, installMode: 'inPlace' },
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
-    expect(screen.getByText('Neeko v1.0.13')).toBeInTheDocument();
-    expect(screen.getByText('Fixes and improvements')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /发现新版本/ }));
+    expect(screen.getByText('更新到 v1.0.13')).toBeInTheDocument();
+    expect(screen.getByText('自 v1.0.12 以来的更新内容')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('crash on quit')).toBeInTheDocument();
+    });
   });
 
   it('skips the version and hides itself', () => {
@@ -60,10 +86,11 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Skip this version' }));
+    fireEvent.click(screen.getByRole('button', { name: /发现新版本/ }));
+    fireEvent.click(screen.getByRole('button', { name: '跳过此版本' }));
     expect(useUpdaterStore.getState().skippedVersion).toBe('1.0.13');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText('更新到 v1.0.13')).not.toBeInTheDocument();
   });
 
   it('shows the progress ring while downloading', () => {
@@ -72,18 +99,29 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    expect(screen.getByRole('button', { name: /Downloading v1\.0\.13/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /正在下载 v1\.0\.13/ })).toBeInTheDocument();
   });
 
-  it('closes the card on Escape', () => {
+  it('closes the dialog on Escape', async () => {
     useUpdaterStore.setState({
       status: { kind: 'available', release, installMode: 'inPlace' },
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
-    expect(screen.getByText('Neeko v1.0.13')).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByText('Neeko v1.0.13')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /发现新版本/ }));
+    expect(screen.getByText('更新到 v1.0.13')).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByText('更新到 v1.0.13')).not.toBeInTheDocument();
+    });
+  });
+
+  it('does not render the entry for skipped versions', () => {
+    useUpdaterStore.setState({
+      status: { kind: 'available', release, installMode: 'inPlace' },
+      skippedVersion: '1.0.13',
+    });
+    render(<UpdateTitleButton />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 });

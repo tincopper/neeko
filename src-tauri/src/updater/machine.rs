@@ -17,6 +17,13 @@ pub enum Action {
         /// 当前安装形态。
         install_mode: InstallMode,
     },
+    /// 静默检查（后台自动检查）未得到新信息：恢复检查前的已知可用快照。
+    RestoreAvailable {
+        /// 检查前已知可用的发布信息。
+        release: ReleaseInfo,
+        /// 检查前已知的安装形态。
+        install_mode: InstallMode,
+    },
     /// 检查完成且没有新版本。
     NotFound,
     /// 远端没有当前平台产物。
@@ -71,6 +78,7 @@ const fn action_name(action: &Action) -> &'static str {
     match action {
         Action::BeginCheck => "beginCheck",
         Action::Found { .. } => "found",
+        Action::RestoreAvailable { .. } => "restoreAvailable",
         Action::NotFound => "notFound",
         Action::Unsupported => "unsupported",
         Action::BeginDownload => "beginDownload",
@@ -99,6 +107,13 @@ pub fn transition(from: &UpdateStatus, action: Action) -> Result<UpdateStatus, I
         (
             S::Checking,
             Action::Found {
+                release,
+                install_mode,
+            },
+        )
+        | (
+            S::Checking,
+            Action::RestoreAvailable {
                 release,
                 install_mode,
             },
@@ -237,6 +252,48 @@ mod tests {
         let err = transition(&UpdateStatus::Idle, Action::Downloaded).expect_err("must reject");
         assert_eq!(err.from, "idle");
         assert_eq!(err.action, "downloaded");
+    }
+
+    #[test]
+    fn restore_available_only_from_checking() {
+        let restored = transition(
+            &UpdateStatus::Checking,
+            Action::RestoreAvailable {
+                release: release(),
+                install_mode: InstallMode::InPlace,
+            },
+        )
+        .expect("restore");
+        assert_eq!(restored, available(InstallMode::InPlace));
+    }
+
+    #[test]
+    fn restore_available_is_rejected_from_other_states() {
+        let action = || Action::RestoreAvailable {
+            release: release(),
+            install_mode: InstallMode::InPlace,
+        };
+        for state in [
+            UpdateStatus::Idle,
+            UpdateStatus::UpToDate,
+            UpdateStatus::Unsupported,
+            available(InstallMode::InPlace),
+            UpdateStatus::Downloading {
+                release: release(),
+                downloaded: 0,
+                total: None,
+            },
+            UpdateStatus::Installing,
+            UpdateStatus::Failed {
+                message: "x".into(),
+                retryable: true,
+            },
+        ] {
+            assert!(
+                transition(&state, action()).is_err(),
+                "must reject from {state:?}"
+            );
+        }
     }
 
     #[test]
