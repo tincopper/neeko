@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 571
+- **Total Sessions**: 576
 - **Last Active**: 2026-12-16
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~104 | Active |
+| `journal-11.md` | ~262 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,11 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 576 | 2026-12-16 | Debug 面板优化：进度/清理/历史删除/重复提交防护/终态修复 | `cf1a026f`, `26465b86` | `main` |
+| 575 | 2026-12-16 | 修复 Debug 运行不退出 + 重复提交校验（纠正历史覆盖/隐藏） | - | `main` |
+| 574 | 2026-12-16 | Debug 面板：Clear 移入标题栏 + 重复启动防护 | - | `main` |
+| 573 | 2026-12-16 | 修复 Debug 会话结束后仍显示 Running（终态粘滞） | - | `main` |
+| 572 | 2026-12-16 | Debug 面板优化：会话去重/删除、构建进度、Console 清理 | - | `main` |
 | 571 | 2026-12-16 | console/debug 面板路径跳转与多语言统一解析 | `4768956` | `main` |
 | 570 | 2026-12-16 | 右侧 dock 会话不进入左侧列表（跨重启） | - | `main` |
 | 569 | 2026-12-16 | 分支右键菜单（切换面板/状态栏/Git Log ref 树）与菜单向下展开定位 | `4dcea2fe` | `main` |

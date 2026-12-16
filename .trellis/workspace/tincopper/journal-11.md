@@ -102,3 +102,161 @@ Task Console 与 Debug Console 支持路径（含行列）识别与 Cmd/Ctrl+点
 ### Status
 
 [OK] **Completed**
+
+
+## Session 572: Debug 面板优化：会话去重/删除、构建进度、Console 清理
+<!-- trellis-session: v=2 fp=3fdbc077b7a324b8 -->
+
+**Date**: 2026-12-16
+**Task**: Debug 面板优化：会话去重/删除、构建进度、Console 清理
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- 同名终态会话注册时自动去重（仅 select=true 真实启动），新增 deleteSession 删除终态历史并回退选中
+- 新增 buildProgressByProject 与 isProjectLaunchBusy 统一启动互斥；runNativeDebug 构建期开面板、进度条、reset:false 保留构建日志
+- Debug Console 增加 Clear 按钮与 clearConsole（项目诊断 + pending + 选中会话）；DebugRunButton busy 态禁用+spinner
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 通过（20 条护栏 + 改动文件单测）
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 573: 修复 Debug 会话结束后仍显示 Running（终态粘滞）
+<!-- trellis-session: v=2 fp=5f48e0caf4134138 -->
+
+**Date**: 2026-12-16
+**Task**: 修复 Debug 会话结束后仍显示 Running（终态粘滞）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- DapSession::set_status 终态粘滞并返回 bool；stopped/continued 处理器在终态后提前返回；finish_terminated 唤醒 stopped_waiters
+- eventsSlice 对已终态会话忽略迟到的 running/stopped/continued/session 状态
+- FakeAdapter 增加 start_terminated_on_configuration_done 快速退出夹具；补 Rust/前端回归测试与 dap-domain/state-management spec
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib dap::（174 passed）
+- [OK] pnpm check:quick（32 条护栏 + 改动文件单测通过）
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 574: Debug 面板：Clear 移入标题栏 + 重复启动防护
+<!-- trellis-session: v=2 fp=52059b7932120fcf -->
+
+**Date**: 2026-12-16
+**Task**: Debug 面板：Clear 移入标题栏 + 重复启动防护
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- Clear 按钮从 DebugConsolePane 独立工具条行移入 DebugPanel 标题栏（新组件 DebugConsoleClearButton）
+- debugTarget 项目级单飞覆盖 preflight→构建→启动；启动忙时早退且不移除重复 beginLaunch
+- 启动中隐藏旧终态会话 console；sessionId 终态→live 复用重建 record
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm vitest run useRunActions/DebugPanel/DebugConsolePane/sessionSlice（103 passed）
+- [OK] pnpm check:quick（32 条护栏 + 改动文件单测通过）
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 575: 修复 Debug 运行不退出 + 重复提交校验（纠正历史覆盖/隐藏）
+<!-- trellis-session: v=2 fp=7099df0b3b2c4cc6 -->
+
+**Date**: 2026-12-16
+**Task**: 修复 Debug 运行不退出 + 重复提交校验（纠正历史覆盖/隐藏）
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- 早期终态墓碑 earlyTerminalSessionIds：terminated 事件早于会话注册到达时不再丢弃，registerSession 落终态
+- 后端 finish_terminated 先 set_status/广播/wake 再清理 Delve 产物，避免 info() 快照仍 running
+- debugSubmissionKey + hasLiveSubmission/hasLiveSessionForConfig 提交校验：重复提交直接拒绝且不改动现状；rerun/Java replay 先停旧 live 会话
+- 撤回同名终态自动删除与启动中隐藏旧 console（不覆盖上一轮，历史保留可手动删除）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib dap::（174 passed）
+- [OK] pnpm check:quick（32 条护栏 + 改动文件单测通过）
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 576: Debug 面板优化：进度/清理/历史删除/重复提交防护/终态修复
+<!-- trellis-session: v=2 fp=c0381dc7fb97e583 -->
+
+**Date**: 2026-12-16
+**Task**: Debug 面板优化：进度/清理/历史删除/重复提交防护/终态修复
+**Branch**: `main`
+
+### Summary
+
+完成 Debug 面板优化任务：Clear 移入标题栏；启动进度条；会话历史删除；重复提交校验与早期终态墓碑修复运行不退出；后端终态粘滞与先广播后清理。
+
+### Main Changes
+
+- 重复提交校验（submissionKey + live configName）阻止同一目标重复运行，历史记录保留不覆盖
+- 早期终态墓碑 + 后端 finish_terminated 顺序修复快速退出测试进程卡 Running
+- 构建进度条、Console 清理、终态会话删除、Clear 移入标题栏
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cf1a026f` | fix(dap): make terminated status sticky and emit before cleanup |
+| `26465b86` | feat(runner): improve debug panel progress, console clear, history and duplicate-submit guard |
+
+### Testing
+
+- [OK] cargo test --lib dap::（174 passed）
+- [OK] pnpm check:quick（32 条护栏 + 改动文件单测通过）
+
+### Status
+
+[OK] **Completed**
