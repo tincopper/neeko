@@ -816,6 +816,50 @@ impl Registry {
             .is_some_and(|entry| entry.agent_id.is_some())
     }
 
+    /// 前端写回的「surface 事实」：**只接受有 tab 承载的会话**。
+    ///
+    /// 载荷语义（调用方契约）：每条 `(session_id, docked_only)` 都是「这条会话此刻被某个
+    /// tab 承载，且是否只由右侧 dock 承载」。**没有出现在载荷里的会话保持上次的值** ——
+    /// 于是关闭中心 tab 仍留下可点回的恢复行（`false`），关闭 dock tab 仍保持隐藏（`true`），
+    /// 而启动期空载荷不会把库里的标记擦掉。
+    ///
+    /// 返回「是否真的改了」（调用方据此决定是否发版本号）。**相等即 no-op**：不写盘、不 bump。
+    /// 这条路径被前端布局观察者高频调用（每次布局变化一次），相等时写入会与快照回推
+    /// 互相激发成自循环。
+    ///
+    /// 锁内只做 map 操作与「谁真的变了」的收集（模块不变量 4）；写穿在锁外持闸门逐条进行
+    /// （与 [`Registry::move_unit`] 同形：持闸门重新投影，否则并发写者会用更旧的快照
+    /// 把别人刚写的标题 / 原生 id 盖回去）。
+    pub fn apply_surface_entries(&self, entries: &[(String, bool)]) -> bool {
+        let changed: Vec<String> = {
+            let mut sessions = self.guard();
+            entries
+                .iter()
+                .filter_map(|(session_id, docked_only)| {
+                    let entry = sessions.get_mut(session_id)?;
+                    if entry.docked_only == *docked_only {
+                        return None;
+                    }
+                    entry.docked_only = *docked_only;
+                    Some(session_id.clone())
+                })
+                .collect()
+        };
+        if changed.is_empty() {
+            return false;
+        }
+        self.bump();
+        // 批量写穿：与 `move_unit` 同形 —— 一次持闸门、逐条重新投影（不嵌套 `persist_entry`，
+        // 闸门是不可重入的 `Mutex`）。
+        {
+            let _gate = self.guard_gate();
+            for session_id in &changed {
+                self.write_entry(session_id);
+            }
+        }
+        true
+    }
+
     /// 上报类写入的收尾（锁外）：未知会话记 debug，真变化才 bump 版本、写穿侧栏行。
     ///
     /// 写穿对象是**侧栏列表条目**（标题 / 可见性 / kind / 单元地址 / 原生 id）；未列出

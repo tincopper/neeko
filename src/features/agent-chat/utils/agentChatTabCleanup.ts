@@ -31,7 +31,7 @@ function hostedByAnotherTab(tabKey: string, tabId: string, sessionId: string): b
  * | 关闭的是 | 会话 | 理由 |
  * | --- | --- | --- |
  * | 中心 / pinned tab | **留着** | 关 tab 是收起视图。左侧那一行仍是「点回来」的入口，点击走 live-session 的激活 / 重建链（与 Terminal 的 `Stopped` 行同一条语义） |
- * | dock（左 / 右）tab | **结束** | dock 是主会话的辅助工作面。会话留着的话，tab 一消失它就变成「没有 dock tab 承载」的普通会话，下一帧出现在左侧列表里 |
+ * | dock（左 / 右）tab | **结束** | dock 是主会话的辅助工作面，关面板即结束辅助会话；不结束会留下一条只存在于库里的 `docked_only` 幽灵行（会话已死、却永远不显示） |
  *
  * 视图卸载**不**走这里（`useAgentChat` 明确不 cancel）：只有真正的 tab 关闭才触发
  * 清理。`removeCachedMessages` 对所有 surface 都做（per-tab 内存卫生）。

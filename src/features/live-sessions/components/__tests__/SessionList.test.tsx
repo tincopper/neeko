@@ -21,6 +21,7 @@ function session(overrides: Partial<SessionView> & { sessionId: string }): Sessi
     updatedAt: new Date(Date.now() - 60_000).toISOString(),
     turnCount: 0,
     hasUserInput: true,
+    dockedOnly: false,
     ...overrides,
   };
 }

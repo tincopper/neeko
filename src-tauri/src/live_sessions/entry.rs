@@ -183,6 +183,19 @@ pub struct SessionEntry {
     /// 不必等 agent 跑完。置位点：终端的用户提交、chat 的 `agent_stream`（真回合）、
     /// CLI 的 hook 上报。**打开 tab 不置位**（PTY / 静默会话的创建不算用户在用它）。
     pub has_user_input: bool,
+    /// 这条会话此刻**只由右侧 dock 承载**（= 左侧项目会话列表不该列出它）。
+    ///
+    /// 这是**前端写回的事实**，不是本域推导出来的：只有知道 tab 归属的一侧
+    /// （`editorTabSelectors.selectSessionSurfaceEntries`）100% 知道某个会话被中心工作区
+    /// 承载还是被 dock 承载 —— 与 [`SessionAttribution`] 同一类决定（归属同样只有起进程的
+    /// 一侧知道）。本域只存不猜、不做归因。
+    ///
+    /// 写回规则只有一条：**只写「当前被某个 tab 承载」的会话**，没有 tab 的会话保持上次的
+    /// 值。于是「关闭中心 tab」仍留下可点回的恢复行，而「关闭 dock tab」保持隐藏。
+    /// 它必须持久化：布局是纯内存的，重启后没有任何输入能重现这条事实。
+    ///
+    /// 它**不参与状态机转移**（不是 `Signal`），也不是 UI 视觉状态。
+    pub docked_only: bool,
     /// 当前轮次里的**全部观察**（每条来源至多一条）。
     ///
     /// `state` 由它经 `evidence::arbitrate` 得出 —— 这是"谁说得对"的唯一判定点。
@@ -226,6 +239,8 @@ impl SessionEntry {
             turn_count: 0,
             turn: 0,
             has_user_input: false,
+            // 前台没有任何 tab ⇒ 谈不上「只由 dock 承载」，默认不属于 dock。
+            docked_only: false,
             observations: Vec::new(),
         }
     }

@@ -362,8 +362,11 @@ conn.trace(Some(|sql| { if sql.starts_with("BEGIN") { count += 1 } }));
 **正向（运行时 → 持久化）**：只落**已出现在侧栏**的会话（`has_user_input`），chat 与
 terminal（含纯 shell）一视同仁 —— 落盘的是**侧栏行**，不是「一个可恢复的进程」。行的字段 =
 身份 + 标题 + 可见性 + 时间 + 原生恢复参数（`kind` / `project_id` / `worktree_path` /
-`title` / `title_source` / `has_user_input` / `native_session_id`；`created_at` → `started_at`，
-`last_activity` → `updated_at`）。
+`title` / `title_source` / `has_user_input` / `native_session_id` / `docked_only`；`created_at` → `started_at`，
+`last_activity` → `updated_at`）。其中 `docked_only` 是**前端布局观察者写回**的事实
+（`sync_live_session_surfaces` → `Registry::apply_surface_entries`），本域不推导；
+它不进 `with_creation_fields_of`（投影列，可随时改写），也**不进** `is_restorable`
+（行照旧回填，只是前端左侧不列）。
 
 状态投影仍然是单向的词表映射（运行时 **6 态** → 持久化 4 态）：
 

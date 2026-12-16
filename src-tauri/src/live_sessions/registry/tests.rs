@@ -343,6 +343,7 @@ fn cursor(runtime_mode: &str) -> ResumeCursor {
         title_source: PersistedTitleSource::Prompt,
         has_user_input: true,
         native_session_id: None,
+        docked_only: false,
         started_at: "2026-10-30T00:00:00+00:00".into(),
     }
 }
@@ -2185,5 +2186,121 @@ fn a_non_ascii_native_id_rebinds_and_logs_without_panicking() {
         store.cursor("s1").and_then(|c| c.native_session_id),
         Some("新会话-日本語セッションです".to_string()),
         "落盘同样不截断：--resume 要的是完整 id"
+    );
+}
+
+/// 前端写回的 surface 事实必须**同时**进内存与持久化：左侧判据读快照字段，
+/// 重启后又要靠库里这一列恢复同一结论。
+#[test]
+fn surface_entries_set_the_flag_and_persist() {
+    let (registry, store) = registry();
+    registry.register(terminal_entry("t1", "/proj-wt"));
+    assert!(
+        !store
+            .cursor("t1")
+            .expect("列出的 terminal 建行")
+            .docked_only,
+        "前提：新登记的会话不属于 dock"
+    );
+
+    assert!(
+        registry.apply_surface_entries(&[("t1".to_string(), true)]),
+        "真变化 ⇒ 返回 true（调用方据此发版本号）"
+    );
+    assert!(registry.entry("t1").expect("entry").docked_only, "内存置位");
+    assert!(
+        store.cursor("t1").expect("cursor").docked_only,
+        "写穿：重启后左侧仍然不列这一行"
+    );
+    assert!(
+        store.cursor("t1").expect("cursor").has_user_input,
+        "其它列不受影响（本路径只改这一列）"
+    );
+}
+
+/// 恒等写入是 **no-op**：不 bump、不写盘。
+///
+/// 判据是「防自激环」：前端写回 → 快照变化 → 前端再次写回，若相等也写就会转成
+/// 永久循环（每次布局通知都把版本号推一格）。
+#[test]
+fn same_value_is_a_no_op() {
+    let (registry, store) = registry();
+    registry.register(terminal_entry("t1", "/proj-wt"));
+    assert!(registry.apply_surface_entries(&[("t1".to_string(), true)]));
+
+    let version = registry.version();
+    let saves = store.saves.lock().expect("infallible: saves").len();
+    assert!(
+        !registry.apply_surface_entries(&[("t1".to_string(), true)]),
+        "相同的值不产生变化"
+    );
+    assert_eq!(registry.version(), version, "不得 bump（否则自激环）");
+    assert_eq!(
+        store.saves.lock().expect("infallible: saves").len(),
+        saves,
+        "不得写盘"
+    );
+}
+
+/// 未注册的 session id **跳过**：不 panic、不建条目、不建行。
+///
+/// 前端可能在条目注销之后才发出一次布局快照（tab 先关、IPC 后到），
+/// 那时为一个不存在的会话落一行就是凭空造出一个幽灵行。
+#[test]
+fn unknown_session_is_skipped() {
+    let (registry, store) = registry();
+    let version = registry.version();
+    assert!(
+        !registry.apply_surface_entries(&[("ghost".to_string(), true)]),
+        "未知会话不产生变化"
+    );
+    assert!(registry.entry("ghost").is_none(), "不得凭空建条目");
+    assert!(store.stored_ids().is_empty(), "不得凭空建行");
+    assert_eq!(registry.version(), version, "不得 bump");
+}
+
+/// 中心优先：同一会话先写 `true` 再写 `false` ⇒ 内存与库里都是 `false`。
+///
+/// 生产路径就是「把 tab 从 dock 拖回中心」（或同一会话两侧都开着）。
+#[test]
+fn center_wins_on_the_next_write() {
+    let (registry, store) = registry();
+    registry.register(terminal_entry("t1", "/proj-wt"));
+    assert!(registry.apply_surface_entries(&[("t1".to_string(), true)]));
+    assert!(
+        registry.entry("t1").expect("entry").docked_only,
+        "前提：先落到 dock"
+    );
+
+    assert!(
+        registry.apply_surface_entries(&[("t1".to_string(), false)]),
+        "拖回中心是一次真实变化"
+    );
+    assert!(
+        !registry.entry("t1").expect("entry").docked_only,
+        "内存置回"
+    );
+    assert!(
+        !store.cursor("t1").expect("cursor").docked_only,
+        "落库为 false（否则重启后又从左栏消失）"
+    );
+}
+
+/// 空载荷 = **什么都不写**（启动期没有 tab 时绝不发「全部 false」）。
+#[test]
+fn an_empty_payload_keeps_the_stored_flag() {
+    let (registry, store) = registry();
+    registry.register(terminal_entry("t1", "/proj-wt"));
+    store.seed(ResumeCursor {
+        docked_only: true,
+        ..ResumeCursor::from_entry(&terminal_entry("t1", "/proj-wt")).expect("listed entry")
+    });
+
+    let version = registry.version();
+    assert!(!registry.apply_surface_entries(&[]), "空载荷不产生变化");
+    assert_eq!(registry.version(), version);
+    assert!(
+        store.cursor("t1").expect("cursor").docked_only,
+        "库里的标记不得被启动期的空载荷擦掉"
     );
 }

@@ -490,7 +490,9 @@ tooltip 已经给出路（装 hooks 后可改善）。
 
 属于**会话**的字段：`native_session_id`、`title` / `title_source`、`turn` / `observations`、`state`。
 属于**行**的字段：`session_id`、`workspace`、`cwd`、`agent_id`、`kind`、`attribution`、
-`has_user_input`（用户用过这个终端）、`turn_count`（行的历史计数，工作项 settle 消费）。
+`has_user_input`（用户用过这个终端）、`turn_count`（行的历史计数，工作项 settle 消费）、
+`docked_only`（**前端写回的事实**：只由右侧 dock 承载 ⇒ 左侧列表不列；不参与状态机，
+也不随换会话改绑 —— 它描述的是「这条行现在挂在哪块面板」，见 `state-management.md`）。
 
 **事故**：`Registry::record_native_session_id` 曾是 first-writer-wins，注释的理由是「CLI 的同一条
 会话后续上报里 native id 不会变」—— 它把**行**当成了**会话**。`/new` 之后这条行永远指着第一个

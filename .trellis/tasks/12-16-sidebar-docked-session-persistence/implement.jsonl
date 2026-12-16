@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "后端 spec 索引：确定本任务该读哪些机制文档与落点"}
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "live sessions 注册表 / 状态机 / 写穿持久化的契约，本任务新增 surface 写入口必须落在这里的既有边界内"}
+{"file": ".trellis/spec/backend/persistence-and-cache.md", "reason": "agent_sessions.db 的私有迁移链（PRAGMA + ADD COLUMN 幂等补列）与列所有权，新增 docked_only 列的唯一依据"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "新增 tauri 命令的薄层约束与注册方式（红线 6）"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端 spec 索引：确认判据落点（selector / hook / store）"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "左侧列表 surface 判据的现行契约（2026-12-13 一节），本任务要把它从「布局派生」改写为「持久字段」"}

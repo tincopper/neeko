@@ -549,6 +549,7 @@ fn build_resume_cursor(req: &StreamRequest, session_id: &str, cwd: &str) -> Resu
         title_source: PersistedTitleSource::Placeholder,
         has_user_input: false,
         native_session_id: None,
+        docked_only: false,
         started_at: chrono::Utc::now().to_rfc3339(),
     }
 }

@@ -101,22 +101,22 @@ export function isListedSession(session: SessionView): boolean {
   return session.hasUserInput && isNamedSession(session);
 }
 
-/** 稳定的空 refs 集合：无 dock-only 会话时不要每帧新建数组（memo 才有效）。 */
-const NO_SESSION_REFS: readonly SessionRef[] = [];
-
 /**
- * 这条会话是否**只由 dock 承载**（因此不进左侧会话列表）。
+ * 这条会话是否**只由右侧 dock 承载**（因此不进左侧会话列表）。
  *
- * `dockedOnly` 是 [`selectDockedOnlySessionRefs`] 的产物（dock 有、中心没有）。
- * 没有 tab 的恢复条目不会出现在里面 —— 关掉中心 tab 后那一行仍可点。
+ * 判据只有一条：会话自身的 `dockedOnly` 字段。它由布局观察者
+ * （`sessionSurfaceSync` → `selectSessionSurfaceEntries`）在承载关系变化时写回后端，
+ * 后端持久化后原样回到快照 —— 所以**重启后仍然成立**，而布局（纯内存）不再参与判定。
+ *
+ * 三个边界行为都来自「只写有 tab 承载的会话、其余保持上次值」这条写回规则：
+ * - 中心 tab 关闭（没有 tab）⇒ 字段保持 `false` ⇒ 左侧那一行仍是「点回来」的入口；
+ * - dock tab 关闭（没有 tab）⇒ 字段保持 `true` ⇒ 不落回左侧；
+ * - 同一会话中心与 dock 同开 ⇒ 写回者按中心优先写 `false` ⇒ 列出。
+ *
+ * 缺省（`undefined`，更老的后端）按 `false` 处理 —— 宁可多列一行，也不要凭空隐藏用户的会话。
  */
-export function isDockedOnlySession(
-  session: SessionRef,
-  dockedOnly: readonly SessionRef[] = NO_SESSION_REFS,
-): boolean {
-  return dockedOnly.some(
-    (ref) => ref.workspaceKey === session.workspaceKey && isSameSession(ref, session),
-  );
+export function isDockedOnlySession(session: Pick<SessionView, 'dockedOnly'>): boolean {
+  return session.dockedOnly === true;
 }
 
 /**
@@ -135,15 +135,14 @@ export function isDockedOnlySession(
  * （`row-current`）。两者读同一份快照，只是一个回答「哪一行是当前」，一个回答
  * 「父行要不要让出」。
  *
- * `dockedOnly` 是 [`selectDockedOnlySessionRefs`] 的产物：只由 dock 承载的会话在左侧
- * 没有子行，因此不让父行让出选中底（否则「当前」会凭空少一级）。
+ * 只由 dock 承载的会话（`SessionView.dockedOnly`）在左侧没有子行，因此不让父行让出
+ * 选中底（否则「当前」会凭空少一级）。
  *
  * 与 [`foregroundTeamId`] 用**同一条**「命中的第一条 ref 说了算」规则。
  */
 export function unitsWithListedActiveSession(
   refs: readonly SessionRef[],
   sessions: readonly SessionView[],
-  dockedOnly: readonly SessionRef[] = NO_SESSION_REFS,
 ): Set<string> {
   const units = new Set<string>();
   for (const ref of refs) {
@@ -154,7 +153,7 @@ export function unitsWithListedActiveSession(
     // 成员会话的代表者是项目层的团队行（不是本单元的子行）—— 不让父单元让出选中底。
     if (isTeamMemberSession(found)) continue;
     // 只在 dock 里展示的会话没有子行：父行让出会让「当前」在整个侧栏消失。
-    if (isDockedOnlySession(ref, dockedOnly)) continue;
+    if (isDockedOnlySession(found)) continue;
     if (isListedSession(found)) units.add(found.workspaceKey);
   }
   return units;
@@ -176,10 +175,7 @@ export function unitsWithListedActiveSession(
  * 返回 `Map` 而不是普通对象：key 含 NUL 分隔符（`WorkspaceSession.key`），
  * 用对象属性会在 `__proto__` 之类的键上产生语义歧义，且丢失插入顺序保证。
  */
-export function sessionsByUnit(
-  sessions: readonly SessionView[],
-  dockedOnly: readonly SessionRef[] = NO_SESSION_REFS,
-): Map<string, SessionView[]> {
+export function sessionsByUnit(sessions: readonly SessionView[]): Map<string, SessionView[]> {
   const byUnit = new Map<string, SessionView[]>();
   for (const session of sessions) {
     if (!isListedSession(session)) continue;
@@ -187,9 +183,9 @@ export function sessionsByUnit(
     // 用户的会话列表就会多出一条不归他管的行。
     if (isTeamMemberSession(session)) continue;
     // 只由 dock 承载的会话是主会话的辅助工作面：右侧面板里能看，左侧不重复列。
-    // 判据只隐藏**有 dock tab 且没有中心 tab** 的会话，因此关闭中心 tab 后的
-    // 恢复条目（没有 tab）不受影响。
-    if (isDockedOnlySession(session, dockedOnly)) continue;
+    // 判据是会话自身的 `dockedOnly` 字段（跨重启有效），因此关闭中心 tab 后的
+    // 恢复条目（没有 tab、字段保持 false）不受影响。
+    if (isDockedOnlySession(session)) continue;
     const list = byUnit.get(session.workspaceKey);
     if (list) list.push(session);
     else byUnit.set(session.workspaceKey, [session]);
@@ -269,14 +265,13 @@ function prefersSession(candidate: SessionView, rival: SessionView): boolean {
  * 「前端不重排」），依赖顺序等于把「哪条更新」寄托在两份实现恰好同向。
  *
  * 成员会话**不参与**：点是用户的动作 —— 接回一个成员的 PTY 等于让用户接管了他管不着的
- * 会话（它的生命周期只由团队域结束）。只由 dock 承载的会话同样不参与：它不是
+ * 会话（它的生命周期只由团队域结束）。`dockedOnly` 的会话同样不参与：它不是
  * 「上一次那条主会话」，接回它等于把用户带回右侧辅助面板。
  */
 export function selectLatestSessionForUnit(
   sessions: readonly SessionView[],
   workspaceKey: string,
   kind: SessionKind,
-  dockedOnly: readonly SessionRef[] = NO_SESSION_REFS,
 ): SessionView | null {
   let latest: SessionView | null = null;
   for (const session of sessions) {
@@ -285,7 +280,7 @@ export function selectLatestSessionForUnit(
     if (!isListedSession(session)) continue;
     if (isTeamMemberSession(session)) continue;
     // 右侧 dock 的会话不是「上一次那条主会话」：种类入口不应把用户带回它。
-    if (isDockedOnlySession(session, dockedOnly)) continue;
+    if (isDockedOnlySession(session)) continue;
     // ISO8601 字符串可直接字典序比较（后端统一 UTC `to_rfc3339` 形态）
     if (latest === null || session.startedAt > latest.startedAt) latest = session;
   }

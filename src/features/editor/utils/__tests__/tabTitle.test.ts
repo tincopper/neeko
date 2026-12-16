@@ -18,6 +18,7 @@ function session(title: string): SessionView {
     updatedAt: '2026-10-31T10:00:00.000Z',
     turnCount: 1,
     hasUserInput: true,
+    dockedOnly: false,
   };
 }
 

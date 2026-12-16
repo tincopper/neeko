@@ -418,6 +418,7 @@ function listedSession(projectId: string, overrides: Partial<SessionView> = {}):
     updatedAt: '2026-11-02T10:00:00.000Z',
     turnCount: 2,
     hasUserInput: true,
+    dockedOnly: false,
     ...overrides,
   };
 }

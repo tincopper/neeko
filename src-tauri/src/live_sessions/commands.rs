@@ -2,10 +2,11 @@
 
 use std::time::Duration;
 
+use serde::Deserialize;
 use tauri::State;
 
 use crate::live_sessions::entry::TitleSource;
-use crate::live_sessions::events::emit_changed;
+use crate::live_sessions::events::{emit_changed, notify_if_changed};
 use crate::live_sessions::registry::Registry;
 use crate::live_sessions::view::{LiveSessionsSnapshot, LiveSessionsWait};
 use crate::{AppError, AppStateWrapper};
@@ -115,6 +116,53 @@ fn notify(registry: &Registry, app_handle: &tauri::AppHandle, changed: bool) {
     if changed {
         emit_changed(app_handle, registry.version());
     }
+}
+
+/// 前端写回的一条「surface 事实」：这条会话被某个 tab 承载，且是否**只由 dock** 承载。
+///
+/// 字段名在 wire 上是 camelCase（`sessionId` / `dockedOnly`）—— 前端 TS 镜像逐字对应。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSurfaceEntry {
+    /// 会话 id（前端 tab 的 `data.sessionId` / `data.ptySessionId`）。
+    pub session_id: String,
+    /// 是否**只由右侧 dock** 承载（`true` = 左侧项目会话列表不该列出它）。
+    pub docked_only: bool,
+}
+
+/// 前端写回「哪些会话被 tab 承载」—— 左侧列表判据的唯一输入。
+///
+/// # 为什么是前端写
+///
+/// 「这个 tab 在中心还是 dock」只有知道 tab 归属的一侧（前端编辑器布局）100% 知道；
+/// 后端看不到布局，也**不该**养一份它的副本（红线 17：那是布局的影子副本）。所以数据流是
+/// 单向写回：前端算事实 → 本命令入库 → 重启后左侧按库里的值判据。
+///
+/// # 载荷契约
+///
+/// 只包含**当前被 tab 承载**的会话。没有 tab 的会话保持上次的值：
+/// 关闭中心 tab 仍留下可点回的恢复行，关闭 dock tab 仍保持隐藏，
+/// 而启动期（一个 tab 都没有）的**空载荷不会把库里的标记擦掉**。
+///
+/// 命令体只有调度（红线 6）：比较 / 置位 / 写穿 / 版本号全在 [`Registry::apply_surface_entries`]；
+/// 通知走既有的 `SESSIONS_EVENT` 版本号通道（不新增事件名，红线 5）。
+#[allow(clippy::unnecessary_wraps)] // 返回形状是 IPC 契约，不是当下的错误路径
+#[tauri::command]
+pub fn sync_live_session_surfaces(
+    entries: Vec<SessionSurfaceEntry>,
+    state: State<'_, AppStateWrapper>,
+    app_handle: tauri::AppHandle,
+) -> Result<bool, AppError> {
+    let payload: Vec<(String, bool)> = entries
+        .into_iter()
+        .map(|entry| (entry.session_id, entry.docked_only))
+        .collect();
+    let changed = state.live_sessions.apply_surface_entries(&payload);
+    Ok(notify_if_changed(
+        Some(&app_handle),
+        state.live_sessions.version(),
+        changed,
+    ))
 }
 
 /// 恢复成功后，让新会话**继承**旧会话的身份并让旧条目退场。
@@ -289,5 +337,25 @@ mod tests {
             tauri::State<'a, AppStateWrapper>,
             tauri::AppHandle,
         ) -> Result<bool, AppError> = report_live_session_activity;
+    }
+
+    /// IPC 契约：surface 写回收的是「有 tab 承载的会话 + 一个布尔」。
+    ///
+    /// 参数里一旦出现布局、slot、tab id 之类的东西，就说明「哪条会话只在 dock」的判据
+    /// 又回到后端了（后端看不到布局，只能靠前端报事实）。
+    #[test]
+    fn surface_command_takes_only_the_flag() {
+        let _: for<'a> fn(
+            Vec<SessionSurfaceEntry>,
+            tauri::State<'a, AppStateWrapper>,
+            tauri::AppHandle,
+        ) -> Result<bool, AppError> = sync_live_session_surfaces;
+
+        // wire 上的字段名是 camelCase（前端 TS 镜像逐字对应）；写错只会在前端读到
+        // `undefined`，静默回落成「不隐藏」。
+        let json = serde_json::json!({ "sessionId": "s1", "dockedOnly": true });
+        let entry: SessionSurfaceEntry = serde_json::from_value(json).expect("deserialize entry");
+        assert_eq!(entry.session_id, "s1");
+        assert!(entry.docked_only);
     }
 }

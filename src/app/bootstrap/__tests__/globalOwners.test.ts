@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   themeHint: vi.fn(),
   quickOpenTracking: vi.fn(() => vi.fn()),
   scrollAutoHide: vi.fn(() => vi.fn()),
+  sessionSurfaceSync: vi.fn(() => vi.fn()),
 }));
 
 vi.mock('@/app/registerGlobalErrorHandlers', () => ({
@@ -23,6 +24,9 @@ vi.mock('@/features/quick-open', () => ({
   startQuickOpenActivityTracking: mocks.quickOpenTracking,
 }));
 vi.mock('@/shared/utils/scrollAutoHide', () => ({ initScrollAutoHide: mocks.scrollAutoHide }));
+vi.mock('@/features/live-sessions/utils/sessionSurfaceSync', () => ({
+  installSessionSurfaceSync: mocks.sessionSurfaceSync,
+}));
 
 import { GLOBAL_OWNERS, installGlobalOwners } from '../globalOwners';
 
@@ -60,6 +64,7 @@ describe('globalOwners — 唯一清单', () => {
     expect(mocks.themeHint).toHaveBeenCalledTimes(1);
     expect(mocks.quickOpenTracking).toHaveBeenCalledTimes(1);
     expect(mocks.scrollAutoHide).toHaveBeenCalledTimes(1);
+    expect(mocks.sessionSurfaceSync).toHaveBeenCalledTimes(1);
     expect(typeof dispose).toBe('function');
   });
 
@@ -70,6 +75,7 @@ describe('globalOwners — 唯一清单', () => {
       mocks.inputGuard.mock.results[0].value,
       mocks.quickOpenTracking.mock.results[0].value,
       mocks.scrollAutoHide.mock.results[0].value,
+      mocks.sessionSurfaceSync.mock.results[0].value,
     ] as Array<() => void>;
     dispose();
     for (const cleanup of cleanups) expect(cleanup).toHaveBeenCalledTimes(1);

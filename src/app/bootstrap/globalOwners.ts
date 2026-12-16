@@ -18,6 +18,7 @@
 import { registerNewTabDockPolicy } from '@/app/dock/registerNewTabDockPolicy';
 import { registerGlobalErrorHandlers } from '@/app/registerGlobalErrorHandlers';
 import { registerAgentChatTabCleanup } from '@/features/agent-chat/utils/agentChatTabCleanup';
+import { installSessionSurfaceSync } from '@/features/live-sessions/utils/sessionSurfaceSync';
 import { startQuickOpenActivityTracking } from '@/features/quick-open';
 import { initScrollAutoHide } from '@/shared/utils/scrollAutoHide';
 import { preloadRendererAddons } from '@/shared/utils/terminal';
@@ -56,6 +57,10 @@ export const GLOBAL_OWNERS = [
   // Agent Chat 的关闭清理（按 surface 分流）：必须在任何 tab 关闭之前装好，
   // 否则「右侧辅助会话随面板结束」的语义会依赖 chat 视图是否已被懒加载过。
   { id: 'agentChatTabCleanup', phase: 'preRender', start: registerAgentChatTabCleanup },
+  // 「会话只由 dock 承载」这条事实的写回者：订阅布局 + 快照，载荷变化才发 IPC。
+  // 必须 `preRender`：写回不能依赖某个视图是否被懒加载过（与上一条同一条理由 ——
+  // 否则用户先开 dock 里的 chat、那个视图又恰好没装监听时，这条事实就永远不落库）。
+  { id: 'sessionSurfaceSync', phase: 'preRender', start: installSessionSurfaceSync },
   { id: 'themeHint', phase: 'preRender', start: applyThemeHintBeforeRender },
   { id: 'quickOpenTracking', phase: 'preRender', start: startQuickOpenActivityTracking },
   { id: 'scrollAutoHide', phase: 'preRender', start: () => initScrollAutoHide() },

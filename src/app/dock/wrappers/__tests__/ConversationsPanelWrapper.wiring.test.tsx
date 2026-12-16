@@ -233,6 +233,7 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
       updatedAt: '2026-12-10T10:00:00.000Z',
       turnCount: 1,
       hasUserInput: true,
+      dockedOnly: false,
       nativeSessionId: 'native-1',
     };
   }

@@ -229,25 +229,30 @@ describe('sessionsByUnit', () => {
 
   /**
    * 右侧 dock 是主会话的辅助工作面：只由 dock 承载的会话不进左侧列表。
-   * 判据由 `selectDockedOnlySessionRefs` 给出（dock 有、中心没有）。
+   * 判据是会话**自身**的 `dockedOnly` 字段（由布局观察者写回、后端持久化）—— 所以
+   * 重启后仍然成立，且不再需要布局参与派生。
    */
-  it('只由 dock 承载的会话不进分组；没有 tab 的恢复条目仍在', () => {
-    const docked = { workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'docked' };
-    const restorable = session({ sessionId: 'restorable', state: 'stopped' });
-    const list = [session({ sessionId: 'docked' }), restorable];
+  it('dockedOnly 的会话不进分组；没有 tab 的恢复条目仍在', () => {
+    const list = [
+      session({ sessionId: 'docked', dockedOnly: true }),
+      session({ sessionId: 'restorable', state: 'stopped' }),
+    ];
 
-    const byUnit = sessionsByUnit(list, [docked]);
+    const byUnit = sessionsByUnit(list);
     expect(byUnit.get(MAIN_KEY)?.map((s) => s.sessionId)).toEqual(['restorable']);
   });
 
-  it('同一 sessionId 但不同单元：dock 过滤不串门（workspaceKey 参与相等判定）', () => {
-    const docked = { workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'same' };
-    const list = [session({ sessionId: 'same', workspaceKey: WT_KEY })];
+  it('dockedOnly 只作用于那条会话本身（同 id 的另一单元照常列出）', () => {
+    const list = [
+      session({ sessionId: 'same', workspaceKey: MAIN_KEY, dockedOnly: true }),
+      session({ sessionId: 'same', workspaceKey: WT_KEY }),
+    ];
     expect(
-      sessionsByUnit(list, [docked])
+      sessionsByUnit(list)
         .get(WT_KEY)
         ?.map((s) => s.sessionId),
     ).toEqual(['same']);
+    expect(sessionsByUnit(list).get(MAIN_KEY) ?? []).toEqual([]);
   });
 });
 
@@ -318,23 +323,27 @@ describe('unitsWithListedActiveSession', () => {
    */
   it('前台是 dock-only 会话 ⇒ 单元行不让出（它没有子行可亮）', () => {
     const refs = [{ workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'docked' }];
-    const sessions = [session({ sessionId: 'docked', title: 'npm test', hasUserInput: true })];
-    expect(unitsWithListedActiveSession(refs, sessions, refs)).toEqual(new Set());
-    // 同一会话若也有中心 tab（不在 dock-only 里），照常让出。
-    expect(unitsWithListedActiveSession(refs, sessions, [])).toEqual(new Set([MAIN_KEY]));
+    const docked = [session({ sessionId: 'docked', dockedOnly: true })];
+    expect(unitsWithListedActiveSession(refs, docked)).toEqual(new Set());
+    // 同一会话由中心承载时（字段 false），照常让出。
+    const centered = [session({ sessionId: 'docked', dockedOnly: false })];
+    expect(unitsWithListedActiveSession(refs, centered)).toEqual(new Set([MAIN_KEY]));
+  });
+});
+
+describe('isDockedOnlySession — 读会话自身的字段（唯一判据）', () => {
+  it('dockedOnly === true ⇒ 隐藏', () => {
+    expect(isDockedOnlySession(session({ sessionId: 'x', dockedOnly: true }))).toBe(true);
   });
 
-  it('isDockedOnlySession：workspaceKey + kind + sessionId 三者同时相等才算', () => {
-    const docked = [{ workspaceKey: MAIN_KEY, kind: 'chat' as const, sessionId: 'x' }];
-    expect(
-      isDockedOnlySession({ workspaceKey: MAIN_KEY, kind: 'chat', sessionId: 'x' }, docked),
-    ).toBe(true);
-    expect(
-      isDockedOnlySession({ workspaceKey: MAIN_KEY, kind: 'terminal', sessionId: 'x' }, docked),
-    ).toBe(false);
-    expect(
-      isDockedOnlySession({ workspaceKey: WT_KEY, kind: 'chat', sessionId: 'x' }, docked),
-    ).toBe(false);
+  it('dockedOnly === false ⇒ 列出（中心承载 / 中心 tab 关闭后的恢复入口）', () => {
+    expect(isDockedOnlySession(session({ sessionId: 'x', dockedOnly: false }))).toBe(false);
+  });
+
+  it('字段缺省（更老的后端）⇒ 按 false 处理：宁可多列一行，也不要凭空隐藏', () => {
+    const legacy = { ...session({ sessionId: 'x' }) } as Partial<SessionView>;
+    delete legacy.dockedOnly;
+    expect(isDockedOnlySession(legacy as SessionView)).toBe(false);
   });
 });
 
@@ -487,24 +496,19 @@ describe('selectLatestSessionForUnit —— 点图标时该接回哪一条', () 
 
   /**
    * 右侧 dock 里的会话不是「上一次那条主会话」：种类入口不应把用户带回它。
-   * 只隐藏 dock-only 的；关闭中心 tab 后的恢复条目（无 tab）仍是候选。
+   * 只隐藏 `dockedOnly` 的；关闭中心 tab 后的恢复条目（字段 false）仍是候选。
    */
-  it('只由 dock 承载的会话不参与最近会话选择', () => {
+  it('dockedOnly 的会话不参与最近会话选择', () => {
     const sessions = [
-      session({ sessionId: 'docked', startedAt: late }),
+      session({ sessionId: 'docked', startedAt: late, dockedOnly: true }),
       session({ sessionId: 'center', startedAt: early }),
     ];
-    const docked = { workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'docked' };
-    expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'terminal', [docked])?.sessionId).toBe(
-      'center',
-    );
+    expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'terminal')?.sessionId).toBe('center');
   });
 
-  it('dock-only 过滤不影响没有 tab 的恢复条目（停止态仍可被接回）', () => {
+  it('dockedOnly 过滤不影响没有 tab 的恢复条目（停止态仍可被接回）', () => {
     const stopped = session({ sessionId: 'stopped', state: 'stopped', startedAt: late });
-    expect(selectLatestSessionForUnit([stopped], MAIN_KEY, 'terminal', [])?.sessionId).toBe(
-      'stopped',
-    );
+    expect(selectLatestSessionForUnit([stopped], MAIN_KEY, 'terminal')?.sessionId).toBe('stopped');
   });
 });
 

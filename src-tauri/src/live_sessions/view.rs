@@ -57,6 +57,14 @@ pub struct SessionView {
     /// 它是 **conversation 域的寻址键**（`conversationIdOf(agentId, nativeSessionId)`），
     /// 不是本域的状态，也不是 run 身份（红线 12：身份不从别的 id 借）。
     pub native_session_id: Option<String>,
+    /// 这条会话当前**只由右侧 dock 承载**（= 左侧项目会话列表不该列出它）。
+    ///
+    /// **写者**：前端布局观察者（`sessionSurfaceSync` 经 `sync_live_session_surfaces`），
+    /// 因为它才是唯一知道 tab 归属于中心还是 dock 的一侧。**读者**：左侧列表判据
+    /// （`liveSessionSelectors`）、单元计数、种类入口的「接回上一次」。
+    ///
+    /// 不要拿它做 UI 视觉状态（dock 是否开着是视图自己的事）。
+    pub docked_only: bool,
 }
 
 impl SessionView {
@@ -86,6 +94,7 @@ impl SessionView {
             turn_count: entry.turn_count,
             has_user_input: entry.has_user_input,
             native_session_id: entry.native_session_id.clone(),
+            docked_only: entry.docked_only,
         }
     }
 }
@@ -285,6 +294,10 @@ mod tests {
         assert_eq!(session["titleSource"], "placeholder");
         assert_eq!(session["turnCount"], 0);
         assert_eq!(session["hasUserInput"], false, "刚登记 = 还没人用过");
+        assert_eq!(
+            session["dockedOnly"], false,
+            "wire 上是 camelCase 布尔（前端左侧判据读它）"
+        );
         assert!(session["workspaceKey"].is_string());
         assert_eq!(session["agentId"], serde_json::Value::Null);
         // 没装 hook 的会话没有原生 id：wire 上必须是 `null`，不是缺键 ——
@@ -292,6 +305,23 @@ mod tests {
         // 消费侧的 `in` 判断静默走另一条分支。
         assert_eq!(session["nativeSessionId"], serde_json::Value::Null);
         assert!(json["version"].is_u64());
+    }
+
+    /// 「只由 dock 承载」必须上 wire —— 它是左侧项目会话列表的**唯一**输入。
+    ///
+    /// 变异验证：`from_entry` 漏拷该字段（或 serde 改名写错）⇒ 前端读到 `undefined`，
+    /// 判据回落成「列出」（静默错误，没有任何报错）。
+    #[test]
+    fn the_view_carries_the_docked_only_fact() {
+        let registry = registry();
+        let mut docked = entry("t1", "/proj", None);
+        docked.docked_only = true;
+        registry.register(docked);
+
+        let view = registry.snapshot_view();
+        assert!(view.sessions[0].docked_only);
+        let json = serde_json::to_value(&view).expect("serialize snapshot");
+        assert_eq!(json["sessions"][0]["dockedOnly"], true);
     }
 
     /// 原生会话 id 必须原样上 wire：它是 conversation 域的寻址键。

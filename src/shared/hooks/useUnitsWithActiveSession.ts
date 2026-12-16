@@ -2,11 +2,6 @@ import { useMemo } from 'react';
 
 import { useActiveSessionRefs } from '@/shared/hooks/useActiveSessionRefs';
 import { unitsWithListedActiveSession } from '@/shared/selectors/liveSessionSelectors';
-import { useEditorStore } from '@/shared/store/editorStore';
-import {
-  parseSessionRefsKey,
-  selectDockedOnlySessionRefsKey,
-} from '@/shared/store/editorTabSelectors';
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 
 /**
@@ -28,22 +23,17 @@ import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
  *
  * # 只在 dock 里展示的会话不算
  *
- * 右侧 dock 的会话没有左侧子行（`sessionsByUnit` 已过滤）。若它让父行让出选中底，
- * 单元行不填、行内也没有任何子行是亮的 —— 「当前」在侧栏里凭空消失一级。
- * 因此这里也订阅同一份 dock-only 判据。
+ * 右侧 dock 的会话没有左侧子行（`sessionsByUnit` 已按 `SessionView.dockedOnly` 过滤）。
+ * 若它让父行让出选中底，单元行不填、行内也没有任何子行是亮的 —— 「当前」在侧栏里凭空消失一级。
+ * 判据就在会话字段里，因此本 hook 不需要第二份输入：快照一变就重算。
  *
  * # 稳定性
  *
- * `sessions` 是 store 的稳定切片；refs 由 `useMemo` 产出（无当前单元时是共享空常量）；
- * dock-only 判据以**原始值字符串**订阅。不把会新建 Set 的 selector 直接交给 zustand
- * （每次 getSnapshot 都会触发 `Object.is` 失配）。
+ * `sessions` 是 store 的稳定切片；refs 由 `useMemo` 产出（无当前单元时是共享空常量）。
+ * 不把会新建 Set 的 selector 直接交给 zustand（每次 getSnapshot 都会触发 `Object.is` 失配）。
  */
 export function useUnitsWithActiveSession(): ReadonlySet<string> {
   const refs = useActiveSessionRefs();
   const sessions = useLiveSessionsStore((s) => s.sessions);
-  const dockedOnlyKey = useEditorStore((s) => selectDockedOnlySessionRefsKey(s));
-  return useMemo(
-    () => unitsWithListedActiveSession(refs, sessions, parseSessionRefsKey(dockedOnlyKey)),
-    [refs, sessions, dockedOnlyKey],
-  );
+  return useMemo(() => unitsWithListedActiveSession(refs, sessions), [refs, sessions]);
 }

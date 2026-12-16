@@ -52,6 +52,7 @@ function session(state: SessionState, workspaceKey = WORKSPACE.key): SessionView
     updatedAt: '2026-11-27T10:00:00Z',
     turnCount: 1,
     hasUserInput: true,
+    dockedOnly: false,
   };
 }
 

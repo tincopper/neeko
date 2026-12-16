@@ -28,6 +28,7 @@ function session(sessionId: string, workspaceKey: string): SessionView {
     updatedAt: '2026-10-31T10:00:00.000Z',
     turnCount: 1,
     hasUserInput: true,
+    dockedOnly: false,
   };
 }
 
@@ -82,12 +83,12 @@ describe('useUnitsWithActiveSession — 父行让出选中底只属于当前单�
   });
 
   /**
-   * 右侧 dock 的会话没有左侧子行（`sessionsByUnit` 已过滤）。若它让父行让出选中底，
-   * 单元行不填、行内也没有任何子行亮着 —— 「当前」在侧栏里凭空少一级。
+   * 右侧 dock 的会话没有左侧子行（`sessionsByUnit` 已按 `dockedOnly` 过滤）。若它让父行
+   * 让出选中底，单元行不填、行内也没有任何子行亮着 —— 「当前」在侧栏里凭空少一级。
    *
-   * 变异验证：去掉 `dockedOnly` 过滤 → 第一条断言变红。
+   * 变异验证：让 `unitsWithListedActiveSession` 忽略 `dockedOnly` → 第一条断言变红。
    */
-  it('前台是只由 dock 承载的会话 ⇒ 父行不让出；移回中心后照常让出', () => {
+  it('前台是只由 dock 承载的会话 ⇒ 父行不让出；字段变回 false 后照常让出', () => {
     const ws = WorkspaceSession.of(P1, null);
     const tab: Tab = {
       id: 'tab-docked',
@@ -96,10 +97,9 @@ describe('useUnitsWithActiveSession — 父行让出选中底只属于当前单�
       data: { kind: 'terminal', agentId: null, ptySessionId: 'pty-docked' },
     };
     useEditorStore.getState().addTab(tab, 'left');
-    useEditorStore.getState().dockTab(KEY_A, tab.id, 'right');
     useLiveSessionsStore.setState({
       version: 1,
-      sessions: [session('pty-docked', KEY_A)],
+      sessions: [{ ...session('pty-docked', KEY_A), dockedOnly: true }],
       hydratedAt: Date.now(),
     });
     useProjectStore.setState({ activeProjectId: P1 });
@@ -107,8 +107,13 @@ describe('useUnitsWithActiveSession — 父行让出选中底只属于当前单�
     const { result } = renderHook(() => useUnitsWithActiveSession());
     expect(result.current.size).toBe(0);
 
+    // 写回者把这条会话标回中心承载 ⇒ 新快照到达 ⇒ 父行照常让出。
     act(() => {
-      useEditorStore.getState().dockTab(KEY_A, tab.id, 'center');
+      useLiveSessionsStore.setState({
+        version: 2,
+        sessions: [session('pty-docked', KEY_A)],
+        hydratedAt: Date.now(),
+      });
     });
     expect([...result.current]).toEqual([KEY_A]);
   });

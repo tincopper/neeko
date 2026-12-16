@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import type { SessionSurfaceEntry } from '@/shared/store/editorTabSelectors';
 import type { LiveSessionsSnapshot, LiveSessionsWait } from '@/shared/types/liveSessions';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -26,6 +27,19 @@ import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
  * 纯 shell（无 agent）没有 hook / conversation 通道，这行是唯一标题素材；有 agent 的
  * 终端里这行可能是 TUI 面板过滤词，后端一律不用它命名。
  */
+
+/**
+ * 写回「会话被哪种 surface 承载」这条事实（布局观察者 `sessionSurfaceSync` 是唯一调用方）。
+ *
+ * 载荷只包含**当前被某个 tab 承载**的会话：后端对未知 / 未变的条目 no-op，没有 tab 的会话
+ * 保持上次的值 —— 所以「空载荷」是安全的，而调用方仍然**不得**在启动期发「全部 false」
+ * （那会把库里的标记擦掉）。返回是否真的产生了变化（调用方不使用）。
+ *
+ * 载荷不带版本、不带事件：变化经既有的 `SESSIONS_EVENT` 版本号通道回到前端。
+ */
+export function syncSessionSurfaces(entries: readonly SessionSurfaceEntry[]): Promise<boolean> {
+  return invoke<boolean>('sync_live_session_surfaces', { entries });
+}
 
 /**
  * 拉一次快照。

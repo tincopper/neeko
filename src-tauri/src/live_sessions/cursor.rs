@@ -128,6 +128,9 @@ impl ResumeCursor {
             title_source: entry.title_source.into(),
             has_user_input: entry.has_user_input,
             native_session_id: entry.native_session_id.clone(),
+            // 前端写回的事实：后端只存不猜、不做归因。它必须与其它行字段一起写穿，
+            // 否则重启后左侧列表会把 dock 会话重新列出来（本任务要修的那个缺陷）。
+            docked_only: entry.docked_only,
             started_at: entry.started_at.to_rfc3339(),
         })
     }
@@ -176,6 +179,9 @@ impl ResumeCursor {
             has_user_input: self.has_user_input,
             // 没有进程 ⇒ 没有观察。`state` 已固定 `Stopped`（终态吸收之后不会再被改写）。
             observations: Vec::new(),
+            // 行仍要回填（恢复链条 / conversation / 团队语义都靠它存在）——本字段只影响
+            // 前端左侧列表的列出判据，不影响能不能恢复。
+            docked_only: self.docked_only,
         })
     }
 }
@@ -417,6 +423,54 @@ mod tests {
         let restored = cursor.into_entry().expect("restorable cursor");
         assert_eq!(restored.agent_id.as_deref(), Some("claude-code"));
         assert_eq!(restored.kind, SessionKind::Terminal);
+    }
+
+    /// 「只由 dock 承载」是前端写回的事实：投影必须带上它（否则重启后左侧又列出这一行）。
+    ///
+    /// 反向也带回来，且仍是 `Stopped`：行要回填（其它消费者与恢复链条不变），
+    /// 只是左侧不列 —— 不建 tab、不起进程。
+    #[test]
+    fn a_docked_only_row_survives_a_projection_round_trip() {
+        let mut docked = entry(SessionKind::Terminal, Some("pi"), SessionState::Stopped);
+        docked.docked_only = true;
+
+        let cursor = ResumeCursor::from_entry(&docked).expect("listed entry");
+        assert!(
+            cursor.docked_only,
+            "dock-only 事实必须投影出去（它要跨重启）"
+        );
+
+        let restored = cursor.into_entry().expect("restorable cursor");
+        assert!(restored.docked_only, "恢复行仍带该事实（即使当时没有 tab）");
+        assert_eq!(
+            restored.state,
+            SessionState::Stopped,
+            "恢复链条不变：不建 tab、不起进程"
+        );
+    }
+
+    /// `docked_only` **不是**创建期定格字段：库里旧值 `false` + 本次投影 `true` ⇒ 结果是 `true`。
+    ///
+    /// 把它加进 [`ResumeCursor::with_creation_fields_of`] 会让「中心 → 拖进 dock」永远写不进去
+    /// （第一次落库 `false` 之后就再也变不成 `true`），而这种缺陷同样只在重启后可见。
+    #[test]
+    fn docked_only_is_not_a_creation_field() {
+        let existing = ResumeCursor::from_entry(&entry(
+            SessionKind::Terminal,
+            Some("pi"),
+            SessionState::Running,
+        ))
+        .expect("listed entry");
+        assert!(!existing.docked_only, "库里旧值是 false");
+
+        let projected = ResumeCursor {
+            docked_only: true,
+            ..existing.clone()
+        };
+        assert!(
+            projected.with_creation_fields_of(&existing).docked_only,
+            "该列以本次投影为准（不进创建期字段清单）"
+        );
     }
 
     /// 纯 shell 终端（`agent_id = None`）往返后仍是 `None`（不是空串 agent）。

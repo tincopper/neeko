@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "核对写入是否破坏注册表「唯一事实 + 写穿」契约（相等即 no-op、必须经 persist 闸门）"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量判据：命令层薄、禁止影子状态、clippy 口径"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门禁与 check:quick 覆盖面，收尾验证口径"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "核对判据唯一性（同一事实只有一个派生点）与红线 17 边界"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 单测形状：内存库夹具、迁移用例、平台无关路径"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "selector / hook / IPC 测试的 mock 策略（组件级 mock invoke）"}

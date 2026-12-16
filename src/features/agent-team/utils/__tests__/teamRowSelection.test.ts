@@ -47,6 +47,7 @@ function memberSession(teamId: string, overrides: Partial<SessionView> = {}): Se
     updatedAt: '2026-11-20T10:00:00.000Z',
     turnCount: 1,
     hasUserInput: true,
+    dockedOnly: false,
     ...overrides,
   };
 }

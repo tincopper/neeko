@@ -7,15 +7,14 @@ import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import {
   countDockedTabs,
   hasCenterTabs,
-  parseSessionRefsKey,
   selectActiveTab,
   selectActiveTabId,
   selectActiveSessionRefs,
   selectDockedActiveTab,
-  selectDockedOnlySessionRefs,
-  selectDockedOnlySessionRefsKey,
   selectOrderedTabIds,
   selectOrderedTabs,
+  selectSessionSurfaceEntries,
+  selectSessionSurfaceKey,
   type EditorTabSpaceState,
 } from '../editorTabSelectors';
 
@@ -527,7 +526,7 @@ describe('selectActiveSessionRefs — 只派生「指定单元」的前台会话
   });
 });
 
-describe('selectDockedOnlySessionRefs — 只由 dock 承载的会话（左侧列表过滤的唯一输入）', () => {
+describe('selectSessionSurfaceEntries — 写回后端的 surface 事实（唯一派生点）', () => {
   function chatTab(id: string, sessionId: string, sourceSessionId?: string): Tab {
     return {
       id,
@@ -555,18 +554,20 @@ describe('selectDockedOnlySessionRefs — 只由 dock 承载的会话（左侧�
     return { tabs: { [SPACE]: { tabs } }, editorLayout: { [SPACE]: layout } };
   }
 
-  it('只有 dock 承载 ⇒ 返回该会话；中心承载 ⇒ 不返回', () => {
+  it('只有 dock 承载 ⇒ dockedOnly: true；中心承载 ⇒ false', () => {
     const docked = stateOf([chatTab('d', 'chat-dock')], (layout) => {
       layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
     });
-    expect(selectDockedOnlySessionRefs(docked)).toEqual([
-      { workspaceKey: SPACE, kind: 'chat', sessionId: 'chat-dock' },
+    expect(selectSessionSurfaceEntries(docked)).toEqual([
+      { sessionId: 'chat-dock', dockedOnly: true },
     ]);
 
     const centered = stateOf([chatTab('c', 'chat-center')], (layout) => {
       layout.groups.left = { tabIds: ['c'], activeTabId: 'c' };
     });
-    expect(selectDockedOnlySessionRefs(centered)).toEqual([]);
+    expect(selectSessionSurfaceEntries(centered)).toEqual([
+      { sessionId: 'chat-center', dockedOnly: false },
+    ]);
   });
 
   it('pinned 视为中心（钉住的参照面板不是副会话）', () => {
@@ -574,46 +575,50 @@ describe('selectDockedOnlySessionRefs — 只由 dock 承载的会话（左侧�
       layout.pinnedTabIds = ['p'];
       layout.pinnedActiveTabId = 'p';
     });
-    expect(selectDockedOnlySessionRefs(state)).toEqual([]);
+    expect(selectSessionSurfaceEntries(state)).toEqual([
+      { sessionId: 'pty-pinned', dockedOnly: false },
+    ]);
   });
 
-  it('同一会话同时有中心与 dock tab ⇒ 中心优先，不隐藏', () => {
+  it('同一会话同时有中心与 dock tab ⇒ 单条 dockedOnly: false（中心优先、按 sessionId 去重）', () => {
     const state = stateOf([chatTab('c', 'chat-1'), chatTab('d', 'chat-1')], (layout) => {
       layout.groups.left = { tabIds: ['c'], activeTabId: 'c' };
       layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
     });
-    expect(selectDockedOnlySessionRefs(state)).toEqual([]);
+    expect(selectSessionSurfaceEntries(state)).toEqual([
+      { sessionId: 'chat-1', dockedOnly: false },
+    ]);
   });
 
-  it('左右 dock 都算；不同会话各自返回', () => {
+  it('左右 dock 都算；不同会话各自一条（顺序与布局无关，稳定）', () => {
     const state = stateOf([chatTab('l', 'chat-l'), terminalTab('r', 'pty-r')], (layout) => {
       layout.docked.left = { tabIds: ['l'], activeTabId: 'l' };
       layout.docked.right = { tabIds: ['r'], activeTabId: 'r' };
     });
-    expect(selectDockedOnlySessionRefs(state).map((ref) => ref.sessionId)).toEqual([
-      'chat-l',
-      'pty-r',
+    expect(selectSessionSurfaceEntries(state)).toEqual([
+      { sessionId: 'chat-l', dockedOnly: true },
+      { sessionId: 'pty-r', dockedOnly: true },
     ]);
   });
 
-  it('恢复中的 chat 带 sourceSessionId ⇒ 两个身份都算 dock-only', () => {
+  it('恢复中的 chat 带 sourceSessionId ⇒ 新老两个身份都产出（与 selectActiveSessionRefs 同一份映射）', () => {
     const state = stateOf([chatTab('d', 'ac-new', 'chat-old')], (layout) => {
       layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
     });
-    expect(selectDockedOnlySessionRefs(state).map((ref) => ref.sessionId)).toEqual([
-      'chat-old',
-      'ac-new',
+    expect(selectSessionSurfaceEntries(state)).toEqual([
+      { sessionId: 'ac-new', dockedOnly: true },
+      { sessionId: 'chat-old', dockedOnly: true },
     ]);
   });
 
-  it('还没铸造会话 id 的 tab / 布局残留 id / 非会话 tab ⇒ 不产出 ref', () => {
+  it('还没铸造会话 id 的 tab / 布局残留 id / 非会话 tab ⇒ 不产出条目', () => {
     const state = stateOf([terminalTab('t'), mkTab('f'), chatTab('c', '')], (layout) => {
       layout.docked.right = { tabIds: ['t', 'f', 'c', 'GHOST'], activeTabId: 't' };
     });
-    expect(selectDockedOnlySessionRefs(state)).toEqual([]);
+    expect(selectSessionSurfaceEntries(state)).toEqual([]);
   });
 
-  it('跨 tab 空间：A 单元 dock 的会话不会因为 B 单元的中心 tab 而被当成中心', () => {
+  it('同一 sessionId 跨两个 tab 空间：任一处中心 ⇒ 单条 dockedOnly: false', () => {
     const other = 'p2\0';
     const layoutA = createDefaultEditorLayout();
     layoutA.docked.right = { tabIds: ['d'], activeTabId: 'd' };
@@ -626,20 +631,30 @@ describe('selectDockedOnlySessionRefs — 只由 dock 承载的会话（左侧�
       },
       editorLayout: { [SPACE]: layoutA, [other]: layoutB },
     };
-    // 同一 sessionId 但不同单元 ⇒ 身份不同（`workspaceKey` 参与相等判定）。
-    expect(selectDockedOnlySessionRefs(state)).toEqual([
-      { workspaceKey: SPACE, kind: 'chat', sessionId: 'chat-dock' },
+    expect(selectSessionSurfaceEntries(state)).toEqual([
+      { sessionId: 'chat-dock', dockedOnly: false },
     ]);
   });
 
-  it('key ⇄ parseSessionRefsKey 互逆；空结果为空串', () => {
-    const state = stateOf([chatTab('d', 'chat-dock')], (layout) => {
+  it('selectSessionSurfaceKey：同一布局稳定、载荷变化时不同、空布局为空串', () => {
+    const docked = stateOf([chatTab('d', 'chat-dock')], (layout) => {
       layout.docked.right = { tabIds: ['d'], activeTabId: 'd' };
     });
-    expect(parseSessionRefsKey(selectDockedOnlySessionRefsKey(state))).toEqual(
-      selectDockedOnlySessionRefs(state),
-    );
-    expect(selectDockedOnlySessionRefsKey({ tabs: {}, editorLayout: {} })).toBe('');
+    const key = selectSessionSurfaceKey(docked);
+    expect(key).not.toBe('');
+    expect(selectSessionSurfaceKey(docked)).toBe(key);
+
+    const centered = stateOf([chatTab('d', 'chat-dock')], (layout) => {
+      layout.groups.left = { tabIds: ['d'], activeTabId: 'd' };
+    });
+    expect(selectSessionSurfaceKey(centered)).not.toBe(key);
+
+    expect(selectSessionSurfaceKey({ tabs: {}, editorLayout: {} })).toBe('');
+    // 有 tab 空间但没有任何会话 tab（文件 tab）⇒ 也是空载荷。
+    const filesOnly = stateOf([mkTab('f')], (layout) => {
+      layout.groups.left = { tabIds: ['f'], activeTabId: 'f' };
+    });
+    expect(selectSessionSurfaceKey(filesOnly)).toBe('');
   });
 });
 

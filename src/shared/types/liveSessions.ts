@@ -86,6 +86,18 @@ export interface SessionView {
    */
   hasUserInput: boolean;
   /**
+   * 这条会话**当前只由右侧 dock 承载**（因此不进左侧项目会话列表）。
+   *
+   * **写者**：布局观察者 `sessionSurfaceSync`（唯一知道 tab 归属的一侧）。它把
+   * 「有 tab 承载的会话」写回后端，后端只存不猜；没有 tab 的会话保持上次的值 ——
+   * 所以「关闭中心 tab 后的恢复入口」照旧列出，「关掉 dock tab」也不会落回左侧。
+   * 这条事实**跨重启有效**（`agent_sessions.db` 上的一列）。
+   *
+   * **读者**：左侧判据 `isDockedOnlySession`（单元子列表 / 计数 / 最近会话 / 父行高亮）。
+   * 不要用它做视觉状态（tab 的外观、图标、标题都不看这个字段）。
+   */
+  dockedOnly: boolean;
+  /**
    * CLI 自己的会话 id（`--resume` 与 conversation 域的复合键都用它）。
    *
    * `null` = 这个 CLI 没装 hook / 还没上报 —— 那是「还不知道」，不是「不支持」：

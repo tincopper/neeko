@@ -2616,34 +2616,67 @@ canonical（前端派生串不得当身份，红线 8/12）。
 **为什么顺序不能反过来**：删除时先删条目会让 tab 的关闭路径再去关一批已不存在的进程；改名时先搬
 会话，归一算出来的 «新地址» 还不能代表一棵已存在的树（`git worktree move` 尚未发生）。
 
-### 左侧列表只列「中心工作区」的会话（2026-12-13）
+### 左侧列表只列「中心工作区」的会话（2026-12-13，2026-12-16 改为持久字段）
 
 `isListedSession` 回答「这条会话本身值不值得列」（用过、有真名字），**不回答「它现在在哪个
-surface 上展示」**。右侧 dock 里的 Agent Chat / Terminal 是主会话的辅助工作面，不进左侧列表；
-这条判据与 live 快照正交，来自 `editorLayout`：
+surface 上展示」**。右侧 dock 里的 Agent Chat / Terminal 是主会话的辅助工作面，不进左侧列表。
 
-| tab 归属 | 进左侧列表 | 理由 |
-| --- | --- | --- |
-| `groups.left` / `groups.right` / `pinnedTabIds` | ✅ | 中心工作区就是左侧列表表达的东西（pinned 是钉住的参照面板，同属中心）|
-| `docked.left` / `docked.right` | ❌ | 辅助面板：右侧能看，左侧不重复列 |
-| 没有 tab（关闭后 / 重启恢复） | ✅（沿用既有可见性）| 那一行是「点回来」的恢复入口 |
+#### 判据是会话自身的一列，不是布局派生
 
-**唯一派生点**是 `editorTabSelectors.selectDockedOnlySessionRefs`（`docked` 有、`center` 没有；
-同一会话两边都有时**中心优先**）。它返回 `SessionRef`，与 live 快照按
-`workspaceKey + kind + sessionId` 求交（`isSameSession`，红线 12 同一条身份判据）。
+2026-12-13 的版本把它做成 `editorLayout` 的派生值（`selectDockedOnlySessionRefs`：`docked` 有、
+`center` 没有）。**布局是纯内存的**（`editorStore` 不持久化；`uiStateStore` 只存面板可见性 /
+尺寸 / 落位），而后端启动时会把 `agent_sessions.db` 里所有可恢复行回填成 `Stopped` 条目 ——
+重启后一个 tab 都没有 ⇒ dock-only 集合恒为空 ⇒ 曾经的 dock 会话全部以「没有 tab 的恢复条目」
+进入左侧列表。**「重启恢复」不是「关掉 tab」**，两者当时被当成了同一种情况。
 
-消费点（全部吃同一份判据，缺一条就是双口径）：
+现在判据是 `SessionView.dockedOnly`（`SessionEntry.docked_only` → `ResumeCursor.docked_only`，
+写穿 `agent_sessions.db` 的 `docked_only` 列）。唯一读者是
+`liveSessionSelectors.isDockedOnlySession`；唯一**写者**是布局观察者：
+
+```text
+editorLayout（唯一知道 tab 归属的一侧）
+  → editorTabSelectors.selectSessionSurfaceEntries   纯函数：只产出「有 tab 承载」的会话
+  → features/live-sessions/utils/sessionSurfaceSync  preRender owner，载荷变化才发
+  → invoke('sync_live_session_surfaces', { entries })
+  → Registry::apply_surface_entries                  内存置位 + 写穿；相等即 no-op（不 bump）
+  → SessionView.dockedOnly → 快照 → 左侧判据
+```
+
+**写回规则（整条链承重的一条）**：载荷只含**当前被某个 tab 承载**的会话；没有 tab 的会话
+**保持上次的值**。由此长出四个行为，缺一条都是缺陷：
+
+| 场景 | 在载荷里 | `dockedOnly` | 进左侧列表 | 理由 |
+| --- | --- | --- | --- | --- |
+| 只在 `docked.left` / `docked.right` | ✅ `true` | 1 | ❌ | 辅助面板：右侧能看，左侧不重复列 |
+| `groups.left` / `groups.right` / `pinnedTabIds`（含同时开 dock） | ✅ `false` | 0 | ✅ | 中心工作区就是左侧列表表达的东西；两边都有时**中心优先** |
+| 中心 tab 关闭（没有 tab） | ❌ | 保持 0 | ✅ | 那一行是「点回来」的恢复入口 |
+| dock tab 关闭（没有 tab） | ❌ | 保持 1 | ❌ | 辅助会话随面板结束（Terminal 进程已在关 tab 时回收） |
+| 应用启动（一个 tab 都没有） | ❌ | 库里的值 | 按上次事实 | **空载荷绝不能发「全部 false」**，那会把标记擦掉 |
+
+消费点（全部读同一个字段，缺一条就是双口径）：
 
 | 消费点 | 作用 |
 | --- | --- |
 | `sessionsByUnit` | 单元子列表与单元计数 |
 | `selectLatestSessionForUnit` | 种类图标的「接回上一次」 |
 | `unitsWithListedActiveSession` | 父单元让出选中底 |
-| `useDockBarOpenTab` | 点击候选（防御性同源） |
 
-订阅面：`useSessionsByUnit` / `useUnitsWithActiveSession` 除 live 快照外**还订阅**
-`selectDockedOnlySessionRefsKey`（原始值字符串）。布局变化没有后端事件 —— 只订阅快照会让
-「把 tab 拖进 / 拖出侧区」之后左侧列表停在旧结果。
+订阅面：`useSessionsByUnit` / `useUnitsWithActiveSession` **只订阅 live 快照**（字段在快照里）。
+布局不再参与左侧派生 —— 写回者是 `sessionSurfaceSync`（`GLOBAL_OWNERS` 的 `preRender` 条目），
+它订阅 `editorStore` + `liveSessionsStore` 并用 `selectSessionSurfaceKey` 去抖。
+
+**禁止**在本域重新长出「布局求差」的第二份判据：那正是重启后失效的那一版。
+
+#### 写回者的三条硬约束
+
+1. **启动不写**：没有 tab ⇒ 空载荷 ⇒ 不发 IPC。发「全部 false」等于每次启动擦标记。
+2. **相等即 no-op**：后端同值不写盘、不 bump（`Registry::apply_surface_entries`）—— 否则
+   `写回 → 快照 → 再写回` 会成自激环。
+3. **不做后端标记的本地副本**（红线 17）：去抖只看「自己上一份载荷」，写失败清掉它让下一次
+   变化重发；「条目注册了没有」问快照（后端读接口），不自己记账。
+
+`docked_only` **不进** `ResumeCursor::is_restorable`：行照样回填（恢复链条、conversation 面板、
+团队语义都靠它存在），只是左侧不列。
 
 **关闭语义按 surface 分流**（`editorStore.closeTab` 在移除前读一次 surface，经
 `TabCleanupContext` 交给 handler）：

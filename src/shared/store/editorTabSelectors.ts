@@ -233,34 +233,48 @@ function sessionRefsOfTab(tabKey: string, tab: Tab): SessionRef[] {
   return [];
 }
 
-/** `SessionRef` 的相等键：三字段元组（JSON 编码，字母表无歧义）。 */
-function sessionRefKey(ref: SessionRef): string {
-  return JSON.stringify([ref.workspaceKey, ref.kind, ref.sessionId]);
+/**
+ * 一条会话的**表面事实**：它当前是否只由右侧 dock 承载。
+ *
+ * 这是布局 → 后端会话条目的唯一载荷形状（`sync_live_session_surfaces` 的 `entries[]`）。
+ * 不携带 `workspaceKey` / `kind`：后端按 `sessionId` 定位条目（会话 id 由它铸造，全局唯一）。
+ */
+export interface SessionSurfaceEntry {
+  sessionId: string;
+  dockedOnly: boolean;
 }
 
 /**
- * **只由 dock 承载**的会话身份（跨全部 tab 空间）。
+ * 写回后端的 **surface 事实**（布局侧唯一派生点）。
  *
- * 判据只有一条：`docked.*` 里出现过、且 `groups.left/right` / `pinnedTabIds` 里没出现过。
- * 同一会话同时被中心与 dock 承载时**中心优先**（返回里不包含它）—— 否则把一条中心会话
- * 拖出一份 dock 副本就会让它在左侧消失。
+ * 只产出**被某个 tab 承载**的会话：中心（`groups.left` / `groups.right` / `pinnedTabIds`）
+ * 优先于 dock（`docked[slot].tabIds`），同一会话多处出现时按 `sessionId` 去重
+ * —— 任一处中心 ⇒ `dockedOnly: false`（否则给中心会话拖一份 dock 副本就会让它在左侧消失）。
  *
- * 用途：左侧会话列表只表达「中心工作区里的会话」，右侧 dock 是主会话的辅助工作面
- * （见 `.trellis/spec/frontend/state-management.md`）。没有 tab 的恢复条目不会被返回，
- * 因此关闭中心 tab 后那一行仍然可点。
+ * 没有 tab 的会话**不出现**在载荷里 —— 这是整个设计承重的一行：写回只覆盖「有承载」的，
+ * 其余保持后端上次的值。于是关闭中心 tab 后仍是恢复入口，关闭 dock tab 后不会落回左侧，
+ * 启动（无 tab）时不会擦掉库里的标记。
+ *
+ * 还没铸造 id 的 tab（`data.sessionId` / `data.ptySessionId` 为空）不产出条目：那时还没有
+ * 任何属于它的后端事实可写。映射复用 [`sessionRefsOfTab`]，与 `selectActiveSessionRefs`
+ * 同一份来源（恢复中的 chat 额外带上 `sourceSessionId`）。
+ *
+ * 输出按 `sessionId` 排序：载荷顺序与布局遍历顺序无关 —— `selectSessionSurfaceKey`
+ * 要去的就是「两份布局给出同一份事实」这种等价。
  */
-export function selectDockedOnlySessionRefs(state: EditorTabSpaceState): readonly SessionRef[] {
-  const center: SessionRef[] = [];
-  const docked: SessionRef[] = [];
+export function selectSessionSurfaceEntries(state: EditorTabSpaceState): SessionSurfaceEntry[] {
+  const center = new Set<string>();
+  const docked = new Set<string>();
   const collect = (
     ids: readonly string[],
     byId: Map<string, Tab>,
     tabKey: string,
-    out: SessionRef[],
+    into: Set<string>,
   ) => {
     for (const id of ids) {
       const tab = byId.get(id);
-      if (tab) out.push(...sessionRefsOfTab(tabKey, tab));
+      if (!tab) continue;
+      for (const ref of sessionRefsOfTab(tabKey, tab)) into.add(ref.sessionId);
     }
   };
 
@@ -276,21 +290,23 @@ export function selectDockedOnlySessionRefs(state: EditorTabSpaceState): readonl
     }
   }
 
-  if (docked.length === 0) return [];
-  const centerKeys = new Set(center.map(sessionRefKey));
-  return docked.filter((ref) => !centerKeys.has(sessionRefKey(ref)));
+  const entries: SessionSurfaceEntry[] = [];
+  for (const sessionId of [...new Set([...center, ...docked])].sort()) {
+    entries.push({ sessionId, dockedOnly: !center.has(sessionId) });
+  }
+  return entries;
 }
 
 /**
- * [`selectDockedOnlySessionRefs`] 的**原始值快照**：供 zustand selector 直接消费。
+ * [`selectSessionSurfaceEntries`] 的**原始值快照**：供订阅去抖（载荷没变就不发 IPC）。
  *
- * 与 `selectActiveSessionRefsKey` 同一种编码（JSON 三字段元组），因此可共用
- * [`parseSessionRefsKey`] 还原。空串 = 没有 dock-only 会话（共享空值）。
+ * 每次文件编辑都会让 `editorStore` 通知一次，而绝大多数通知不改变任何会话的承载关系；
+ * 没有这层去抖，每个按键都是一次 IPC。空载荷是稳定的空串（共享值）。
  */
-export function selectDockedOnlySessionRefsKey(state: EditorTabSpaceState): string {
-  const refs = selectDockedOnlySessionRefs(state);
-  if (refs.length === 0) return '';
-  return JSON.stringify(refs.map((ref) => [ref.workspaceKey, ref.kind, ref.sessionId]));
+export function selectSessionSurfaceKey(state: EditorTabSpaceState): string {
+  const entries = selectSessionSurfaceEntries(state);
+  if (entries.length === 0) return '';
+  return JSON.stringify(entries.map((entry) => [entry.sessionId, entry.dockedOnly]));
 }
 
 /**
@@ -359,8 +375,7 @@ export function selectActiveSessionRefsKey(
 }
 
 /**
- * `selectActiveSessionRefsKey` / `selectDockedOnlySessionRefsKey` 的逆变换；
- * 空串 = 无会话（共享空数组由调用方提供）。
+ * `selectActiveSessionRefsKey` 的逆变换；空串 = 无会话（共享空数组由调用方提供）。
  */
 export function parseSessionRefsKey(key: string): readonly SessionRef[] {
   if (!key) return [];

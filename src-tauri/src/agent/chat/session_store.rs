@@ -105,6 +105,14 @@ pub struct ResumeCursor {
     pub has_user_input: bool,
     /// agent 侧原生会话 id（点击恢复时 `--resume` 的唯一入参）。
     pub native_session_id: Option<String>,
+    /// 这条会话当前**只由右侧 dock 承载**（前端写回的事实，本域不推导）。
+    ///
+    /// 它决定重启后左侧项目会话列表是否列出这一行：`docked_only` 的行**照样回填**
+    /// （恢复链条 / conversation / 团队语义不变），只是左侧不列。判据只有一份，在前端。
+    ///
+    /// **不是创建期定格字段**：tab 在中心与 dock 之间移动时它随时被改写，所以投影自
+    /// 条目当前值即真值 —— 不要把它加进 [`ResumeCursor::with_creation_fields_of`]。
+    pub docked_only: bool,
     /// 会话开始时刻（RFC3339）。复用 `created_at` 列，upsert 不改写它。
     pub started_at: String,
 }
@@ -202,11 +210,11 @@ impl ResumeCursor {
 /// 字符串就是为了让错位不可能出现。
 const CURSOR_COLUMNS: &str = "session_id, agent_kind, agent_id, cwd, model, \
      runtime_mode, turn_count, status, last_activity, kind, project_id, worktree_path, \
-     title, title_source, has_user_input, native_session_id, created_at";
+     title, title_source, has_user_input, native_session_id, created_at, docked_only";
 
 /// 需要幂等补上的列（`(列名, 声明)`）。列名与声明都是**静态字符串** ——
 /// 不来自任何运行时输入，因此拼进 `ALTER TABLE` 是安全的。
-const ADDED_COLUMNS: [(&str, &str); 7] = [
+const ADDED_COLUMNS: [(&str, &str); 8] = [
     ("kind", "TEXT NOT NULL DEFAULT ''"),
     ("project_id", "TEXT NOT NULL DEFAULT ''"),
     ("worktree_path", "TEXT"),
@@ -214,6 +222,8 @@ const ADDED_COLUMNS: [(&str, &str); 7] = [
     ("title_source", "TEXT NOT NULL DEFAULT ''"),
     ("has_user_input", "INTEGER NOT NULL DEFAULT 0"),
     ("native_session_id", "TEXT"),
+    // 「只由右侧 dock 承载」是前端写回的事实：老库补列后历史行默认 0（照旧列出）。
+    ("docked_only", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// 一行 → `ResumeCursor`（`load_cursor` / `list_restorable` 共用）。
@@ -243,6 +253,8 @@ fn row_to_cursor(row: &rusqlite::Row<'_>) -> rusqlite::Result<ResumeCursor> {
             .unwrap_or(PersistedTitleSource::Placeholder),
         has_user_input: row.get::<_, i64>(14)? != 0,
         native_session_id: row.get(15)?,
+        // 尾部追加（不重排既有下标）：`CURSOR_COLUMNS` 的列顺序即下标。
+        docked_only: row.get::<_, i64>(17)? != 0,
         started_at: row.get(16)?,
     })
 }
@@ -290,7 +302,8 @@ impl SqliteSessionStore {
                 title TEXT NOT NULL DEFAULT '',
                 title_source TEXT NOT NULL DEFAULT '',
                 has_user_input INTEGER NOT NULL DEFAULT 0,
-                native_session_id TEXT
+                native_session_id TEXT,
+                docked_only INTEGER NOT NULL DEFAULT 0
             );",
         )
         .map_err(AppError::from)?;
@@ -368,8 +381,8 @@ impl SessionStore for SqliteSessionStore {
                 (session_id, agent_kind, agent_id, cwd, model,
                  runtime_mode, turn_count, status, last_activity,
                  kind, project_id, worktree_path, title, title_source,
-                 has_user_input, native_session_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 has_user_input, native_session_id, created_at, docked_only)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
              ON CONFLICT(session_id) DO UPDATE SET
                 agent_kind = excluded.agent_kind,
                 agent_id = excluded.agent_id,
@@ -382,7 +395,8 @@ impl SessionStore for SqliteSessionStore {
                 title = excluded.title,
                 title_source = excluded.title_source,
                 has_user_input = excluded.has_user_input,
-                native_session_id = excluded.native_session_id",
+                native_session_id = excluded.native_session_id,
+                docked_only = excluded.docked_only",
             rusqlite::params![
                 cursor.session_id,
                 agent_kind_json,
@@ -401,6 +415,7 @@ impl SessionStore for SqliteSessionStore {
                 cursor.has_user_input,
                 cursor.native_session_id,
                 cursor.started_at,
+                cursor.docked_only,
             ],
         )
         .map_err(AppError::from)?;
@@ -490,6 +505,7 @@ mod tests {
             title_source: PersistedTitleSource::Prompt,
             has_user_input: true,
             native_session_id: Some("native-42".into()),
+            docked_only: false,
             started_at: "2024-12-31T23:00:00+00:00".into(),
         }
     }
@@ -799,5 +815,101 @@ mod tests {
     fn load_missing_returns_none() {
         let store = SqliteSessionStore::open_in_memory().unwrap();
         assert!(store.load_cursor("nope").is_none());
+    }
+
+    /// 「只由右侧 dock 承载」是会话自身的事实：必须**逐字往返**（左侧列表跨重启读它）。
+    ///
+    /// 读门（`is_restorable`）**不**接入该字段：行仍要回填进注册表，只是左侧不列 ——
+    /// 恢复链条 / conversation / 团队语义都靠这条行存在。
+    #[test]
+    fn docked_only_survives_a_roundtrip() {
+        let store = SqliteSessionStore::open_in_memory().unwrap();
+        let mut cursor = make_cursor("s1");
+        cursor.docked_only = true;
+        store.save_cursor(&cursor).unwrap();
+
+        let loaded = store.load_cursor("s1").expect("cursor must load back");
+        assert!(loaded.docked_only, "dock-only 事实必须落库并读回");
+
+        let restorable = store.list_restorable();
+        assert_eq!(
+            restorable.len(),
+            1,
+            "docked_only 的行仍要回填（不接线读门）"
+        );
+        assert!(restorable[0].docked_only);
+    }
+
+    /// 旧库（无该列）启动时自动补列，且历史行默认 `false`（行为与今天一致）。
+    #[test]
+    fn an_old_database_gains_the_docked_only_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent_sessions.db");
+        {
+            let conn = db::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE session_cursors (
+                    session_id TEXT PRIMARY KEY,
+                    agent_kind TEXT NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    cwd TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    runtime_mode TEXT NOT NULL,
+                    turn_count INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'ready',
+                    last_activity TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                INSERT INTO session_cursors
+                    (session_id, agent_kind, agent_id, cwd, model, runtime_mode,
+                     turn_count, status, last_activity, created_at)
+                VALUES ('legacy', '\"Custom\"', 'pi', '/old', 'm', 'auto',
+                        2, '\"Ready\"', '2025-01-01T00:00:00+00:00',
+                        '2025-01-01 00:00:00');",
+            )
+            .unwrap();
+        }
+
+        let store = SqliteSessionStore::open(&path).expect("旧库必须能就地升级");
+        // 幂等：第二次打开不再重复 ALTER（重复补列会报 duplicate column name）。
+        drop(SqliteSessionStore::open(&path).expect("扩列必须幂等"));
+
+        let conn = db::open(&path).unwrap();
+        assert!(
+            SqliteSessionStore::column_names(&conn)
+                .unwrap()
+                .contains("docked_only"),
+            "存量库必须补上 docked_only 列"
+        );
+        let legacy = store.load_cursor("legacy").expect("旧行仍可读");
+        assert!(!legacy.docked_only, "历史行默认 0（照旧出现在左侧）");
+    }
+
+    /// `docked_only` 是**投影列**：必须先于 dock 之外的写穿进入 UPDATE 列表。
+    ///
+    /// 漏进 `ON CONFLICT DO UPDATE` 时第一次落库的值会永久粘住（“拖回中心仍不出现”），
+    /// 而所有「首次落盘即正确」的用例仍然全绿。
+    #[test]
+    fn docked_only_is_a_projection_column() {
+        let store = SqliteSessionStore::open_in_memory().unwrap();
+        let cursor = make_cursor("s1");
+        assert!(!cursor.docked_only, "夹具从中心承载开始");
+        store.save_cursor(&cursor).unwrap();
+
+        let mut docked = cursor.clone();
+        docked.docked_only = true;
+        store.save_cursor(&docked).unwrap();
+        assert!(
+            store.load_cursor("s1").unwrap().docked_only,
+            "upsert 必须更新该列（投影列）"
+        );
+
+        let mut centered = docked.clone();
+        centered.docked_only = false;
+        store.save_cursor(&centered).unwrap();
+        assert!(
+            !store.load_cursor("s1").unwrap().docked_only,
+            "拖回中心 ⇒ 落库为 false（中心优先）"
+        );
     }
 }

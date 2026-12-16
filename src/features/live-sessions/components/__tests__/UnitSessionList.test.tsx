@@ -43,6 +43,7 @@ function session(overrides: Partial<SessionView> = {}): SessionView {
     updatedAt: '2026-11-02T10:00:00.000Z',
     turnCount: 1,
     hasUserInput: true,
+    dockedOnly: false,
     ...overrides,
   };
 }
@@ -250,7 +251,8 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
    * 用户刚点过那条 dock chat（`lastTabActivation` 指向它）时，高亮必须回落给
    * 仍然列在左侧的中心会话 —— 不能让「当前」指向一条看不见的行。
    *
-   * 变异验证：去掉 `sessionsByUnit` 的 dock-only 过滤 → chat 行重新出现，本用例红。
+   * `dockedOnly` 是会话自身的字段（布局观察者写回 / 后端持久化）。
+   * 变异验证：让 `sessionsByUnit` 忽略 `dockedOnly` → chat 行重新出现，本用例红。
    */
   it('dock 里的 chat 被主动激活 ⇒ 它不在左侧列表，高亮回落到中心那条', () => {
     const layout = createDefaultEditorLayout();
@@ -271,7 +273,13 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
     useProjectStore.setState({ activeProjectId: WS.projectId });
     seedSessions(
       session({ sessionId: 'pty-center', title: '中心会话' }),
-      session({ kind: 'chat', agentId: 'pi', sessionId: 'chat-1', title: '聊天会话' }),
+      session({
+        kind: 'chat',
+        agentId: 'pi',
+        sessionId: 'chat-1',
+        title: '聊天会话',
+        dockedOnly: true,
+      }),
     );
 
     renderList(KEY);
@@ -299,7 +307,7 @@ describe('UnitSessionList — 高亮只属于当前项目（R8.1）', () => {
     useProjectStore.setState({ activeProjectId: WS.projectId });
     // 快照顺序故意把 docked 放前面：按 sessions 顺序找会先命中停靠会话。
     seedSessions(
-      session({ sessionId: 'pty-docked', title: '停靠会话' }),
+      session({ sessionId: 'pty-docked', title: '停靠会话', dockedOnly: true }),
       session({ sessionId: 'pty-center', title: '中心会话' }),
     );
 

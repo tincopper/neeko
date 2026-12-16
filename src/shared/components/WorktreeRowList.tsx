@@ -81,8 +81,8 @@ const WorktreeRowList: React.FC<WorktreeRowListProps> = ({
   );
 
   // 每个 worktree 行的角标与子列表都取自同一份快照（按 `workspaceKey` 分组，红线 12）。
-  // 分组走共享 hook（与本地侧栏 / 连接卡同一口径）：它已经过滤掉只由 dock 承载的会话，
-  // 并且订阅 editor 布局 —— 否则把 tab 移进 / 移出侧区后本列表会停在旧结果。
+  // 分组走共享 hook（与本地侧栏 / 连接卡同一口径）：它已经按 `SessionView.dockedOnly`
+  // 过滤掉只由 dock 承载的会话（字段由 `sessionSurfaceSync` 写回，跨重启有效）。
   const byUnit = useSessionsByUnit();
   // 子行被选中时父行不填充（选中样式只出现在最具体的一层）。
   const childActiveUnits = useUnitsWithActiveSession();
