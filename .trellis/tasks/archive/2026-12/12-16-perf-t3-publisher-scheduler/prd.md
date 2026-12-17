@@ -57,4 +57,17 @@
 - [x] 隐藏 tab（`isActive=false`）不发起 blame / diff / 发布
 - [x] `git-changed` 高频爆发下 blame/diff 每个静默窗最多一次拉取（单测）
 - [x] IME 组字期间不触发发布与派生请求，settle 后各补一次（既有测试保持绿）
-- [ ] `pnpm check:quick` 通过（已过）；手工复测四级台阶的 CPU（阶段 4 明文下降）——待用户实机验证
+- [x] `pnpm check:quick` 通过
+- [x] 手工复测四级台阶的 CPU：用户实机验证中文连续打字 CPU 峰值 **70% → 最高 20%**；
+  自动基准（devPerfBench，已按计划移除）对比：`lineTextMutationLayout` 13ms → 2ms、
+  `typingLoop.coordsAtPos` 17ms → 5ms、`frameLayout` 14ms → 3ms
+
+## 实现中发现并修复的额外根因（RC5）
+
+定位手段：临时 dev-only 基准（自动 `view.dispatch` / 文本节点改动量强制布局，不依赖真人打字）
+逐项二分 —— CSS containment / 字体 / layers / 单列隐藏均无效；**隐藏 `.cm-gutters`**
+使强制布局 15ms → 2ms，进一步定位到 CM base theme 的 `.cm-gutter { min-height: 100% }`
+在 WKWebView 的 flex 列里触发每次内容重排多遍布局。修复：
+`src/styles/components/editor.css` 加 `.cm-editor .cm-gutter { min-height: 0 !important; }`
+（列由外层 flex `align-items: stretch` 拉满，外观/点击区不变）；回归守卫
+`src/styles/__tests__/gutterLayout.test.ts`。

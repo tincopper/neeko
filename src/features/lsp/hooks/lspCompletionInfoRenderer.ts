@@ -8,8 +8,9 @@ import { isEditorCompositionActive } from '@/features/editor/api/editorCompositi
 
 import { getLspImportStrategy } from '../api/lspImportStrategy';
 
-import { buildInfoPanel, buildListItem, buildModuleNodeFromCompletion } from './completionRenderer';
+import { buildInfoPanel, buildModuleNodeFromCompletion, listItemMeta } from './completionRenderer';
 import { completionTheme } from './completionTheme';
+import { cancelCompletionDebounce, debounceCompletion } from './lspCompletionDebounce';
 import { maybeAttachSnippetFallback } from './lspCompletionSnippetFallback';
 import {
   applyImportStrategyToCompletion,
@@ -124,6 +125,23 @@ export function flipPositionInfo(
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createThemedCompletionSource(context: CompletionContext): Promise<any> {
+  // IME 组字期：拼音临时串先于一切拦截（见 runThemedCompletionSource 同注释）。
+  if (context.view && isEditorCompositionActive(context.view)) return Promise.resolve(null);
+
+  const view = context.view;
+  const run = () => runThemedCompletionSource(context);
+  if (!view || context.explicit) {
+    // 显式触发（Ctrl+Space）不等去抖；顺手取消挂着的自动去抖（避免双请求）。
+    if (view) cancelCompletionDebounce(view);
+    return run();
+  }
+  return debounceCompletion(view, run);
+}
+
+export { COMPLETION_DEBOUNCE_MS } from './lspCompletionDebounce';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function runThemedCompletionSource(context: CompletionContext): Promise<any> {
   // IME 组字期：拼音临时串（n/i/h/a/o）会被上游识别为 identifier 触发，
   // 进而在 `getCompletions()` 里先 `client.sync()` 再发 `textDocument/completion`。
   // 必须在**调用标准源之前**拦截 —— 拿到结果再丢已经付过 IPC 与同步成本。
@@ -179,10 +197,11 @@ export function createThemedCompletionSource(context: CompletionContext): Promis
           buildInfoPanel(item, item, docHtml),
         );
 
-        // Apply the premium list-item look: icon type + cleaned detail.
-        const listItem = buildListItem(item, item);
-        if (listItem.type) item.type = listItem.type;
-        if (listItem.detail) item.detail = listItem.detail;
+        // Apply the premium list-item look: icon type + cleaned detail（纯字符串推导，
+        // 不建 DOM —— 响应循环逐候选项跑，模块路径节点由 addToOptions.render 懒构建）。
+        const meta = listItemMeta(item);
+        if (meta.type) item.type = meta.type;
+        if (meta.detail) item.detail = meta.detail;
       }
 
       // 预热首个候选（CM6 打开列表时默认选中它）：把「选中→resolve→接受」的竞态

@@ -1,5 +1,6 @@
 import { Annotation, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import type { ReactCodeMirrorProps } from '@uiw/react-codemirror';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -10,6 +11,11 @@ import {
   waitForEditorComposition,
 } from '@/features/editor/api/editorComposition';
 import { registerEditorFlush, unregisterEditorFlush } from '@/features/editor/api/editorFlush';
+import {
+  EDITOR_STATE_FIELDS,
+  peekEditorState,
+  saveEditorState,
+} from '@/features/editor/utils/editorStateCache';
 import { useEditorStore } from '@/shared/store/editorStore';
 
 /** 外部写入（重新加载 / LSP / 保存基线刷新）打进视图的事务标记：不得回写、不得翻转脏。 */
@@ -52,7 +58,12 @@ export function useEditorDocSync({
   contentRevision = 0,
   snapshot,
   isDirty,
-}: Params): { initialValue: string; docSyncExt: Extension } {
+}: Params): {
+  initialValue: string;
+  /** 跨 tab 切换重建视图时注入的序列化 EditorState（含 history）；无缓存为 undefined。 */
+  initialState: ReactCodeMirrorProps['initialState'];
+  docSyncExt: Extension;
+} {
   // 「最新身份」经 ref 供稳定回调读取（遵守配置纯净：扩展不因 tab 数据重建）。
   // 渲染期只读不写（React Compiler 规则），同步放在 effect 中。
   //
@@ -60,9 +71,9 @@ export function useEditorDocSync({
   // 就不会再翻脏 —— 表现是「保存后继续打字没有圆点，Ctrl+S / 关闭确认都当它没改」。
   // 用「每次渲染都同步」而非 `[isDirty]`：store 值回到原值（true→false→true）时也要落下去。
   const dirtyRef = useRef(isDirty);
-  const latestRef = useRef({ tabKey, tabId, editorViewRef });
+  const latestRef = useRef({ tabKey, tabId, editorViewRef, contentRevision });
   useEffect(() => {
-    latestRef.current = { tabKey, tabId, editorViewRef };
+    latestRef.current = { tabKey, tabId, editorViewRef, contentRevision };
     dirtyRef.current = isDirty;
   });
 
@@ -112,6 +123,9 @@ export function useEditorDocSync({
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      // T4：卸载（切走 / 预览切换 / 关 tab）时缓存 EditorState（含 undo 历史）；
+      // 关闭 tab 时由 FileViewer 的 prune 清理。`view.state` 在 destroy 后仍可读。
+      saveEditorState(tabKey, tabId, view.state, latestRef.current.contentRevision);
       // React cleanup cannot await. A composing view is explicitly left unpersisted;
       // content-preserving transitions must await flushEditorAsync before unmounting.
       if (!isEditorCompositionActive(view)) {
@@ -167,9 +181,28 @@ export function useEditorDocSync({
     });
   }, [contentRevision, snapshot, editorViewRef]);
 
+  // 跨 tab 切换（T4：非活动 tab 卸载）后的重建：从缓存读回上次卸载时的 EditorState
+  // （undo 历史）。`peek` 非破坏 → StrictMode 双渲染/双挂载安全；revision 变了
+  // （外部 reload / LSP 写入过 store）则弃用缓存、以 store 快照为准。
+  const [cachedEditorState] = useState(() => {
+    const cached = peekEditorState(tabKey, tabId);
+    return cached && cached.contentRevision === contentRevision ? cached : null;
+  });
+  const cachedDoc =
+    cachedEditorState && typeof cachedEditorState.json.doc === 'string'
+      ? cachedEditorState.json.doc
+      : null;
+
   // 首次挂载的 value：视图存活期间不随快照变化（外部写入走上面的 dispatch）。
   // tab 切换由宿主的 `key={tab.id}` 重建组件保证，本 hook 不处理跨 tab 复用。
-  const [initialValue, setInitialValue] = useState(snapshot);
+  // 有缓存 state 时初值必须等于缓存文档，否则 @uiw 的受控 value 同步会把缓存文档覆盖回去。
+  const [initialValue, setInitialValue] = useState<string>(() => cachedDoc ?? snapshot);
+
+  const initialState = useMemo<ReactCodeMirrorProps['initialState']>(
+    () =>
+      cachedEditorState ? { json: cachedEditorState.json, fields: EDITOR_STATE_FIELDS } : undefined,
+    [cachedEditorState],
+  );
 
   // 视图不在时（预览模式卸载 CodeMirror / 重建间隙）把初始文本跟上最新快照：
   // 否则重新挂载的 CodeMirror 会用**首次挂载时**的旧文本，并把它回写覆盖 store。
@@ -180,11 +213,16 @@ export function useEditorDocSync({
   // 重建时新视图已连接 → 跳过；卸载后 → 补上最新快照。
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 必须每次渲染检查「视图是否还在」：
   // 预览切换只改 previewMode，snapshot 可能不变，依赖数组会漏掉卸载。写入前有相等守卫，不会自激。
+  const seenViewRef = useRef(false);
   useEffect(() => {
     const view = editorViewRef.current;
+    if (view) seenViewRef.current = true;
     if (view?.dom.isConnected) return;
+    // 首次挂载前（编辑器尚未创建、ref 仍为 null）且存在 T4 缓存初值：
+    // 不得用 store 快照覆盖恢复的文档；一旦见过视图，后续 ref 置空视为「视图卸载」。
+    if (!view && !seenViewRef.current && cachedEditorState) return;
     setInitialValue((prev) => (prev === snapshot ? prev : snapshot));
   });
 
-  return { initialValue, docSyncExt };
+  return { initialValue, initialState, docSyncExt };
 }

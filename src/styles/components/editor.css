@@ -9,6 +9,19 @@
     line-height: var(--line-height-mono) !important;
   }
 
+  /* WebKit gutter 布局性能修复（2026-12-16 实测，devPerfBench 定位）：
+   * CM base theme 给每个 `.cm-gutter` 列设 `min-height: 100%`。列是 `.cm-gutters`
+   * （flex 行，`height: 100%` + 内联 `min-height = 内容高度 px`）的 flex item ——
+   * WebKit 里这条百分比 min-height 让每次内容重排都把整列子树做多遍布局：
+   * 实测 75 行 Go 文件打字每次强制布局 13ms；把列 min-height 归零后降到 2ms
+   * （与「隐藏整个 .cm-gutters」的 1–2ms 持平）。
+   * 列本来就会被行 flex 的 align-items: stretch 拉满高度（背景/占位由 `.cm-gutters`
+   * 自身承担），外观与点击区不变。禁止移除 `!important`：CM 运行时注入的 base
+   * theme 不在 @layer 内，层内普通声明赢不了它。 */
+  .cm-editor .cm-gutter {
+    min-height: 0 !important;
+  }
+
   /* Cmd+Hover pointer cursor — when cmd-held class is on the editor wrapper */
   .cmd-held .cm-content { cursor: pointer !important; }
 

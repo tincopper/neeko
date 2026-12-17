@@ -83,7 +83,13 @@ describe('testStatusContribution', () => {
     expect(contrib.when({ line: 1, fileName: 'src/lib.rs', editable: false })).toBe(false);
   });
 
-  it('markersOf_returns_case_status_payload_for_case_lines_only', () => {
+  const markerAt = (
+    contrib: ReturnType<typeof createTestStatusContribution>,
+    state: EditorState,
+    line: number,
+  ) => contrib.markers(state).find((m) => m.line === line) ?? null;
+
+  it('markers_returns_case_status_payload_for_case_lines_only', () => {
     useTestResultsStore.getState().beginRun('p1', 'src/lib.rs');
     useTestResultsStore
       .getState()
@@ -97,19 +103,20 @@ describe('testStatusContribution', () => {
     });
     const contrib = createTestStatusContribution({ projectId: 'p1', filePath: 'src/lib.rs' });
 
-    expect(contrib.markersOf(state, 1)).toEqual({
+    expect(markerAt(contrib, state, 1)).toEqual({
+      line: 1,
       payload: { status: 'passed' },
     });
     // 非用例行无状态
-    expect(contrib.markersOf(state, 2)).toBeNull();
+    expect(markerAt(contrib, state, 2)).toBeNull();
     // 未运行过的用例无状态
-    expect(contrib.markersOf(state, 4)).toBeNull();
+    expect(markerAt(contrib, state, 4)).toBeNull();
     // 跨文件隔离
     const other = createTestStatusContribution({ projectId: 'p2', filePath: 'src/lib.rs' });
-    expect(other.markersOf(state, 1)).toBeNull();
+    expect(markerAt(other, state, 1)).toBeNull();
   });
 
-  it('markersOf_gives_running_placeholder_while_file_is_running', () => {
+  it('markers_gives_running_placeholder_while_file_is_running', () => {
     useTestResultsStore.getState().beginRun('p1', 'src/lib.rs');
     const state = EditorState.create({
       doc: RUST_DOC,
@@ -118,7 +125,7 @@ describe('testStatusContribution', () => {
       ],
     });
     const contrib = createTestStatusContribution({ projectId: 'p1', filePath: 'src/lib.rs' });
-    expect(contrib.markersOf(state, 1)).toEqual({ payload: { status: 'running' } });
+    expect(markerAt(contrib, state, 1)).toEqual({ line: 1, payload: { status: 'running' } });
   });
 
   it('render_tags_fragment_and_uses_status_specific_icon_and_title', () => {

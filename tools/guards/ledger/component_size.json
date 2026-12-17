@@ -34,7 +34,7 @@
     "src/features/library/components/McpMarketplaceContent.tsx": 307,
     "src/features/library/components/PromptEditorDialog.tsx": 412,
     "src/features/library/components/PromptListSection.tsx": 452,
-    "src/features/lsp/hooks/completionRenderer.ts": 503,
+    "src/features/lsp/hooks/completionRenderer.ts": 476,
     "src/features/lsp/hooks/completionTheme.ts": 535,
     "src/features/project/components/ProjectsPanel.tsx": 439,
     "src/features/project/hooks/useLocalProjects.ts": 351,

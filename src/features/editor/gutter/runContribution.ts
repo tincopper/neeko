@@ -33,9 +33,14 @@ import {
   type RunTarget,
 } from '@/features/runner';
 
-import { DEFAULT_REFRESH_DEBOUNCE_MS, debouncedRefresh } from '../utils/debouncedRefresh';
+import { debouncedRefresh } from '../utils/debouncedRefresh';
 
-import type { GutterContribution, GutterHit, GutterLineContext } from './contribution';
+import type {
+  GutterContribution,
+  GutterHit,
+  GutterLineContext,
+  GutterLineMarker,
+} from './contribution';
 import { runCodelensConfig, type RunCodelensConfig } from './runCodelensConfig';
 import {
   lspRunnablesField,
@@ -100,10 +105,7 @@ const lspRunnablesLoader = ViewPlugin.fromClass(
  * 不注册独立 gutter 列（图标列由统一 gutter `cm-annotations-gutter` 提供）。
  * 断点不在这条列里 —— 它画在行号槽内（`breakpointLineNumberMarkers`）。
  */
-export function createRunCodelensCore(
-  options: RunCodelensConfig & { debounceMs?: number },
-): Extension {
-  const debounceMs = options.debounceMs ?? DEFAULT_REFRESH_DEBOUNCE_MS;
+export function createRunCodelensCore(options: RunCodelensConfig): Extension {
   return [
     runCodelensConfig.of(options),
     runCodelensField,
@@ -117,7 +119,6 @@ export function createRunCodelensCore(
         // 快路径重建后再补一次 tier ①（异步，不阻塞 markers）。
         void loadLspRunnables(view);
       },
-      debounceMs,
     ),
   ];
 }
@@ -178,13 +179,31 @@ export function createRunContribution(
       return ctx.editable && isRunnableFile(ctx.fileName);
     },
 
-    linesOf(state: EditorState): readonly number[] {
-      return runLinesOf(state);
+    // 推模型（T2）：依赖 = 检测 field + tier①覆盖 field（引用比较，未变则复用快照）。
+    dependencies(state: EditorState): readonly unknown[] {
+      return [state.field(runCodelensField, false), state.field(lspRunnablesField, false)];
     },
 
-    markersOf(state: EditorState, line: number): { payload: RunTarget } | null {
-      const target = runAtLine(state, line);
-      return target ? { payload: target } : null;
+    // 一次遍历 RangeSet（O(M)），行号去重语义与旧 runLinesOf + 逐行 runAtLine 一致
+    // （每行至多一个目标：builder 每行只 add 一次）。
+    markers(state: EditorState): readonly GutterLineMarker<RunTarget>[] {
+      const items: GutterLineMarker<RunTarget>[] = [];
+      try {
+        const field = state.field(runCodelensField);
+        const iter = field.iter();
+        let lastLine = -1;
+        while (iter.value) {
+          const lineNo = state.doc.lineAt(iter.from).number;
+          if (lineNo !== lastLine) {
+            lastLine = lineNo;
+            items.push({ line: lineNo, payload: iter.value.target });
+          }
+          iter.next();
+        }
+      } catch {
+        // 检测核心缺席（非可运行文件 / 不可编辑 tab）→ 空集，退化为纯断点列。
+      }
+      return items;
     },
 
     render(hit: GutterHit<RunTarget>): HTMLElement | null {

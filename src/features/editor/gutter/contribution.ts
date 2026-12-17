@@ -5,18 +5,25 @@
  * LSP Lens 等）统一扩展——各域自备 contribution，合并器（gutter/registry.ts）
  * 只依赖本模块的接口，不直读任何域的 StateField。
  *
- * 与推荐草图的差异（有意）：
- * - `markersOf/linesOf` 显式接收 `EditorState`：各贡献读自家 field 需要 state；
- *   由调用方传入可避免贡献闭包捕获跨域 field（防火墙：editor 不直读 debug field）。
- * - 新增 `linesOf`：合并器需要候选行枚举；逐行全文档调用 markersOf 会把每次
- *   按键的开销从 O(有标记行) 放大到 O(文档行)，故由各贡献自备高效枚举。
- * - 省略草图的 `tooltip/elementClass`：title 由 render 直接写入（与现行一致），
- *   不用的接口不立（YAGNI）。
+ * ## 推模型（T2，2026-12-16）
+ *
+ * 旧接口是「拉模型」：`linesOf(state)` + 逐行 `markersOf(state, line)`。而 CodeMirror 的
+ * `Gutter.update` 对**每一个事务**都无条件调用 `markers(view)`（`@codemirror/view`
+ * `Gutter.update`）⇒ 合并器每次都要对 M 个候选行各扫一次 field（O(M²)），再用
+ * `JSON.stringify` 比 payload 值。指针移动/选区/编辑/派生数据到达都会付这笔钱。
+ *
+ * 新接口是「推模型」：
+ * - `markers(state)` 一次调用产出该贡献的全部行标记（O(M)）；
+ * - `dependencies(state)` 声明它读到的 state 片段（引用比较）。合并器把它和上一轮
+ *   快照的依赖逐项比较，**全部相同就复用上一轮快照**（不调 `markers`、不重建
+ *   RangeSet、`Gutter.update` 的 `RangeSet.eq` 走同一对象快路径）。
+ *
+ * 新增 state 读取时必须同步补进 `dependencies`（漏写 ⇒ gutter 不更新）。
  */
 import { Facet } from '@codemirror/state';
 import type { EditorState } from '@codemirror/state';
 
-/** 合并器行上下文：只给可序列化/稳定引用，marker eq 据此值比较。 */
+/** 合并器行上下文：只给可序列化/稳定引用。 */
 export interface GutterLineContext {
   /** 1-based 行号。 */
   line: number;
@@ -24,12 +31,20 @@ export interface GutterLineContext {
   editable: boolean;
 }
 
+/** 单行标记（一行至多一条；越界行号由合并器丢弃）。 */
+export interface GutterLineMarker<P = unknown> {
+  /** 1-based 行号。 */
+  line: number;
+  /** 如 RunTarget / TestCaseStatusInfo；按引用比较（供 marker eq）。 */
+  payload: P;
+}
+
 /** 命中：事件委托反查的结果（替代"冒泡即断点"的隐式约定）。 */
 export interface GutterHit<P = unknown> {
   contributionId: string;
   /** 1-based 行号。 */
   line: number;
-  /** 如 TestCaseInfo；必须值可比（供 eq）。 */
+  /** 如 TestCaseInfo；与 markers() 产出的 payload 同一引用（供 eq）。 */
   payload: P;
   /** 菜单锚点（现行 rect 语义保留；render 期为占位空 rect，事件期为真值）。 */
   anchorRect: DOMRect;
@@ -42,10 +57,13 @@ export interface GutterContribution<P = unknown> {
   priority: number;
   /** 门控：替代散落的 includeTestMarkers/isTestFile 布尔。 */
   when(ctx: GutterLineContext): boolean;
-  /** 候选行枚举（1-based）：合并器只对这些行调用 markersOf。 */
-  linesOf(state: EditorState): readonly number[];
-  /** 该贡献的行 marker（读自家 StateField 快照，不读别家 field）。 */
-  markersOf(state: EditorState, line: number): { payload: P } | null;
+  /**
+   * 该贡献 `markers(state)` 读到的全部 state 片段（按 `===` 逐项比较）。
+   * 全部相同 ⇒ 合并器复用上一轮结果（不调用 `markers`、不重建）。漏写 ⇒ gutter 不更新。
+   */
+  dependencies(state: EditorState): readonly unknown[];
+  /** 当前 state 下的全部行标记（每行至多一条；任意顺序，越界行号会被丢弃）。 */
+  markers(state: EditorState): readonly GutterLineMarker<P>[];
   /** 渲染 cell 内片段；根节点必须带 data-gutter-contribution="<id>"。 */
   render(hit: GutterHit<P>): HTMLElement | null;
   /** 返回 true=吞掉（不再冒泡给列级 toggle）；false/缺省=冒泡。 */

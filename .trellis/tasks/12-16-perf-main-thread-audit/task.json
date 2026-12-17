@@ -18,7 +18,15 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "12-16-perf-t1-hover-no-dispatch",
+    "12-16-perf-t2-gutter-incremental",
+    "12-16-perf-t3-publisher-scheduler",
+    "12-16-perf-t4-inactive-tab-unmount",
+    "12-17-perf-t5-perf-contracts",
+    "12-17-perf-t6-ipc-main-thread",
+    "12-17-perf-t7-render-compositing"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",

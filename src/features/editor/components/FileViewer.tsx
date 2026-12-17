@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/shallow';
 
 import { FileCode } from '@/shared/components/icons';
@@ -12,6 +12,7 @@ import { isFileTab } from '@/shared/utils/fileTree';
 import { requireTabWorkspaceSession } from '@/shared/utils/tabIdentity';
 
 import { useFileActionsContext } from '../FileActionsContext';
+import { editorStateCacheKey, pruneEditorStateCache } from '../utils/editorStateCache';
 
 import FileEditor from './FileEditor';
 
@@ -70,6 +71,12 @@ function FileViewer() {
     return projectTabs.tabs.filter(isFileTab) as (Tab & { data: FileTabData })[];
   }, [projectTabs]);
 
+  // T4：每 tab 的 EditorState 缓存随 tab 关闭/切换项目清理（避免 Map 持有已关闭 tab）。
+  useEffect(() => {
+    const keep = new Set(fileTabs.map((tab) => editorStateCacheKey(tabKey ?? '', tab.id)));
+    pruneEditorStateCache(keep);
+  }, [fileTabs, tabKey]);
+
   if (fileTabs.length === 0) {
     return (
       <div className="flex flex-col h-full items-center justify-center text-text-secondary">
@@ -87,12 +94,11 @@ function FileViewer() {
       {fileTabs.map((tab) => {
         const fileTab = tabToFileTab(tab);
         const isActive = tab.id === groupActiveTabId;
+        // T4：非活动 tab 不持有 EditorView（切走卸载、切回按 EditorState 缓存 + 视图快照恢复），
+        // 常驻开销从 O(tabs) 降到 O(1)，也不再依赖 isActive 门挡后台扩展。
+        if (!isActive) return null;
         return (
-          <div
-            key={tab.id}
-            className="flex-1 flex flex-col min-h-0"
-            style={{ display: isActive ? 'flex' : 'none' }}
-          >
+          <div key={tab.id} className="flex-1 flex flex-col min-h-0">
             <FileEditor
               tab={fileTab}
               tabKey={tabKey ?? ''}

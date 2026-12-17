@@ -52,30 +52,39 @@ describe('breakpointContribution', () => {
     return EditorState.create({ doc: TS_DOC, extensions: [...breakpointContributionExtensions] });
   }
 
-  it('markersOf_maps_breakpoint_and_hover_lines', () => {
+  function markerAt(state: EditorState, line: number) {
+    return breakpointContribution.markers(state).find((m) => m.line === line) ?? null;
+  }
+
+  it('markers_maps_breakpoint_and_hover_lines', () => {
     let state = bpState();
     state = state.update({ effects: setBreakpointsEffect.of([{ line: 1, enabled: true }]) }).state;
-    expect(breakpointContribution.markersOf(state, 1)).toEqual({ payload: { state: 'active' } });
-    expect(breakpointContribution.markersOf(state, 2)).toBeNull();
+    expect(markerAt(state, 1)).toEqual({ line: 1, payload: { state: 'active' } });
+    expect(markerAt(state, 2)).toBeNull();
 
     state = state.update({ effects: setHoverLineEffect.of(2) }).state;
-    expect(breakpointContribution.markersOf(state, 2)).toEqual({ payload: { state: 'ghost' } });
+    expect(markerAt(state, 2)).toEqual({ line: 2, payload: { state: 'ghost' } });
     // 已有断点的行 hover 不再出 ghost（与现行合并循环语义一致）。
-    expect(breakpointContribution.markersOf(state, 1)).toEqual({ payload: { state: 'active' } });
+    expect(markerAt(state, 1)).toEqual({ line: 1, payload: { state: 'active' } });
   });
 
-  it('markersOf_maps_disabled_entry_to_disabled_variant', () => {
+  it('markers_maps_disabled_entry_to_disabled_variant', () => {
     // 禁用/静音断点：field 存视觉态（enabled=false）→ disabled variant（灰空心）。
     let state = bpState();
     state = state.update({ effects: setBreakpointsEffect.of([{ line: 2, enabled: false }]) }).state;
-    expect(breakpointContribution.markersOf(state, 2)).toEqual({ payload: { state: 'disabled' } });
+    expect(markerAt(state, 2)).toEqual({ line: 2, payload: { state: 'disabled' } });
   });
 
-  it('linesOf_enumerates_breakpoint_and_hover_lines', () => {
+  it('markers_enumerates_breakpoint_and_hover_lines', () => {
     let state = bpState();
     state = state.update({ effects: setBreakpointsEffect.of([{ line: 1, enabled: true }]) }).state;
     state = state.update({ effects: setHoverLineEffect.of(2) }).state;
-    expect([...breakpointContribution.linesOf(state)].sort()).toEqual([1, 2]);
+    expect(
+      breakpointContribution
+        .markers(state)
+        .map((m) => m.line)
+        .sort(),
+    ).toEqual([1, 2]);
   });
 
   it('render_returns_dot_and_ghost_fragments_tagged_for_explicit_hit', () => {
@@ -126,22 +135,28 @@ describe('runContribution', () => {
     return createRunContribution({ onRun: vi.fn(), onMenuRequest: vi.fn() });
   }
 
-  it('markersOf_maps_case_lines_to_payload', () => {
+  it('markers_maps_case_lines_to_payload', () => {
+    const markerAt = (contrib: ReturnType<typeof makeContrib>, state: EditorState, line: number) =>
+      contrib.markers(state).find((m) => m.line === line) ?? null;
+
     const ts = testState(TS_DOC, 'a.test.ts');
-    expect(makeContrib().markersOf(ts, 2)).toEqual({
+    expect(markerAt(makeContrib(), ts, 2)).toEqual({
+      line: 2,
       payload: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
     });
-    expect(makeContrib().markersOf(ts, 1)).toBeNull();
+    expect(markerAt(makeContrib(), ts, 1)).toBeNull();
 
     const rust = testState(RUST_DOC, 'lib.rs');
-    expect(makeContrib().markersOf(rust, 1)).toEqual({
+    expect(markerAt(makeContrib(), rust, 1)).toEqual({
+      line: 1,
       payload: { kind: 'test', testCase: { name: 'parse_simple', line: 1, lang: 'rust' } },
     });
-    expect(makeContrib().markersOf(rust, 2)).toBeNull();
+    expect(markerAt(makeContrib(), rust, 2)).toBeNull();
 
     // main 入口同样映射（同一贡献、同一 payload 通道）
     const go = testState('package main\n\nfunc main() {}\n', 'main.go');
-    expect(makeContrib().markersOf(go, 3)).toEqual({
+    expect(markerAt(makeContrib(), go, 3)).toEqual({
+      line: 3,
       payload: { kind: 'main', entry: { line: 3, language: 'go' } },
     });
   });

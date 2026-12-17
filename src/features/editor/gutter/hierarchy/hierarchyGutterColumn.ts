@@ -17,7 +17,13 @@
  * 不收回），直到换 tab 重建视图。为什么不是「当前视口有没有就算」：overlay 是视口级的，
  * 那样滚动时正文会左右跳 20px。
  */
-import { type Extension, RangeSetBuilder } from '@codemirror/state';
+import {
+  type EditorState,
+  type Extension,
+  RangeSet,
+  RangeSetBuilder,
+  StateField,
+} from '@codemirror/state';
 import { EditorView, GutterMarker, gutter } from '@codemirror/view';
 
 import {
@@ -68,6 +74,32 @@ class HierarchyMarker extends GutterMarker {
   }
 }
 
+interface HierarchyGutterSnapshot {
+  readonly overlay: ReturnType<typeof hierarchyOverlayOf>;
+  readonly doc: EditorState['doc'];
+  readonly markers: RangeSet<HierarchyMarker>;
+}
+
+/** 层级列 markers 构建：只在 overlay 引用或 doc 变化时重算（T2）。 */
+function buildHierarchyGutterMarkers(
+  state: EditorState,
+  overlay: ReturnType<typeof hierarchyOverlayOf>,
+  onActivate: (entry: HierarchyOverlayEntry) => void,
+  editable: boolean,
+): RangeSet<HierarchyMarker> {
+  const builder = new RangeSetBuilder<HierarchyMarker>();
+  // 只读 tab 不给跳转入口：零 marker（列也随之不占位，见 `hierarchySeenField`）。
+  if (!editable || overlay.size === 0) return builder.finish();
+  for (const line of [...overlay.keys()].sort((a, b) => a - b)) {
+    const entry = overlay.get(line);
+    if (!entry) continue;
+    if (line < 1 || line > state.doc.lines) continue;
+    const from = state.doc.line(line).from;
+    builder.add(from, from, new HierarchyMarker(entry, onActivate));
+  }
+  return builder.finish();
+}
+
 /**
  * 层级列扩展：`overlay` 是唯一数据源（与行内 inlay、状态栏提示同源）。
  *
@@ -79,9 +111,37 @@ export function hierarchyGutterColumn(options: {
   /** 只读 tab 不提供跳转入口（与 run 贡献同门控形态）。 */
   editable: boolean;
 }): Extension {
+  // 快照字段（T2）：`Gutter.update` 每个事务都调 `markers(view)`，这里按
+  // overlay 引用 / doc 引用缓存结果；未变时返回同一 RangeSet（DOM 零工作）。
+  const snapshotField = StateField.define<HierarchyGutterSnapshot>({
+    create: (state) => {
+      const overlay = hierarchyOverlayOf(state);
+      return {
+        overlay,
+        doc: state.doc,
+        markers: buildHierarchyGutterMarkers(state, overlay, options.onActivate, options.editable),
+      };
+    },
+    update(prev, tr) {
+      const overlay = hierarchyOverlayOf(tr.state);
+      if (prev.overlay === overlay && prev.doc === tr.state.doc) return prev;
+      return {
+        overlay,
+        doc: tr.state.doc,
+        markers: buildHierarchyGutterMarkers(
+          tr.state,
+          overlay,
+          options.onActivate,
+          options.editable,
+        ),
+      };
+    },
+  });
+
   return [
     hierarchyOverlayField,
     hierarchySeenField,
+    snapshotField,
     hierarchyLensTheme,
     // 列显隐：本视图从未出现层级条目 → 整列不占位。
     // 只读 tab 永远不会画图标（`markers` 直接返回空）→ 恒隐：即使有人往 state 里塞了
@@ -110,19 +170,7 @@ export function hierarchyGutterColumn(options: {
     gutter({
       class: 'cm-hierarchy-gutter',
       markers(view) {
-        const builder = new RangeSetBuilder<HierarchyMarker>();
-        // 只读 tab 不给跳转入口：零 marker（列也随之不占位，见 `hierarchySeenField`）。
-        if (!options.editable) return builder.finish();
-        const overlay = hierarchyOverlayOf(view.state);
-        if (overlay.size === 0) return builder.finish();
-        for (const line of [...overlay.keys()].sort((a, b) => a - b)) {
-          const entry = overlay.get(line);
-          if (!entry) continue;
-          if (line < 1 || line > view.state.doc.lines) continue;
-          const from = view.state.doc.line(line).from;
-          builder.add(from, from, new HierarchyMarker(entry, options.onActivate));
-        }
-        return builder.finish();
+        return view.state.field(snapshotField, false)?.markers ?? RangeSet.empty;
       },
       domEventHandlers: {
         mousedown(view, line, event) {

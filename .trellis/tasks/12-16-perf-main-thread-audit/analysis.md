@@ -248,3 +248,57 @@
 1. 关掉 Screenshots / JavaScript Allocations 轨，**停掉两个 agent CLI** 录 10s → 看基线是否还在（区分 A 类 vs B 类）。
 2. 打开 **GPU 加速** 重录同场景 10s → 对比基线。
 3. 复现 11.3s 尖峰 → 点 CPU 轨道看 Details 调用树（或 `sample` WebContent 5s），把 Top 函数贴出来。
+
+---
+
+## G. 方案级子任务（第一性原理拆解）
+
+根因：**没有事件分级**（指针/选区/文档/后台派生全汇入 CM 事务总线）+ **派生全量求值**
+（每个事务 O(N²) 重算 gutter、无合帧发布、4 条独立派生链）。
+
+| 子任务 | 支柱 | 优先级 | 目录 |
+| --- | --- | --- | --- |
+| T1 事件分级：hover/链接高亮不进 CM 事务 | RC1 断 hover 重试放大环 | P0 | `12-16-perf-t1-hover-no-dispatch` |
+| T2 gutter 增量求值：推模型 + RangeSet 归并 | RC2 去 O(M²)+stringify | P0 | `12-16-perf-t2-gutter-incremental` |
+| T3 发布合帧 + 派生请求统一调度 | RC3/RC4 | P1 | `12-16-perf-t3-publisher-scheduler` |
+| T4 非活动 tab 不常驻 EditorView（可选） | 常驻开销 O(tabs)→O(1) | P2 | `12-16-perf-t4-inactive-tab-unmount` |
+
+
+---
+
+## H. T3 实机追加发现（2026-12-16）：WKWebView gutter 布局放大（RC5）
+
+Timeline（中文打字）显示主线程 **Layout 86.2% / JS 4%**；自动基准（临时 devPerfBench）
+量化：每次按键 ≈ 2 次整页布局（`coordsAtPos` 强制布局 15–17ms + 帧布局 14–15ms）+ JS 4–5ms。
+二分结论：
+
+| 实验 | 结果 | 结论 |
+| --- | --- | --- |
+| `contain: layout style paint` 加编辑器/包装层 | 15ms 不变 | 非祖先传播 |
+| 字体换 `monospace` | 不变 | 非 JetBrains Mono/CJK fallback |
+| 隐藏 `.cm-layers` | 不变 | 非选区/光标层 |
+| **隐藏 `.cm-gutters`** | 15ms → **2ms** | gutter 子树 |
+| 纯文本节点改动（绕过 CM/React） | 13ms | gutter 存在即拖慢任何内容重排 |
+| `.cm-gutter { min-height: 0 }` | 13ms → **2ms** | 根因 |
+
+**根因**：CodeMirror base theme 的 `.cm-gutter { min-height: 100%; display:flex; flex-direction:column }`
+在 `.cm-gutters`（flex 行、`height:100%` + 内联 `min-height:内容高度px`）里，WKWebView 对百分比
+min-height 的 flex 列每次内容重排多做数遍布局（5 列 × 36–62 个 `height` 固定子项）。
+**修复**：`src/styles/components/editor.css` 加 `.cm-editor .cm-gutter { min-height: 0 !important; }`
+（CM 样式不入 @layer，必须 `!important`）；列仍由行 flex stretch 拉满，外观/点击区不变。
+守卫：`src/styles/__tests__/gutterLayout.test.ts`。
+
+**实机效果（用户验证）**：中文连续打字 CPU 峰值 **~70% → 最高 20%**；基准 `lineTextMutationLayout`
+13→2ms、`typingLoop.coordsAtPos` 17→5ms、`frameLayout` 14→3ms。
+
+
+---
+
+## I. 后续治理排期（2026-12-17 用户确认）
+
+| 任务 | 范围 | 状态 |
+| --- | --- | --- |
+| T4 `12-16-perf-t4-inactive-tab-unmount` | 非活动 tab 卸载 EditorView + `EditorState`（undo 历史）缓存；`FileViewer` 条件渲染 + prune；可见性门从源头消失 | 完成并归档（用户实机确认 CPU ~20%、功能正常） |
+| T5 `12-17-perf-t5-perf-contracts` | `check_editor_perf_contracts` 护栏（裸 timer/updateListener 布局读/gutter CSS/基准隔离）+ `src/dev/editorPerfBench.ts` 正式化 + spec `editor-performance.md` | 完成并归档 |
+| T6 `12-17-perf-t6-ipc-main-thread` | `read_file_content` 2MB 上限/二进制流（红线 4）、同步 command 异步化、`git-status-snapshot` 监听收敛、terminal drain 收敛 | 已排期（planning） |
+| T7 `12-17-perf-t7-render-compositing` | `live-dot-running` 合成动画、GPU 加速探测默认、流式 markdown 节流、拖拽 rAF、`transition: all` 等 | 已排期（planning） |

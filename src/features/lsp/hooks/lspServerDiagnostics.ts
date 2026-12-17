@@ -35,6 +35,8 @@ import {
 import type { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 
+import { lspPostEditSync } from './lspPostEditSync';
+
 interface LspPosition {
   line: number;
   character: number;
@@ -251,6 +253,8 @@ export function lspServerDiagnostics(): LSPClientExtension {
 
   return {
     ...base,
+    // T3：统一停顿窗口调度 didChange（替换 lsp-client 自持 500ms 定时器的 autoSync）。
+    editorExtension: lspPostEditSync(),
     notificationHandlers: {
       ...base.notificationHandlers,
       'textDocument/publishDiagnostics': (client: LSPClient, rawParams: unknown) => {

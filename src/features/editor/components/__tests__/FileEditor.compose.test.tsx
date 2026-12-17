@@ -10,6 +10,7 @@
  * Mock 边界：只替换「被装配的 hook 与外部功能」，被测单位（`FileEditor` + `useFileEditorLsp`）
  * 保持真实 —— 否则测试就退化成对 mock 的断言。
  */
+import { undo } from '@codemirror/commands';
 import type { EditorView } from '@codemirror/view';
 import { act, render, renderHook, screen } from '@testing-library/react';
 import React from 'react';
@@ -159,6 +160,7 @@ vi.mock('@/shared/components/ContextMenu', () => ({
 }));
 
 import { useFileEditorLsp } from '../../hooks/useFileEditorLsp';
+import { __resetEditorStateCacheForTest } from '../../utils/editorStateCache';
 import FileEditor from '../FileEditor';
 
 vi.mock('../../hooks/useEditorExtensions', async (importOriginal) => {
@@ -252,6 +254,7 @@ beforeEach(() => {
   // 必须用工厂：组合层里 useEditorSave → useActiveProject 会读 `environment.type`，
   // 手搭的最小 project 对象会在那里抛错（本冒烟测试第一次运行就抓到了这条隐式依赖）。
   __resetForTest();
+  __resetEditorStateCacheForTest();
   useProjectStore.setState({
     activeProjectId: 'p1',
     activeProject: createProject({ id: 'p1', path: PROJECT_PATH }),
@@ -487,10 +490,14 @@ describe('FileEditor 视图现场跨卸载恢复（A4）', () => {
     await flushRafAndMicrotasks();
 
     // 用户滚动 + 移动光标：updateListener 把现场写进快照。
-    firstView.scrollDOM.scrollTop = 600;
+    // 滚动位置走 scroll 事件缓存（快照发布不再读 scrollTop —— 避免强制同步布局）。
     act(() => {
+      firstView.scrollDOM.scrollTop = 600;
+      firstView.scrollDOM.dispatchEvent(new Event('scroll'));
       firstView.dispatch({ selection: { anchor: 3 } });
     });
+    // T3：视图状态发布已合帧（rAF）→ 推进一帧让快照落地。
+    await flushRafAndMicrotasks();
     expect(getViewSnapshot('p1', TAB_ID, 'editor')).toMatchObject({
       scrollTop: 600,
       selection: { ranges: [{ anchor: 3, head: 3 }], main: 0 },
@@ -555,5 +562,35 @@ describe('FileEditor 视图现场跨卸载恢复（A4）', () => {
       scrollTop: 456,
       selection: { ranges: [{ anchor: 5, head: 5 }], main: 0 },
     });
+  });
+
+  it('跨 tab 卸载重挂：编辑内容与 undo 历史保留（T4 EditorState 缓存）', () => {
+    const tab = makeTab();
+    const { unmount } = renderEditor(tab, true);
+    const view = currentView(tab);
+
+    act(() => {
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: '// edited\n' },
+        userEvent: 'input.type',
+      });
+    });
+    expect(view.state.doc.toString()).toContain('// edited');
+
+    act(() => {
+      unmount();
+    });
+
+    const { unmount: unmountSecond } = renderEditor(tab, true);
+    const secondView = currentView(tab);
+    expect(secondView).not.toBe(view);
+    expect(secondView.state.doc.toString()).toContain('// edited');
+
+    act(() => {
+      undo(secondView);
+    });
+    expect(secondView.state.doc.toString()).not.toContain('// edited');
+
+    unmountSecond();
   });
 });

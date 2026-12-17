@@ -14,28 +14,10 @@
  */
 import { fileRefFromLspUri } from '@/shared/utils/fileRef';
 
-/** LSP CompletionItemKind → CM6 icon type mapping (mirrors @codemirror/lsp-client). */
-const KIND_TO_TYPE: Record<number, string> = {
-  1: 'text',
-  2: 'method',
-  3: 'function',
-  4: 'class',
-  5: 'property',
-  6: 'variable',
-  7: 'class',
-  8: 'interface',
-  9: 'namespace',
-  10: 'property',
-  11: 'keyword',
-  12: 'constant',
-  13: 'constant',
-  14: 'keyword',
-  16: 'constant',
-  20: 'constant',
-  21: 'constant',
-  22: 'class',
-  25: 'type',
-};
+import { listItemMeta } from './completionMeta';
+
+export { listItemMeta } from './completionMeta';
+export type { CompletionListMeta } from './completionMeta';
 
 export interface ParsedParam {
   name: string;
@@ -221,18 +203,7 @@ export function buildListItem(
   moduleNode: HTMLElement | null;
   optionClass: string;
 } {
-  // Prefer the type already mapped by `@codemirror/lsp-client` — the option
-  // object it hands us carries `type: item.kind && kindToType[item.kind]`,
-  // NOT the raw LSP `kind`. Resolving from `kind` alone would yield
-  // `undefined` → fall back to `property`, rendering the same "v" icon for
-  // every entry (functions and methods included). `kind` remains as a
-  // fallback for kinds lsp-client's table doesn't cover (16/20/21/22/25).
-  const type =
-    item.type || (item.kind != null ? (KIND_TO_TYPE[item.kind] ?? 'property') : 'property');
-
-  // Clean detail: strip leading "func(" prefix so it reads as a signature.
-  let detail = item.detail ?? '';
-  detail = detail.replace(/^func\(/, '(').trim();
+  const { type, detail } = listItemMeta(item);
 
   // Build a module-path node from the detail if it looks like a qualified path.
   // We use the completion label as a fallback hint for the module context.

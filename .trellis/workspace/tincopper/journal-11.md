@@ -356,3 +356,103 @@ viewStatePublisher 改 rAF 合帧（一帧一次发布/布局读；等值不写 
 ### Next Steps
 
 - 用户实机复测四级台阶 CPU（重点阶段 4 打字/中文）；之后为 T4 评估
+
+
+## Session 581: T3 发布合帧/派生调度 + WKWebView gutter 布局根因修复
+<!-- trellis-session: v=2 fp=34f2cc6df02d0afd -->
+
+**Date**: 2026-12-17
+**Task**: T3 发布合帧/派生调度 + WKWebView gutter 布局根因修复
+**Branch**: `main`
+
+### Summary
+
+T3 完成：发布合帧与派生调度收口；实机定位中文打字 CPU 70% 根因为 CM .cm-gutter min-height:100% 在 WKWebView flex 列里触发多遍布局，归零后 CPU 峰值降到 20%
+
+### Main Changes
+
+- T3 完成并归档：rAF 合帧发布、统一调度器、git 事件防抖+可见性门、completion 去抖、listItemMeta 去 DOM
+- 新增 editor.css .cm-editor .cm-gutter { min-height: 0 !important } + gutterLayout 回归守卫
+- 移除临时 dev-only devPerfBench 诊断
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 46 护栏通过；styles 55 测试通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T4（可选）：非活动 tab 不常驻 EditorView；父任务收尾
+
+
+## Session 582: T5 性能契约护栏 + T4 非活动 tab 卸载
+<!-- trellis-session: v=2 fp=8b6c8a75651e47b9 -->
+
+**Date**: 2026-12-17
+**Task**: T5 性能契约护栏 + T4 非活动 tab 卸载
+**Branch**: `main`
+
+### Summary
+
+新增 check_editor_perf_contracts 护栏与 dev 自动基准（T5 归档）；T4 实现 FileViewer 仅挂载活动 tab + EditorState history 缓存，待实机确认
+
+### Main Changes
+
+- T5：guard 四条判据 + guard tests；src/dev/editorPerfBench.ts + debugBridge DEV 懒加载；spec frontend/editor-performance.md + index
+- T4：editorStateCache（historyField JSON）；useEditorDocSync 注入 initialState；FileViewer 条件渲染 + prune；useEditorViewSnapshot/useEditorDocSync 保存时机
+- T4 测试：editorStateCache.test / FileViewer.tabs.test / FileEditor.compose undo 往返
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 47 护栏通过；editor/lsp/git 302 文件 2867 测试通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户实机确认 T4（多 tab 切换/undo/内存）后归档；随后 T6/T7
+
+
+## Session 583: T4 归档：非活动 tab 卸载 + EditorState 缓存
+<!-- trellis-session: v=2 fp=1762e87cfaacb2a2 -->
+
+**Date**: 2026-12-17
+**Task**: T4 归档：非活动 tab 卸载 + EditorState 缓存
+**Branch**: `main`
+
+### Summary
+
+用户实机确认多 tab 切换/undo 正常、CPU ~20%，T4 归档
+
+### Main Changes
+
+- T4 prd 验收项补齐；design.md 同步实现细节（peek/非破坏、contentRevision 过期判定、seenViewRef 时序）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 用户实机验证：功能正常、CPU ~20%
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T6 IPC 大载荷与主线程阻塞（P1）→ T7 渲染合成（P2）

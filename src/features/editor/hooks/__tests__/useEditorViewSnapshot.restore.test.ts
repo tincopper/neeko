@@ -10,6 +10,10 @@
  * 2) 去掉 `hasLayoutBox` 写守卫 → 2 红（A2 隐藏期 dispatch / 卸载）；
  * 3) 把 `targetScrollTop` 换回直接 `Math.min(snap, max)` clamp → 3 红（含 A1 负例未测量挂起）。
  * 均还原后全绿。
+ *
+ * T3 后续（2026-12-16）：写快照不再读 clientHeight/scrollHeight/scrollTop（会强制同步布局，
+ * 每键触发整页 Layout），改为维护滚动位置缓存（scroll 事件 + 恢复回调）；I1 的
+ * 「不写 0 覆盖真实位置」由缓存天然保证（隐藏视图不产生 scroll 事件），A2/A4 断言随之更新。
  */
 import { EditorState, StateEffect, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
@@ -209,7 +213,7 @@ describe('useEditorViewSnapshot — 恢复状态机（I1 / I2 / I3）', () => {
     view.destroy();
   });
 
-  it('A2 隐藏期间（布局 0）dispatch 变化不写快照', async () => {
+  it('A2 隐藏期间（isActive:false + 布局 0）dispatch 变化不写快照', async () => {
     setViewSnapshot(KEY, TAB_ID, 'editor', { scrollTop: 500, selection: SNAP_SELECTION });
     const { view, hook } = renderHarness();
     const setLayout = stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
@@ -220,12 +224,16 @@ describe('useEditorViewSnapshot — 恢复状态机（I1 / I2 / I3）', () => {
     await runMeasureCycle();
     expect(view.scrollDOM.scrollTop).toBe(500);
 
-    // 模拟 display:none：布局归零、scrollTop 读作 0。
+    // 模拟 display:none：布局归零、scrollTop 读作 0，且不再是活动 tab。
     setLayout({ clientHeight: 0, scrollHeight: 0 });
     view.scrollDOM.scrollTop = 0;
     act(() => {
+      hook.rerender({ isActive: false });
+    });
+    act(() => {
       view.dispatch({ selection: { anchor: 2 } });
     });
+    await runMeasureCycle();
 
     expect(getViewSnapshot(KEY, TAB_ID, 'editor')).toEqual({
       scrollTop: 500,
@@ -236,7 +244,7 @@ describe('useEditorViewSnapshot — 恢复状态机（I1 / I2 / I3）', () => {
     view.destroy();
   });
 
-  it('A2 隐藏期间（布局 0）卸载兜底保存不写快照', async () => {
+  it('A2 隐藏期间（布局 0）卸载兜底保存不把 scrollTop 覆盖成 0', async () => {
     setViewSnapshot(KEY, TAB_ID, 'editor', { scrollTop: 500, selection: SNAP_SELECTION });
     const { view, hook } = renderHarness();
     const setLayout = stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
@@ -249,17 +257,64 @@ describe('useEditorViewSnapshot — 恢复状态机（I1 / I2 / I3）', () => {
     setLayout({ clientHeight: 0, scrollHeight: 0 });
     view.scrollDOM.scrollTop = 0;
     act(() => {
+      hook.rerender({ isActive: false });
+    });
+    act(() => {
       view.dispatch({ selection: { anchor: 2 } });
     });
     act(() => {
       hook.unmount();
     });
 
-    expect(getViewSnapshot(KEY, TAB_ID, 'editor')).toEqual({
-      scrollTop: 500,
-      selection: SNAP_SELECTION,
+    // 缓存里保留的是最后一次真实滚动位置（隐藏不产生 scroll 事件），不是 display:none 下的 0。
+    expect(getViewSnapshot(KEY, TAB_ID, 'editor')?.scrollTop).toBe(500);
+
+    view.destroy();
+  });
+
+  it('A4 scroll 事件更新滚动缓存；发布快照不读 clientHeight / scrollHeight / scrollTop', async () => {
+    setViewSnapshot(KEY, TAB_ID, 'editor', { scrollTop: 500, selection: SNAP_SELECTION });
+    const { view, hook } = renderHarness();
+    stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
+    attachPublisher(view, hook.result.current.viewStateExt);
+    act(() => {
+      hook.result.current.handleCreateEditor(view);
+    });
+    await runMeasureCycle();
+
+    // 模拟用户滚动：设置 scrollTop 并触发 scroll 事件 → 缓存更新。
+    view.scrollDOM.scrollTop = 720;
+    act(() => {
+      view.scrollDOM.dispatchEvent(new Event('scroll'));
     });
 
+    // 统计发布周期的布局属性读取次数。
+    let layoutReads = 0;
+    for (const key of ['clientHeight', 'scrollHeight', 'scrollTop'] as const) {
+      const desc = Object.getOwnPropertyDescriptor(view.scrollDOM, key);
+      if (desc?.get) {
+        Object.defineProperty(view.scrollDOM, key, {
+          configurable: true,
+          get: () => {
+            layoutReads += 1;
+            return desc.get!.call(view.scrollDOM);
+          },
+        });
+      }
+    }
+
+    act(() => {
+      view.dispatch({ selection: { anchor: 4 } });
+    });
+    await runMeasureCycle();
+
+    expect(getViewSnapshot(KEY, TAB_ID, 'editor')).toEqual({
+      scrollTop: 720,
+      selection: { ranges: [{ anchor: 4, head: 4 }], main: 0 },
+    });
+    expect(layoutReads).toBe(0);
+
+    hook.unmount();
     view.destroy();
   });
 
@@ -279,6 +334,7 @@ describe('useEditorViewSnapshot — 恢复状态机（I1 / I2 / I3）', () => {
     act(() => {
       view.dispatch({ selection: { anchor: 2 } });
     });
+    await runMeasureCycle();
     expect(getViewSnapshot(KEY, TAB_ID, 'editor')).toEqual({
       scrollTop: 600,
       selection: SNAP_SELECTION,
@@ -295,10 +351,11 @@ describe('useEditorViewSnapshot — 恢复状态机（I1 / I2 / I3）', () => {
     expect(view.scrollDOM.scrollTop).toBe(600);
     expect(view.state.selection.main.anchor).toBe(7);
 
-    // 恢复完成（done）后再 dispatch → 正常写入。
+    // 恢复完成（done）后再 dispatch → 正常写入（T3 合帧：下一帧发布）。
     act(() => {
       view.dispatch({ selection: { anchor: 3 } });
     });
+    await runMeasureCycle();
     const snap = getViewSnapshot(KEY, TAB_ID, 'editor');
     expect(snap?.selection?.ranges[0]?.anchor).toBe(3);
     expect(snap?.scrollTop).toBe(600);

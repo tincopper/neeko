@@ -30,6 +30,7 @@ import {
 } from '@/features/editor/api/editorComposition';
 import type { HierarchyDirection, HierarchyResult } from '@/features/lsp';
 import { flattenDocumentSymbols } from '@/features/symbol-nav';
+import { POST_EDIT_WINDOW_MS, postEditSchedulerFor } from '@/shared/utils/postEditScheduler';
 
 import { DocumentSymbolCache, LineResultCache } from './hierarchyCaches';
 import {
@@ -49,8 +50,21 @@ import {
 } from './hierarchyPlan';
 import { queryDeclaration } from './hierarchyQuery';
 
-/** debounce（ms）：滚动/编辑停止后才发起（design §7 的请求风暴缓解）。 */
-export const HIERARCHY_LENS_DEBOUNCE_MS = 400;
+/** 统一停顿窗口（= postEditScheduler 窗口；滚动/选区的停止后发起，design §7）。 */
+export const HIERARCHY_LENS_DEBOUNCE_MS = POST_EDIT_WINDOW_MS;
+
+/**
+ * 编辑后的额外静默门槛（ms）。文档编辑后层级查询要重来一整轮（documentSymbol +
+ * 视口内逐行 implementation 请求）；300ms 窗口下人类打字停顿（词间/思考）会频繁超过它，
+ * 导致「打着字时每停顿一次就来一轮请求风暴」。编辑触发的那一轮改成停手 1s 后才发；
+ * 选区/视口/唤醒（不伴随编辑）仍走基础 300ms 窗口。图标保留上一轮结果，不会闪空。
+ */
+export const HIERARCHY_LENS_EDIT_IDLE_MS = 1000;
+
+/** 本任务在统一调度器里的优先级（LSP 同步 → 语法派生 → hierarchy 查询）。 */
+const HIERARCHY_TASK_PRIORITY = 30;
+
+let hierarchyTaskSeq = 0;
 
 /** 单轮并发上限：视口内几十行 × 2 次往返，串行太慢、全并发压垮服务器。 */
 export const HIERARCHY_LENS_CONCURRENCY = 4;
@@ -108,8 +122,6 @@ export interface HierarchyLensConfig {
   canReverse: (line: number, character: number) => boolean;
   /** 图标点击（0 静默 / 1 直跳 / N 开列表，由 editor 域注入）。 */
   onActivate: (entry: HierarchyOverlayEntry) => void;
-  /** debounce 覆盖（测试用；生产用默认 400ms）。 */
-  debounceMs?: number;
 }
 
 /**
@@ -121,7 +133,9 @@ export interface HierarchyLensConfig {
  * 没有图标更糟。
  */
 class HierarchyLensScheduler {
-  private timer: number | undefined;
+  private readonly taskId: string;
+
+  private readonly unregister: () => void;
 
   private runId = 0;
 
@@ -138,7 +152,17 @@ class HierarchyLensScheduler {
   constructor(
     private readonly view: EditorView,
     private readonly config: HierarchyLensConfig,
-  ) {}
+  ) {
+    this.taskId = `hierarchy-lens:${++hierarchyTaskSeq}`;
+    // 统一停顿窗口（T3）：与语法派生 / LSP didChange 共用同一个 per-view 调度器。
+    this.unregister = postEditSchedulerFor(view).register({
+      id: this.taskId,
+      priority: HIERARCHY_TASK_PRIORITY,
+      run: () => {
+        void this.run();
+      },
+    });
+  }
 
   /** 视图变化入口：文档/视口/选区变化或**唤醒 effect** 才重排（其它 update 不产生请求）。 */
   onUpdate(update: ViewUpdate): void {
@@ -152,12 +176,13 @@ class HierarchyLensScheduler {
     );
     if (!update.docChanged && !update.viewportChanged && !update.selectionSet && !woke) return;
     // IME 组字：文本未确认，documentSymbol / implementation 查询没有稳定语义；
-    // 只记意图，settle 后仍走原来的 400ms 防抖。
+    // 只记意图，settle 后仍走同一停顿窗口。
     if (isEditorCompositionActive(update.view) || isEditorCompositionUpdate(update)) {
       this.compositionPending = true;
       return;
     }
-    this.schedule();
+    // 编辑触发的重查更懒（停手 1s）；仅选区/视口/唤醒变化用基础窗口。
+    this.schedule(update.docChanged ? HIERARCHY_LENS_EDIT_IDLE_MS : undefined);
   }
 
   /** settle 回调取走「组字期间攒下的重排意图」（一次性）。 */
@@ -167,18 +192,12 @@ class HierarchyLensScheduler {
     return true;
   }
 
-  schedule(): void {
-    if (this.timer !== undefined) clearTimeout(this.timer);
-    const debounceMs = this.config.debounceMs ?? HIERARCHY_LENS_DEBOUNCE_MS;
-    this.timer = window.setTimeout(() => {
-      this.timer = undefined;
-      void this.run();
-    }, debounceMs);
+  schedule(delayMs?: number): void {
+    postEditSchedulerFor(this.view).schedule(this.taskId, delayMs);
   }
 
   destroy(): void {
-    if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = undefined;
+    this.unregister();
     // 使在途轮次失效（视图销毁后不得再 dispatch）。
     this.runId += 1;
   }
@@ -290,7 +309,10 @@ export function createHierarchyLensLoader(config: HierarchyLensConfig): Extensio
         constructor(readonly view: EditorView) {
           this.scheduler = new HierarchyLensScheduler(view, config);
           this.unsubscribeSettle = onEditorCompositionSettled(view, () => {
-            if (this.scheduler.takeCompositionPending()) this.scheduler.schedule();
+            // 组字结束 = 编辑刚发生：走编辑后的更长静默门槛。
+            if (this.scheduler.takeCompositionPending()) {
+              this.scheduler.schedule(HIERARCHY_LENS_EDIT_IDLE_MS);
+            }
           });
           // 构造期只排异步任务，不派发（CM 更新周期内禁止 dispatch）。
           this.scheduler.schedule();

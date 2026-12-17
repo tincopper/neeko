@@ -18,9 +18,7 @@ import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { ProjectId, WorkspaceSession, workspaceRootOf } from '@/shared/utils/workspaceRef';
 
 import { createGitChangeExtensions, setFileLineChangesEffect } from '../git-change';
-
-/** VCS 事件去抖窗口（ms）：git-changed 在 build 期间高频爆发，合并为静默窗口末一次拉取。 */
-const REFRESH_DEBOUNCE_MS = 300;
+import { createTrailingDebounce, GIT_REFRESH_DEBOUNCE_MS } from '../utils/trailingDebounce';
 
 interface UseGitChangeEditorParams {
   enabled: boolean;
@@ -34,6 +32,11 @@ interface UseGitChangeEditorParams {
   editorViewRef: React.MutableRefObject<EditorView | null>;
   /** EditorView 挂载 epoch：首拉时 view 尚未创建，epoch 变更后补派发。 */
   editorViewEpoch: number;
+  /**
+   * 本 tab 是否活动（`FileViewer` 非活动 tab 仍常驻 EditorView）。
+   * 隐藏态不拉取、不订阅事件（T3 可见性门）。
+   */
+  isActive?: boolean;
 }
 
 /**
@@ -102,6 +105,7 @@ export function useGitChangeEditor({
   worktreePath,
   editorViewRef,
   editorViewEpoch,
+  isActive = true,
 }: UseGitChangeEditorParams): Extension[] {
   // 配置级依赖：enabled 翻转才换扩展集（false → [] 完全卸载）
   const extensions = useMemo(() => createGitChangeExtensions(enabled), [enabled]);
@@ -111,7 +115,6 @@ export function useGitChangeEditor({
   const lastKeyRef = useRef<string | null>(null);
   /** 事件去抖后的强制重拉信号（进 main effect key，不进 extensions memo）。 */
   const eventTickRef = useRef(0);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /**
    * 仅归主拉取 effect：参数/epoch 变更后，in-flight fetch 不得再写缓存。
    * 事件订阅 effect 不得 bump（否则会误杀主路径 in-flight，导致同 key 重拉）。
@@ -145,6 +148,8 @@ export function useGitChangeEditor({
       lastKeyRef.current = null;
       return;
     }
+    // 可见性门（T3）：隐藏 tab 不拉取（缓存保留，切回时按同 key 直接补派发）。
+    if (!isActive) return;
 
     const gen = ++generationRef.current;
     const isStale = () => generationRef.current !== gen;
@@ -169,11 +174,16 @@ export function useGitChangeEditor({
       lastKeyRef.current = key;
       dispatch(changes);
     })();
-  }, [enabled, projectId, repoRelPath, worktreePath, editorViewEpoch, editorViewRef]);
+  }, [enabled, projectId, repoRelPath, worktreePath, editorViewEpoch, editorViewRef, isActive]);
 
   // git 事件订阅：去抖后重拉并写 field（独立 active 生命周期，不碰 generationRef）
   useEffect(() => {
     if (!enabled || !projectId || !repoRelPath) {
+      scheduleRefreshRef.current = () => {};
+      return;
+    }
+    // 可见性门（T3）：隐藏 tab 不订阅 git 事件（切回激活时重建 effect → 重新订阅 + 拉取）。
+    if (!isActive) {
       scheduleRefreshRef.current = () => {};
       return;
     }
@@ -195,17 +205,14 @@ export function useGitChangeEditor({
       })();
     };
 
+    const debounce = createTrailingDebounce(GIT_REFRESH_DEBOUNCE_MS, () => {
+      if (!active) return;
+      eventTickRef.current += 1;
+      forceRefresh();
+    });
     const scheduleRefresh = () => {
       if (!active) return;
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-      }
-      debounceTimerRef.current = setTimeout(() => {
-        debounceTimerRef.current = null;
-        if (!active) return;
-        eventTickRef.current += 1;
-        forceRefresh();
-      }, REFRESH_DEBOUNCE_MS);
+      debounce.schedule();
     };
     scheduleRefreshRef.current = scheduleRefresh;
 
@@ -234,25 +241,23 @@ export function useGitChangeEditor({
     return () => {
       active = false;
       scheduleRefreshRef.current = () => {};
-      if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
+      debounce.cancel();
       for (const un of unlisteners) un();
       unlisteners.length = 0;
     };
-  }, [enabled, projectId, worktreePath, workspaceKey, repoRelPath, editorViewRef]);
+  }, [enabled, projectId, worktreePath, workspaceKey, repoRelPath, editorViewRef, isActive]);
 
   // file-changed：共享单 IPC 订阅；按 workspace_key 定址到本单元后汇入 git-events 同一去抖窗口
   const onFileChanged = useCallback(
     (payload: FileChangedEvent) => {
+      if (!isActive) return;
       if (!enabled || !projectId || !repoRelPath) return;
       if (payload.workspace_key !== workspaceKey) return;
       // 相对/绝对混合形态由身份所有者归一（watcher 正常发**单元**相对，strip_prefix 失败回退绝对）
       if (!pathsContainFile(workspaceRoot, payload.paths, filePath)) return;
       scheduleRefreshRef.current();
     },
-    [enabled, projectId, workspaceKey, repoRelPath, workspaceRoot, filePath],
+    [isActive, enabled, projectId, workspaceKey, repoRelPath, workspaceRoot, filePath],
   );
   useFileChangedEvent(onFileChanged);
 

@@ -17,6 +17,8 @@ interface UseEditorGitExtensionsParams {
   isDirty: boolean;
   canEdit: boolean;
   externallyModified: boolean;
+  /** 本 tab 是否活动（隐藏 tab 不拉 blame / diff，T3 可见性门）。 */
+  isActive?: boolean;
 }
 
 /**
@@ -34,6 +36,7 @@ export function useEditorGitExtensions({
   isDirty,
   canEdit,
   externallyModified,
+  isActive = true,
 }: UseEditorGitExtensionsParams): { gitChangeExt: Extension[]; gitBlameExt: Extension[] } {
   const gitTarget = {
     projectId,
@@ -42,6 +45,7 @@ export function useEditorGitExtensions({
     worktreePath,
     editorViewRef,
     editorViewEpoch,
+    isActive,
   };
   const gitChangeExt = useGitChangeEditor({ enabled: editorGitChangeHighlight, ...gitTarget });
   const gitBlameExt = useFileEditorGitBlame({

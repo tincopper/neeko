@@ -55,7 +55,7 @@ export function buildRunElement(target: RunTarget): HTMLElement {
   return el;
 }
 
-/** 可运行行数据载体（field 缓存；合并器经 markersOf 读 target，不见 field）。 */
+/** 可运行行数据载体（field 缓存；贡献经 markers(state) 产出 target，合并器不见 field）。 */
 export class RunMarker extends GutterMarker {
   constructor(readonly target: RunTarget) {
     super();

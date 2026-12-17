@@ -42,6 +42,6 @@
 - [x] 有高亮后第一次非 Cmd `mousemove`：1 次清空；随后继续移动：0 次
 - [x] `mouseleave` 在无高亮时：0 次 `dispatch`；有高亮时：1 次
 - [x] Cmd+hover 行为回归（现有实现测试 + 新增测试）：高亮出现/切换/清除路径正常
-- [ ] 手工验证：打开大文件在编辑区内晃鼠标，CPU 不再飙升；Web Inspector Network 不再
+- [x] 手工验证：打开大文件在编辑区内晃鼠标，CPU 不再飙升；Web Inspector Network 不再
       出现 `lsp_transport` 高频循环（应只在鼠标停住 ≥300ms 后出现 1 次）
 - [x] `pnpm check:quick` 通过

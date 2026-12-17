@@ -1,6 +1,6 @@
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useHierarchyCursorStore } from '../../../store/hierarchyCursorStore';
 import { hierarchyCursorProjection } from '../hierarchyCursorProjection';
@@ -54,13 +54,26 @@ function resetStore() {
   useHierarchyCursorStore.setState({ projectionKey: null, entry: null, activate: null });
 }
 
-describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', () => {
-  afterEach(resetStore);
+/** T3：投影发布已合帧（rAF）—— 推进一帧让挂起的发布落地。 */
+function flushFrame() {
+  vi.advanceTimersByTime(32);
+}
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  resetStore();
+});
+
+describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', () => {
   it('光标在声明行 → 投影出该行条目；计数与 ⤓N 逐字一致', () => {
     const view = makeView({ projectionKey: nextKey(), isActive: () => true });
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(3)]])) });
     view.dispatch({ selection: { anchor: view.state.doc.line(1).from } });
+    flushFrame();
 
     const projected = useHierarchyCursorStore.getState().entry;
     expect(projected).toMatchObject({ role: 'interface', count: 3 });
@@ -73,6 +86,7 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
     const view = makeView({ projectionKey: nextKey(), isActive: () => true });
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(1)]])) });
     view.dispatch({ selection: { anchor: view.state.doc.line(3).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
     view.destroy();
   });
@@ -80,6 +94,7 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
   it('overlay 为空 → 不投影任何东西（无请求、无提示）', () => {
     const view = makeView({ projectionKey: nextKey(), isActive: () => true });
     view.dispatch({ selection: { anchor: view.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
     view.destroy();
   });
@@ -87,9 +102,11 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
   it('overlay 在光标不动时到达（异步查询回来）也必须投影出来', () => {
     const view = makeView({ projectionKey: nextKey(), isActive: () => true });
     view.dispatch({ selection: { anchor: view.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
 
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(2)]])) });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toMatchObject({ count: 2 });
     view.destroy();
   });
@@ -100,6 +117,7 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
       effects: setHierarchyOverlayEffect.of(new Map([[2, entry(1, 'implementation')]])),
     });
     view.dispatch({ selection: { anchor: view.state.doc.line(2).from } });
+    flushFrame();
     const projected = useHierarchyCursorStore.getState().entry!;
     expect(hierarchyGlyph(projected.role, projected.count)).toBe('⤒');
     view.destroy();
@@ -109,6 +127,7 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
     const view = makeView({ projectionKey: nextKey(), isActive: () => true });
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(1)]])) });
     view.dispatch({ selection: { anchor: view.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).not.toBeNull();
     view.destroy();
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
@@ -118,9 +137,11 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
     const view = makeView({ projectionKey: nextKey(), isActive: () => true });
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(1)]])) });
     view.dispatch({ selection: { anchor: view.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).not.toBeNull();
 
     view.dispatch({ changes: { from: 0, insert: '// edit\n' } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
     view.destroy();
   });
@@ -137,12 +158,11 @@ describe('1.4 光标行提示 — 从同一份 overlay 读，零额外请求', (
 });
 
 describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
-  afterEach(resetStore);
-
   it('非活动编辑器不发布（后台 dispatch / 隐藏 tab 不得覆盖活动提示）', () => {
     const hidden = makeView({ projectionKey: nextKey(), isActive: () => false });
     hidden.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(9)]])) });
     hidden.dispatch({ selection: { anchor: hidden.state.doc.line(1).from } });
+    flushFrame();
 
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
     hidden.destroy();
@@ -157,6 +177,7 @@ describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
 
     viewA.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(2)]])) });
     viewA.dispatch({ selection: { anchor: viewA.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState()).toMatchObject({
       projectionKey: keyA,
       entry: { count: 2 },
@@ -167,6 +188,7 @@ describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
     viewB.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[2, entry(5)]])) });
     viewB.dispatch({ selection: { anchor: viewB.state.doc.line(2).from } });
     viewA.dispatch({ selection: { anchor: viewA.state.doc.line(1).from } });
+    flushFrame();
 
     expect(useHierarchyCursorStore.getState()).toMatchObject({
       projectionKey: keyB,
@@ -185,6 +207,7 @@ describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
 
     viewB.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(3)]])) });
     viewB.dispatch({ selection: { anchor: viewB.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toMatchObject({ count: 3 });
 
     // A 从没发布过（非活动）；关掉它不得清掉 B 的条目。
@@ -209,6 +232,7 @@ describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
 
     viewB.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(2)]])) });
     viewB.dispatch({ selection: { anchor: viewB.state.doc.line(1).from } });
+    flushFrame();
 
     viewA.destroy();
     expect(useHierarchyCursorStore.getState()).toMatchObject({
@@ -224,10 +248,12 @@ describe('1.4 多编辑器串扰（Fix 4：状态按编辑器归属）', () => {
     const view = makeView({ projectionKey: keyA, isActive: () => active });
     view.dispatch({ effects: setHierarchyOverlayEffect.of(new Map([[1, entry(4)]])) });
     view.dispatch({ selection: { anchor: view.state.doc.line(1).from } });
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toMatchObject({ count: 4 });
 
     active = false;
     view.dispatch({});
+    flushFrame();
     expect(useHierarchyCursorStore.getState().entry).toBeNull();
     view.destroy();
   });

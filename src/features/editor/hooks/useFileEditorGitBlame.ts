@@ -35,6 +35,8 @@ interface UseFileEditorGitBlameParams {
   externallyModified: boolean;
   editorViewRef: React.MutableRefObject<EditorView | null>;
   editorViewEpoch: number;
+  /** 本 tab 是否活动（隐藏 tab 不拉取 blame，T3）。 */
+  isActive?: boolean;
 }
 
 /** 行尾 blame 扩展（仅当前行）；任一前提不成立时返回 `[]`（完全卸载）。 */
@@ -48,6 +50,7 @@ export function useFileEditorGitBlame({
   externallyModified,
   editorViewRef,
   editorViewEpoch,
+  isActive = true,
 }: UseFileEditorGitBlameParams): Extension[] {
   return useGitBlameEditor({
     enabled: canEdit && !isDirty && !externallyModified,
@@ -57,5 +60,6 @@ export function useFileEditorGitBlame({
     worktreePath,
     editorViewRef,
     editorViewEpoch,
+    isActive,
   });
 }

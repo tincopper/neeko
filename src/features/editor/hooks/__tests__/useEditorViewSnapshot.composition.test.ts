@@ -109,9 +109,13 @@ describe('useEditorViewSnapshot — IME 组字期间延后视图状态发布', (
 
     const setCursor = vi.spyOn(useEditorStore.getState(), 'setCursorPosition');
 
-    // 普通输入：快照与光标都立即更新（既有语义保留）。
+    // 普通输入：合帧发布（T3）—— 下一帧发布一次（不再逐事务同步）。
     act(() => {
       view.dispatch({ changes: { from: 0, insert: 'a' }, selection: { anchor: 1 } });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+      await Promise.resolve();
     });
     expect(setCursor).toHaveBeenCalledTimes(1);
     expect(getViewSnapshot(KEY, TAB_ID, 'editor')?.selection?.ranges[0]?.anchor).toBe(1);

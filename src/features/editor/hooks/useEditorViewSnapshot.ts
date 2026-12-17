@@ -11,11 +11,7 @@ import {
 } from '@/features/runner/store/debugStore';
 import type { BreakpointEntry } from '@/features/runner/types';
 import type { FileTab } from '@/shared/types';
-import {
-  hasLayoutBox,
-  setViewSnapshot,
-  type SerializedSelection,
-} from '@/shared/utils/editorViewState';
+import { setViewSnapshot, type SerializedSelection } from '@/shared/utils/editorViewState';
 
 import { registerEditorInsertPort, unregisterEditorInsertPort } from '../api/editorInsertPort';
 import { editorIdentityOfTab, registerEditorView, unregisterEditorView } from '../api/editorViews';
@@ -78,6 +74,18 @@ export function useEditorViewSnapshot({
    */
   const registeredIdentityRef = useRef<string | null>(null);
 
+  /**
+   * 滚动位置缓存（T3 后续）：快照发布不再读 `scrollDOM.scrollTop` / `clientHeight` /
+   * `scrollHeight` —— 在 rAF 发布时机读这些属性会**强制同步布局**（每键一次整页 Layout）。
+   * 缓存由三处维护：视图创建时种子值、scroll 事件、恢复写入 scrollTop 后回调。
+   * 隐藏（display:none）视图不会产生 scroll 事件，因此缓存保留最后一次真实位置，不会被读成 0。
+   */
+  const scrollTopRef = useRef(0);
+  const scrollCleanupRef = useRef<(() => void) | null>(null);
+  const handleScrollTopApplied = useCallback((top: number) => {
+    scrollTopRef.current = top;
+  }, []);
+
   // 视图现场恢复状态机（`pending` / `done` 闩锁 + 就绪屏障）独立成 hook：
   // 恢复只在视图创建 / 变可见 / reload 时触发，与快照写入的 I1 门控共享同一判据。
   const { isRestoreDone, resetEditorRestored, markRestorePending } = useEditorViewRestore({
@@ -86,32 +94,27 @@ export function useEditorViewSnapshot({
     editorViewRef,
     consumeOnViewCreate,
     isActive,
+    onScrollTopApplied: handleScrollTopApplied,
   });
 
   // 把当前 EditorView 状态写回缓存
-  // 写入侧两道门：I2（恢复完成前不写）+ I1（有布局盒才是事实）。
-  // 隐藏（display:none）/ 未测量 / detached 读到 0 是「没有布局」而非「滚在顶部」，
-  // 写进去会用 0 覆盖真实位置（任务 12-15 的 D1/D2）。
+  // 两道门：I2（恢复完成前不写）+ connected。
+  // scrollTop 读缓存（见 `scrollTopRef`）：不再读布局属性，避免发布时机强制同步布局；
+  // 隐藏 / 未测量的 0 值不会进缓存（不产生 scroll 事件，创建时又处于 pending 不写），
+  // 因此任务 12-15 的 D1/D2「0 覆盖真实位置」仍被挡住。
   const saveEditorSnapshot = useCallback(() => {
     const view = editorViewRef.current;
     if (!view) return;
     if (!isRestoreDone()) return;
-    const scroller = view.scrollDOM;
-    if (!scroller.isConnected) return;
-    if (!hasLayoutBox(scroller.clientHeight, scroller.scrollHeight)) return;
+    if (!view.scrollDOM.isConnected) return;
+    const scrollTop = scrollTopRef.current;
     try {
       const selJson = view.state.selection.toJSON() as SerializedSelection;
-      setViewSnapshot(tabKey, tabId, 'editor', {
-        scrollTop: scroller.scrollTop,
-        selection: selJson,
-      });
+      setViewSnapshot(tabKey, tabId, 'editor', { scrollTop, selection: selJson });
     } catch {
       // toJSON 极少失败；失败时仅落 scrollTop
-      setViewSnapshot(tabKey, tabId, 'editor', {
-        scrollTop: scroller.scrollTop,
-      });
+      setViewSnapshot(tabKey, tabId, 'editor', { scrollTop });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- ref read inside callback only
   }, [tabKey, tabId]);
 
   // updateListener: selection / scroll / geometry 变化都更新一次缓存
@@ -123,6 +126,14 @@ export function useEditorViewSnapshot({
     snapshotRef.current = saveEditorSnapshot;
   }, [saveEditorSnapshot]);
 
+  // 活动态读取器：发布合帧（rAF）后才结算，故用 ref 读「此刻是否活动」（与
+  // useHierarchyLens 的 isActiveRef 同惯例）。
+  const isActiveRef = useRef(isActive);
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
+  const getIsActive = useCallback(() => isActiveRef.current, []);
+
   // 视图状态（快照 / 光标 / AI 工具栏）的发布策略独立成 hook：组字期整体延后，
   // 见 `viewStatePublisher.ts` 的模块头（为什么这些读布局/写全局 store 的动作必须合并）。
   // `publish` 调的就是上面的 `saveSnapshot`，I1/I2 一次收口到唯一写入函数。
@@ -130,12 +141,22 @@ export function useEditorViewSnapshot({
     saveSnapshot: useCallback(() => snapshotRef.current(), []),
     setSelectionLines,
     setToolbarPos,
+    getIsActive,
   });
 
   // CodeMirror 初始化完成后：捕获 view 引用，恢复上次的 scrollTop/selection
   const handleCreateEditor = useCallback(
     (view: EditorView) => {
       editorViewRef.current = view;
+      // 滚动位置缓存：替换上一视图的监听（同一 hook 可能跨视图实例重建）。
+      scrollCleanupRef.current?.();
+      const scroller = view.scrollDOM;
+      scrollTopRef.current = scroller.scrollTop;
+      const onScroll = () => {
+        scrollTopRef.current = scroller.scrollTop;
+      };
+      scroller.addEventListener('scroll', onScroll, { passive: true });
+      scrollCleanupRef.current = () => scroller.removeEventListener('scroll', onScroll);
       // 登记到全局注册表：跨面板的编辑（codeAction / workspace/applyEdit）要按
       // document uri 找回这个视图。项目根取自项目对象，不在本处推导。
       //
@@ -214,6 +235,8 @@ export function useEditorViewSnapshot({
   useEffect(() => {
     return () => {
       saveEditorSnapshot();
+      scrollCleanupRef.current?.();
+      scrollCleanupRef.current = null;
       // 注销：注册表必须随视图一起回收，否则会持有已销毁的 EditorView（V8 堆泄漏）。
       const viewIdentity = registeredIdentityRef.current;
       if (viewIdentity) unregisterEditorView(viewIdentity);

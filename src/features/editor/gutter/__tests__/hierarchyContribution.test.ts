@@ -24,6 +24,7 @@ import {
 import { hierarchyGlyph, hierarchyTitle } from '../hierarchy/hierarchyLabels';
 import {
   HIERARCHY_LENS_CONCURRENCY,
+  HIERARCHY_LENS_EDIT_IDLE_MS,
   createHierarchyLensLoader,
   type HierarchyLensConfig,
 } from '../hierarchy/hierarchyLoader';
@@ -457,7 +458,6 @@ describe('调度与门控（2.2）', () => {
       },
       canReverse: () => false,
       onActivate: vi.fn(),
-      debounceMs: 400,
       ...overrides,
     };
     const view = new EditorView({
@@ -523,7 +523,8 @@ describe('调度与门控（2.2）', () => {
 
     view.contentDOM.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
     await vi.advanceTimersByTimeAsync(32);
-    await vi.advanceTimersByTimeAsync(600);
+    // T3：编辑（含组字）触发的重查走编辑后静默门槛（HIERARCHY_LENS_EDIT_IDLE_MS=1000）。
+    await vi.advanceTimersByTimeAsync(HIERARCHY_LENS_EDIT_IDLE_MS);
     expect(symbolLoads).toHaveBeenCalledTimes(1);
     view.destroy();
   });
@@ -598,7 +599,7 @@ describe('调度与门控（2.2）', () => {
     // 编辑 → 文档代推进 → 行级缓存整体失效：同一位置必须重新问一次，且新结果落地。
     version = 2;
     view.dispatch({ changes: { from: 0, insert: '// edited\n' } });
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(HIERARCHY_LENS_EDIT_IDLE_MS);
 
     expect(calls).toBe(before * 2);
     const overlay = view.state.field(hierarchyOverlayField);
@@ -626,7 +627,7 @@ describe('调度与门控（2.2）', () => {
     expect(symbolLoads).toHaveBeenCalledTimes(1);
 
     view.dispatch({ changes: { from: 0, insert: '// edited\n' } });
-    await vi.advanceTimersByTimeAsync(600);
+    await vi.advanceTimersByTimeAsync(HIERARCHY_LENS_EDIT_IDLE_MS);
     expect(symbolLoads).toHaveBeenCalledTimes(2);
     view.destroy();
   });
@@ -664,7 +665,6 @@ describe('调度与门控（2.2）', () => {
             },
             canReverse: () => false,
             onActivate: vi.fn(),
-            debounceMs: 400,
           }),
           hierarchyOverlayField,
         ],
@@ -782,7 +782,6 @@ describe('调度与门控（2.2）', () => {
             },
             canReverse: () => false,
             onActivate: vi.fn(),
-            debounceMs: 400,
           }),
           hierarchyOverlayField,
           createUnifiedGutterExtension({

@@ -2,7 +2,7 @@
  * 层级 lens 的**覆盖状态**（叶子模块，被读方与写方共用 → 依赖无环）。
  *
  * 为什么是 StateField 而不是全局 store：lens 结果是**每个编辑器视图**的事实
- * （不同 tab 的文档/版本/视口都不同），且 gutter 的 `linesOf/markersOf` 必须在
+ * （不同 tab 的文档/版本/视口都不同），且 gutter 的 `markers`（推模型）必须在
  * **同步纯函数**里读到它。异步 loader（`hierarchyContribution.ts`）只能把结果经
  * effect 落进来 —— 与 `runLspOverlay.ts` 同构。
  *
@@ -118,8 +118,8 @@ export const hierarchyOverlayField = StateField.define<HierarchyOverlay>({
 /**
  * 读覆盖结果（外域经此处取快照，不直接碰 field）。
  *
- * field 缺席（lens 未装配 / 只读 tab）→ 空图而不是抛错：贡献的 `linesOf`
- * 在合并器里被 try/catch 包裹，但显式返回空图能让「未装配」与「无关系」同义。
+ * field 缺席（lens 未装配 / 只读 tab）→ 空图而不是抛错：消费侧（gutter 列 / inlay）
+ * 读到的未装配态与「无关系」同义。
  */
 export function hierarchyOverlayOf(state: EditorState): HierarchyOverlay {
   try {

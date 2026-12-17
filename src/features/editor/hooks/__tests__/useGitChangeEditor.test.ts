@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GIT_CHANGED_EVENT, GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { fileLineChangesField } from '../../git-change';
 import { useGitChangeEditor } from '../useGitChangeEditor';
@@ -509,5 +510,17 @@ describe('useGitChangeEditor — 事件刷新 + 生命周期', () => {
 
     rerender({ enabled: false });
     expect(result.current).toEqual([]);
+  });
+  it('isActive=false → 不拉 diff、不订阅 git 事件（T3 可见性门）', async () => {
+    mocks.getFileDiff.mockResolvedValue(resolveAddedDiff());
+    renderHook(() => useGitChangeEditor({ ...baseParams(true), isActive: false }));
+
+    await flushMicrotasks();
+    expect(mocks.getFileDiff).not.toHaveBeenCalled();
+    expect(mocks.listeners.size).toBe(0);
+
+    emitFileChanged(fileChangedPayload(MAIN_KEY, [REPO_REL_PATH]));
+    await flushMicrotasks();
+    expect(mocks.getFileDiff).not.toHaveBeenCalled();
   });
 });

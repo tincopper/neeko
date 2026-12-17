@@ -128,8 +128,8 @@ describe('registry single column', () => {
       id,
       priority: 20,
       when: () => true,
-      linesOf: () => [2],
-      markersOf: (_state, line) => (line === 2 ? { payload: `${id}@2` } : null),
+      dependencies: () => [],
+      markers: () => [{ line: 2, payload: `${id}@2` }],
       render: (hit) => {
         const el = document.createElement('div');
         el.setAttribute('data-gutter-contribution', hit.contributionId);
@@ -156,8 +156,8 @@ describe('registry single column', () => {
       id: 'coverage',
       priority: 30,
       when: () => true,
-      linesOf: () => [2],
-      markersOf: (_state, line) => (line === 2 ? { payload: 'covered' } : null),
+      dependencies: () => [],
+      markers: () => [{ line: 2, payload: 'covered' }],
       render: (hit) => {
         const el = document.createElement('div');
         el.className = 'cm-coverage-marker';
@@ -294,8 +294,8 @@ describe('registry single column', () => {
       id: 'polite',
       priority: 5,
       when: () => true,
-      linesOf: () => [1],
-      markersOf: () => ({ payload: 'hi' }),
+      dependencies: () => [],
+      markers: () => [{ line: 1, payload: 'hi' }],
       render: (hit) => {
         const el = document.createElement('div');
         el.setAttribute('data-gutter-contribution', hit.contributionId);

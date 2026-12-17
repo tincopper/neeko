@@ -12,11 +12,11 @@
  * 另见 `src/features/editor/gutter/__tests__/contribution.test.ts` 的
  * `conforms_to_registry_interface` 用例。
  *
- * markersOf 暂读现有 fields（breakpointField/hoverLineField，同域）；P3 后
+ * `dependencies`/`markers` 读现有 fields（breakpointField/hoverLineField，同域）；P3 后
  * 亦如此——本文件即断开直读的目标形态（field 常驻 debug 域内）。
  *
  * disabled 渲染：断点列 field 存的是**视觉态** entries（`useEditorBreakpoints`
- * 已把 mute 折叠为 disabled）；`markersOf` 据此出 `active | disabled | ghost`。
+ * 已把 mute 折叠为 disabled）；`markers` 据此出 `active | disabled | ghost`。
  */
 import type { EditorState, Extension } from '@codemirror/state';
 
@@ -28,6 +28,8 @@ import {
   currentLineDecoField,
   hoverLineField,
 } from '../hooks/useBreakpointGutter';
+
+import type { GutterLineMarker } from './contribution';
 
 export interface BreakpointGutterPayload {
   state: 'active' | 'disabled' | 'ghost';
@@ -62,23 +64,22 @@ export const breakpointContribution = {
     return true;
   },
 
-  linesOf(state: EditorState): readonly number[] {
-    const { breakpoints, hover } = snapshotOf(state);
-    const lines = breakpoints
-      .map((e) => e.line)
-      .filter((line) => line >= 1 && line <= state.doc.lines);
-    if (hover != null && hover >= 1 && hover <= state.doc.lines && !lines.includes(hover)) {
-      lines.push(hover);
-    }
-    return lines;
+  // 推模型（T2）：依赖 = 断点 field + hover field（引用比较）。
+  dependencies(state: EditorState): readonly unknown[] {
+    return [state.field(breakpointField, false), state.field(hoverLineField, false)];
   },
 
-  markersOf(state: EditorState, line: number): { payload: BreakpointGutterPayload } | null {
+  markers(state: EditorState): readonly GutterLineMarker<BreakpointGutterPayload>[] {
     const { breakpoints, hover } = snapshotOf(state);
-    const bp = breakpoints.find((e) => e.line === line);
-    if (bp) return { payload: { state: bp.enabled ? 'active' : 'disabled' } };
-    if (hover === line) return { payload: { state: 'ghost' } };
-    return null;
+    const items: GutterLineMarker<BreakpointGutterPayload>[] = breakpoints.map((e) => ({
+      line: e.line,
+      payload: { state: e.enabled ? 'active' : 'disabled' } as BreakpointGutterPayload,
+    }));
+    // 已有断点的行 hover 不再出 ghost（与旧 markersOf 语义一致）。
+    if (hover != null && !breakpoints.some((e) => e.line === hover)) {
+      items.push({ line: hover, payload: { state: 'ghost' } });
+    }
+    return items;
   },
 
   render({

@@ -15,6 +15,7 @@ import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { deferred, flushMicrotasks } from '@/testing/async';
 
 import { createGitBlameExtensions, gitBlameField } from '../../git-blame';
+import { GIT_REFRESH_DEBOUNCE_MS } from '../../utils/trailingDebounce';
 import { useGitBlameEditor } from '../useGitBlameEditor';
 
 const mocks = vi.hoisted(() => ({
@@ -76,6 +77,7 @@ function mount(params: {
   epoch?: number;
   view?: EditorView | null;
   filePath?: string;
+  isActive?: boolean;
 }) {
   const ref = { current: params.view ?? null } as { current: EditorView | null };
   const hook = renderHook(
@@ -88,6 +90,7 @@ function mount(params: {
         worktreePath: WORKTREE,
         editorViewRef: ref,
         editorViewEpoch: props.epoch,
+        isActive: params.isActive ?? true,
       }),
     { initialProps: { enabled: params.enabled ?? true, epoch: params.epoch ?? 1 } },
   );
@@ -223,6 +226,43 @@ describe('useGitBlameEditor', () => {
 
     unmount();
     await waitFor(() => expect(mocks.listeners.get(GIT_CHANGED_EVENT)).toBeUndefined());
+    view.destroy();
+  });
+  it('git-changed 高频爆发 → 静默窗后只重拉一次（T3 防抖）', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.getFileBlame.mockResolvedValue([row()]);
+      const view = openView();
+      mount({ view });
+      await flushMicrotasks();
+      expect(mocks.getFileBlame).toHaveBeenCalledTimes(1);
+
+      for (let i = 0; i < 5; i++) {
+        mocks.listeners.get(GIT_CHANGED_EVENT)?.({ payload: { workspace_key: MAIN_KEY } });
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      expect(mocks.getFileBlame).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(GIT_REFRESH_DEBOUNCE_MS);
+      expect(mocks.getFileBlame).toHaveBeenCalledTimes(2);
+      view.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('隐藏 tab（isActive=false）不拉 blame、不响应 git-changed（T3 可见性门）', async () => {
+    mocks.getFileBlame.mockResolvedValue([row()]);
+    const view = openView();
+    mount({ view, isActive: false });
+
+    await flushMicrotasks();
+    expect(mocks.getFileBlame).not.toHaveBeenCalled();
+    expect(mocks.listeners.has(GIT_CHANGED_EVENT)).toBe(false);
+
+    mocks.listeners.get(GIT_CHANGED_EVENT)?.({ payload: { workspace_key: MAIN_KEY } });
+    await flushMicrotasks();
+    expect(mocks.getFileBlame).not.toHaveBeenCalled();
     view.destroy();
   });
 });

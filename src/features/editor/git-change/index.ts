@@ -106,30 +106,55 @@ function titleForKind(kind: LineChangeKind): string {
   return kind === 'added' ? '新增行 · 相对 HEAD 为新增' : '已修改 · git 工作区 vs HEAD';
 }
 
+interface ChangeGutterSnapshot {
+  readonly changes: readonly FileLineChange[];
+  readonly markers: RangeSet<ChangeBarMarker>;
+}
+
+/** 变更条 markers 构建：只在 `fileLineChangesField` 引用变化时重算（T2）。 */
+function buildChangeGutterMarkers(
+  state: EditorState,
+  changes: readonly FileLineChange[],
+): RangeSet<ChangeBarMarker> {
+  if (changes.length === 0) return RangeSet.empty;
+  const kindByLine = new Map<number, LineChangeKind>();
+  for (const c of changes) kindByLine.set(c.line, c.kind);
+  const builder = new RangeSetBuilder<ChangeBarMarker>();
+  const docLines = state.doc.lines;
+  for (const c of changes) {
+    if (c.line < 1 || c.line > docLines) continue;
+    const prevSame = kindByLine.get(c.line - 1) === c.kind;
+    const nextSame = kindByLine.get(c.line + 1) === c.kind;
+    const seg = !prevSame && !nextSame ? 'single' : !prevSame ? 'start' : !nextSame ? 'end' : 'mid';
+    const pos = state.doc.line(c.line).from;
+    builder.add(pos, pos, new ChangeBarMarker(c.kind, seg, titleForKind(c.kind)));
+  }
+  return builder.finish();
+}
+
+/**
+ * 变更条快照（T2）：`Gutter.update` 每个事务都调 `markers(view)`，所以这里把结果
+ * 缓进 StateField —— `fileLineChangesField` 引用未变时原样返回上一轮快照
+ * （`RangeSet.eq` 同一对象快路径，DOM 零工作）。
+ */
+const EMPTY_LINE_CHANGES: readonly FileLineChange[] = [];
+
+const changeGutterSnapshotField = StateField.define<ChangeGutterSnapshot>({
+  create: (state) => {
+    const changes = state.field(fileLineChangesField, false) ?? EMPTY_LINE_CHANGES;
+    return { changes, markers: buildChangeGutterMarkers(state, changes) };
+  },
+  update(prev, tr) {
+    const changes = tr.state.field(fileLineChangesField, false) ?? EMPTY_LINE_CHANGES;
+    if (prev.changes === changes) return prev;
+    return { changes, markers: buildChangeGutterMarkers(tr.state, changes) };
+  },
+});
+
 const changeGutter = gutter({
   class: 'cm-change-gutter',
   markers(view) {
-    let changes: readonly FileLineChange[] = [];
-    try {
-      changes = view.state.field(fileLineChangesField);
-    } catch {
-      return RangeSet.empty;
-    }
-    if (changes.length === 0) return RangeSet.empty;
-    const kindByLine = new Map<number, LineChangeKind>();
-    for (const c of changes) kindByLine.set(c.line, c.kind);
-    const builder = new RangeSetBuilder<ChangeBarMarker>();
-    const docLines = view.state.doc.lines;
-    for (const c of changes) {
-      if (c.line < 1 || c.line > docLines) continue;
-      const prevSame = kindByLine.get(c.line - 1) === c.kind;
-      const nextSame = kindByLine.get(c.line + 1) === c.kind;
-      const seg =
-        !prevSame && !nextSame ? 'single' : !prevSame ? 'start' : !nextSame ? 'end' : 'mid';
-      const pos = view.state.doc.line(c.line).from;
-      builder.add(pos, pos, new ChangeBarMarker(c.kind, seg, titleForKind(c.kind)));
-    }
-    return builder.finish();
+    return view.state.field(changeGutterSnapshotField, false)?.markers ?? RangeSet.empty;
   },
 });
 
@@ -142,5 +167,5 @@ const changeGutter = gutter({
  */
 export function createGitChangeExtensions(enabled: boolean): Extension[] {
   if (!enabled) return [];
-  return [fileLineChangesField, changeDecorationsField, changeGutter];
+  return [fileLineChangesField, changeDecorationsField, changeGutterSnapshotField, changeGutter];
 }

@@ -29,4 +29,8 @@ declare global {
 export function installDebugBridge(bridge: NeekoDebugBridge): void {
   if (window.location.protocol === 'tauri:') return;
   window.__neekoStores = bridge;
+  if (import.meta.env.DEV) {
+    // 编辑器性能自动基准（dev-only，生产包不含）：window.__neekoPerfBench()
+    void import('@/dev/editorPerfBench').then((mod) => mod.installEditorPerfBench());
+  }
 }

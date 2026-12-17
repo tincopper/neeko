@@ -197,11 +197,13 @@ function FileEditor({
     isDirty: tab.isDirty,
     canEdit,
     externallyModified,
+    isActive,
   });
 
   // C2：非受控文档同步 —— 按键只在首次变脏时翻标记，空闲 / 卸载 / 保存前回写快照。
   const {
     initialValue: editorValue,
+    initialState: editorInitialState,
     docSyncExt,
     indentUnit,
   } = useFileEditorDocument({
@@ -273,6 +275,7 @@ function FileEditor({
         isJson={isJson}
         currentContent={currentContent}
         editorValue={editorValue}
+        initialState={editorInitialState}
         basePath={basePath}
         canEdit={canEdit}
         isActive={isActive}

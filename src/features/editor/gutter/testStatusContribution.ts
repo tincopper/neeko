@@ -3,7 +3,7 @@
  *
  * 与 run 同行并排（priority 30 > run 20 → play 左、状态右；cell flex gap
  * 由统一 gutter 主题提供）。状态来自 runner/store/testResults（Run 链路落库）：
- * - markersOf：行 → 用例（复用本域 runCodelensField 的 runAtLine，行→名映射唯一
+ * - markers：行 → 用例（一次遍历检测 field `runCodelensField`，行→名映射唯一
  *   来源仍是检测 field，store 对行号无感知）→ 用例名 → store 状态。
  * - running 占位（半透明）由 store 的 statusForCase 给出（beginRun 后、结果落库前）。
  * - 失败 title 携带 message 摘要（libtest stdout / vitest failureMessages[0]）。
@@ -11,10 +11,10 @@
  *   冲突规则压制；状态图标点击不设断点，也不需任何动作。
  *
  * 响应式（store → CM）：createTestStatusCore 经 ViewPlugin 订阅 store 的 per-file
- * version，变更时 dispatch refreshTestStatusEffect 触发一次 view update —— 统一
- * gutter 的 markers() 每次 update 都会重读贡献（SingleGutterView.update 实证），
- * ComposedMarker.eq 值比较命中后重建 DOM。失效（CM → store）：同一 updateListener
- * 语义的 plugin.update 上，docChanged → invalidateFile。
+ * version，变更时 dispatch refreshTestStatusEffect 触发一次 view update；统一 gutter
+ * 的快照字段 update 在该事务里看到 `dependencies` 的版本号变化 → 重建一次（T2 推模型：
+ * 其余事务依赖引用相同 → 复用快照，不调 markers）。失效（CM → store）：同一
+ * updateListener 语义的 plugin.update 上，docChanged → invalidateFile。
  */
 import { StateEffect, type Extension } from '@codemirror/state';
 import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
@@ -33,8 +33,13 @@ import {
 } from '@/features/runner/store/testResults';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import type { GutterContribution, GutterHit, GutterLineContext } from './contribution';
-import { runAtLine, runLinesOf } from './runContribution';
+import type {
+  GutterContribution,
+  GutterHit,
+  GutterLineContext,
+  GutterLineMarker,
+} from './contribution';
+import { runCodelensField } from './runMarkers';
 
 /** store 状态变更 → gutter 重读信号（无 field 消费，仅触发 view update）。 */
 export const refreshTestStatusEffect = StateEffect.define<null>();
@@ -116,6 +121,7 @@ export function createTestStatusContribution(
   options: TestStatusContributionOptions,
 ): GutterContribution<TestCaseStatusInfo> {
   const { projectId, filePath } = options;
+  const key = testResultsFileKey(projectId, filePath);
   return {
     id: 'test-status',
     priority: 30,
@@ -123,19 +129,42 @@ export function createTestStatusContribution(
     when(ctx: GutterLineContext): boolean {
       // 与 run 同门控，且共用唯一事实源（runLanguages）—— 此前此处手写
       // `isTestFile || .rs || .java` 漏掉 `.go`，与 run 漂移；改为同源调用后
-      // 结构上不可能再漂移。markersOf 再按 kind==='test' 收窄（main 行无状态）。
+      // 结构上不可能再漂移。markers 再按 kind==='test' 收窄（main 行无状态）。
       return ctx.editable && isRunnableFile(ctx.fileName);
     },
-    linesOf(state): readonly number[] {
-      return runLinesOf(state);
+
+    // 推模型（T2）：依赖 = 检测 field（run 行）+ 本文件结果版本号（store 侧变化）。
+    // store 变更由 createTestStatusCore 订阅后 dispatch refreshTestStatusEffect 触发
+    // 一次 view update，本快照的 update 在那一刻看到版本号变化 → 重建一次。
+    dependencies(state): readonly unknown[] {
+      const version = useTestResultsStore.getState().versions[key] ?? 0;
+      return [state.field(runCodelensField, false), version];
     },
 
-    markersOf(state, line): { payload: TestCaseStatusInfo } | null {
-      const target = runAtLine(state, line);
-      // 状态回显仅对单测用例有意义（main 入口无 test-result 状态）。
-      if (!target || target.kind !== 'test') return null;
-      const info = statusForCase(projectId, filePath, target.testCase.name);
-      return info ? { payload: info } : null;
+    // 一次遍历检测 field（O(M)）：只取 kind==='test' 的行 → 用例名 → store 状态。
+    markers(state): readonly GutterLineMarker<TestCaseStatusInfo>[] {
+      const items: GutterLineMarker<TestCaseStatusInfo>[] = [];
+      try {
+        const field = state.field(runCodelensField);
+        const iter = field.iter();
+        let lastLine = -1;
+        while (iter.value) {
+          const lineNo = state.doc.lineAt(iter.from).number;
+          if (lineNo !== lastLine) {
+            lastLine = lineNo;
+            const target = iter.value.target;
+            // 状态回显仅对单测用例有意义（main 入口无 test-result 状态）。
+            if (target.kind === 'test') {
+              const info = statusForCase(projectId, filePath, target.testCase.name);
+              if (info) items.push({ line: lineNo, payload: info });
+            }
+          }
+          iter.next();
+        }
+      } catch {
+        // 检测核心缺席 → 无状态可回显。
+      }
+      return items;
     },
 
     render(hit: GutterHit<TestCaseStatusInfo>): HTMLElement | null {

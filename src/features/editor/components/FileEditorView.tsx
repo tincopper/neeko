@@ -1,5 +1,5 @@
 import type { EditorView } from '@codemirror/view';
-import CodeMirror from '@uiw/react-codemirror';
+import CodeMirror, { type ReactCodeMirrorProps } from '@uiw/react-codemirror';
 import React, { useCallback, useMemo } from 'react';
 
 import type { AppTheme, FileTab } from '@/shared/types';
@@ -48,6 +48,8 @@ interface FileEditorViewProps {
   currentContent: string;
   /** 非受控 CodeMirror 的初始文本（C2）：之后只由外部写入 dispatch 替换。 */
   editorValue: string;
+  /** 跨 tab 切换重建时的序列化 EditorState（含 undo 历史，T4）；无缓存为 undefined。 */
+  initialState?: ReactCodeMirrorProps['initialState'];
   basePath: string | undefined;
   canEdit: boolean;
   /** 本 tab 是否为活动 tab（下传预览容器，变可见时补一次挂起的滚动恢复）。 */
@@ -90,6 +92,7 @@ function FileEditorView({
   isJson,
   currentContent,
   editorValue,
+  initialState,
   basePath,
   canEdit,
   isActive,
@@ -224,6 +227,7 @@ function FileEditorView({
             // C2：非受控 —— value 只在首次挂载生效；之后的文档变化一律走 EditorView dispatch
             // （键盘输入 + 外部写入），不再每键把整份文档序列化回 React。
             value={editorValue}
+            initialState={initialState}
             height="100%"
             extensions={extensions as never}
             onCreateEditor={onCreateEditor}

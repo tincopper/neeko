@@ -18,6 +18,11 @@ interface UseEditorViewRestoreParams {
   consumeOnViewCreate: () => boolean;
   /** 本 tab 是否活动（`FileViewer` 的 `display:none` 同一判据）：只做「变可见补恢复」触发，不参与能否恢复的判断。 */
   isActive: boolean;
+  /**
+   * 恢复写入 scrollTop 后的通知（T3 后续）：消费方维护的滚动位置缓存需同步 ——
+   * 快照发布不再读 `scrollTop`（读它会强制同步布局），缓存失真会把旧位置写回快照。
+   */
+  onScrollTopApplied?: (scrollTop: number) => void;
 }
 
 /**
@@ -31,6 +36,7 @@ export function useEditorViewRestore({
   editorViewRef,
   consumeOnViewCreate,
   isActive,
+  onScrollTopApplied,
 }: UseEditorViewRestoreParams) {
   const restoreRef = useRef<'pending' | 'done'>('pending');
 
@@ -79,6 +85,7 @@ export function useEditorViewRestore({
           }
         }
         scroller.scrollTop = target;
+        onScrollTopApplied?.(target);
       } catch (e) {
         console.warn('[FileEditor] restore editor view failed', e);
       } finally {
@@ -94,7 +101,7 @@ export function useEditorViewRestore({
         queueMicrotask(apply);
       },
     });
-  }, [tabKey, tabId, editorViewRef, consumeOnViewCreate]);
+  }, [tabKey, tabId, editorViewRef, consumeOnViewCreate, onScrollTopApplied]);
 
   /** 文件 reload / 新视图挂载后标记为未恢复，允许下一次恢复重放（重置为 pending 并立即再试）。 */
   const resetEditorRestored = useCallback(() => {

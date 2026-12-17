@@ -50,4 +50,4 @@
 - [x] 含 M 个可运行行的文件：单次 markers() 不再出现 O(M²) 迭代（贡献 `markers(state)` 一次 O(M) 遍历；合并器 O(k) 归并）
 - [x] `payloadEqual` / `JSON.stringify` 从 gutter 比较路径移除（改结构化 `payloadValueEqual`）
 - [x] 全量相关测试通过（`pnpm check:quick` + `src/features/editor|lsp|git` 296 文件 / 2845 测试）
-- [ ] 手工验证：在含大量测试用例的文件里点击/移动，CPU 明显下降（与 T1 合并验证）
+- [x] 手工验证：在含大量测试用例的文件里点击/移动，CPU 明显下降（与 T1 合并验证）

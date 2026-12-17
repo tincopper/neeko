@@ -35,6 +35,7 @@ import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { ProjectId, WorkspaceSession, workspaceRootOf } from '@/shared/utils/workspaceRef';
 
 import { createGitBlameExtensions, setGitBlameEffect } from '../git-blame';
+import { createTrailingDebounce, GIT_REFRESH_DEBOUNCE_MS } from '../utils/trailingDebounce';
 
 interface UseGitBlameEditorParams {
   /** 源码视图 + 干净基线 + 无待决外部修改（唯一判据由组合根合成）。 */
@@ -49,6 +50,11 @@ interface UseGitBlameEditorParams {
   editorViewRef: React.MutableRefObject<EditorView | null>;
   /** EditorView 挂载 epoch：首拉时 view 尚未创建，epoch 变更后补跑。 */
   editorViewEpoch: number;
+  /**
+   * 本 tab 是否活动（`FileViewer` 非活动 tab 仍常驻 EditorView）。
+   * 隐藏态不拉取、不订阅 git 事件（T3 可见性门）；切回激活重新拉一次。
+   */
+  isActive?: boolean;
 }
 
 /**
@@ -90,6 +96,7 @@ export function useGitBlameEditor({
   worktreePath,
   editorViewRef,
   editorViewEpoch,
+  isActive = true,
 }: UseGitBlameEditorParams): Extension[] {
   // 配置级依赖：enabled 翻转才换扩展集（false → [] 完全卸载，widget 随之消失）。
   const extensions = useMemo(() => createGitBlameExtensions(enabled), [enabled]);
@@ -118,6 +125,8 @@ export function useGitBlameEditor({
     if (!enabled || !projectId || !repoRelPath || !workspaceKey || editorViewEpoch === 0) {
       return;
     }
+    // 可见性门（T3）：隐藏 tab 不拉取（切回激活时由本 effect 重新拉一次）。
+    if (!isActive) return;
     const view = editorViewRef.current;
     if (!view) return;
 
@@ -133,11 +142,22 @@ export function useGitBlameEditor({
       // 门控翻转 / 卸载：作废 in-flight，旧响应不再落到新状态上。
       generationRef.current += 1;
     };
-  }, [enabled, projectId, repoRelPath, worktreePath, workspaceKey, editorViewEpoch, editorViewRef]);
+  }, [
+    enabled,
+    projectId,
+    repoRelPath,
+    worktreePath,
+    workspaceKey,
+    editorViewEpoch,
+    editorViewRef,
+    isActive,
+  ]);
 
   // 写操作后重拉：commit / checkout / stash 会移动 HEAD 或 index，归属随之变化。
   useEffect(() => {
     if (!enabled || !projectId || !repoRelPath || !workspaceKey) return;
+    // 可见性门（T3）：隐藏 tab 不订阅 git 事件（切回激活时重新订阅 + 主拉取 effect 重拉）。
+    if (!isActive) return;
 
     let active = true;
     const unlisteners: Array<() => void> = [];
@@ -155,9 +175,13 @@ export function useGitBlameEditor({
       })();
     };
 
+    // `git-changed` 在 build / agent 写文件期间高频爆发：与 diff 刷新同一防抖窗
+    // （T3：原来每次事件立刻 loadBlame 整文件 blame）。
+    const debounce = createTrailingDebounce(GIT_REFRESH_DEBOUNCE_MS, refresh);
+
     void listen<GitChangedEvent>(GIT_CHANGED_EVENT, (event) => {
       if (event.payload.workspace_key !== workspaceKey) return;
-      refresh();
+      debounce.schedule();
     }).then((unlisten: UnlistenFn) => {
       if (!active) {
         safeUnlisten(unlisten)();
@@ -169,10 +193,11 @@ export function useGitBlameEditor({
     return () => {
       active = false;
       generationRef.current += 1;
+      debounce.cancel();
       for (const un of unlisteners) un();
       unlisteners.length = 0;
     };
-  }, [enabled, projectId, repoRelPath, worktreePath, workspaceKey, editorViewRef]);
+  }, [enabled, projectId, repoRelPath, worktreePath, workspaceKey, editorViewRef, isActive]);
 
   return extensions;
 }

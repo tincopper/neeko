@@ -19,11 +19,6 @@ const PROBE_PENDING_SHARE_MS = 15_000;
 
 const setLinkDeco = StateEffect.define<DecorationSet>();
 
-/** Clear the link highlight decoration on an editor view. */
-export function clearLinkHighlight(view: EditorView): void {
-  view.dispatch({ effects: setLinkDeco.of(Decoration.none) });
-}
-
 const linkDecoField = StateField.define<DecorationSet>({
   create() {
     return Decoration.none;
@@ -36,6 +31,34 @@ const linkDecoField = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+/**
+ * 当前是否真的存在链接高亮。
+ *
+ * 事实源是 `linkDecoField`（读 state，不另存布尔影子 —— 外部 `clearLinkHighlight`
+ * 也会把它清掉）。`field(field, false)` 返回 undefined = 字段未安装（扩展被 reconfigure
+ * 摘除）⇒ 视为无高亮。
+ */
+function hasLinkHighlight(view: EditorView): boolean {
+  try {
+    const current = view.state.field(linkDecoField, false);
+    return current != null && current !== Decoration.none;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Clear the link highlight decoration on an editor view.
+ *
+ * 无高亮时是 **no-op**（不 dispatch）：指针移动（`mousemove`）是非状态事件，
+ * 不得写入 CodeMirror 事务总线 —— 每次空转事务都会触发全部 gutter/plugin 重算，
+ * 并让 CM `HoverPlugin.update` 把未决 hover 重试排到 20ms 后（hover 请求风暴，CPU 100%）。
+ */
+export function clearLinkHighlight(view: EditorView): void {
+  if (!hasLinkHighlight(view)) return;
+  view.dispatch({ effects: setLinkDeco.of(Decoration.none) });
+}
 
 const linkTheme = EditorView.theme({
   '.cm-lsp-link': {
@@ -89,10 +112,6 @@ export function useLspLinkHighlightExtension(
       });
     }
 
-    function clearHighlight(view: EditorView) {
-      view.dispatch({ effects: setLinkDeco.of(Decoration.none) });
-    }
-
     return [
       linkDecoField,
       linkTheme,
@@ -101,7 +120,7 @@ export function useLspLinkHighlightExtension(
           const modKey = IS_MACOS ? event.metaKey : event.ctrlKey;
           if (!modKey) {
             runner.cancel();
-            clearHighlight(view);
+            clearLinkHighlight(view);
             return;
           }
 
@@ -145,7 +164,7 @@ export function useLspLinkHighlightExtension(
               // null = superseded/cancelled — leave existing decorations alone
               if (result === null) return;
               if (result === false) {
-                clearHighlight(view);
+                clearLinkHighlight(view);
                 return;
               }
               applyHighlight(result.view, result.from, result.to);
@@ -156,7 +175,7 @@ export function useLspLinkHighlightExtension(
         },
         mouseleave(_event, view) {
           runner.cancel();
-          clearHighlight(view);
+          clearLinkHighlight(view);
         },
       }),
     ];

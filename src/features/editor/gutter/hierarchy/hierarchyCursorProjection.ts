@@ -14,9 +14,10 @@
  * 因此扩展身份保持稳定（不触发 reconfigure）。
  */
 import type { Extension } from '@codemirror/state';
-import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
+import { EditorView, ViewPlugin } from '@codemirror/view';
 
 import { useHierarchyCursorStore } from '../../store/hierarchyCursorStore';
+import { createFramePublisher, type FramePublisher } from '../../utils/framePublisher';
 
 import { hierarchyOverlayField, hierarchyOverlayOf } from './hierarchyOverlay';
 
@@ -47,17 +48,22 @@ export function hierarchyCursorProjection({
     hierarchyOverlayField,
     ViewPlugin.fromClass(
       class {
+        private readonly frame: FramePublisher;
+
         constructor(view: EditorView) {
-          this.publish(view);
+          // 发布合帧（T3）：每个事务只置一次待办，一帧最多读一次 overlay/selection 并写 store。
+          this.frame = createFramePublisher(() => this.publish(view));
+          this.frame.schedule();
         }
 
-        update(update: ViewUpdate): void {
+        update(): void {
           // overlay 的写入必然伴随一次 docChanged=false 的事务（effect 派发），
-          // 因此这里不能只看 selectionSet/docChanged —— 一律重读（Map.get 成本可忽略）。
-          this.publish(update.view);
+          // 因此这里不能只看 selectionSet/docChanged —— 一律排一次合帧发布。
+          this.frame.schedule();
         }
 
         destroy(): void {
+          this.frame.cancel();
           // 只在**自己是持有者**时清：关闭隐藏 tab 不得清掉活动编辑器的提示。
           useHierarchyCursorStore.getState().clear(projectionKey);
         }
