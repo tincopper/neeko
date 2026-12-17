@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 583
+- **Total Sessions**: 586
 - **Last Active**: 2026-12-17
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~458 | Active |
+| `journal-11.md` | ~562 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,9 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 586 | 2026-12-17 | T6/T7/T8 性能实现审查修复与归档收尾 | - | `main` |
+| 585 | 2026-12-17 | T7 渲染与动画合成收口 | - | `main` |
+| 584 | 2026-12-17 | T6 IPC 大载荷与主线程阻塞收口 | - | `main` |
 | 583 | 2026-12-17 | T4 归档：非活动 tab 卸载 + EditorState 缓存 | - | `main` |
 | 582 | 2026-12-17 | T5 性能契约护栏 + T4 非活动 tab 卸载 | - | `main` |
 | 581 | 2026-12-17 | T3 发布合帧/派生调度 + WKWebView gutter 布局根因修复 | - | `main` |

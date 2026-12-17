@@ -456,3 +456,107 @@ T3 完成：发布合帧与派生调度收口；实机定位中文打字 CPU 70%
 ### Next Steps
 
 - T6 IPC 大载荷与主线程阻塞（P1）→ T7 渲染合成（P2）
+
+
+## Session 584: T6 IPC 大载荷与主线程阻塞收口
+<!-- trellis-session: v=2 fp=55c086b3464497d0 -->
+
+**Date**: 2026-12-17
+**Task**: T6 IPC 大载荷与主线程阻塞收口
+**Branch**: `main`
+
+### Summary
+
+read_file_content 512KB 上限（红线4，超限返回元数据+空 content）；6 个同步 command 异步化；git-status-snapshot 4→1 总线；long-poll drain 去掉每 chunk 额外 terminal_drain + 64KB 切片 + 隐藏终端 pause/detach
+
+### Main Changes
+
+- backend: reader.rs OversizePolicy/MAX_EDITABLE_FILE_BYTES；file/project/session/lsp commands async + run_blocking_result
+- frontend: shared/utils/fileLimits.ts + fileLimits; gitStatusSnapshotBus + 4 调用点迁移；drainLoop pause/resume/背压；terminalWritePipeline 抽离；TerminalViewBase 切片 + 隐藏 detach
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 47 护栏；cargo test common::file::reader 34；vitest editor/git/terminal/shared/styles 356 文件 3552 测试
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- T7 渲染与动画合成收口（live-dot 合成动画、GPU 默认探测、流式 markdown 节流等）
+
+
+## Session 585: T7 渲染与动画合成收口
+<!-- trellis-session: v=2 fp=3759f4b553872c5d -->
+
+**Date**: 2026-12-17
+**Task**: T7 渲染与动画合成收口
+**Branch**: `main`
+
+### Summary
+
+live-dot 改 transform/opacity 伪元素环；GPU 默认开启；流式 markdown 纯文本轻量渲染；拖拽 rAF 节流；transition:all 清理；样式/单测守卫
+
+### Main Changes
+
+- styles: animations.css live-dot-ring 伪元素环；agent.css 7 处 transition:all 精确属性；renderPerformance.test.ts
+- settings/terminal: DEFAULT_CONFIG.terminalGpuAcceleration=true + strategy ?? true + 测试
+- agent-chat: MessageContent streaming 轻量分支 + MessageList/AgentChatTabView 透传 + 测试
+- shared/task/terminal: rafThrottle + useDragResize/TaskConsolePanel/SplitLayout 接入 + 单测
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 47 护栏通过；T7 相关 suites 299 文件 3041 测试通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户实机确认 T7 视觉（GPU 终端渲染、呼吸环、流式纯文本、拖拽）后归档 T7 与父任务；提交 T6/T7
+
+
+## Session 586: T6/T7/T8 性能实现审查修复与归档收尾
+<!-- trellis-session: v=2 fp=b2349950f238abc1 -->
+
+**Date**: 2026-12-17
+**Task**: T6/T7/T8 性能实现审查修复与归档收尾
+**Branch**: `main`
+
+### Summary
+
+对 T6/T7/T8 工作区实现做规范审查并修复 7 项问题：多路复用 wake 改为集合变化才发、EmptyContent 消费方统一经 fileLimits 派生守卫、git 快照总线 handler 隔离与失败重试、reader 超限决策抽共用函数、PR 组件抽取守 component_size ratchet、LSP 常量统一、过时文档修正；check:quick 全绿后归档 T7/T8 与父任务 12-16（8/8）。
+
+### Main Changes
+
+- terminalDrainMultiplex: inFlightIds 快照 + sameIdSet 比对，digest 不再每片 wake IPC；pause 经集合变化唤醒剔除
+- fileLimits.isOversizedFile 单一派生点；HtmlPreview/sourceContent/runner io/PR AddedFileContent 补超限守卫，AddedFileContent 抽独立组件文件
+- gitStatusSnapshotBus: handler 逐个隔离 + listen 失败 1s 重试；reader.oversize_exceeds 共用决策并补矩阵测试；drain 编码溢出 warn
+- 归档 12-17-perf-t8-terminal-multiplex、12-17-perf-t7-render-compositing、12-16-perf-main-thread-audit（branch=main 直落无 PR，--skip-branch-validation）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 47 护栏 + tsc + clippy 全通过
+- [OK] 定向 vitest（multiplex/drainLoop/gitStatusSnapshotBus/HtmlPreview/sourceContent）与 cargo 定向测试（oversize/encode）通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 提交 T6/T7/T8 工作代码与未自动提交的归档文件（T8 归档目录、T6 archive 目录、journal）
