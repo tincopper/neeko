@@ -300,5 +300,7 @@ min-height 的 flex 列每次内容重排多做数遍布局（5 列 × 36–62 �
 | --- | --- | --- |
 | T4 `12-16-perf-t4-inactive-tab-unmount` | 非活动 tab 卸载 EditorView + `EditorState`（undo 历史）缓存；`FileViewer` 条件渲染 + prune；可见性门从源头消失 | 完成并归档（用户实机确认 CPU ~20%、功能正常） |
 | T5 `12-17-perf-t5-perf-contracts` | `check_editor_perf_contracts` 护栏（裸 timer/updateListener 布局读/gutter CSS/基准隔离）+ `src/dev/editorPerfBench.ts` 正式化 + spec `editor-performance.md` | 完成并归档 |
-| T6 `12-17-perf-t6-ipc-main-thread` | `read_file_content` 2MB 上限/二进制流（红线 4）、同步 command 异步化、`git-status-snapshot` 监听收敛、terminal drain 收敛 | 已排期（planning） |
-| T7 `12-17-perf-t7-render-compositing` | `live-dot-running` 合成动画、GPU 加速探测默认、流式 markdown 节流、拖拽 rAF、`transition: all` 等 | 已排期（planning） |
+| T6 `12-17-perf-t6-ipc-main-thread` | `read_file_content` 上限（红线 4）、同步 command 异步化、`git-status-snapshot` 监听收敛（4→1）、terminal drain 去冗余 IPC + 切片 + 隐藏 pause/detach | 完成并归档 |
+| T7 `12-17-perf-t7-render-compositing` | `live-dot-running` 改 transform/opacity 伪元素环、GPU 渲染默认开启（WebGL 失败回退 Canvas）、流式 markdown 纯文本轻量分支、拖拽 rAF 节流、`transition: all` 清理；B4/B5 记录结论 | 完成并归档（用户确认；收尾审查修复见会话日志） |
+
+| T8 `12-17-perf-t8-terminal-multiplex` | 终端 drain 多路复用（N 条挂起 long-poll → 1 条二进制帧请求 + 前端全局循环 + backpressure/pause/closed）；写入流水线串行 64KB 切片 + 宏任务让出 | 完成并归档（用户确认；收尾审查修复见会话日志） |

@@ -3,7 +3,7 @@
   "name": "perf-main-thread-audit",
   "title": "前端性能审计：主线程阻塞与 CPU 热点",
   "description": "审计 tauri://localhost 高 CPU 问题：产出主线程阻塞动作与性能风险清单（含证据、文件行号、验证方法），不含实现改动",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "tincopper",
   "assignee": "tincopper",
   "createdAt": "2026-12-16",
-  "completedAt": null,
+  "completedAt": "2026-12-17",
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
@@ -25,7 +25,8 @@
     "12-16-perf-t4-inactive-tab-unmount",
     "12-17-perf-t5-perf-contracts",
     "12-17-perf-t6-ipc-main-thread",
-    "12-17-perf-t7-render-compositing"
+    "12-17-perf-t7-render-compositing",
+    "12-17-perf-t8-terminal-multiplex"
   ],
   "parent": null,
   "relatedFiles": [],
