@@ -229,6 +229,57 @@ describe('createDrainScheduler', () => {
     // is still maxed) — zero idle invokes is exactly the desired behavior.
     expect(drain).toHaveBeenCalledTimes(1);
   });
+
+  it('pause 挡住 onWake 启动，resume 后闩锁续跑（隐藏 tab）', async () => {
+    const chunks = [makeArrayBuffer([1]), new ArrayBuffer(0)];
+    let calls = 0;
+    const drain = vi.fn(() => Promise.resolve(chunks[calls++] ?? new ArrayBuffer(0)));
+    const written: number[] = [];
+    const scheduler = createDrainScheduler({
+      sessionId: 's-pause',
+      drain,
+      write: (c) => written.push(...new Uint8Array(c)),
+      pendingWrites: () => 0,
+    });
+
+    scheduler.pause();
+    scheduler.onWake();
+    scheduler.onWake();
+    await flushMicrotasks();
+    expect(drain).not.toHaveBeenCalled();
+
+    scheduler.resume();
+    await vi.waitFor(() => expect(written).toEqual([1]));
+    expect(drain).toHaveBeenCalledTimes(2);
+  });
+
+  it('pause 后 onWriteDigested 不启动循环，resume 凭残留证据续拉', async () => {
+    let pending = MAX_IN_FLIGHT_WRITES;
+    const chunks = [makeArrayBuffer([9]), new ArrayBuffer(0)];
+    let calls = 0;
+    const drain = vi.fn(() => Promise.resolve(chunks[calls++] ?? new ArrayBuffer(0)));
+    const written: number[] = [];
+    const scheduler = createDrainScheduler({
+      sessionId: 's-pause-2',
+      drain,
+      write: (c) => written.push(...new Uint8Array(c)),
+      pendingWrites: () => pending,
+    });
+
+    scheduler.onWake(); // 门闸早退：置 maybePending，无拉取
+    await flushMicrotasks();
+    expect(drain).not.toHaveBeenCalled();
+
+    scheduler.pause();
+    pending = 0;
+    scheduler.onWriteDigested();
+    await flushMicrotasks();
+    expect(drain).not.toHaveBeenCalled();
+
+    scheduler.resume();
+    await vi.waitFor(() => expect(written).toEqual([9]));
+    expect(drain).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('createPollingDrainScheduler', () => {
@@ -296,6 +347,34 @@ describe('createPollingDrainScheduler', () => {
     });
     await vi.advanceTimersByTimeAsync(DRAIN_POLL_INTERVAL_MS * 2);
     expect(drain).toHaveBeenCalledTimes(2);
+    scheduler.dispose();
+  });
+
+  it('pause 期间 tick 不拉取，resume 后恢复轮询拉取', async () => {
+    const drain = vi
+      .fn()
+      .mockResolvedValueOnce(makeArrayBuffer([3]))
+      .mockResolvedValue(new ArrayBuffer(0));
+    const write = vi.fn();
+    const scheduler = createPollingDrainScheduler({
+      sessionId: 'poll-pause',
+      drain,
+      write,
+      pendingWrites: () => 0,
+    });
+
+    scheduler.pause();
+    await vi.advanceTimersByTimeAsync(DRAIN_POLL_INTERVAL_MS * 3);
+    expect(drain).not.toHaveBeenCalled();
+
+    scheduler.resume();
+    // resume 凭闩锁立即续跑（不等下一 tick）：数据块 + 空探针
+    await flushMicrotasks();
+    expect(drain).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+    // 恢复轮询后下一 tick 正常探一次
+    await vi.advanceTimersByTimeAsync(DRAIN_POLL_INTERVAL_MS);
+    expect(drain).toHaveBeenCalledTimes(3);
     scheduler.dispose();
   });
 });
@@ -399,7 +478,8 @@ describe('createDrainTransportScheduler', () => {
 });
 
 describe('createLongPollScheduler', () => {
-  it('writes chunk then re-arms wait', async () => {
+  it('writes chunk then re-arms wait without extra terminal_drain IPC', async () => {
+    const drain = vi.fn().mockResolvedValue(new ArrayBuffer(0));
     const drainWait = vi
       .fn()
       .mockResolvedValueOnce(makeArrayBuffer([1, 2]))
@@ -407,7 +487,7 @@ describe('createLongPollScheduler', () => {
     const write = vi.fn();
     const scheduler = createLongPollScheduler({
       sessionId: 'lp-1',
-      drain: vi.fn().mockResolvedValue(new ArrayBuffer(0)),
+      drain,
       drainWait,
       write,
       pendingWrites: () => 0,
@@ -416,6 +496,36 @@ describe('createLongPollScheduler', () => {
     expect(write).toHaveBeenCalledTimes(1);
     expect(drainWait).toHaveBeenCalledTimes(2);
     expect(drainWait).toHaveBeenNthCalledWith(1, 'lp-1', expect.any(Number));
+    // T6 R4：每个 chunk 后不再多打一次 terminal_drain（旧实现 onWake 会拉一次空队列）。
+    expect(drain).not.toHaveBeenCalled();
+    scheduler.dispose();
+  });
+
+  it('pause stops next long-poll wait; resume continues (hidden tab)', async () => {
+    const gate = deferred<ArrayBuffer>();
+    const drainWait = vi
+      .fn()
+      .mockReturnValueOnce(gate.promise)
+      .mockImplementation(() => new Promise(() => {}));
+    const write = vi.fn();
+    const scheduler = createLongPollScheduler({
+      sessionId: 'lp-pause',
+      drain: vi.fn(),
+      drainWait,
+      write,
+      pendingWrites: () => 0,
+    });
+    await flushMicrotasks(5);
+    expect(drainWait).toHaveBeenCalledTimes(1);
+    scheduler.pause();
+    gate.resolve(makeArrayBuffer([1]));
+    await flushMicrotasks(10);
+    expect(write).toHaveBeenCalledTimes(1);
+    // 暂停后不再发起下一轮 wait
+    expect(drainWait).toHaveBeenCalledTimes(1);
+    scheduler.resume();
+    await flushMicrotasks(10);
+    expect(drainWait).toHaveBeenCalledTimes(2);
     scheduler.dispose();
   });
 
@@ -458,14 +568,16 @@ describe('createLongPollScheduler', () => {
     expect(drainWait).toHaveBeenCalledTimes(1);
   });
 
-  it('backpressure gate resumes via onWriteDigested', async () => {
-    let pending = MAX_IN_FLIGHT_WRITES;
-    const drainWait = vi.fn().mockResolvedValue(makeArrayBuffer([7]));
-    const drain = vi
+  it('backpressure gate pauses next wait and resumes via onWriteDigested', async () => {
+    let pending = 0;
+    const drain = vi.fn().mockResolvedValue(new ArrayBuffer(0));
+    const drainWait = vi
       .fn()
-      .mockResolvedValueOnce(makeArrayBuffer([8]))
-      .mockResolvedValue(new ArrayBuffer(0));
-    const write = vi.fn();
+      .mockResolvedValueOnce(makeArrayBuffer([7]))
+      .mockImplementation(() => new Promise(() => {}));
+    const write = vi.fn(() => {
+      pending = MAX_IN_FLIGHT_WRITES;
+    });
     const scheduler = createLongPollScheduler({
       sessionId: 'lp-4',
       drain,
@@ -474,11 +586,15 @@ describe('createLongPollScheduler', () => {
       pendingWrites: () => pending,
     });
     await flushMicrotasks(20);
-    // 门闸满：long-poll 首块被 write，但 inner 续拉因门闸早退置 maybePending。
+    expect(write).toHaveBeenCalledTimes(1);
+    // 门闸满：暂停发起下一轮 wait（不额外打 terminal_drain）。
+    expect(drainWait).toHaveBeenCalledTimes(1);
+    expect(drain).not.toHaveBeenCalled();
     pending = 0;
     scheduler.onWriteDigested();
     await flushMicrotasks(20);
-    expect(drain).toHaveBeenCalled();
+    expect(drainWait).toHaveBeenCalledTimes(2);
+    expect(drain).not.toHaveBeenCalled();
     scheduler.dispose();
   });
 });

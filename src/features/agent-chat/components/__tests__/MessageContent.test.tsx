@@ -113,6 +113,14 @@ describe('MessageContent', () => {
     expect(screen.getByText(/total 2352/)).toBeInTheDocument();
   });
 
+  it('streaming 时走轻量纯文本分支：不解析 markdown（T7 R3）', () => {
+    const before = markdownParseCount;
+    render(<MessageContent text={'**未完成** `code`'} streaming />);
+    expect(markdownParseCount).toBe(before);
+    expect(screen.getByText('**未完成** `code`')).toBeInTheDocument();
+    expect(screen.queryByText('未完成')).not.toBeInTheDocument();
+  });
+
   it('空文本返回 null', () => {
     const { container } = render(<MessageContent text="" />);
     expect(container).toBeEmptyDOMElement();

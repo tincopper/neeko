@@ -13,6 +13,7 @@ import { Square, Terminal, X } from '@/shared/components/icons';
 import { useAppContext } from '@/shared/contexts/AppContext';
 import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { createRafThrottle } from '@/shared/utils/rafThrottle';
 import { fullSessionLabel, shortSessionLabel } from '@/shared/utils/sessionLabel';
 import { resolveTerminalType } from '@/shared/utils/terminal';
 import { Island } from '@/ui/Island';
@@ -101,14 +102,16 @@ function TaskConsolePanel() {
       e.preventDefault();
       const startY = e.clientY;
       const startH = panelHeight;
+      const applyHeight = createRafThrottle<number>((next) => setPanelHeight(next));
       const onMove = (ev: MouseEvent) => {
         const delta = startY - ev.clientY;
         const maxH = Math.floor(window.innerHeight * PANEL_H_MAX_RATIO);
         const next = Math.min(maxH, Math.max(PANEL_H_MIN, startH + delta));
         latestH.current = next;
-        setPanelHeight(next);
+        applyHeight.schedule(next);
       };
       const onUp = () => {
+        applyHeight.flush();
         writeStored(PANEL_H_KEY, latestH.current);
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);

@@ -2,6 +2,7 @@ import type { EditorView } from '@codemirror/view';
 import React, { useRef, useState } from 'react';
 
 import type { AppTheme, FileTab } from '@/shared/types';
+import { isEditableFile } from '@/shared/utils/fileLimits';
 import { sourceIdentityOf } from '@/shared/utils/fileRef';
 
 import { useBinaryImagePreview } from '../hooks/useBinaryImagePreview';
@@ -102,9 +103,8 @@ function FileEditor({
     editorViewRef,
     editorViewEpoch,
   });
-
   // LSP 装配簇（client / 导航 / jdt 链接 / 交互态光标样式）收在专用 hook。
-  const canEdit = !tab.readOnly && !tab.content.is_binary && tab.content.size <= 512 * 1024;
+  const canEdit = !tab.readOnly && isEditableFile(tab.content);
   const lsp = useFileEditorLsp({ tab, tabKey, projectPath, editorViewRef });
 
   // 层级 lens（R6/P2）在组合根接线：装配细节在 useFileEditorHierarchy，装配函数

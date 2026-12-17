@@ -84,6 +84,7 @@ pub async fn ensure_document_open(
             address: FileAddress::absolute(ExecTarget::Local, file_path.to_string()),
             // didOpen 全文发送给 server，不设大小上限（与既有行为一致）
             max_bytes: None,
+            oversize: crate::common::file::reader::OversizePolicy::Reject,
             detect_binary: false,
         },
     )

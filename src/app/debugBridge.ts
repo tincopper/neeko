@@ -31,6 +31,9 @@ export function installDebugBridge(bridge: NeekoDebugBridge): void {
   window.__neekoStores = bridge;
   if (import.meta.env.DEV) {
     // 编辑器性能自动基准（dev-only，生产包不含）：window.__neekoPerfBench()
-    void import('@/dev/editorPerfBench').then((mod) => mod.installEditorPerfBench());
+    // 单测环境不加载（jsdom mocks 会在环境 teardown 后触发模块加载的未处理拒绝）。
+    if (import.meta.env.MODE !== 'test') {
+      void import('@/dev/editorPerfBench').then((mod) => mod.installEditorPerfBench());
+    }
   }
 }

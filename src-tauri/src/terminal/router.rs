@@ -323,6 +323,45 @@ impl TerminalRouter {
         }
     }
 
+    /// 多路复用 long-poll（T8）：一次 IPC 等待多个会话的任一输出/关闭/超时。
+    /// 返回二进制帧（`[id_len][id][data_len|MAX][data]`，见 `drain::encode_multi_drain_frames`）。
+    pub async fn drain_wait_multi(
+        &self,
+        session_ids: &[String],
+        timeout_ms: u64,
+    ) -> Result<tauri::ipc::Response, AppError> {
+        let timeout = clamp_drain_timeout(timeout_ms);
+        let mut active = Vec::new();
+        let mut initially_closed = Vec::new();
+        for id in session_ids {
+            let handle = match self.owner_of(id) {
+                Some(SessionOwner::Pty) => self.local.drain_handle(id),
+                Some(SessionOwner::Ssh) => self.remote.drain_handle(id),
+                None => None,
+            };
+            match handle {
+                Some(drain) => active.push((id.clone(), drain)),
+                None => initially_closed.push(id.clone()),
+            }
+        }
+        let mut result = if active.is_empty() {
+            crate::common::terminal::drain::MultiDrainWait {
+                chunks: Vec::new(),
+                closed: initially_closed,
+            }
+        } else {
+            let mut waited =
+                crate::common::terminal::drain::wait_drain_multi(&active, timeout).await;
+            waited.closed.extend(initially_closed);
+            waited
+        };
+        result.closed.sort();
+        result.closed.dedup();
+        Ok(tauri::ipc::Response::new(
+            crate::common::terminal::drain::encode_multi_drain_frames(&result),
+        ))
+    }
+
     /// Close a terminal session, dispatching to the correct backend.
     ///
     /// **不注销** live-sessions 条目，只把它标成 `Stopped`：关 tab 是收起视图，那条会话

@@ -1,13 +1,13 @@
 //! Tauri commands for project lifecycle management.
 
-use crate::common::runtime::run_blocking;
+use crate::common::runtime::{run_blocking, run_blocking_result};
 use crate::lsp::LspManager;
 use crate::project::types::{GitInfo, Project, ProjectEnvironment};
 use crate::AppError;
 use crate::AppStateWrapper;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{Manager, State};
 
 /// Adds a new local project to the project list.
 #[tauri::command]
@@ -233,19 +233,26 @@ pub fn get_project(project_id: String, state: State<AppStateWrapper>) -> Result<
 }
 
 /// Refreshes Git info for a project and returns the updated data.
+///
+/// 重 IO（libgit2 仓库打开 + 分支/worktree 枚举）走阻塞池，避免占用 Tauri 主线程
+/// （A1 主线程阻塞审计：同步命令期间窗口事件/IPC 全部排队）。
 #[tauri::command]
-pub fn refresh_git_info(
+pub async fn refresh_git_info(
     project_id: String,
-    state: State<AppStateWrapper>,
+    app: tauri::AppHandle,
 ) -> Result<GitInfo, AppError> {
-    let mut manager = state.project_manager.lock().map_err(AppError::from)?;
-    manager
-        .refresh_git_info(&project_id)
-        .map_err(AppError::from)?;
-    manager
-        .get_project(&project_id)
-        .and_then(|p| p.git_info.clone())
-        .ok_or_else(|| AppError::NotFound(format!("Project not found: {}", project_id)))
+    run_blocking_result(move || {
+        let state = app.state::<AppStateWrapper>();
+        let mut manager = state.project_manager.lock().map_err(AppError::from)?;
+        manager
+            .refresh_git_info(&project_id)
+            .map_err(AppError::from)?;
+        manager
+            .get_project(&project_id)
+            .and_then(|p| p.git_info.clone())
+            .ok_or_else(|| AppError::NotFound(format!("Project not found: {}", project_id)))
+    })
+    .await
 }
 
 /// Sets the active project, managing watchers and LSP profiles.

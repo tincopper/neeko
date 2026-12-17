@@ -6,12 +6,13 @@
  * （重复 / 尾斜杠等）就**漏配 ⇒ 预览不刷新、显示过期内容**。同因见任务
  * `09-16-debug-source-identity` 的 `research/identity-audit.md`。
  */
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import React, { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useFileChangedEvent } from '@/shared/hooks/useFileChangedEvent';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { MAX_EDITABLE_FILE_BYTES } from '@/shared/utils/fileLimits';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createProject } from '@/testing/factories';
 
@@ -129,5 +130,20 @@ describe('HtmlPreview — 变更事件按身份命中本文件', () => {
     });
 
     expect(readFileContent.mock.calls.length).toBe(before);
+  });
+});
+
+describe('HtmlPreview — 超限文件（后端 EmptyContent）', () => {
+  it('>512KB 显示过大错误，不得把空 content 渲染成空白预览', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    readFileContent.mockResolvedValue({
+      path: FILE_PATH,
+      content: '',
+      size: MAX_EDITABLE_FILE_BYTES + 1,
+      is_binary: false,
+    });
+    await renderPreview();
+    expect(await screen.findByText(/File too large to preview/)).toBeInTheDocument();
+    errorSpy.mockRestore();
   });
 });

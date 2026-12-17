@@ -187,6 +187,18 @@ describe('appConfigNormalize', () => {
     });
   });
 
+  describe('terminalGpuAcceleration 默认值（T7 R2）', () => {
+    it('缺省默认开启 GPU（WebGL 不可用时 applyRenderer 自动回退 Canvas）', () => {
+      expect(DEFAULT_CONFIG.terminalGpuAcceleration).toBe(true);
+    });
+
+    it('用户显式关闭仍被保留', () => {
+      expect(
+        applyConfigSave(DEFAULT_CONFIG, { terminalGpuAcceleration: false }).terminalGpuAcceleration,
+      ).toBe(false);
+    });
+  });
+
   describe('persistConfigSave', () => {
     it('基线取**磁盘现值**：磁盘上别的域新写的键不会被内存快照覆盖', async () => {
       __resetConfigWriteGateForTests();

@@ -142,6 +142,8 @@ macro_rules! neeko_invoke_handler {
             $crate::terminal::commands::resize_terminal,
             $crate::terminal::commands::terminal_drain,
             $crate::terminal::commands::terminal_drain_wait,
+            $crate::terminal::commands::terminal_drain_wait_multi,
+            $crate::terminal::commands::terminal_drain_multi_wake,
             // ── live sessions ────────────────────────────────────────────────
             $crate::live_sessions::commands::list_live_sessions,
             $crate::live_sessions::commands::wait_live_sessions,

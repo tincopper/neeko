@@ -2,10 +2,11 @@
  * Credit-pull consumer protocol for terminal output (内存治理协议前端半场).
  *
  * 后端把输出写入有界 SessionDrain；消费侧通过 `terminal_drain` /
- * `terminal_drain_wait` 命令拉取二进制块，直到后端报告为空。默认触发源为
- * per-session long-poll 挂起式 drain（`createLongPollScheduler`，无数据挂起、
- * 有数据立即返回，空闲零空转）；`VITE_TERMINAL_DRAIN_POLL=1` 时回退全局共享
- * 轮询器（`createPollingDrainScheduler`，100ms tick，方案 B 去 eval 化）。
+ * `terminal_drain_wait` 命令拉取二进制块，直到后端报告为空。终端视图的
+ * 生产路径是全局多路复用（`features/terminal/api/terminalDrainMultiplex`，
+ * N 会话共 1 条挂起 `terminal_drain_wait_multi`）；本模块保留单会话
+ * long-poll（`createLongPollScheduler`，任务控制台等单点消费）与轮询回退
+ * （`createPollingDrainScheduler`，100ms tick，方案 B 去 eval 化）。
  * 历史 `terminal-drain-{id}` 唤醒事件已退役，`onWake` 语义保留供调度器复用。
  *
  * 背压闸门：xterm 仍在消化的在途 write 达到阈值时提前退出循环 —— 队列中
@@ -72,6 +73,10 @@ export interface DrainScheduler {
   onWake(): void;
   /** Parse-callback hook: resumes pulling after xterm digests when residual data may exist. */
   onWriteDigested(): void;
+  /** 暂停消费（隐藏 tab）：不再发起新的拉取；已挂起的一次可完成。 */
+  pause(): void;
+  /** 恢复消费（切回 tab）：继续拉取。 */
+  resume(): void;
 }
 
 /**
@@ -87,9 +92,10 @@ export function createDrainScheduler(deps: DrainSchedulerDeps): DrainScheduler {
   let draining = false;
   let pendingWake = false;
   let maybePending = false;
+  let paused = false;
 
   const startLoop = (): void => {
-    if (draining) return;
+    if (draining || paused) return;
     draining = true;
     void runDrainLoop(deps.sessionId, deps)
       .then((result) => {
@@ -111,7 +117,7 @@ export function createDrainScheduler(deps: DrainSchedulerDeps): DrainScheduler {
 
   return {
     onWake() {
-      if (draining) {
+      if (draining || paused) {
         pendingWake = true;
         return;
       }
@@ -121,6 +127,16 @@ export function createDrainScheduler(deps: DrainSchedulerDeps): DrainScheduler {
       if (!maybePending) return;
       if (deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES) return;
       startLoop();
+    },
+    pause() {
+      paused = true;
+    },
+    resume() {
+      if (!paused) return;
+      paused = false;
+      const rerun = pendingWake;
+      pendingWake = false;
+      if (rerun || maybePending) startLoop();
     },
   };
 }
@@ -232,9 +248,11 @@ export type DrainTransportScheduler = PollingDrainScheduler | LongPollDrainSched
 
 /**
  * Long-poll 驱动的 drain 调度器：每 session 一条挂起 fetch 循环，
- * 返回即 wake。复用 `createDrainScheduler` 的 pendingWake 闩锁 /
- * maybePending 续拉协议；`wait` 返回的数据块直接 `write`，不经
- * `runDrainLoop` 首次 pull（`onWake` 仅补拉竞态窗口新数据）。
+ * 返回数据块直接 `write`，不经 `runDrainLoop` 补拉（旧实现每次 write 后
+ * 的 `onWake` 会多打一次 `terminal_drain` 拉空队列，纯浪费 IPC）。
+ * 背压/暂停在循环顶部成闸：`pendingWrites` 达上限或 `pause()` 后停在
+ * waiter 上，`onWriteDigested`/`onWake`/`resume()` 唤醒后续跑；
+ * `wait` 在途的那一块仍会写出（暂停语义与轮询调度器一致）。
  *
  * 终止语义：`drainWait` 抛错（NotFound=会话已关闭/移除）即停；
  * `dispose` 后循环即停、迟到结果丢弃（invoke 无 AbortSignal，
@@ -245,21 +263,38 @@ export function createLongPollScheduler(deps: DrainSchedulerDeps): LongPollDrain
   if (!drainWait) {
     throw new Error('createLongPollScheduler requires deps.drainWait');
   }
-  const inner = createDrainScheduler(deps);
   let disposed = false;
+  let paused = false;
+  let resumeWaiters: Array<() => void> = [];
+
+  const wakeWaitersIfReady = (): void => {
+    if (disposed) return;
+    if (paused || deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES) return;
+    const list = resumeWaiters;
+    resumeWaiters = [];
+    for (const resolve of list) resolve();
+  };
+
   const dispose = (): void => {
     disposed = true;
     longPollDisposers.delete(dispose);
+    const list = resumeWaiters;
+    resumeWaiters = [];
+    for (const resolve of list) resolve();
   };
   longPollDisposers.add(dispose);
   void (async () => {
     while (!disposed) {
+      // 背压 / 暂停闸：在发起下一轮 long-poll 前检查（不额外消耗 terminal_drain）。
+      while (!disposed && (paused || deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES)) {
+        await new Promise<void>((resolve) => resumeWaiters.push(resolve));
+      }
+      if (disposed) break;
       try {
         const chunk = await drainWait(deps.sessionId, DRAIN_WAIT_TIMEOUT_MS);
         if (disposed) break;
         if (chunk.byteLength > 0) {
           deps.write(chunk);
-          inner.onWake();
         }
       } catch (e) {
         console.debug('[Drain] long-poll stopped:', e);
@@ -268,8 +303,16 @@ export function createLongPollScheduler(deps: DrainSchedulerDeps): LongPollDrain
     }
   })();
   return {
-    onWake: inner.onWake,
-    onWriteDigested: inner.onWriteDigested,
+    onWake: wakeWaitersIfReady,
+    onWriteDigested: wakeWaitersIfReady,
+    pause() {
+      paused = true;
+    },
+    resume() {
+      if (!paused) return;
+      paused = false;
+      wakeWaitersIfReady();
+    },
     dispose,
   };
 }

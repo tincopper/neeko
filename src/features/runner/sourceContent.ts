@@ -13,6 +13,7 @@
  */
 import { readFileContent } from '@/features/file/api/fileApi';
 import { FileContent } from '@/shared/types';
+import { isOversizedFile } from '@/shared/utils/fileLimits';
 import { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { dapReadExternalSource, dapSourceContent } from './api/debugApi';
@@ -81,10 +82,15 @@ export async function loadStopSourceContent(
         };
   }
   try {
-    return {
-      kind: 'project',
-      content: await readFileContent(workspace, sourcePath),
-    };
+    const content = await readFileContent(workspace, sourcePath);
+    // 超限文件走 EmptyContent（空 content），不得当真源码打开空白页。
+    if (isOversizedFile(content)) {
+      return {
+        kind: 'failed',
+        error: new Error('Source file too large to display (> 500 KB)'),
+      };
+    }
+    return { kind: 'project', content };
   } catch (projectError) {
     if (!sessionId || !isAbsoluteSourcePath(sourcePath)) {
       return { kind: 'failed', error: projectError };

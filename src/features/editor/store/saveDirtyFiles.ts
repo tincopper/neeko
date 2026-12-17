@@ -8,6 +8,7 @@ import { useEditorStore } from '@/shared/store/editorStore';
 import { notify } from '@/shared/store/notificationStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { FileTabData, Tab } from '@/shared/types';
+import { MAX_EDITABLE_FILE_BYTES } from '@/shared/utils/fileLimits';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 export type SaveDirtyFilesResult =
@@ -148,5 +149,7 @@ function isReadOnly(data: FileTabData): boolean {
 }
 
 function isUnsaveable(data: FileTabData): boolean {
-  return Boolean(data.virtualUri || data.content.is_binary || data.content.size > 512 * 1024);
+  return Boolean(
+    data.virtualUri || data.content.is_binary || data.content.size > MAX_EDITABLE_FILE_BYTES,
+  );
 }

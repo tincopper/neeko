@@ -97,6 +97,7 @@ pub async fn read_external_source(
         FileReadRequest {
             address: FileAddress::absolute(target, path.to_string()),
             max_bytes: Some(MAX_SOURCE_BYTES),
+            oversize: crate::common::file::reader::OversizePolicy::Reject,
             detect_binary: true,
         },
     )

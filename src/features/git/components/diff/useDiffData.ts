@@ -1,12 +1,10 @@
-import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';
 import { useFileChangedEvent } from '@/shared/hooks/useFileChangedEvent';
 import { useGitRefresh } from '@/shared/hooks/useGitRefresh';
-import type { FileChangedEvent, GitStatusSnapshot } from '@/shared/types';
+import type { FileChangedEvent } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
-import { safeUnlisten } from '@/shared/utils/safeUnlisten';
+import { subscribeGitStatusSnapshot } from '@/shared/utils/gitStatusSnapshotBus';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -156,21 +154,11 @@ export function useDiffData({
   // （v1 git-status-diff 已随 G2 停发，本监听自 G5 起消费 v2 快照事件。）
   useEffect(() => {
     if (!projectId) return;
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    void listen<GitStatusSnapshot>(GIT_STATUS_SNAPSHOT_EVENT, (event) => {
-      if (cancelled) return;
-      if (event.payload.project_id === projectId) {
+    return subscribeGitStatusSnapshot((snap) => {
+      if (snap.project_id === projectId) {
         setRefreshTick((t) => t + 1);
       }
-    }).then((un) => {
-      if (cancelled) safeUnlisten(un)();
-      else unlisten = safeUnlisten(un);
     });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
   }, [projectId]);
 
   // Git 面板刷新按钮 → 递增 refreshTick（该项目的 diff 重新拉取）

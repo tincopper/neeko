@@ -9,6 +9,7 @@ import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { FileChangedEvent } from '@/shared/types';
+import { isOversizedFile } from '@/shared/utils/fileLimits';
 import { pathsContainFile } from '@/shared/utils/fileRef';
 import { ProjectId, workspaceRootOf } from '@/shared/utils/workspaceRef';
 
@@ -53,6 +54,11 @@ function HtmlPreview({ projectId, filePath, fileName }: HtmlPreviewProps) {
 
       if (fileContent.is_binary) {
         throw new Error('Cannot preview binary file');
+      }
+
+      // 超限文件后端返回空 content；不得把空串当 HTML 预览出空白页。
+      if (isOversizedFile(fileContent)) {
+        throw new Error('File too large to preview (> 500 KB)');
       }
 
       let htmlContent = fileContent.content;

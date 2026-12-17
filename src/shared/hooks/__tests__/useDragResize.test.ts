@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useDragResize } from '../useDragResize';
 
@@ -24,14 +24,24 @@ const fireMouse = (type: 'mousemove' | 'mouseup', clientX: number, clientY = 0) 
 const startDrag = (clientX: number, clientY = 0) =>
   ({ preventDefault: () => {}, stopPropagation: () => {}, clientX, clientY }) as React.MouseEvent;
 
+// T7：拖拽尺寸走 rAF 合帧；测试用同步 rAF 保持既有断言语义（覆盖全部 describe）。
+beforeEach(() => {
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    cb(0);
+    return 1;
+  });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.style.cursor = '';
+  document.body.style.userSelect = '';
+});
+
 describe('useDragResize', () => {
   beforeEach(() => {
     window.localStorage.clear();
-    document.body.style.cursor = '';
-    document.body.style.userSelect = '';
-  });
-
-  afterEach(() => {
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
   });

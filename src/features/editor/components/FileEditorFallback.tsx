@@ -1,4 +1,5 @@
 import type { FileTab } from '@/shared/types';
+import { isOversizedFile } from '@/shared/utils/fileLimits';
 import { isPdfFile } from '@/shared/utils/fileTree';
 import { workspaceRootOf } from '@/shared/utils/workspaceRef';
 
@@ -23,7 +24,7 @@ export function fileEditorFallbackKind(
 ): FileEditorFallbackKind | null {
   if (isPdfFile(tab.filePath)) return 'pdf';
   if (tab.content.is_binary) return isBinaryImage ? 'image' : 'binary';
-  if (tab.content.size > 512 * 1024) return 'oversized';
+  if (isOversizedFile(tab.content)) return 'oversized';
   return null;
 }
 

@@ -1,4 +1,6 @@
-use crate::common::file::reader::{FileAccessScope, FileAddress, FileReadRequest};
+use crate::common::file::reader::{
+    FileAccessScope, FileAddress, FileReadRequest, OversizePolicy, MAX_EDITABLE_FILE_BYTES,
+};
 use crate::common::file::reader_bytes::{self, FileBytesRequest};
 use crate::common::git::WorkspaceSession;
 use crate::platform::reveal::{build_reveal_command, normalize_path};
@@ -162,8 +164,10 @@ pub async fn read_file_content(
         scope,
         FileReadRequest {
             address,
-            // 行为保持：项目内读取无大小上限，二进制检测与既有实现一致
-            max_bytes: None,
+            // 红线 4：项目内文本读取同样受 512KB 可编辑上限约束；超限返回元数据 +
+            // 空 content（仍做二进制探测），前端走 oversized 只读占位，不整包 JSON。
+            max_bytes: Some(MAX_EDITABLE_FILE_BYTES),
+            oversize: OversizePolicy::EmptyContent,
             detect_binary: true,
         },
     )

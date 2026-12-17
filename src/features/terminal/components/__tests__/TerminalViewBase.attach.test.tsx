@@ -7,6 +7,7 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types';
 import { invoke } from '@/testing/tauriCore';
 
+import { __resetTerminalDrainMultiplexForTest } from '../../api/terminalDrainMultiplex';
 import type { CacheEntry, TerminalStrategy } from '../../strategies/types';
 import TerminalViewBase from '../TerminalViewBase';
 
@@ -110,7 +111,7 @@ function mockBackend(alive: boolean): void {
     switch (cmd) {
       case 'detach_terminal_session':
         return Promise.resolve(alive);
-      case 'terminal_drain_wait':
+      case 'terminal_drain_wait_multi':
         return new Promise<ArrayBuffer>(() => {});
       case 'terminal_drain':
         return Promise.resolve(new ArrayBuffer(0));
@@ -125,13 +126,14 @@ function terminalInputEmits(): unknown[][] {
   return emitMock.mock.calls.filter(([name]) => String(name).startsWith('terminal-input'));
 }
 
-/** 写管线的唯一可观测出口（credit-pull 的 `terminal_drain` / `terminal_drain_wait`）。 */
+/** 写管线的唯一可观测出口（多路复用 `terminal_drain_*` invoke）。 */
 function drainInvokes(): unknown[][] {
   return invokeMock.mock.calls.filter(([cmd]) => String(cmd).startsWith('terminal_drain'));
 }
 
 beforeEach(() => {
   createSessionMock.mockReset();
+  __resetTerminalDrainMultiplexForTest();
   createSessionMock.mockResolvedValue(FRESH_ID);
   emitMock.mockClear();
   invokeMock.mockReset();
@@ -195,8 +197,8 @@ describe('接回是 attach-only（探针失败不新建）', () => {
 
     // drain 挂到**既有**会话 id 上 = 接回成功（ready 之后才会订阅）
     await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait', {
-        sessionId: ATTACH_ID,
+      expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
+        sessionIds: [ATTACH_ID],
         timeoutMs: expect.any(Number),
       }),
     );
@@ -216,8 +218,8 @@ describe('接回是 attach-only（探针失败不新建）', () => {
 
     await waitFor(() => expect(createSessionMock).toHaveBeenCalledTimes(1));
     await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait', {
-        sessionId: FRESH_ID,
+      expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
+        sessionIds: [FRESH_ID],
         timeoutMs: expect.any(Number),
       }),
     );

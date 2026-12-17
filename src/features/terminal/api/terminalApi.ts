@@ -110,3 +110,19 @@ export function drainTerminal(sessionId: string): Promise<ArrayBuffer> {
 export function drainTerminalWait(sessionId: string, timeoutMs: number): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>('terminal_drain_wait', { sessionId, timeoutMs });
 }
+
+/**
+ * 多路复用 long-poll drain（T8）：一次 IPC 等待多个会话的积压输出/关闭/超时。
+ * 返回二进制帧：`[u32 id_len][id utf8][u32 data_len|0xFFFFFFFF][data]`（小端）。
+ */
+export function drainTerminalWaitMulti(
+  sessionIds: string[],
+  timeoutMs: number,
+): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>('terminal_drain_wait_multi', { sessionIds, timeoutMs });
+}
+
+/** 唤醒挂起的多路复用 long-poll，让循环以最新请求集合立即重启。 */
+export function wakeTerminalDrainMultiplex(): Promise<void> {
+  return invoke<void>('terminal_drain_multi_wake');
+}

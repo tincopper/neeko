@@ -18,6 +18,7 @@ import { confirmAction } from '@/shared/store/confirmStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
+import { isOversizedFile } from '@/shared/utils/fileLimits';
 import { IS_WINDOWS } from '@/shared/utils/platform';
 
 import { buildTestBinaryRemote } from '../api/debugBuildApi';
@@ -34,6 +35,8 @@ export const langIo: LangIo = {
       // 采用，`canonicalize` 归一分隔符 —— 前端不做形态重写）；scope 恒取当前Workspace。
       const filePath = base && base.trim() !== '' ? `${base}/${relPath}` : relPath;
       const file = await readFileContent(activeWorkspaceSession(projectId), filePath);
+      // 超限走 EmptyContent：与真空文件同形，统一按「无内容」降级。
+      if (isOversizedFile(file)) return null;
       return file.content || null;
     } catch {
       return null;

@@ -5,7 +5,6 @@ import { Terminal } from '@xterm/xterm';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { observeContainerSize } from '@/shared/utils/containerObserver';
-import { createDrainTransportScheduler } from '@/shared/utils/drainLoop';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { createScrollIdleTag, type ScrollIdleTag } from '@/shared/utils/scrollAutoHide';
 import {
@@ -23,7 +22,8 @@ import {
   resolveTerminalLineHeight,
 } from '@/shared/utils/typography';
 
-import { drainTerminal, drainTerminalWait } from '../api/terminalApi';
+import { detachTerminalSession, drainTerminal, drainTerminalWait } from '../api/terminalApi';
+import { createTerminalDrainTransportScheduler } from '../api/terminalDrainMultiplex';
 import type { TerminalStrategy, CacheEntry } from '../strategies/types';
 import { scheduleAgentAutoLaunch } from '../utils/agentAutoLaunch';
 import { createFitScheduler, type FitScheduler } from '../utils/fitScheduler';
@@ -33,13 +33,16 @@ import { installTerminalReporting } from '../utils/sessionTitleReporter';
 import { refreshTerminalEntry } from './terminalCache';
 import TerminalScrollToBottom from './TerminalScrollToBottom';
 import TerminalTurnOverlay, { type TurnView } from './TerminalTurnOverlay';
+import { createTerminalWritePipeline, type TerminalWritePipeline } from './terminalWritePipeline';
 
-/**
- * Write 流水线哨兵：最后一次 write 下发后超过该时长仍无 parse 回调，
- * 判定渲染流水线疑似卡死（WebContent 忙死/渲染器 wedge），重建终端自愈。
- * 参照 orca terminal-write-pipeline-health 的 stall-watch 设计。
- */
-const TERMINAL_WRITE_STALL_MS = 12000;
+/** 静默切换 drain 分离态（测试/失效环境下 invoke 可能返回非 Promise，不抛错）。 */
+function detachDrainQuietly(sessionId: string, detached: boolean): void {
+  try {
+    void Promise.resolve(detachTerminalSession(sessionId, detached)).catch(() => undefined);
+  } catch {
+    /* ignore */
+  }
+}
 
 /**
  * 哨兵重建冷却闸：同一 cacheKey 两次哨兵重建的最小间隔。防止「重建后再次
@@ -109,9 +112,6 @@ export default React.memo(function TerminalViewBase({
   // 挂组件级会让去重基线跨 tab 存活——上一个 tab 的 lastFit 尺寸被新 tab 继承，
   // 新 tab 的首次 PTY 同步被早退闸吃掉（格式混乱的根因，见 fitScheduler.ts 不变式）。
   const schedulerRef = useRef<FitScheduler | null>(null);
-  // 哨兵定时器句柄：提升到组件作用域，effect cleanup 必须清除 —— 否则卸载/
-  // 重建后僵尸定时器仍会在废弃闭包上触发 rebuildTerminal（重建风暴源头之一）。
-  const stallTimerRef = useRef<number | undefined>(undefined);
   // 哨兵重建冷却时间戳：跨 effect 重跑存活（rebuild 会触发 effect 重入，
   // 局部变量冷却会被重置导致风暴）。
   const lastRebuildAtRef = useRef(0);
@@ -215,6 +215,9 @@ export default React.memo(function TerminalViewBase({
     if (existingCache) {
       setTurnView(existingCache.sessionId ? 'ready' : 'connecting');
       attach(existingCache);
+      // T6：切回隐藏终端 → 恢复 drain（并解除分离态，恢复背压）。
+      existingCache.drainControl?.resume();
+      if (existingCache.sessionId) detachDrainQuietly(existingCache.sessionId, false);
       currentTermRef.current = existingCache.term;
       scrollDisposable = existingCache.term.onScroll(() => {
         setIsAtBottom(
@@ -273,6 +276,8 @@ export default React.memo(function TerminalViewBase({
           attached: false, // 探针之后确定（见下）
           unlisten: null as (() => void) | null,
           inputController: null as ReturnType<typeof setupTerminalInput> | null,
+          drainControl: null as { pause: () => void; resume: () => void } | null,
+          writePipeline: null as TerminalWritePipeline | null,
         };
         cache.set(cacheKey, entry);
 
@@ -329,11 +334,9 @@ export default React.memo(function TerminalViewBase({
           // 方案 B（去 eval 化）：触发源由 terminal-drain-{id} 事件改为 fetch
           // 拉取 ——macOS 上事件送达 = 每次 evaluateJavaScript，WebKit 无条件
           // 克隆+stringify 完成值导致 WebContent RSS 只增不减；invoke 走
-          // custom protocol fetch，零 eval 零克隆。默认 long-poll 挂起式
-          // drain（createDrainTransportScheduler），VITE_TERMINAL_DRAIN_POLL=1
+          // custom protocol fetch，零 eval 零克隆。默认全局多路复用 long-poll
+          // （createTerminalDrainTransportScheduler），VITE_TERMINAL_DRAIN_POLL=1
           // 时回退 100ms 全局轮询。
-          const pendingWrites = { current: 0 };
-
           const rebuildTerminal = (key: string): void => {
             // 冷却闸：风暴防护。冷却期内放弃本次自愈（下个哨兵周期再试）。
             const now = Date.now();
@@ -346,60 +349,40 @@ export default React.memo(function TerminalViewBase({
             refreshTerminalEntry(key);
           };
 
-          const clearStallWatch = () => {
-            if (stallTimerRef.current !== undefined) {
-              window.clearTimeout(stallTimerRef.current);
-              stallTimerRef.current = undefined;
-            }
-          };
-
-          // 哨兵收紧：仅在「存在未完成 parse 的在途 write」时警戒；parse 有
-          // 进展即撤销。避免 rAF/渲染繁忙导致的误报重建风暴。
-          const armStallWatch = () => {
-            if (pendingWrites.current <= 0) return;
-            if (stallTimerRef.current !== undefined) window.clearTimeout(stallTimerRef.current);
-            stallTimerRef.current = window.setTimeout(() => {
-              stallTimerRef.current = undefined;
-              if (pendingWrites.current <= 0) return;
-              // 有在途 write 且长时间无 parse 回调 → 渲染流水线疑似卡死
-              // （WebContent 忙死/WKWebView wedge）→ 销毁重建终端缓存自愈。
+          let scheduler: { onWriteDigested(): void } | null = null;
+          entry.writePipeline = createTerminalWritePipeline({
+            term,
+            outputFilter: outputFilterVal,
+            onOutputActivity: () => {
+              outputActivity.last = Date.now();
+            },
+            onDigested: () => scheduler?.onWriteDigested(),
+            onStalled: () => {
               console.error('[Terminal] write pipeline stalled, rebuilding terminal', sessionId);
               rebuildTerminal(cacheKey);
-            }, TERMINAL_WRITE_STALL_MS);
-          };
-
-          const writeChunk = (chunk: ArrayBuffer) => {
-            const raw = new Uint8Array(chunk);
-            const bytes = outputFilterVal ? (outputFilterVal(raw) as Uint8Array) : raw;
-            if (bytes.length > 0) outputActivity.last = Date.now();
-            pendingWrites.current += 1;
-            try {
-              term.write(bytes, () => {
-                pendingWrites.current = Math.max(0, pendingWrites.current - 1);
-                clearStallWatch();
-                scheduler.onWriteDigested();
-              });
-            } catch {
-              // 终端已 dispose（重建竞态）→ 静默释放计数，写入失败无害
-              pendingWrites.current = Math.max(0, pendingWrites.current - 1);
-              clearStallWatch();
-            }
-            armStallWatch();
-          };
-
-          const scheduler = createDrainTransportScheduler({
+            },
+          });
+          const drainScheduler = createTerminalDrainTransportScheduler({
             sessionId,
             drain: drainTerminal,
             drainWait: drainTerminalWait,
-            write: writeChunk,
-            pendingWrites: () => pendingWrites.current,
+            // 走 entry 上的流水线引用：切回复用 existingCache 时调度器不重建，仍指向同一流水线。
+            write: (chunk) => entry.writePipeline?.write(chunk),
+            pendingWrites: () => entry.writePipeline?.pendingWrites() ?? 0,
           });
+          scheduler = drainScheduler;
+          // T6：把 scheduler 的 pause/resume 挂到 cache entry 上，供切回复用路径恢复；
+          // cleanup 时暂停并转分离尾态（避免隐藏终端持续 drain / PTY 背压堵死）。
+          entry.drainControl = {
+            pause: () => drainScheduler.pause(),
+            resume: () => drainScheduler.resume(),
+          };
 
           // 会话自然退出（shell exit）后后端已移除 drain 条目并 close：
           // 挂起的 drainWait 得 NotFound 自停；dispose 幂等收口，closed 后
           // 无数据可拉，注销绝对安全。
           const rawUnlistenClosed = await listen(terminalClosedEvent(sessionId), () => {
-            scheduler.dispose();
+            drainScheduler.dispose();
           });
           const unlistenClosed = safeUnlisten(rawUnlistenClosed);
 
@@ -413,7 +396,7 @@ export default React.memo(function TerminalViewBase({
           // entry.unlisten?.() 清理，幂等安全。closed 与 Tauri 事件表一并收口，避免残留死闭包。
           // 活动上报无需解绑：它不订阅任何东西（OSC 标题已从生产者集合里删除）。
           entry.unlisten = () => {
-            scheduler.dispose();
+            drainScheduler.dispose();
             unlistenClosed();
           };
 
@@ -477,23 +460,17 @@ export default React.memo(function TerminalViewBase({
       schedulerRef.current?.dispose();
       schedulerRef.current = null;
       containerObserver.disconnect();
-      // 哨兵卫生：清除未决的 stall 定时器，防止僵尸定时器在废弃闭包上触发
-      // rebuildTerminal（重建风暴源头之一，任务 design.md §8.1 放大器 B）。
-      if (stallTimerRef.current !== undefined) {
-        window.clearTimeout(stallTimerRef.current);
-        stallTimerRef.current = undefined;
-      }
-      // WebGL 挂起（tab 切走 / 组件卸载 = orca pane-hide）：dispose addon
-      // 释放 GPU 上下文配额（Chromium ~8~16 上限，超限静默逐出最旧 context）。
-      // 多 tab 终端累积正是 context-loss 的系统性源头 —— suspend 是「防」而非
-      // 「治」。term 缓冲数据完好，下次 mount 的 attach 经 resumeWebglRenderer
-      // 重建渲染器。常驻终端（底部 Task Console 等不卸载组件）不会误触。
-      // 精确目标：suspend 本 effect 的 cacheKey 条目，而非共享可变 ref
-      // （门闩等待期卸载时 currentTermRef 可能仍指旧 term → 错位 dispose；
-      // suspend 幂等故此前仅冗余，无风暴风险）。条目不存在（门闩期）则
-      // 回退同 key 的 currentTermRef；key 已切换则跳过。
+      // 哨兵卫生：只清未决 stall 定时器，**不能销毁流水线引用**（复用 existingCache 的
+      // 重挂路径不重建长轮询调度器，write 回调经 entry.writePipeline 继续工作）。
+      const staleEntry = strategyRef.current.cache.get(cacheKey);
+      staleEntry?.writePipeline?.dispose();
+      // WebGL 挂起（tab 切走 / 组件卸载 = orca pane-hide）：dispose addon 释放 GPU 上下文
+      // 配额；term 缓冲完好，下次 mount attach 经 resumeWebglRenderer 重建。
       {
-        const staleEntry = strategyRef.current.cache.get(cacheKey);
+        if (staleEntry?.drainControl) {
+          staleEntry.drainControl.pause();
+          if (staleEntry.sessionId) detachDrainQuietly(staleEntry.sessionId, true);
+        }
         const termToSuspend =
           staleEntry?.term ?? (currentKeyRef.current === cacheKey ? currentTermRef.current : null);
         if (termToSuspend) suspendWebglRenderer(termToSuspend);

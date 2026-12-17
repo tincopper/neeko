@@ -69,13 +69,30 @@ impl FileAddress {
     }
 }
 
+/// 项目内文本可编辑上限（与前端 `MAX_EDITABLE_FILE_BYTES` / 只读占位阈值同源）。
+///
+/// 红线 4：`read_file_content` 的 JSON 响应必须 ≤ 2MB；超过该上限的文件只返回
+/// 元数据（size / is_binary）+ 空 content，由前端走只读占位视图。
+pub const MAX_EDITABLE_FILE_BYTES: u64 = 512 * 1024;
+
+/// 超过 `max_bytes` 上限时的行为。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OversizePolicy {
+    /// 报 `AppError::File`（外部/受信/预读等拒绝通道的既有语义）。
+    Reject,
+    /// 不报错：返回真实 `size` 与二进制检测结果、`content` 置空（前端只读占位消费）。
+    EmptyContent,
+}
+
 /// 文本读取请求。
 #[derive(Clone)]
 pub struct FileReadRequest {
     /// 去哪儿读（环境 + 基准 + 路径）。
     pub address: FileAddress,
-    /// 大小上限（字节）；超限报 `AppError::File`。None = 不限。
+    /// 大小上限（字节）。None = 不限。
     pub max_bytes: Option<u64>,
+    /// 超出 `max_bytes` 时的行为。
+    pub oversize: OversizePolicy,
     /// 二进制检测：命中 NUL 字节时返回空 content（不向调用方泄二进制乱码）。
     pub detect_binary: bool,
 }
@@ -91,6 +108,7 @@ pub async fn read_file(
             let FileReadRequest {
                 address,
                 max_bytes,
+                oversize,
                 detect_binary,
                 ..
             } = req;
@@ -100,6 +118,7 @@ pub async fn read_file(
                     &address.base,
                     &address.path,
                     max_bytes,
+                    oversize,
                     detect_binary,
                 )
             })
@@ -110,12 +129,31 @@ pub async fn read_file(
     }
 }
 
+/// 超限决策（Local / WSL / Remote 共用)：返回是否应走空 content；`Reject` 时报错。
+/// 大小恰等于上限不算超限。
+fn oversize_exceeds(
+    size: u64,
+    max_bytes: Option<u64>,
+    policy: OversizePolicy,
+) -> Result<bool, AppError> {
+    match max_bytes {
+        Some(cap) if size > cap => match policy {
+            OversizePolicy::Reject => Err(AppError::File(format!(
+                "File size {size} exceeds the {cap} byte limit"
+            ))),
+            OversizePolicy::EmptyContent => Ok(true),
+        },
+        _ => Ok(false),
+    }
+}
+
 /// Local 通道阻塞实现（仅由 `spawn_blocking` 调用）。
 fn read_file_local_blocking(
     scope: &FileAccessScope,
     base: &str,
     path: &str,
     max_bytes: Option<u64>,
+    oversize: OversizePolicy,
     detect_binary: bool,
 ) -> Result<FileContent, AppError> {
     let canonical = canonical_in_scope(scope, base, path)?;
@@ -123,16 +161,11 @@ fn read_file_local_blocking(
     let size = std::fs::metadata(&canonical)
         .map_err(|e| AppError::File(format!("Failed to read metadata: {}", e)))?
         .len();
-    if let Some(cap) = max_bytes {
-        if size > cap {
-            return Err(AppError::File(format!(
-                "File size {size} exceeds the {cap} byte limit"
-            )));
-        }
-    }
+    // 红线 4：超限文件不读全文；仍做首 8KB 二进制探测以保留图片/二进制兜底分支。
+    let oversized = oversize_exceeds(size, max_bytes, oversize)?;
 
     let is_binary = detect_binary && is_binary_file(&canonical)?;
-    let content = if is_binary {
+    let content = if is_binary || oversized {
         String::new()
     } else {
         std::fs::read_to_string(&canonical)
@@ -164,13 +197,7 @@ async fn read_file_shell(
         .ok()
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(0);
-    if let Some(cap) = req.max_bytes {
-        if size > cap {
-            return Err(AppError::File(format!(
-                "File size {size} exceeds the {cap} byte limit"
-            )));
-        }
-    }
+    let oversized = oversize_exceeds(size, req.max_bytes, req.oversize)?;
 
     let is_binary = if req.detect_binary {
         // 二进制判定在字节层完成：不再用 `head | grep '\\x00'` 管道。
@@ -187,7 +214,7 @@ async fn read_file_shell(
         false
     };
 
-    let content = if is_binary {
+    let content = if is_binary || oversized {
         String::new()
     } else {
         run(&req.address.target, "cat", &[&full_str])
@@ -336,6 +363,21 @@ mod tests {
         FileReadRequest {
             address: FileAddress::absolute(local_target(), path.to_string_lossy()),
             max_bytes,
+            oversize: OversizePolicy::Reject,
+            detect_binary,
+        }
+    }
+
+    fn req_oversize(
+        path: &Path,
+        max_bytes: Option<u64>,
+        oversize: OversizePolicy,
+        detect_binary: bool,
+    ) -> FileReadRequest {
+        FileReadRequest {
+            address: FileAddress::absolute(local_target(), path.to_string_lossy()),
+            max_bytes,
+            oversize,
             detect_binary,
         }
     }
@@ -427,6 +469,53 @@ mod tests {
         assert!(matches!(err, AppError::File(ref m) if m.contains("exceeds")));
     }
 
+    #[test]
+    fn oversize_exceeds_decision_matrix() {
+        // 无上限恒不触发；恰等于上限不算超限（与可编辑判定 `<=` 对齐）。
+        assert!(!oversize_exceeds(11, None, OversizePolicy::Reject).unwrap());
+        assert!(!oversize_exceeds(10, Some(10), OversizePolicy::Reject).unwrap());
+        assert!(matches!(
+            oversize_exceeds(11, Some(10), OversizePolicy::Reject),
+            Err(AppError::File(ref m)) if m.contains("exceeds")
+        ));
+        assert!(oversize_exceeds(11, Some(10), OversizePolicy::EmptyContent).unwrap());
+        assert!(!oversize_exceeds(11, None, OversizePolicy::EmptyContent).unwrap());
+    }
+
+    #[tokio::test]
+    async fn oversize_empty_content_returns_metadata_without_content() {
+        let fx = fixture();
+        let text_path = fx.root.join("big.txt");
+        fs::write(&text_path, vec![b'a'; 64]).unwrap();
+        let out = read_file(
+            FileAccessScope::Trusted,
+            req_oversize(&text_path, Some(16), OversizePolicy::EmptyContent, true),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.content, "");
+        assert_eq!(out.size, 64);
+        assert!(!out.is_binary);
+    }
+
+    #[tokio::test]
+    async fn oversize_empty_content_still_detects_binary() {
+        let fx = fixture();
+        let bin_path = fx.root.join("big.bin");
+        let mut bytes = vec![0u8, 1, 2];
+        bytes.extend(vec![b'x'; 64]);
+        fs::write(&bin_path, bytes).unwrap();
+        let out = read_file(
+            FileAccessScope::Trusted,
+            req_oversize(&bin_path, Some(16), OversizePolicy::EmptyContent, true),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.content, "");
+        assert!(out.is_binary);
+        assert_eq!(out.size, 67);
+    }
+
     #[tokio::test]
     async fn detect_binary_returns_empty_content_for_binary_file() {
         let fx = fixture();
@@ -477,6 +566,7 @@ mod tests {
             FileReadRequest {
                 address: FileAddress::new(local_target(), fx.root.to_string_lossy(), "inner.rs"),
                 max_bytes: None,
+                oversize: OversizePolicy::Reject,
                 detect_binary: false,
             },
         )

@@ -40,6 +40,9 @@ interface CacheEntry {
    * 队长 —— 而界面上看不出因果。
    */
   attached?: boolean;
+  /** T6：隐藏 tab 暂停 drain / 切回恢复。 */
+  drainControl?: { pause: () => void; resume: () => void } | null;
+  writePipeline?: import('./terminalWritePipeline').TerminalWritePipeline | null;
 }
 export interface CacheBackendOptions {
   /** Close a terminal session */

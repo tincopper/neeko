@@ -85,6 +85,7 @@ import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createProject } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
+import { __resetTerminalDrainMultiplexForTest } from '../../api/terminalDrainMultiplex';
 import TerminalViewBase from '../../components/TerminalViewBase';
 
 const invokeMock = vi.mocked(invoke);
@@ -180,13 +181,14 @@ function createSessionCalls(): unknown[][] {
 }
 
 beforeEach(() => {
+  __resetTerminalDrainMultiplexForTest();
   terminalCache.clear();
   xtermMocks.written.length = 0;
   invokeMock.mockReset();
   invokeMock.mockImplementation((cmd: string) => {
     switch (cmd) {
       // long-poll 挂起式 drain：等价于后端「暂无数据」，挂住直到 dispose。
-      case 'terminal_drain_wait':
+      case 'terminal_drain_wait_multi':
         return new Promise<ArrayBuffer>(() => {});
       case 'terminal_drain':
         return Promise.resolve(new ArrayBuffer(0));
@@ -222,8 +224,8 @@ describe('接回既有会话（attachSessionId）', () => {
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
-        'terminal_drain_wait',
-        expect.objectContaining({ sessionId: TAKEN_OVER_SESSION }),
+        'terminal_drain_wait_multi',
+        expect.objectContaining({ sessionIds: [TAKEN_OVER_SESSION] }),
       );
     });
 
@@ -241,7 +243,7 @@ describe('接回既有会话（attachSessionId）', () => {
       switch (cmd) {
         case 'detach_terminal_session':
           return Promise.resolve(false);
-        case 'terminal_drain_wait':
+        case 'terminal_drain_wait_multi':
           return new Promise<ArrayBuffer>(() => {});
         case 'terminal_drain':
           return Promise.resolve(new ArrayBuffer(0));
@@ -281,8 +283,8 @@ describe('接回既有会话（attachSessionId）', () => {
     });
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
-        'terminal_drain_wait',
-        expect.objectContaining({ sessionId: FRESH_SESSION }),
+        'terminal_drain_wait_multi',
+        expect.objectContaining({ sessionIds: [FRESH_SESSION] }),
       );
     });
   });
@@ -294,8 +296,8 @@ describe('接回既有会话（attachSessionId）', () => {
 
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith(
-        'terminal_drain_wait',
-        expect.objectContaining({ sessionId: TAKEN_OVER_SESSION }),
+        'terminal_drain_wait_multi',
+        expect.objectContaining({ sessionIds: [TAKEN_OVER_SESSION] }),
       );
     });
 

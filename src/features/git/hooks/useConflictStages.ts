@@ -1,12 +1,10 @@
-import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useState } from 'react';
 
-import { GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';
 import { useFileChangedEvent } from '@/shared/hooks/useFileChangedEvent';
 import { useGitRefresh } from '@/shared/hooks/useGitRefresh';
-import type { ConflictStages, FileChangedEvent, GitStatusSnapshot } from '@/shared/types';
+import type { ConflictStages, FileChangedEvent } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
-import { safeUnlisten } from '@/shared/utils/safeUnlisten';
+import { subscribeGitStatusSnapshot } from '@/shared/utils/gitStatusSnapshotBus';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 interface UseConflictStagesParams {
@@ -78,19 +76,9 @@ export function useConflictStages({ commands, workspace, filePath }: UseConflict
   // 仓库状态事件（路径无关）→ 重拉（写后 unmerged 收敛主要靠这条）
   useEffect(() => {
     if (!projectId) return;
-    let cancelled = false;
-    let unlisten: (() => void) | undefined;
-    void listen<GitStatusSnapshot>(GIT_STATUS_SNAPSHOT_EVENT, (event) => {
-      if (cancelled) return;
-      if (event.payload.project_id === projectId) setRefreshTick((t) => t + 1);
-    }).then((un) => {
-      if (cancelled) safeUnlisten(un)();
-      else unlisten = safeUnlisten(un);
+    return subscribeGitStatusSnapshot((snap) => {
+      if (snap.project_id === projectId) setRefreshTick((t) => t + 1);
     });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
   }, [projectId]);
 
   // Git 面板刷新按钮 → 重拉

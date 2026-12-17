@@ -3,6 +3,8 @@ import type { Terminal } from '@xterm/xterm';
 
 import type { TerminalInputController } from '@/shared/utils/terminalInput';
 
+import type { TerminalWritePipeline } from '../components/terminalWritePipeline';
+
 export interface CacheEntry {
   term: Terminal;
   fitAddon: FitAddon;
@@ -18,6 +20,10 @@ export interface CacheEntry {
    * 关掉队长终端 tab 就会 `kill` 掉整个团队的队长，而在界面上看不出是谁干的。
    */
   attached?: boolean;
+  /** T6：隐藏 tab 暂停 drain / 切回恢复（挂到 entry 上供复用路径访问）。 */
+  drainControl?: { pause: () => void; resume: () => void } | null;
+  /** T6：终端写入流水线（跨 tab 复用存活；cleanup 只清 stall 定时器）。 */
+  writePipeline?: TerminalWritePipeline | null;
 }
 
 export interface TerminalStrategy {

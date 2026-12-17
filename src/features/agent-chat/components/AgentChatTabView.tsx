@@ -202,7 +202,12 @@ export default function AgentChatTabView({
             onRestore={(meta) => void restoreConversation(meta)}
           />
 
-          <MessageList messages={messages} onOpenFile={openAgentFile} scrollRef={chatScrollRef} />
+          <MessageList
+            messages={messages}
+            onOpenFile={openAgentFile}
+            scrollRef={chatScrollRef}
+            streaming={streaming}
+          />
 
           {streaming && (
             <WorkingIndicator durationMs={working.durationMs} activeTool={working.activeTool} />

@@ -51,14 +51,14 @@
 
   /* Agent dropdown toggle — refined */
   .agent-dropdown-toggle {
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   }
   .agent-dropdown-toggle:hover {
     color: var(--accent-blue) !important;
     background: rgba(var(--accent-blue-rgb), 0.08) !important;
   }
   .agent-inline-dropdown-toggle {
-    transition: all 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
   }
   .agent-inline-dropdown-toggle:hover {
     color: var(--accent-blue) !important;
@@ -66,7 +66,7 @@
   }
 
   /* Agent bar button */
-  .agent-bar-btn { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; background: transparent; color: var(--text-secondary); border: none; cursor: pointer; transition: all 0.15s; }
+  .agent-bar-btn { display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 6px; background: transparent; color: var(--text-secondary); border: none; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s; }
   .agent-bar-btn:hover:not(.not-installed) { background: var(--bg-hover); color: var(--text-primary); }
   /* accent 实底上的文字 → --text-on-accent（accent 底上的前景色）。
      原用 --text-primary：dark 1.37 / one-dark-pro 1.11 —— 几乎同色。 */
@@ -141,7 +141,7 @@
 
   /* ── Work Rows ── */
   .work-rows { display:flex; flex-direction:column; gap:2px; margin:4px 0; }
-  .work-row { display:flex; align-items:center; gap:8px; padding:5px 10px; border-radius:var(--radius-apple-xs); font-size:12.5px; color:var(--text-secondary); border:1px solid transparent; transition:all 0.15s; }
+  .work-row { display:flex; align-items:center; gap:8px; padding:5px 10px; border-radius:var(--radius-apple-xs); font-size:12.5px; color:var(--text-secondary); border:1px solid transparent; transition: background-color 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s; }
   .work-row .w-icon { width:16px; height:16px; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-size:11px; }
   .work-row .w-text { flex:1; min-width:0; font-family:var(--font-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .work-row .w-meta { font-size:11px; color:var(--text-muted); }
@@ -204,7 +204,7 @@
   .msg:hover .msg-timestamp { opacity:1; }
 
   /* ── Tool Group Summary ── */
-  .tool-group { margin:2px 0; border:1px solid transparent; border-radius:var(--radius-apple-xs); transition:all 0.15s; }
+  .tool-group { margin:2px 0; border:1px solid transparent; border-radius:var(--radius-apple-xs); transition: background-color 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s; }
   .tool-group-header { display:flex; align-items:center; gap:8px; width:100%; padding:5px 10px; background:none; border:none; font-size:12px; color:var(--text-muted); cursor:pointer; text-align:left; }
   .tool-group-header:hover { color:var(--text-secondary); }
   .tool-group-header .chevron { font-size:10px; transition:transform 0.15s; }
@@ -238,7 +238,7 @@
 
   /* ── Work Rows ── */
   .work-rows { display:flex; flex-direction:column; gap:2px; margin:4px 0; }
-  .work-row { display:flex; align-items:center; gap:8px; padding:5px 10px; border-radius:var(--radius-apple-xs); font-size:12.5px; color:var(--text-secondary); border:1px solid transparent; transition:all 0.15s; }
+  .work-row { display:flex; align-items:center; gap:8px; padding:5px 10px; border-radius:var(--radius-apple-xs); font-size:12.5px; color:var(--text-secondary); border:1px solid transparent; transition: background-color 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s; }
   .work-row .w-icon { width:16px; height:16px; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-size:11px; }
   .work-row .w-text { flex:1; min-width:0; font-family:var(--font-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .work-row .w-meta { font-size:11px; color:var(--text-muted); }
@@ -301,7 +301,7 @@
   .msg:hover .msg-timestamp { opacity:1; }
 
   /* ── Tool Group Summary ── */
-  .tool-group { margin:2px 0; border:1px solid transparent; border-radius:var(--radius-apple-xs); transition:all 0.15s; }
+  .tool-group { margin:2px 0; border:1px solid transparent; border-radius:var(--radius-apple-xs); transition: background-color 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s; }
   .tool-group-header { display:flex; align-items:center; gap:8px; width:100%; padding:5px 10px; background:none; border:none; font-size:12px; color:var(--text-muted); cursor:pointer; text-align:left; }
   .tool-group-header:hover { color:var(--text-secondary); }
   .tool-group-header .chevron { font-size:10px; transition:transform 0.15s; }

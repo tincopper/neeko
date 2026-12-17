@@ -10,6 +10,11 @@ interface MessageContentProps {
   text: string;
   /** 本话轮已展示过的工具输出。正文代码块若与任一输出重复则不重复渲染。 */
   toolOutputs?: string[];
+  /**
+   * 流式输出中（T7 R3）：走轻量纯文本分支，跳过 ReactMarkdown + rehypeHighlight 的
+   * 逐帧全量重解析/高亮；回合结束后恢复完整 markdown 渲染。
+   */
+  streaming?: boolean;
 }
 
 /**
@@ -70,8 +75,15 @@ function nodeToText(node: ReactNode): string {
  * - `img` 交给 `MarkdownImage`：未接管时 react-markdown 会把 src 原样输出，
  *   相对/绝对路径在 webview 里恒 404（本组件历史上的实际表现）。
  */
-function MessageContent({ text, toolOutputs }: MessageContentProps) {
+function MessageContent({ text, toolOutputs, streaming = false }: MessageContentProps) {
   if (!text) return null;
+  if (streaming) {
+    return (
+      <div className="rich">
+        <div className="whitespace-pre-wrap break-words">{text}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="rich">

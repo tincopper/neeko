@@ -95,7 +95,7 @@ export function useTerminalStrategy(options: UseTerminalStrategyOptions): Termin
         agentDelayMs: 0,
         fontSize: config.terminalFontSize,
         fontFamily: config.monoFontFamily ?? config.fontFamily ?? '',
-        gpuAccel: config.terminalGpuAcceleration ?? false,
+        gpuAccel: config.terminalGpuAcceleration ?? true,
         outputFilter: (bytes: Uint8Array): Uint8Array => {
           const arr: number[] = [];
           for (const b of bytes) if (b !== 0x7f) arr.push(b);
@@ -137,7 +137,7 @@ export function useTerminalStrategy(options: UseTerminalStrategyOptions): Termin
         agentDelayMs: 500,
         fontSize: config.terminalFontSize,
         fontFamily: config.monoFontFamily ?? config.fontFamily ?? '',
-        gpuAccel: config.terminalGpuAcceleration ?? false,
+        gpuAccel: config.terminalGpuAcceleration ?? true,
         onSessionReady: () => {},
         setupFileLinks: (term) => {
           if (projectPath) {
@@ -175,7 +175,7 @@ export function useTerminalStrategy(options: UseTerminalStrategyOptions): Termin
       agentDelayMs: 800,
       fontSize: config.terminalFontSize,
       fontFamily: config.monoFontFamily ?? config.fontFamily ?? '',
-      gpuAccel: config.terminalGpuAcceleration ?? false,
+      gpuAccel: config.terminalGpuAcceleration ?? true,
       onSessionReady: remoteConfig.onSessionReady
         ? () => remoteConfig.onSessionReady!(activeProject.id)
         : undefined,

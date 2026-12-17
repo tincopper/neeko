@@ -399,6 +399,14 @@ impl RemoteTerminalManager {
         crate::common::terminal::drain::take_drain(&self.drains, session_id)
     }
 
+    /// 取会话 drain 的共享句柄（多路复用 long-poll 集合构建用）。
+    pub(crate) fn drain_handle(
+        &self,
+        session_id: &str,
+    ) -> Option<std::sync::Arc<crate::common::terminal::drain::SessionDrain>> {
+        crate::common::terminal::drain::get_drain(&self.drains, session_id)
+    }
+
     /// 切换该会话的分离态（后台运行 / 接回界面）。
     #[must_use]
     pub fn set_drain_detached(&self, session_id: &str, detached: bool) -> bool {

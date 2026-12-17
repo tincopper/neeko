@@ -14,6 +14,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 
+import { createRafThrottle } from '@/shared/utils/rafThrottle';
+
 /** 轴向：`vertical` = 拖上沿改高度（clientY 反向）；`horizontal` = 拖左沿改宽度。 */
 type DragAxis = 'vertical' | 'horizontal';
 
@@ -78,17 +80,19 @@ export function useDragResize(spec: DragResizeSpec): DragResize {
       let latest = size;
       const limit = () => (typeof max === 'function' ? max() : max);
 
+      const applySize = createRafThrottle<number>((next) => setSize(next));
       const onMove = (ev: MouseEvent) => {
         const rawDelta = axis === 'vertical' ? startPos - ev.clientY : ev.clientX - startPos;
         const delta = invert ? -rawDelta : rawDelta;
         latest = Math.min(limit(), Math.max(min, size + delta));
-        setSize(latest);
+        applySize.schedule(latest);
       };
       const onUp = () => {
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
+        applySize.flush();
         setDragging(false);
         writeStored(storageKey, latest);
       };

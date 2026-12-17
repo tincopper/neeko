@@ -18,6 +18,8 @@ interface MessageListProps {
   onOpenFile?: (filePath: string) => void;
   /** 滚动容器引用（.wa-chat）—— 供虚拟窗口计算（当前消息量级直接渲染）。 */
   scrollRef?: RefObject<HTMLDivElement | null>;
+  /** 当前是否处于流式输出（T7 R3）：最后一条 assistant 消息正文走轻量渲染。 */
+  streaming?: boolean;
 }
 
 /** 推理块 —— `<details>` 折叠：summary 展示 "Thinking + 首段预览"，展开看全文。 */
@@ -39,13 +41,14 @@ function ReasoningBlock({ block }: { block: Extract<ContentBlock, { kind: 'reaso
 function renderBlock(
   item: RenderItem,
   onOpenFile: ((filePath: string) => void) | undefined,
+  streaming = false,
 ): React.ReactNode {
   if (Array.isArray(item)) {
     return <WorkRows tools={item} onOpenFile={onOpenFile} />;
   }
   switch (item.kind) {
     case 'text':
-      return <MessageContent text={item.text} />;
+      return <MessageContent text={item.text} streaming={streaming} />;
     case 'reasoning':
       return <ReasoningBlock block={item} />;
     case 'tool':
@@ -126,7 +129,12 @@ function MessageFooter({ ts, text }: { ts?: string; text: string }) {
  * - reasoning 用 `<details>` 折叠（默认收起，summary 无 emoji）；
  * - text 走 MessageContent 轻量 markdown；todos/diff/worked 各归其卡。
  */
-export default function MessageList({ messages, onOpenFile, scrollRef }: MessageListProps) {
+export default function MessageList({
+  messages,
+  onOpenFile,
+  scrollRef,
+  streaming = false,
+}: MessageListProps) {
   void scrollRef;
   return (
     <div className="msg-list" data-testid="message-list">
@@ -159,13 +167,14 @@ export default function MessageList({ messages, onOpenFile, scrollRef }: Message
 
         // 助手消息：块序列（工具合并分组）+ 底部（时间 + 复制）
         const items = mergeAdjacentToolBlocks(m.blocks);
+        const isStreamingMessage = streaming && m.id === messages[messages.length - 1]?.id;
         return (
           <div className="msg assistant" key={m.id} data-testid="msg-assistant">
             <div className="msg-body">
               <div className="rich">
                 {items.map((item, i) => (
                   <div className="msg-block" key={i}>
-                    {renderBlock(item, onOpenFile)}
+                    {renderBlock(item, onOpenFile, isStreamingMessage)}
                   </div>
                 ))}
               </div>

@@ -7,6 +7,7 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types';
 import { invoke } from '@/testing/tauriCore';
 
+import { __resetTerminalDrainMultiplexForTest } from '../../api/terminalDrainMultiplex';
 import type { CacheEntry, TerminalStrategy } from '../../strategies/types';
 import TerminalViewBase from '../TerminalViewBase';
 
@@ -104,20 +105,33 @@ function makeStrategy(cache: Map<string, CacheEntry>): TerminalStrategy {
  * （TUI 就绪的可观测近似）。没有这段 banner 就等于 TUI 从未启动 —— 投递只会发生在
  * 20s 超时兜底之后，本文件的 2s 断言会失败。
  */
+function encodeDrainFrame(sessionId: string, payload: Uint8Array): ArrayBuffer {
+  const id = new TextEncoder().encode(sessionId);
+  const out = new Uint8Array(4 + id.length + 4 + payload.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, id.length, true);
+  out.set(id, 4);
+  view.setUint32(4 + id.length, payload.length, true);
+  out.set(payload, 8 + id.length);
+  return out.buffer;
+}
+
 function mockBackend(): void {
   let sentBanner = false;
-  const banner = new TextEncoder().encode('pi banner').buffer;
-  invokeMock.mockImplementation((cmd: string) => {
+  const banner = new TextEncoder().encode('pi banner');
+  invokeMock.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
     switch (cmd) {
-      case 'terminal_drain_wait':
-      case 'terminal_drain':
+      case 'terminal_drain_wait_multi': {
         if (!sentBanner) {
           sentBanner = true;
-          return new Promise<ArrayBuffer>((resolve) => setTimeout(() => resolve(banner), 20));
+          const ids = (args?.sessionIds as string[] | undefined) ?? [FRESH_ID];
+          const frame = encodeDrainFrame(ids[0] ?? FRESH_ID, banner);
+          return new Promise<ArrayBuffer>((resolve) => setTimeout(() => resolve(frame), 20));
         }
-        return cmd === 'terminal_drain'
-          ? Promise.resolve(new ArrayBuffer(0))
-          : new Promise<ArrayBuffer>(() => {});
+        return new Promise<ArrayBuffer>(() => {});
+      }
+      case 'terminal_drain':
+        return Promise.resolve(new ArrayBuffer(0));
       default:
         return Promise.resolve(undefined);
     }
@@ -133,6 +147,7 @@ function terminalInputWrites(): string[] {
 }
 
 beforeEach(() => {
+  __resetTerminalDrainMultiplexForTest();
   emitMock.mockClear();
   invokeMock.mockReset();
   mockBackend();

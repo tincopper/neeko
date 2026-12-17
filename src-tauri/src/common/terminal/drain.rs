@@ -30,6 +30,22 @@ pub(crate) const DRAIN_BUFFER_CAPACITY: usize = 512 * 1024;
 /// 永远接收、丢**最旧**的字节，只留尾部 —— 重新接回来时至少能看到最近的输出。
 pub(crate) const DETACHED_TAIL_CAPACITY: usize = 256 * 1024;
 
+/// 多路复用 long-poll 的全局唤醒源（T8）：任何会话 push / close 都唤醒等待者，
+/// 等待者自行扫描请求集合里的各个 drain。`notify_one` 存 permit 闭合「扫描后、
+/// await 前」的丢唤醒窗口（单前端消费者场景）。
+pub(crate) static MULTIPLEX_NOTIFY: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// 前端请求集变更（新增/恢复会话、解除背压）触发的 wake 代数：与普通 push 唤醒区分，
+/// 让挂起的 `wait_drain_multi` 立即以空结果返回，前端据此用最新集合重启请求。
+static MULTIPLEX_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// 唤醒多路复用等待者：notify_waiters 覆盖当前已注册 waiter，notify_one 存 permit 防
+/// 「扫描后、await 前」的竞态；多 waiter（测试并行）也不会互相吞唤醒。
+fn wake_multiplex() {
+    MULTIPLEX_NOTIFY.notify_waiters();
+    MULTIPLEX_NOTIFY.notify_one();
+}
+
 #[derive(Default)]
 pub(crate) struct DrainBuffer {
     data: Vec<u8>,
@@ -132,6 +148,7 @@ impl SessionDrain {
         // Best-effort 唤醒挂起的 long-poll waiter；未注册 waiter 的竞态由
         // `wait_drain` 下一轮 `is_closed` 检查兜底。
         self.notify.notify_waiters();
+        wake_multiplex();
     }
 
     #[must_use]
@@ -162,6 +179,9 @@ impl SessionDrain {
         // Accepted or not, bytes may now be pending; ensure one wake in flight.
         if !self.wake_in_flight.swap(true, Ordering::AcqRel) {
             wake();
+        }
+        if accepted {
+            wake_multiplex();
         }
         accepted
     }
@@ -261,6 +281,90 @@ pub(crate) async fn wait_drain(
 ) -> Option<Vec<u8>> {
     let drain = get_drain(map, session_id)?;
     drain.wait_drain(timeout).await
+}
+
+/// 多路复用 long-poll 的结果（T8）：本次取到的各会话数据 + 已关闭/消失的会话。
+pub(crate) struct MultiDrainWait {
+    pub chunks: Vec<(String, Vec<u8>)>,
+    pub closed: Vec<String>,
+}
+
+/// 多路复用 long-poll：等待请求集合里任一 drain 有数据 / 关闭 / 超时。
+/// 返回的 `chunks` 为各自 `take_and_rearm` 取走的全部积压；`closed` 为已关闭的会话。
+pub(crate) async fn wait_drain_multi(
+    drains: &[(String, Arc<SessionDrain>)],
+    timeout: Duration,
+) -> MultiDrainWait {
+    use std::sync::atomic::Ordering;
+    let deadline = tokio::time::Instant::now() + timeout;
+    let start_epoch = MULTIPLEX_EPOCH.load(Ordering::Acquire);
+    loop {
+        // 先注册 notified 再扫描：即便 push 发生在扫描期间，permit（notify_one）也保证不漏醒。
+        let notified = MULTIPLEX_NOTIFY.notified();
+        tokio::pin!(notified);
+        let mut chunks = Vec::new();
+        let mut closed = Vec::new();
+        for (id, drain) in drains {
+            if drain.is_closed() {
+                closed.push(id.clone());
+                continue;
+            }
+            let data = drain.take_and_rearm(|| {});
+            if !data.is_empty() {
+                chunks.push((id.clone(), data));
+            }
+        }
+        if !chunks.is_empty() || !closed.is_empty() {
+            return MultiDrainWait { chunks, closed };
+        }
+        // 前端显式 wake（请求集变更）：立即返回空，让前端用最新集合重启。
+        if MULTIPLEX_EPOCH.load(Ordering::Acquire) != start_epoch {
+            return MultiDrainWait { chunks, closed };
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return MultiDrainWait { chunks, closed };
+        }
+        if tokio::time::timeout(remaining, notified).await.is_err() {
+            return MultiDrainWait { chunks, closed };
+        }
+    }
+}
+
+/// 二进制多路帧编码（T8）：每条 `[u32 id_len][id utf8][u32 data_len][data]`（小端）；
+/// `data_len == u32::MAX` 表示该会话已关闭（无 data）。纯字节零 JSON/base64。
+pub(crate) fn encode_multi_drain_frames(result: &MultiDrainWait) -> Vec<u8> {
+    const CLOSED_SENTINEL: u32 = u32::MAX;
+    let mut out = Vec::new();
+    for (id, data) in &result.chunks {
+        let id_bytes = id.as_bytes();
+        let (Ok(id_len), Ok(data_len)) = (u32::try_from(id_bytes.len()), u32::try_from(data.len()))
+        else {
+            log::warn!("terminal drain frame drop: id/data length overflow");
+            continue;
+        };
+        out.extend(id_len.to_le_bytes());
+        out.extend(id_bytes);
+        out.extend(data_len.to_le_bytes());
+        out.extend(data);
+    }
+    for id in &result.closed {
+        let id_bytes = id.as_bytes();
+        let Ok(id_len) = u32::try_from(id_bytes.len()) else {
+            log::warn!("terminal drain closed frame drop: id length overflow");
+            continue;
+        };
+        out.extend(id_len.to_le_bytes());
+        out.extend(id_bytes);
+        out.extend(CLOSED_SENTINEL.to_le_bytes());
+    }
+    out
+}
+
+/// 唤醒挂起的多路复用 long-poll（前端新增/恢复会话时调用以立即刷新请求集）。
+pub(crate) fn notify_multiplex() {
+    MULTIPLEX_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    wake_multiplex();
 }
 
 /// 查表取共享 drain（`take_drain`/`wait_drain`/泵分发的共用查表口）。
@@ -628,6 +732,94 @@ mod tests {
         assert_eq!(
             take_drain(&map, "p1").expect("poisoned take must continue"),
             b"kept"
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_drain_multi_returns_chunk_from_any_session() {
+        use std::time::Duration;
+        let a = Arc::new(SessionDrain::default());
+        let b = Arc::new(SessionDrain::default());
+        let drains = vec![
+            ("a".to_string(), Arc::clone(&a)),
+            ("b".to_string(), Arc::clone(&b)),
+        ];
+        let waiter =
+            tokio::spawn(
+                async move { wait_drain_multi(&drains, Duration::from_millis(500)).await },
+            );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        b.push(b"hello", || {});
+        let result = waiter.await.expect("waiter panicked");
+        assert_eq!(result.chunks.len(), 1);
+        assert_eq!(result.chunks[0].0, "b");
+        assert_eq!(result.chunks[0].1, b"hello");
+        assert!(result.closed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn wait_drain_multi_reports_closed_and_times_out_empty() {
+        use std::time::Duration;
+        let open = Arc::new(SessionDrain::default());
+        let closed = Arc::new(SessionDrain::default());
+        closed.close();
+        let drains = vec![
+            ("open".to_string(), Arc::clone(&open)),
+            ("closed".to_string(), Arc::clone(&closed)),
+        ];
+        let result = wait_drain_multi(&drains, Duration::from_millis(100)).await;
+        assert!(result.chunks.is_empty());
+        assert_eq!(result.closed, vec!["closed".to_string()]);
+
+        let only_open = vec![("open".to_string(), open)];
+        let timeout_result = wait_drain_multi(&only_open, Duration::from_millis(20)).await;
+        assert!(timeout_result.chunks.is_empty());
+        assert!(timeout_result.closed.is_empty());
+    }
+
+    #[test]
+    fn encode_multi_drain_frames_roundtrip_layout() {
+        let result = MultiDrainWait {
+            chunks: vec![("s1".to_string(), b"abc".to_vec())],
+            closed: vec!["gone".to_string()],
+        };
+        let bytes = encode_multi_drain_frames(&result);
+        let mut off = 0;
+        let read_u32 = |off: &mut usize| -> u32 {
+            let v = u32::from_le_bytes(bytes[*off..*off + 4].try_into().unwrap());
+            *off += 4;
+            v
+        };
+        let id_len = read_u32(&mut off) as usize;
+        assert_eq!(&bytes[off..off + id_len], b"s1");
+        off += id_len;
+        let data_len = read_u32(&mut off) as usize;
+        assert_eq!(&bytes[off..off + data_len], b"abc");
+        off += data_len;
+        let id_len2 = read_u32(&mut off) as usize;
+        assert_eq!(&bytes[off..off + id_len2], b"gone");
+        off += id_len2;
+        assert_eq!(read_u32(&mut off), u32::MAX);
+        assert_eq!(off, bytes.len());
+    }
+
+    #[tokio::test]
+    async fn wait_drain_multi_returns_early_on_frontend_wake() {
+        use std::time::{Duration, Instant};
+        let drain = Arc::new(SessionDrain::default());
+        let drains = vec![("s1".to_string(), drain)];
+        let waiter = tokio::spawn(async move {
+            let start = Instant::now();
+            let result = wait_drain_multi(&drains, Duration::from_secs(5)).await;
+            (result, start.elapsed())
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        notify_multiplex();
+        let (result, elapsed) = waiter.await.expect("waiter panicked");
+        assert!(result.chunks.is_empty());
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "wake must return promptly: {elapsed:?}"
         );
     }
 }

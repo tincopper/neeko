@@ -45,7 +45,8 @@ export const DEFAULT_CONFIG: AppConfig = {
   agentSelectorCompactMode: false,
   hiddenAgentIds: [],
   shortcuts: {},
-  terminalGpuAcceleration: false,
+  // T7：默认开启 GPU（WebGL 探测失败时 applyRenderer 自动回退 Canvas）；用户显式关闭仍尊重。
+  terminalGpuAcceleration: true,
   enablePiThemeSync: false,
   enableOpenCodeThemeSync: false,
   enableDevTools: false,

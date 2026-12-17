@@ -60,12 +60,23 @@
    * 五个状态仍可区分。呼吸环额外表达「进程还活着」，不用颜色变化表达，否则
    * 与 `failed` 的红色在同一维度上打架。
    * 服务两个域（tab 前导点 + 侧栏会话行/单元角标），故属 `motion/` 而非某个 components 域。 */
-  @keyframes live-dot-pulse {
-    0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-green) 55%, transparent); }
-    70%  { box-shadow: 0 0 0 5px transparent; }
-    100% { box-shadow: 0 0 0 0 transparent; }
+  /* 呼吸环改为伪元素 + transform/opacity（合成属性动画，零主线程重绘）。
+   * 旧实现动画 box-shadow 每帧触发 Style/Paint（审计 B1）；类名保留给 SessionStatusIcon。 */
+  @keyframes live-dot-ring {
+    0%   { opacity: 0.55; transform: scale(1); }
+    70%  { opacity: 0; transform: scale(2.4); }
+    100% { opacity: 0; transform: scale(2.4); }
   }
-  .live-dot-running { animation: live-dot-pulse 1.9s ease-out infinite; }
+  .live-dot-running { position: relative; }
+  .live-dot-running::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border: 1.5px solid color-mix(in srgb, var(--accent-green) 55%, transparent);
+    border-radius: 9999px;
+    pointer-events: none;
+    animation: live-dot-ring 1.9s ease-out infinite;
+  }
 
   /* Debug 无头构建 / 启动期不确定进度条：滑块循环平移，表达「仍在进行」。 */
   @keyframes debug-build-slide {

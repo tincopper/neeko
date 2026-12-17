@@ -5,7 +5,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { loadFileLineChanges } from '@/features/git/api/fileLineChange';
-import { GIT_CHANGED_EVENT, GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';
+import { GIT_CHANGED_EVENT } from '@/shared/events';
 import { useFileChangedEvent } from '@/shared/hooks/useFileChangedEvent';
 import type {
   FileChangedEvent,
@@ -14,6 +14,7 @@ import type {
   GitStatusSnapshot,
 } from '@/shared/types';
 import { fileRefFromTabPath, pathsContainFile, relativeToRootOrNull } from '@/shared/utils/fileRef';
+import { subscribeGitStatusSnapshot } from '@/shared/utils/gitStatusSnapshotBus';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { ProjectId, WorkspaceSession, workspaceRootOf } from '@/shared/utils/workspaceRef';
 
@@ -216,8 +217,8 @@ export function useGitChangeEditor({
     };
     scheduleRefreshRef.current = scheduleRefresh;
 
-    const onSnapshot = (event: { payload: GitStatusSnapshot }) => {
-      if (event.payload.workspace_key !== workspaceKey) return;
+    const onSnapshot = (snapshot: GitStatusSnapshot) => {
+      if (snapshot.workspace_key !== workspaceKey) return;
       scheduleRefresh();
     };
     const onGitChanged = (event: { payload: GitChangedEvent }) => {
@@ -235,7 +236,7 @@ export function useGitChangeEditor({
       });
     };
 
-    track(listen<GitStatusSnapshot>(GIT_STATUS_SNAPSHOT_EVENT, onSnapshot));
+    unlisteners.push(subscribeGitStatusSnapshot(onSnapshot));
     track(listen<GitChangedEvent>(GIT_CHANGED_EVENT, onGitChanged));
 
     return () => {

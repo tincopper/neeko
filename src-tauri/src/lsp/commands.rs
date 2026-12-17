@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use tauri::State;
 
+use crate::common::runtime::run_blocking_result;
 use crate::lsp::symbol::UnifiedLocation;
 use crate::lsp::types::{enforce_response_bytes, LspSessionInfo};
 use crate::AppError;
@@ -219,15 +220,16 @@ pub fn lsp_get_server_info(
 
 #[tauri::command]
 /// Recent stderr log lines for a session (for Console View Logs).
-pub fn lsp_get_server_logs(
+///
+/// 快照构造（最多 500 条/字节预算）与锁竞争隔离到阻塞池；Console 面板 2s 轮询不再打主线程。
+pub async fn lsp_get_server_logs(
     project_path: String,
     language_id: String,
     limit: Option<usize>,
-    state: State<AppStateWrapper>,
+    state: State<'_, AppStateWrapper>,
 ) -> Result<Vec<crate::lsp::types::LspServerLogEntry>, AppError> {
-    state
-        .lsp_manager
-        .get_server_logs(&project_path, &language_id, limit)
+    let manager = Arc::clone(&state.lsp_manager);
+    run_blocking_result(move || manager.get_server_logs(&project_path, &language_id, limit)).await
 }
 
 #[tauri::command]
@@ -731,7 +733,8 @@ async fn preload_navigation_target(
                 target_uri.strip_prefix("file://").unwrap_or(&target_uri),
             ),
             // 预读内容随响应返回，512KB 对齐前端只读查看上限
-            max_bytes: Some(512 * 1024),
+            max_bytes: Some(crate::common::file::reader::MAX_EDITABLE_FILE_BYTES),
+            oversize: crate::common::file::reader::OversizePolicy::Reject,
             detect_binary: false,
         },
     )
@@ -796,6 +799,7 @@ async fn read_preauthorized_target(
         crate::common::file::reader::FileReadRequest {
             address: crate::common::file::reader::FileAddress::absolute(target, raw_path),
             max_bytes: Some(super::preauth::MAX_PREAUTH_READ_BYTES),
+            oversize: crate::common::file::reader::OversizePolicy::Reject,
             detect_binary: false,
         },
     )

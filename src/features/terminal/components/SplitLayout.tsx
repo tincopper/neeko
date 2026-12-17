@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { useSplitLayout } from '@/shared/hooks';
 import type { PaneDirection, PaneId, PaneNode, SplitPathStep } from '@/shared/types';
+import { createRafThrottle } from '@/shared/utils/rafThrottle';
 
 export interface SplitStateInfo {
   paneCount: number;
@@ -87,16 +88,18 @@ function SplitLayout({
       e.stopPropagation();
       if (!container) return;
 
+      const applyRatio = createRafThrottle<number>((ratio) => setRatio(path, ratio));
       const onMouseMove = (ev: MouseEvent) => {
         const rect = container.getBoundingClientRect();
         const ratio =
           direction === 'horizontal'
             ? (ev.clientX - rect.left) / rect.width
             : (ev.clientY - rect.top) / rect.height;
-        setRatio(path, ratio);
+        applyRatio.schedule(ratio);
       };
 
       const onMouseUp = () => {
+        applyRatio.flush();
         document.removeEventListener('mousemove', onMouseMove);
         document.removeEventListener('mouseup', onMouseUp);
         document.body.style.cursor = '';

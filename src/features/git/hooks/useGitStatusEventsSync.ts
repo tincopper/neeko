@@ -2,11 +2,12 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect } from 'react';
 
-import { GIT_CHANGED_EVENT, GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';
+import { GIT_CHANGED_EVENT } from '@/shared/events';
 import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore, selectStatus } from '@/shared/store/projectStore';
 import { activeWorkspaceKeyOf, fallbackToMainIfWorkspaceGone } from '@/shared/store/workspaceStore';
-import type { GitChangedEvent, GitStatusSnapshot } from '@/shared/types';
+import type { GitChangedEvent } from '@/shared/types';
+import { subscribeGitStatusSnapshot } from '@/shared/utils/gitStatusSnapshotBus';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
@@ -78,8 +79,7 @@ export function useGitStatusEventsSync() {
       });
     });
 
-    const unlistenSnapshot = listen<GitStatusSnapshot>(GIT_STATUS_SNAPSHOT_EVENT, (event) => {
-      const snap = event.payload;
+    const unlistenSnapshot = subscribeGitStatusSnapshot((snap) => {
       const store = useProjectStore.getState();
       const prevBranch = selectStatus(store, snap.workspace_key)?.branch;
       const applied = store.applyStatus(snap);
@@ -115,7 +115,7 @@ export function useGitStatusEventsSync() {
 
     return () => {
       void unlistenChanged.then((fn) => safeUnlisten(fn)());
-      void unlistenSnapshot.then((fn) => safeUnlisten(fn)());
+      unlistenSnapshot();
       void unlistenFocus.then((fn) => safeUnlisten(fn)());
       debounce.clear();
     };

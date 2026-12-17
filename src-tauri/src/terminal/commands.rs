@@ -145,3 +145,23 @@ pub async fn terminal_drain_wait(
         .drain_wait(&session_id, timeout_ms)
         .await
 }
+
+/// 多路复用 long-poll drain（T8）：一次 IPC 拉取多个会话的积压输出（二进制帧）。
+/// 无数据时挂起至任一请求会话 push/close/超时；前端全局仅保持 1 条挂起请求。
+#[tauri::command]
+pub async fn terminal_drain_wait_multi(
+    session_ids: Vec<String>,
+    timeout_ms: u64,
+    state: State<'_, AppStateWrapper>,
+) -> Result<tauri::ipc::Response, AppError> {
+    state
+        .terminal_router
+        .drain_wait_multi(&session_ids, timeout_ms)
+        .await
+}
+
+/// 唤醒挂起的多路复用 long-poll（前端新增/恢复会话或解除背压时调用，立即以最新请求集重启）。
+#[tauri::command]
+pub fn terminal_drain_multi_wake() {
+    crate::common::terminal::drain::notify_multiplex();
+}
