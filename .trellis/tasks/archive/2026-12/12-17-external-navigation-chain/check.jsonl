@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门禁"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量门禁"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试规范"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "后端测试规范"}

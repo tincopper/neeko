@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "跳转授权契约2、preauth 记账、导航响应出口"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "编辑器文档模型与只读语义"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "FileRef 身份唯一化（红线12）与状态分桶"}
+{"file": ".trellis/spec/frontend/navigation-goal.md", "reason": "导航目标机制与既有 tab 复用"}
+{"file": ".trellis/tasks/12-17-external-source-navigation/research/vscode-goland-external-sources.md", "reason": "链式导航与来源标识的参照结论"}
