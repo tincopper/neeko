@@ -560,3 +560,25 @@ live-dot 改 transform/opacity 伪元素环；GPU 默认开启；流式 markdown
 ### Next Steps
 
 - 提交 T6/T7/T8 工作代码与未自动提交的归档文件（T8 归档目录、T6 archive 目录、journal）
+
+
+## Session 587: External source navigation subtasks archived
+<!-- trellis-session: v=2 fp=7b7eabf368e52151 -->
+
+**Date**: 2026-12-18
+**Task**: External source navigation subtasks archived
+**Branch**: `main`
+
+### Summary
+
+Committed external source navigation implementation (cc0dc3bd, 77 files incl. spec updates); wrap-up pnpm check:quick 33/33 passed (check:quick does not run cargo test). Archived 4 subtasks: external-roots-registry, external-navigation-chain, quick-open-external-files, external-libraries-tree. Parent 12-17-external-source-navigation kept in planning pending manual acceptance (Go two-hop navigation, real-project Quick Open, Rust sysroot/registry, WSL/SSH real-device checks explicitly recorded as unverified).
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cc0dc3bd` | feat(lsp): 外部库源码导航（注册表探针/导航链/Quick Open/External Libraries） |
+
+### Status
+
+[OK] **Completed**

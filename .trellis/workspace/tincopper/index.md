@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 586
-- **Last Active**: 2026-12-17
+- **Total Sessions**: 587
+- **Last Active**: 2026-12-18
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~562 | Active |
+| `journal-11.md` | ~584 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 587 | 2026-12-18 | External source navigation subtasks archived | `cc0dc3bd` | `main` |
 | 586 | 2026-12-17 | T6/T7/T8 性能实现审查修复与归档收尾 | - | `main` |
 | 585 | 2026-12-17 | T7 渲染与动画合成收口 | - | `main` |
 | 584 | 2026-12-17 | T6 IPC 大载荷与主线程阻塞收口 | - | `main` |
