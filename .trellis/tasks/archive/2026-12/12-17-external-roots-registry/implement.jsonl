@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "插件数据红线15、探针与版本探测惯例、preauth 分桶键"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "薄命令层契约（红线6）"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "collect 执行与阻塞隔离（红线3）"}
+{"file": ".trellis/spec/security/allowlist.md", "reason": "路径 canonicalize 与 capabilities 白名单（红线8）"}
+{"file": ".trellis/tasks/12-17-external-source-navigation/research/vscode-goland-external-sources.md", "reason": "三栈探针来源、根分类法、环境分片原则"}

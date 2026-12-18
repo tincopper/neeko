@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量门禁与禁止模式"}
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "复核插件数据无语言名分支"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 测试规范与夹具路径红线13"}
+{"file": ".trellis/tasks/12-17-external-source-navigation/research/vscode-goland-external-sources.md", "reason": "复核探针与调研结论一致"}
