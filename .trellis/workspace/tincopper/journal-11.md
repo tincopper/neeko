@@ -582,3 +582,25 @@ Committed external source navigation implementation (cc0dc3bd, 77 files incl. sp
 ### Status
 
 [OK] **Completed**
+
+
+## Session 588: External source navigation parent task archived
+<!-- trellis-session: v=2 fp=586ec315e789a085 -->
+
+**Date**: 2026-12-18
+**Task**: External source navigation parent task archived
+**Branch**: `main`
+
+### Summary
+
+Parent task 12-17-external-source-navigation archived per user instruction (no new code changes this round; implementation landed in cc0dc3bd). Manual acceptance items remain unchecked/unverified in the archived prd: Go stdlib two-hop navigation, real-project Quick Open hits, Rust sysroot/registry opening, WSL/SSH real-device checks. Branch validation skipped: work landed directly on main without its own branch/PR, same as the four subtasks.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cc0dc3bd` | feat(lsp): 外部库源码导航（注册表探针/导航链/Quick Open/External Libraries） |
+
+### Status
+
+[OK] **Completed**
