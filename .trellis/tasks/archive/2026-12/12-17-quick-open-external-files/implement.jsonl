@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "FileRef 身份与项目分桶状态"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "只读外部 tab 模型"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "薄命令层契约"}
+{"file": ".trellis/spec/security/allowlist.md", "reason": "列目录门控与 canonicalize（红线8）"}
+{"file": ".trellis/tasks/12-17-external-source-navigation/research/vscode-goland-external-sources.md", "reason": "懒索引与依赖子集原则"}
