@@ -24,6 +24,13 @@ type SelectionLines = { startLine: number; endLine: number };
 type ToolbarPos = { top: number; left: number };
 
 /**
+ * 选区工具条（胶囊/面板）锚点距选区下缘的竖直距离。
+ * 4px 时浮层上沿几乎贴着高亮行底边，观感上「黏」在文字上；拉开到 12px 留出呼吸距离，
+ * 贴边选区被边界夹紧时该间距被夹紧逻辑自然吸收（不越出编辑区）。
+ */
+export const SELECTION_TOOLBAR_GAP_PX = 12;
+
+/**
  * 视图状态（快照 / 状态栏光标 / 选区 AI 工具栏）的**发布策略**。
  *
  * 为什么独立成模块：这是「什么时候发布」的策略，与视图注册 / 恢复生命周期无关。
@@ -112,7 +119,10 @@ export function useViewStatePublisher({
       }
       const coords = view.coordsAtPos(sel.to);
       if (!coords) return;
-      const nextPos: ToolbarPos = { top: coords.bottom + 4, left: coords.left };
+      const nextPos: ToolbarPos = {
+        top: coords.bottom + SELECTION_TOOLBAR_GAP_PX,
+        left: coords.left,
+      };
       const prevPos = state.lastToolbarPos;
       if (!prevPos || prevPos.top !== nextPos.top || prevPos.left !== nextPos.left) {
         state.lastToolbarPos = nextPos;

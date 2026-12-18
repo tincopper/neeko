@@ -1,6 +1,6 @@
 import type { EditorView } from '@codemirror/view';
 import CodeMirror, { type ReactCodeMirrorProps } from '@uiw/react-codemirror';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 
 import type { AppTheme, FileTab } from '@/shared/types';
 import { MarkdownPreview } from '@/ui';
@@ -143,6 +143,9 @@ function FileEditorView({
     [editorViewRef],
   );
 
+  /** 编辑器主体区（「岛」）：选区浮层碰撞检测的边界——不得压上状态栏/相邻面板。 */
+  const editorContainerRef = useRef<HTMLDivElement>(null);
+
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {/* 外部文件修改 Modal */}
@@ -174,7 +177,7 @@ function FileEditorView({
         commentTranslation={commentTranslation}
       />
 
-      <div className="flex-1 min-h-0 overflow-hidden">
+      <div ref={editorContainerRef} className="flex-1 min-h-0 overflow-hidden">
         {showTranslate ? (
           <TranslationView
             filePath={tab.filePath}
@@ -245,6 +248,7 @@ function FileEditorView({
         visible={toolbarPos !== null && !showPreview && !externallyModified}
         top={toolbarPos?.top ?? 0}
         left={toolbarPos?.left ?? 0}
+        containerRef={editorContainerRef}
         onCopySelection={onCopySelection}
         {...selectionAi}
         onRequestEditorFocus={handleRequestEditorFocus}

@@ -49,6 +49,7 @@ TIMER_ALLOWLIST: dict[str, str] = {
     "src/features/editor/api/editorComposition.ts": "IME 组字状态机（settle 探测）",
     "src/features/editor/hooks/useEditorDocSync.ts": "文档回写 idle 定时（300ms 快照同步）",
     "src/features/editor/components/EditorGroupLayout.tsx": "布局拖拽 UI 防抖（非编辑派生）",
+    "src/features/editor/components/SelectionToolbar.tsx": "选区胶囊展示延迟（纯 UI 定时，选区停稳才渲染；非编辑派生链）",
     "src/features/editor/navigateCaret.ts": "导航高亮闪烁清理计时器（UI）",
     "src/features/editor/searchPanel.ts": "查找替换二次确认 3s UI 计时器",
     "src/features/editor/translation/tauriTurn.ts": "翻译请求 abort 超时（非编辑派生）",

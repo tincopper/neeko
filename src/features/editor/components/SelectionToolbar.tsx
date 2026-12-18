@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { isEditableKeyboardTarget } from '@/shared/hooks/useKeyboardShortcuts';
 
@@ -10,13 +10,30 @@ import SelectionAiPanel, {
   type SelectionAiResult,
 } from './selection-ai/SelectionAiPanel';
 import SelectionAiTrigger from './selection-ai/SelectionAiTrigger';
+import { useClampedAnchorPosition } from './selection-ai/useClampedAnchorPosition';
 
 export { COPIED_FEEDBACK_MS };
+
+/**
+ * 胶囊出现的等待时长（导出常量纪律同 `COPIED_FEEDBACK_MS`：实现与测试共用一份阈值）。
+ * 选中一个字就立刻弹胶囊会打断连续拖选——等选区停稳 300ms 才出现；
+ * 选区还在变（锚点变化）则重新计时。已显示后跟随锚点移动不再延迟；
+ * ⌘K 开面板是明确意图，不走这条延迟。
+ */
+export const SELECTION_TOOLBAR_SHOW_DELAY_MS = 300;
+
+/** 胶囊量测完成前的尺寸估算（不可见首帧用；实测后以真实尺寸夹紧）。 */
+const CAPSULE_FALLBACK_SIZE = { width: 220, height: 36 };
 
 export interface SelectionToolbarProps {
   visible: boolean;
   top: number;
   left: number;
+  /**
+   * 碰撞检测边界容器（编辑器主体区）：胶囊与面板都夹紧在此矩形内，
+   * 不得压上状态栏/相邻面板。缺省整个窗口视口。
+   */
+  containerRef?: React.RefObject<HTMLElement | null>;
   /** 选区位置标签（`path:start-end`）。 */
   selectionLabel: string;
   /** 展开态由宿主持有（点击胶囊与 ⌘K 是同一状态的两个入口）。 */
@@ -53,11 +70,15 @@ export interface SelectionToolbarProps {
  * 文档级 Esc 监听是必要的 —— 收起后焦点回到编辑器，第二级 Esc 不再经过面板 DOM。
  * 面板自己的 `onKeyDown` 会先 `preventDefault()`，本监听据 `defaultPrevented` 让路，
  * 不会一次按键降两级。
+ *
+ * 胶囊不随选区出现立即渲染：等选区停稳 `SELECTION_TOOLBAR_SHOW_DELAY_MS`
+ * （锚点变化重置计时），避免选中单个字/拖选途中就弹出阻挡视线。
  */
 const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
   visible,
   top,
   left,
+  containerRef,
   selectionLabel,
   panelOpen,
   targets,
@@ -73,7 +94,43 @@ const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
   onQuickAction,
 }) => {
   /** 当前渲染的根（胶囊或面板）：Esc 判据用它区分「焦点在工具条内」。 */
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  /** 胶囊定位：与面板同一套碰撞检测（夹紧在边界容器内，不压状态栏）。 */
+  const {
+    measureRef: capsuleMeasureRef,
+    mounted: capsuleMounted,
+    pos: capsulePos,
+  } = useClampedAnchorPosition({
+    top,
+    left,
+    containerRef,
+    fallbackSize: CAPSULE_FALLBACK_SIZE,
+  });
+  const setCapsuleRootRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      rootRef.current = el;
+      capsuleMeasureRef(el);
+    },
+    [capsuleMeasureRef],
+  );
+
+  /**
+   * 胶囊「已停稳可显示」状态：只由延迟定时器置位（异步回调，不同步 setState）；
+   * 选区消失（visible 落下）时在渲染期调整回落位——React 官方的「按 props 变化重置 state」模式。
+   */
+  const [capsuleShown, setCapsuleShown] = useState(false);
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (!visible) setCapsuleShown(false);
+  }
+
+  useEffect(() => {
+    if (!visible || panelOpen || capsuleShown) return;
+    const timer = setTimeout(() => setCapsuleShown(true), SELECTION_TOOLBAR_SHOW_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [visible, panelOpen, top, left, capsuleShown]);
 
   const collapse = useCallback(() => {
     onCollapsePanel();
@@ -125,6 +182,7 @@ const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
         <SelectionAiPanel
           top={top}
           left={left}
+          containerRef={containerRef}
           selectionLabel={selectionLabel}
           targets={targets}
           defaultTarget={defaultTarget}
@@ -140,8 +198,20 @@ const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
     );
   }
 
+  // 延迟窗口内选区已存在但胶囊尚未停稳：不渲染（Esc 监听仍在，可提前取消选区）。
+  if (!capsuleShown) return null;
+
   return (
-    <div ref={rootRef} className="fixed z-[9999]" style={{ top, left }}>
+    <div
+      ref={setCapsuleRootRef}
+      data-testid="selection-toolbar-capsule"
+      className="fixed z-[9999]"
+      style={{
+        top: capsulePos.top,
+        left: capsulePos.left,
+        visibility: capsuleMounted ? 'visible' : 'hidden',
+      }}
+    >
       <SelectionAiTrigger onAsk={onOpenPanel} onCopySelection={onCopySelection} onClose={close} />
     </div>
   );

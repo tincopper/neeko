@@ -11,6 +11,7 @@ import type { AiDispatchTarget } from '../../selection-ai/dispatchTarget';
 
 import CopyActionButton from './CopyActionButton';
 import DispatchTargetPicker from './DispatchTargetPicker';
+import { useClampedAnchorPosition } from './useClampedAnchorPosition';
 
 /** 派发结果 = 宿主端口的结果类型，**不另立同形接口**（两份必然漂移）。 */
 export type SelectionAiResult = DispatchSelectionAiResult;
@@ -20,9 +21,20 @@ export type { SelectionAiQuickAction };
 /** textarea 自动增高的上限（约 6 行）。 */
 const MAX_TEXTAREA_HEIGHT = 144;
 
+/**
+ * 量测完成前的尺寸估算（宽与下方 `w-[420px]` 同步）：仅供首帧夹紧，
+ * 量测完成前不可见，与 git log 右键菜单量测前按 itemCount 估算同一角色。
+ */
+const PANEL_FALLBACK_SIZE = { width: 420, height: 320 };
+
 export interface SelectionAiPanelProps {
   top: number;
   left: number;
+  /**
+   * 碰撞检测边界容器（编辑器主体区）：面板夹紧在此矩形内，不得压上状态栏/相邻面板。
+   * 缺省整个窗口视口。
+   */
+  containerRef?: React.RefObject<HTMLElement | null>;
   /** 选区位置标签（`path:start-end`，由调用方派生）。 */
   selectionLabel: string;
   targets: AiDispatchTarget[];
@@ -61,10 +73,17 @@ const QUICK_ACTION_LABELS: Record<SelectionAiQuickAction, string> = {
  *
  * 只做交互与本地草稿状态：目标/Agent/模型草稿在这里，**消息构造与派发归宿主**；
  * 失败时宿主返回 `{ ok: false, error }`，面板保留并把错误内联展示（R9）。
+ *
+ * 定位与 git log 右键菜单（`ContextMenu`）同源，并经 `useClampedAnchorPosition`
+ * 夹紧在边界容器（编辑器主体区）内：底部/右侧溢出只移动溢出量，不翻到锚点上方，
+ * 不压状态栏与相邻面板；量测完成前隐藏避免跳动；高于边界时限高 + 内部滚动。
+ * 面板高度随输入增高、错误条出现、目标切换变化、容器尺寸变化与窗口 resize，
+ * 都由 hook 重测后重新夹紧。
  */
 const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
   top,
   left,
+  containerRef: boundsContainerRef,
   selectionLabel,
   targets,
   defaultTarget,
@@ -84,6 +103,18 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   /** 成功派发后宿主会卸载面板；异步回来时不再触碰已卸载组件。 */
   const mountedRef = useRef(true);
+
+  const {
+    measureRef,
+    mounted: panelMounted,
+    pos,
+    bounds,
+  } = useClampedAnchorPosition({
+    top,
+    left,
+    containerRef: boundsContainerRef,
+    fallbackSize: PANEL_FALLBACK_SIZE,
+  });
 
   useEffect(() => {
     mountedRef.current = true;
@@ -145,8 +176,17 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
 
   return (
     <div
+      ref={measureRef}
       className="fixed z-[9999] w-[420px] rounded-lg bg-bg-tertiary border border-border shadow-xl"
-      style={{ top, left }}
+      style={{
+        top: pos.top,
+        left: pos.left,
+        // 量测完成前先隐藏（同 ContextMenu）：避免按估算尺寸先画再跳动。
+        visibility: panelMounted ? 'visible' : 'hidden',
+        // 高于边界（容器/窗口）时改为内部滚动而非溢出底边压住状态栏
+        maxHeight: bounds ? `${Math.max(0, bounds.height - 8)}px` : 'calc(100vh - 8px)',
+        overflowY: 'auto',
+      }}
       role="dialog"
       aria-label="Ask AI"
     >

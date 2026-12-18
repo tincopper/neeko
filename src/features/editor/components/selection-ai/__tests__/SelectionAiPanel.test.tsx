@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types/agent';
@@ -164,6 +164,51 @@ describe('SelectionAiPanel — 目标相关控件', () => {
   });
 });
 
+/** 伪造视口尺寸（jsdom 默认 1024×768），用后由 restoreLayoutStubs 还原。 */
+function setViewport(width: number, height: number): void {
+  Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+}
+
+/**
+ * jsdom 无布局：给面板元素（`aria-label="Ask AI"`）注入可控的 clientWidth/clientHeight，
+ * 其余元素仍为 0。getter 读 `size` 对象引用，测试可改高模拟输入增高后的真实尺寸。
+ */
+function stubPanelSize(size: { width: number; height: number }): void {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.getAttribute('aria-label') === 'Ask AI' ? size.width : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.getAttribute('aria-label') === 'Ask AI' ? size.height : 0;
+    },
+  });
+}
+
+function restoreLayoutStubs(): void {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 0 });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get: () => 0,
+  });
+  setViewport(1024, 768);
+}
+
+/** 可捕获回调的 ResizeObserver（setup.ts 的全局替身是 no-op，不保存回调）。 */
+class RecordingObserver {
+  static callbacks: ResizeObserverCallback[] = [];
+  constructor(callback: ResizeObserverCallback) {
+    RecordingObserver.callbacks.push(callback);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 describe('SelectionAiPanel — 失败可见', () => {
   it('派发失败 → 面板内联显示错误且不收起', async () => {
     const { props } = setup({ onAsk: vi.fn(async () => ({ ok: false, error: 'agent 未配置' })) });
@@ -173,5 +218,95 @@ describe('SelectionAiPanel — 失败可见', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('agent 未配置');
     expect(props.onCollapse).not.toHaveBeenCalled();
+  });
+});
+
+describe('SelectionAiPanel — 视口碰撞检测', () => {
+  afterEach(() => {
+    restoreLayoutStubs();
+    RecordingObserver.callbacks = [];
+    vi.unstubAllGlobals();
+  });
+
+  it('放得下时保持锚点位置不变', () => {
+    setViewport(1200, 800);
+    stubPanelSize({ width: 420, height: 300 });
+    setup({ top: 100, left: 100 });
+
+    expect(screen.getByRole('dialog')).toHaveStyle({ top: '100px', left: '100px' });
+  });
+
+  it('底部溢出时上移到视口底边内（底边留白 4px，与 git log 右键菜单同一规则）', () => {
+    setViewport(1200, 800);
+    stubPanelSize({ width: 420, height: 300 });
+    setup({ top: 700, left: 100 });
+
+    expect(screen.getByRole('dialog')).toHaveStyle({ top: '496px', left: '100px' });
+  });
+
+  it('右侧溢出时左移到视口右边内', () => {
+    setViewport(1200, 800);
+    stubPanelSize({ width: 420, height: 300 });
+    setup({ top: 100, left: 1000 });
+
+    expect(screen.getByRole('dialog')).toHaveStyle({ top: '100px', left: '776px' });
+  });
+
+  it('面板增高（输入变长/错误条出现）后重新夹紧，不再溢出底边', () => {
+    setViewport(1200, 800);
+    const size = { width: 420, height: 300 };
+    stubPanelSize(size);
+    vi.stubGlobal('ResizeObserver', RecordingObserver);
+    setup({ top: 700, left: 100 });
+    expect(screen.getByRole('dialog')).toHaveStyle({ top: '496px' });
+
+    // 输入增高后浏览器以 ResizeObserver 回调新尺寸 → 面板须按新高重新夹紧（800-500-4）。
+    size.height = 500;
+    act(() => {
+      for (const cb of RecordingObserver.callbacks) {
+        cb([] as unknown as ResizeObserverEntry[], {} as unknown as ResizeObserver);
+      }
+    });
+
+    expect(screen.getByRole('dialog')).toHaveStyle({ top: '296px' });
+  });
+
+  it('有边界容器时夹在容器内（不压状态栏/其它面板），限高按容器高', () => {
+    setViewport(1200, 800);
+    stubPanelSize({ width: 420, height: 300 });
+    // 编辑器岛矩形：左 100、上 50、右 820、下 450（窗口 1200x800 本可放下锚点处）。
+    const container = document.createElement('div');
+    container.getBoundingClientRect = () =>
+      ({
+        left: 100,
+        top: 50,
+        right: 820,
+        bottom: 450,
+        width: 720,
+        height: 400,
+        x: 100,
+        y: 50,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    document.body.appendChild(container);
+    try {
+      setup({ top: 400, left: 600, containerRef: { current: container } });
+
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveStyle({ top: '146px', left: '396px' });
+      expect(dialog).toHaveStyle({ maxHeight: '392px' });
+    } finally {
+      container.remove();
+    }
+  });
+
+  it('面板高于视口时贴视口上边并限高滚动，不溢出', () => {
+    setViewport(1200, 800);
+    stubPanelSize({ width: 420, height: 900 });
+    setup({ top: 100, left: 100 });
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveStyle({ top: '4px' });
+    expect(dialog).toHaveStyle({ maxHeight: 'calc(100vh - 8px)' });
   });
 });

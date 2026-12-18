@@ -76,6 +76,44 @@ describe('computeContextMenuPosition', () => {
     expect(pos.top + 252).toBeGreaterThanOrEqual(700);
   });
 
+  it('clamps within bounds instead of the whole viewport when bounds are given', () => {
+    // 边界矩形 (100,50,720x400)：右界 820、底界 450，窗口 (1200x800) 本可放下。
+    expect(
+      computeContextMenuPosition({
+        anchor: { x: 700, y: 400 },
+        size: { width: 420, height: 300 },
+        itemCount: 0,
+        viewport: VIEWPORT,
+        bounds: { left: 100, top: 50, width: 720, height: 400 },
+      }),
+    ).toEqual({ left: 820 - 420 - 4, top: 450 - 300 - 4 });
+  });
+
+  it('keeps the anchor when the panel fits inside bounds', () => {
+    // 锚点 (200,100)：右界 620 <= 816、下界 400 <= 446，两边都放得下。
+    expect(
+      computeContextMenuPosition({
+        anchor: { x: 200, y: 100 },
+        size: { width: 420, height: 300 },
+        itemCount: 0,
+        viewport: VIEWPORT,
+        bounds: { left: 100, top: 50, width: 720, height: 400 },
+      }),
+    ).toEqual({ left: 200, top: 100 });
+  });
+
+  it('sticks to the bounds top margin when taller than bounds', () => {
+    expect(
+      computeContextMenuPosition({
+        anchor: { x: 200, y: 200 },
+        size: { width: 420, height: 500 },
+        itemCount: 0,
+        viewport: VIEWPORT,
+        bounds: { left: 100, top: 50, width: 720, height: 400 },
+      }).top,
+    ).toBe(50 + 4);
+  });
+
   it('never returns negative coordinates', () => {
     expect(
       computeContextMenuPosition({

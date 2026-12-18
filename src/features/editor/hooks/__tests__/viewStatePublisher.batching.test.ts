@@ -13,7 +13,7 @@ import { editorCompositionGate } from '@/features/editor/api/editorComposition';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { stubLayout } from '@/testing/layout';
 
-import { useViewStatePublisher } from '../viewStatePublisher';
+import { SELECTION_TOOLBAR_GAP_PX, useViewStatePublisher } from '../viewStatePublisher';
 
 const views: EditorView[] = [];
 
@@ -96,6 +96,8 @@ describe('useViewStatePublisher — rAF 合帧', () => {
     nextFrame();
     expect(setSelectionLines).toHaveBeenCalledTimes(1);
     expect(setToolbarPos).toHaveBeenCalledTimes(1);
+    // 工具条锚点在选区下缘再落 GAP（与高亮行拉开距离，不贴边）。
+    expect(setToolbarPos).toHaveBeenLastCalledWith({ top: 20 + SELECTION_TOOLBAR_GAP_PX, left: 5 });
     expect(setSelectionLines).toHaveBeenLastCalledWith({ startLine: 1, endLine: 1 });
 
     // 选区变了（1..3 → 1..4）但行范围与几何一致（coordsAtPos 被 stub 为常量）
