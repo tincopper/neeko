@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neeko 外部源码导航原型 v2（锚定真实组件落点）</title>
+<style>
+:root{
+  --page:#17181c; --panel:#1e1f24; --panel2:#23242b; --inset:#191a1f;
+  --text:#e6e7ea; --muted:#9a9daa; --faint:#6b6e7d; --border:#33343f;
+  --accent:#5b8cff; --accent-dim:#2b3f6e; --ok:#4cc38a; --warn:#f5a524; --danger:#f2555a;
+  --badge-std:#2b3f6e; --badge-dep:#3d2f56; --badge-arc:#14424a;
+  --radius:8px; --code-font:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--page);color:var(--text);line-height:1.55;padding:20px 18px 40px}
+.wrap{max-width:1340px;margin:0 auto}
+header.top h1{font-size:20px;font-weight:650}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:4px;max-width:980px}
+header.top code{font-family:var(--code-font);font-size:12px;color:var(--accent)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 10px}
+.toolbar .lbl{font-size:12px;color:var(--faint)}
+button.scn{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);padding:6px 12px;font-size:13px;cursor:pointer}
+button.scn:hover{border-color:var(--accent)}
+button.scn[aria-pressed="true"]{background:var(--accent-dim);border-color:var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;margin-left:10px}
+.seg button{background:transparent;border:0;color:var(--muted);padding:5px 10px;font-size:12px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--accent-dim);color:var(--text)}
+.demonote{font-size:11.5px;color:var(--faint);margin:0 0 12px}
+/* IDE frame anchored to real layout */
+.ide{background:var(--panel);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45);position:relative}
+.rtag{font-family:var(--code-font);font-size:9.5px;color:var(--faint);letter-spacing:.02em}
+.rtag.chg{color:var(--accent);font-weight:700}
+.titlebar{display:flex;align-items:center;gap:10px;padding:9px 12px;background:var(--inset);border-bottom:1px solid var(--border);font-size:12px;color:var(--muted)}
+.dot{width:11px;height:11px;border-radius:50%;flex:none}
+.dot.r{background:#f2555a}.dot.y{background:#f5b94c}.dot.g{background:#3fbf72}
+.titlebar .proj{color:var(--text);font-weight:600}
+.titlebar .right{margin-left:auto;display:flex;gap:10px;align-items:center}
+.ide-body{display:grid;grid-template-columns:34px 232px minmax(0,1fr);min-height:440px}
+@media (max-width:760px){.ide-body{grid-template-columns:minmax(0,1fr)}.rail,.side{display:none}}
+.rail{background:var(--inset);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:14px;color:var(--faint);font-size:14px}
+.rail .on{color:var(--accent)}
+.side{background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;min-width:0}
+.ph-head{padding:8px 12px 7px;border-bottom:1px solid var(--border)}
+.ph-head .r1{display:flex;align-items:center;gap:6px}
+.ph-head .name{font-size:13px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-head .acts{color:var(--faint);font-size:11px;display:flex;gap:7px}
+.ph-head .path{font-size:11px;color:var(--faint);font-family:var(--code-font);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree{flex:1;overflow:auto;padding:6px 6px 10px;font-size:12.5px}
+.trow{display:flex;align-items:center;gap:6px;width:100%;text-align:left;background:transparent;border:0;color:var(--muted);font:inherit;padding:3px 6px;border-radius:5px;white-space:nowrap}
+button.trow{cursor:pointer}
+.trow:hover{background:var(--panel2);color:var(--text)}
+.trow.cur{color:var(--text)}
+.trow .tw{display:inline-block;width:12px;color:var(--faint);flex:none}
+.trow .nm{overflow:hidden;text-overflow:ellipsis}
+.trow .ind1{padding-left:16px}.trow .ind2{padding-left:30px}.trow .ind3{padding-left:44px}
+.trow.extlib{margin-top:8px;color:var(--text);font-weight:600;background:var(--accent-dim)}
+.trow .cnt{margin-left:auto;color:var(--faint);font-size:10.5px}
+.trow.unavail{color:var(--faint)}
+.trow .hint-txt{color:var(--warn);font-size:11px}
+.libicon{color:var(--accent);flex:none}
+.badge{font-size:10px;font-weight:650;padding:1px 6px;border-radius:4px;color:#cfe0ff;flex:none}
+.badge.std{background:var(--badge-std)}.badge.dep{background:var(--badge-dep);color:#e2d4ff}.badge.arc{background:var(--badge-arc);color:#b7f0f5}
+.lock{font-size:10px;color:var(--warn);font-weight:650;flex:none}
+.chgbox{outline:1px dashed var(--accent);outline-offset:-1px;border-radius:4px}
+.editor{display:flex;flex-direction:column;min-width:0;background:var(--panel2)}
+.tabbar{display:flex;align-items:flex-end;gap:2px;padding:5px 8px 0;background:var(--inset);border-bottom:1px solid var(--border);overflow-x:auto}
+.tab{display:flex;align-items:center;gap:6px;height:26px;padding:0 9px;font-size:12px;color:var(--muted);border-radius:6px 6px 0 0;cursor:pointer;white-space:nowrap;background:transparent;border:0;font:inherit}
+.tab:hover{color:var(--text)}
+.tab.active{background:var(--panel2);color:var(--text);box-shadow:inset 0 1px 0 var(--accent)}
+.tab .x{color:var(--faint);font-size:12px;margin-left:2px}
+.edhead{display:flex;align-items:center;gap:8px;padding:5px 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted);background:var(--panel2)}
+.crumb{font-family:var(--code-font);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.crumb b{color:var(--text);font-weight:550}
+.crumb .ro{color:var(--warn)}
+.edhead .acts{color:var(--faint);font-size:11px;display:flex;gap:9px;flex:none}
+.origin-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--accent-dim);background:#1d2947;border-radius:5px;padding:1px 7px;font-size:11px;color:#cfe0ff;flex:none}
+pre.code{flex:1;padding:12px 0;font-family:var(--code-font);font-size:13px;line-height:1.75;overflow-x:auto}
+pre.code .ln{display:inline-block;width:44px;text-align:right;padding-right:14px;color:var(--faint);user-select:none}
+.kw{color:#c792ea}.fn{color:#82aaff}.ty{color:#ffcb6b}.st{color:#9ccc9c}.cm{color:#6b7280;font-style:italic}
+.sym{cursor:pointer;border-radius:3px;padding:0 1px}
+.sym:hover{background:var(--accent-dim);text-decoration:underline}
+.sym:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.statusbar{display:flex;gap:14px;align-items:center;padding:5px 12px;background:var(--inset);border-top:1px solid var(--border);font-size:11.5px;color:var(--muted)}
+.statusbar .ro{color:var(--warn);font-weight:600}
+.statusbar .sp{margin-left:auto}
+.mark{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--accent);color:#fff;font-size:10px;font-weight:700;flex:none}
+.qo{position:absolute;inset:0;display:none;justify-content:center;align-items:flex-start;z-index:20;padding:76px 12px 0}
+.qo.open{display:flex}
+.qo-card{width:min(560px,94%);background:#26272f;border:1px solid #454654;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.6);overflow:hidden}
+.qo-card .t{padding:12px 16px 4px;font-size:13px;font-weight:600}
+.qo-card input{width:100%;background:transparent;border:0;color:var(--text);font-size:14px;padding:10px 16px 12px;outline:none;border-bottom:1px solid var(--border)}
+.qo-list{max-height:290px;overflow:auto;padding:4px 0}
+.qo-item{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:transparent;border:0;color:var(--text);padding:8px 16px;cursor:pointer;font-size:13px;font:inherit}
+.qo-item:hover,.qo-item.sel{background:var(--accent-dim)}
+.qo-item .path{color:var(--muted);font-size:11.5px;font-family:var(--code-font);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qo-item .nm{font-weight:550;white-space:nowrap}
+.qo-item .pos{color:var(--faint);font-size:11.5px;font-family:var(--code-font)}
+.qo-foot{padding:7px 16px;border-top:1px solid var(--border);font-size:11px;color:var(--faint);display:flex;gap:14px}
+.qo-empty{padding:12px 16px;color:var(--faint);font-size:12.5px}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:34px;max-width:430px;background:#2b2118;border:1px solid #6e4b1f;border-radius:8px;padding:10px 16px;display:none;z-index:30;box-shadow:0 16px 40px rgba(0,0,0,.55);font-size:13px}
+.toast.open{display:block}
+.toast code{font-family:var(--code-font);background:#17181c;padding:1px 6px;border-radius:4px;font-size:12px;color:var(--text)}
+.toast .msg{color:var(--muted)}.toast b{color:var(--text)}
+section.block{margin-top:18px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 18px}
+section.block h2{font-size:15px;margin-bottom:6px}
+section.block .cap{font-size:12.5px;color:var(--muted);margin-bottom:12px;max-width:1020px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:var(--faint);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:7px 8px;border-bottom:1px solid #26272f;vertical-align:top}
+td code{font-family:var(--code-font);font-size:11px;color:var(--accent)}
+td .sub2{color:var(--faint);font-size:11.5px}
+.avail{color:var(--ok);font-weight:600}.unavail{color:var(--danger);font-weight:600}
+.hintcell{color:var(--warn);font-size:11.5px}
+.chip{display:inline-block;font-size:10.5px;font-weight:650;padding:1px 7px;border-radius:4px;background:var(--accent-dim);color:#cfe0ff}
+.chip.new{background:#14424a;color:#b7f0f5}.chip.mod{background:#3d2f56;color:#e2d4ff}.chip.no{background:#33343f;color:var(--muted)}
+footer{margin-top:16px;font-size:12px;color:var(--faint);line-height:1.7}
+footer code{font-family:var(--code-font);font-size:11px}
+@media print{body{background:#fff;color:#000}.toolbar,.seg{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <h1>Neeko 外部源码导航 — 原型 v2（锚定真实落点）</h1>
+  <p class="sub">本版按 Neeko 当前真实布局绘制：<code>layout/TitleBar.tsx</code>、dock 栏、<code>features/file/components/FilesPanel.tsx</code>、<code>features/editor/components/{PaneTabBar,TabBar,EditorHeader,FileEditorView}.tsx</code>、底部状态栏。灰色区域标注「不改」，蓝色虚线框为改动点，圆点编号对应下方映射表。任务：<code>12-17-external-source-navigation</code>。</p>
+</header>
+<div class="toolbar" role="group" aria-label="场景切换">
+  <span class="lbl">场景：</span>
+  <button class="scn" data-scn="chain" aria-pressed="true">Go 链式跳转</button>
+  <button class="scn" data-scn="quickopen" aria-pressed="false">Quick Open 搜索外部文件</button>
+  <button class="scn" data-scn="usages" aria-pressed="false">Find Usages 命中外部</button>
+  <button class="scn" data-scn="rusthint" aria-pressed="false">Rust 缺 rust-src 提示</button>
+  <button class="scn" data-scn="roots" aria-pressed="false">注册表快照数据形态</button>
+  <span class="seg" role="group" aria-label="原型演示用环境切换（非产品界面）">
+    <button data-env="local" aria-pressed="true">Local</button><button data-env="wsl" aria-pressed="false">WSL</button><button data-env="ssh" aria-pressed="false">SSH</button>
+  </span>
+</div>
+<p class="demonote">说明：环境切换只是原型演示开关，用来对比探针在不同项目环境下返回的路径形态；真实环境由项目类型（<code>FilesPanel</code> 的 projectType: Local/Wsl/Remote）与后端 ExecTarget 决定，不是界面上的开关。</p>
+<section class="ide" aria-label="Neeko 界面原型（锚定真实布局）">
+  <div class="titlebar" style="position:relative">
+    <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+    <span class="proj">demo-app — Neeko</span>
+    <span class="right"><span class="rtag">layout/TitleBar.tsx · 不改</span><span style="color:var(--faint)">— ▢ ✕</span></span>
+  </div>
+  <div class="ide-body">
+    <div class="rail" aria-hidden="true"><span class="on" title="Files（当前面板）">▦</span><span title="Git">⑂</span><span title="终端">›_</span><span title="搜索">⌕</span><span style="margin-top:auto" title="设置">⚙</span><span class="rtag" style="writing-mode:vertical-rl">app/dock · 不改</span></div>
+    <div class="side">
+      <div class="ph-head" style="position:relative">
+        <div class="r1"><span class="name">demo-app</span><span class="acts" title="FilesPanelHeader 既有按钮: New File/New Folder/Collapse/Locate/Refresh">＋ ▤ ⇅ ⌖ ↻</span></div>
+        <div class="path">~/RustroverProjects/demo-app</div>
+        <span class="rtag" style="position:absolute;right:8px;bottom:2px">FilesPanelHeader.tsx · 不改</span>
+      </div>
+      <div class="tree" aria-label="文件树（FilesPanel / FileTreeList）">
+        <div class="trow cur"><span class="tw">▾</span><span class="nm">main.go</span></div>
+        <div class="trow"><span class="tw"></span><span class="nm ind1">go.mod</span></div>
+        <div class="trow"><span class="tw">▾</span><span class="nm">internal/</span></div>
+        <div class="trow"><span class="tw"></span><span class="nm ind1">handler.go</span></div>
+        <div class="trow"><span class="tw"></span><span class="nm ind1">service.go</span></div>
+        <div class="chgbox" style="margin-top:6px">
+          <button class="trow extlib" id="extlib-toggle" aria-expanded="true" title="子任务4新增：合成节点，数据来自注册表快照"><svg class="libicon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span class="tw" id="extlib-tw">▾</span><span class="nm">External Libraries</span><span class="cnt">5 roots</span><span class="mark">1</span></button>
+          <div id="extlib-children">
+            <button class="trow" data-tw aria-expanded="true"><span class="tw">▾</span><span class="nm ind1">GOROOT</span><span class="badge std">SdkStdlib</span><span class="mark">2</span></button>
+            <div class="subtree">
+              <div class="trow"><span class="tw"></span><span class="nm ind2">src/</span></div>
+              <button class="trow" data-tw aria-expanded="true"><span class="tw">▾</span><span class="nm ind2">fmt/</span></button>
+              <div class="subtree">
+                <button class="trow" data-jump="print"><span class="tw"></span><span class="nm ind3">print.go</span><span class="badge std">GOROOT</span><span class="lock">只读</span><span class="mark">2</span></button>
+                <div class="trow"><span class="tw"></span><span class="nm ind3">scan.go</span></div>
+                <div class="trow"><span class="tw"></span><span class="nm ind3">format.go</span></div>
+              </div>
+              <div class="trow"><span class="tw"></span><span class="nm ind2">testing/</span></div>
+              <div class="trow"><span class="tw"></span><span class="nm ind2">os/</span></div>
+            </div>
+            <button class="trow" data-tw aria-expanded="false"><span class="tw">▸</span><span class="nm ind1">Module Cache</span><span class="badge dep">DependencyCache</span></button>
+            <div class="subtree" hidden>
+              <div class="trow"><span class="tw"></span><span class="nm ind2">github.com/stretchr/testify@v1.9.0/</span></div>
+              <div class="trow"><span class="tw"></span><span class="nm ind2">gopkg.in/yaml.v3@v3.0.1/</span></div>
+            </div>
+            <div class="trow unavail" title="rustup component add rust-src"><span class="tw"></span><span class="nm ind1">rust stdlib</span><span class="badge std">SdkStdlib</span><span class="unavail">不可用</span><span class="hint-txt">缺 rust-src</span></div>
+            <div class="trow"><span class="tw"></span><span class="nm ind1">JDK Sources</span><span class="badge arc">Archive</span><span class="nm" style="color:var(--faint)">src.zip</span></div>
+            <button class="trow" data-tw aria-expanded="false"><span class="tw">▸</span><span class="nm ind1">Maven Repository</span><span class="badge dep">DependencyCache</span></button>
+            <div class="subtree" hidden>
+              <div class="trow"><span class="tw"></span><span class="nm ind2">org/junit/</span></div>
+              <div class="trow"><span class="tw"></span><span class="nm ind2">com/google/guava/</span></div>
+            </div>
+          </div>
+        </div>
+        <p style="font-size:11px;color:var(--faint);margin-top:8px;line-height:1.5">树本体工作区部分不改（FileTreeList/FileTreeRow 既有渲染）；External Libraries 为子任务 4 新增的合成行区，展开时才向后端取目录。</p>
+        <p class="rtag" style="margin-top:4px">FilesPanel.tsx · FileTreeList.tsx · FileTreeRow.tsx</p>
+      </div>
+    </div>
+    <div class="editor">
+      <div class="tabbar" role="tablist" aria-label="页签（PaneTabBar / TabBar）" style="position:relative">
+        <button class="tab active" data-tab="main" role="tab" aria-selected="true"><span>main.go</span><span style="width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block" title="脏点：示意未保存（既有 renderTabLeading 状态点，不改）"></span></button>
+        <button class="tab" data-tab="testing" role="tab" aria-selected="false"><span>testing.go</span><span class="badge std">GOROOT</span><span class="lock">只读</span><span class="mark">3</span></button>
+        <button class="tab" data-tab="print" role="tab" aria-selected="false"><span>print.go</span><span class="badge std">GOROOT</span><span class="lock">只读</span><span class="mark">3</span></button>
+        <span class="rtag" style="margin-left:auto;padding-bottom:5px">TabBar.tsx / TabItem.tsx · 徽标为子任务2改动</span>
+      </div>
+      <div class="edhead" style="position:relative">
+        <span class="crumb" id="crumb"><b>demo-app</b> › main.go</span>
+        <span class="origin-chip" id="origin-chip" hidden><span class="mark">4</span>GOROOT · 只读</span>
+        <span class="acts"><span title="页内搜索（EditorHeader 既有按钮）">⌕</span><span>AI</span><span>⧉</span></span>
+        <span class="rtag">EditorHeader.tsx</span>
+      </div>
+<pre class="code" data-pane="main"><code><span class="ln">1</span><span class="kw">package</span> main
+<span class="ln">2</span>
+<span class="ln">3</span><span class="kw">import</span> (
+<span class="ln">4</span>    <span class="st">"fmt"</span>
+<span class="ln">5</span>    <span class="st">"testing"</span>
+<span class="ln">6</span>)
+<span class="ln">7</span>
+<span class="ln">8</span><span class="kw">func</span> <span class="fn">main</span>() {
+<span class="ln">9</span>    <span class="sym fn" data-jump="testing" tabindex="0" title="Ctrl+Click 目标：GOROOT testing.Run（子任务2链式）">testing</span>.<span class="fn">Run</span>(<span class="st">"TestAll"</span>, <span class="kw">func</span>(t *<span class="ty">T</span>) {
+<span class="ln">10</span>        <span class="sym fn" data-jump="print" tabindex="0" title="Ctrl+Click 目标：GOROOT fmt.Println">fmt</span>.<span class="fn">Println</span>(<span class="st">"hello from stdlib"</span>)
+<span class="ln">11</span>    })
+<span class="ln">12</span>}
+</code></pre>
+<pre class="code" data-pane="testing" hidden><code><span class="ln">1</span><span class="cm">// 节选：testing 包的 T 与 Run（GOROOT/src/testing/testing.go）</span>
+<span class="ln">2</span><span class="kw">package</span> testing
+<span class="ln">3</span>
+<span class="ln">4</span><span class="kw">type</span> <span class="ty">T</span> <span class="kw">struct</span> { common }
+<span class="ln">5</span>
+<span class="ln">6</span><span class="kw">func</span> <span class="fn">Run</span>(name <span class="kw">string</span>, f <span class="kw">func</span>(t *T)) <span class="kw">bool</span> {
+<span class="ln">7</span>    <span class="sym fn" data-jump="print" tabindex="0" title="外部页签内的第二跳（链式）">fmt</span>.<span class="fn">Fprintf</span>(os.Stdout, <span class="st">"=== RUN %s\n"</span>, name) <span class="mark">8</span>
+<span class="ln">8</span>    <span class="kw">return</span> <span class="kw">true</span>
+<span class="ln">9</span>}
+</code></pre>
+<pre class="code" data-pane="print" hidden><code><span class="ln">1</span><span class="kw">package</span> fmt
+<span class="ln">2</span>
+<span class="ln">3</span><span class="kw">import</span> ( <span class="st">"io"</span>; <span class="st">"os"</span> )
+<span class="ln">4</span>
+<span class="ln">5</span><span class="kw">func</span> <span class="fn">Println</span>(a ...<span class="kw">any</span>) (n <span class="kw">int</span>, err error) {
+<span class="ln">6</span>    <span class="kw">return</span> <span class="fn">Fprintln</span>(os.Stdout, a...)
+<span class="ln">7</span>}
+<span class="ln">8</span>
+<span class="ln">9</span><span class="kw">func</span> <span class="fn">Fprintf</span>(w io.Writer, format <span class="kw">string</span>, a ...<span class="kw">any</span>) (n <span class="kw">int</span>, err error) {
+<span class="ln">10</span>    <span class="kw">return</span> doPrintf(w, format, a)
+<span class="ln">11</span>}
+</code></pre>
+
+      <div class="statusbar" style="position:relative">
+        <span id="st-lang">Go · gopls</span><span id="st-ro"></span><span>UTF-8</span>
+        <span class="sp" id="st-env">环境：Local（项目类型决定，非开关）</span>
+        <span class="rtag">features/status-bar · 不改</span>
+      </div>
+    </div>
+  </div>
+<div class="qo" id="quickopen" role="dialog" aria-label="Quick Open（真实组件 QuickOpenPalette）">
+    <div class="qo-card">
+      <input id="qo-input" type="text" placeholder="Type a file name…" aria-label="筛选文件">
+      <div class="qo-list" id="qo-list">
+        <button class="qo-item" data-q="main.go" data-kind="project"><span class="nm">main.go</span></button>
+        <button class="qo-item" data-q="handler.go" data-kind="project"><span class="nm">handler.go</span><span class="path">internal/</span></button>
+        <button class="qo-item" data-q="testing.go" data-kind="external" data-tab="testing"><span class="nm">testing.go</span><span class="path" data-rootpath="goroot">/opt/homebrew/opt/go/libexec/src/testing/</span><span class="badge std">GOROOT</span><span class="mark">5</span></button>
+        <button class="qo-item" data-q="print.go" data-kind="external" data-tab="print"><span class="nm">print.go</span><span class="path" data-rootpath="goroot">/opt/homebrew/opt/go/libexec/src/fmt/</span><span class="badge std">GOROOT</span><span class="mark">5</span></button>
+        <button class="qo-item" data-q="file.go" data-kind="external"><span class="nm">file.go</span><span class="path" data-rootpath="goroot">/opt/homebrew/opt/go/libexec/src/os/</span><span class="badge std">GOROOT</span></button>
+        <button class="qo-item" data-q="require.go" data-kind="external"><span class="nm">require.go</span><span class="path" data-rootpath="modcache">/Users/dev/go/pkg/mod/github.com/stretchr/testify@v1.9.0/require/</span><span class="badge dep">Module Cache</span><span class="lock">只读</span></button>
+        <div class="qo-empty" id="qo-empty" hidden>无匹配条目（外部索引未加载完成时仅项目文件可见）</div>
+      </div>
+      <div class="qo-foot"><span>↑↓ navigate</span><span>↵ open</span><span>esc close</span><span class="rtag" style="margin-left:auto">QuickOpenPalette.tsx · 子任务3只改数据合并</span></div>
+    </div>
+  </div>
+  <div class="qo" id="usagesdlg" role="dialog" aria-label="Find Usages（真实组件 SymbolNavPalette）">
+    <div class="qo-card">
+      <div class="t">Find Usages: Println</div>
+      <input type="text" placeholder="Filter usages…" aria-label="筛选引用" readonly>
+      <div class="qo-list">
+        <button class="qo-item" data-jump="main"><span class="nm">main.go:10:3</span><span class="path">demo-app/main.go</span></button>
+        <button class="qo-item" data-jump="print"><span class="nm">print_test.go:42:6</span><span class="path" data-rootpath="goroot">/opt/homebrew/opt/go/libexec/src/fmt/print_test.go</span><span class="badge std">GOROOT</span><span class="mark">6</span></button>
+        <button class="qo-item" data-jump="testing"><span class="nm">testing.go:187:2</span><span class="path" data-rootpath="goroot">/opt/homebrew/opt/go/libexec/src/testing/testing.go</span><span class="badge std">GOROOT</span><span class="mark">6</span></button>
+      </div>
+      <div class="qo-foot"><span>SymbolNavPalette.tsx · 子任务2只改确认分流</span></div>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status">
+    <span><b>无法打开标准库源码。</b> <span class="msg">rust-analyzer 返回了 sysroot 中的位置，但未安装 rust-src 组件（注册表快照中该根为不可用条目）。</span> <code>rustup component add rust-src</code> <span class="mark">7</span></span>
+  </div>
+
+</section>
+<section class="block" id="roots-drawer" aria-label="注册表快照数据形态（非产品界面）">
+  <h2>注册表快照 <span class="chip new">数据形态示意 · 非界面</span></h2>
+  <p class="cap">这张表不是新界面，而是后端命令 <code>lsp_external_roots</code>（子任务 1）的返回快照形态；产品消费面只有上面 IDE 骨架里的 ①②③④⑤⑥ 处。用顶部演示开关切换 Local / WSL / SSH 可看路径分片（真实环境由项目类型决定）。</p>
+  <table>
+    <thead><tr><th>语言</th><th>类别 kind</th><th>标签 label</th><th>路径 path（当前环境）</th><th>状态</th></tr></thead>
+    <tbody>
+      <tr><td>Go</td><td><span class="badge std">SdkStdlib</span></td><td>GOROOT</td><td><code data-p data-local="/opt/homebrew/opt/go/libexec/src" data-wsl="/usr/local/go/src" data-ssh="/usr/lib/golang/src">/opt/homebrew/opt/go/libexec/src</code></td><td class="avail">可用</td></tr>
+      <tr><td>Go</td><td><span class="badge dep">DependencyCache</span></td><td>Module Cache</td><td><code data-p data-local="/Users/dev/go/pkg/mod" data-wsl="/home/dev/go/pkg/mod" data-ssh="/home/dev/go/pkg/mod">/Users/dev/go/pkg/mod</code></td><td class="avail">可用</td></tr>
+      <tr><td>Rust</td><td><span class="badge std">SdkStdlib</span></td><td>rust stdlib</td><td><code data-p data-local="~/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/src/rust/library" data-wsl="~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library" data-ssh="~/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library">~/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/src/rust/library</code></td><td><span class="unavail">不可用</span> <span class="hintcell">hint: rustup component add rust-src</span></td></tr>
+      <tr><td>Rust</td><td><span class="badge dep">DependencyCache</span></td><td>Cargo Registry</td><td><code data-p data-local="~/.cargo/registry/src/index.crates.io-6facae9b0d0d8f07" data-wsl="~/.cargo/registry/src/index.crates.io-6facae9b0d0d8f07" data-ssh="~/.cargo/registry/src/index.crates.io-6facae9b0d0d8f07">~/.cargo/registry/src/index.crates.io-6facae9b0d0d8f07</code></td><td class="avail">可用</td></tr>
+      <tr><td>Java</td><td><span class="badge arc">Archive</span></td><td>JDK Sources</td><td><code data-p data-local="/Library/JVM/jdk-21/lib/src.zip" data-wsl="/usr/lib/jvm/java-21-openjdk-amd64/lib/src.zip" data-ssh="/usr/lib/jvm/java-21-openjdk-amd64/lib/src.zip">/Library/JVM/jdk-21/lib/src.zip</code></td><td class="avail">可用</td></tr>
+      <tr><td>Java</td><td><span class="badge dep">DependencyCache</span></td><td>Maven Repository</td><td><code data-p data-local="~/.m2/repository" data-wsl="~/.m2/repository" data-ssh="~/.m2/repository">~/.m2/repository</code></td><td class="avail">可用</td></tr>
+    </tbody>
+  </table>
+</section>
+<section class="block" aria-label="元素到真实文件的映射表">
+  <h2>映射表：每个原型元素实现时动哪个真实文件</h2>
+  <p class="cap">「不改」= 该组件本任务不触碰（仅在其数据/回调上做增量）；「新增」= 新文件或新字段；「修改」= 在现有文件内增量改动。实现子任务以本表为落点清单，子任务 design.md 有更细的函数级说明。</p>
+  <table>
+    <thead><tr><th>#</th><th>原型元素</th><th>现有真实组件 / 文件</th><th>子任务</th><th>动作</th></tr></thead>
+    <tbody>
+      <tr><td><span class="mark">1</span></td><td>文件树根下 External Libraries 合成节点</td><td><code>features/file/components/FilesPanel.tsx</code>（FileTreeList 的 rows 之后追加合成行区）、<code>features/file/hooks/useFilePanelState.ts</code>（rows 派生）、<code>features/file/store.ts</code>（dirs 缓存复用）</td><td>子4</td><td><span class="chip new">新增合成行</span></td></tr>
+      <tr><td><span class="mark">2</span></td><td>GOROOT 分组行、文件行徽标/只读锁、展开懒加载、变更类操作抑制</td><td><code>FileTreeRow.tsx</code> + <code>fileTreeRowProps.ts</code>（行渲染）；<code>app/dock/wrappers/FilesPanelWrapper.tsx</code> 的 makeDirLoader 按外部路径分流到门控列目录命令；上下文菜单在 useFilePanelState 的 buildContextMenuItems 分流</td><td>子4（后端列目录为子3泛化）</td><td><span class="chip mod">修改行渲染与 loader 分流</span></td></tr>
+      <tr><td><span class="mark">3</span></td><td>页签 GOROOT 徽标 + 只读锁</td><td><code>editor/components/TabBar.tsx</code> 的 renderTabLeading 传入处 + <code>TabItem.tsx</code>；数据类型 <code>shared/types/file.ts</code> 的 FileTab 数据加 origin 字段</td><td>子2</td><td><span class="chip mod">修改</span></td></tr>
+      <tr><td><span class="mark">4</span></td><td>EditorHeader 来源 chip；面包屑以根名为首段</td><td><code>editor/components/EditorHeader.tsx</code>（新增可选 origin prop）、<code>editor/hooks/useBreadcrumbSegments.ts</code>（splitBreadcrumb 对项目外绝对路径的行为实现时验证）</td><td>子2</td><td><span class="chip mod">修改</span></td></tr>
+      <tr><td><span class="mark">5</span></td><td>Quick Open 外部条目（带徽标、项目文件在前）</td><td><code>features/quick-open/QuickOpenPalette.tsx</code>（尽量不动，description 字段已有展示位）、<code>store/quickOpenStore.ts</code>、<code>fileIndexLoader.ts</code></td><td>子3</td><td><span class="chip mod">修改数据层</span></td></tr>
+      <tr><td><span class="mark">6</span></td><td>Find Usages 对话框中的外部行及打开</td><td><code>features/symbol-nav/SymbolNavPalette.tsx</code>（不动）、<code>store/symbolNavStore.ts</code> 的 confirm 分流</td><td>子2</td><td><span class="chip mod">修改逻辑</span></td></tr>
+      <tr><td><span class="mark">7</span></td><td>底部居中失败提示（含 rust-src hint）</td><td><code>features/lsp/api/definitionTarget.ts</code> 的 showNavigationFailure（经 notificationStore 既有通道）；<code>shared/components/AppToast.tsx</code> 渲染通道不动</td><td>子2</td><td><span class="chip mod">修改文案来源</span></td></tr>
+      <tr><td><span class="mark">8</span></td><td>代码区点符号链式跳转（无新 UI）</td><td><code>editor/hooks/useLspNavigation.ts</code>、<code>useCmdClickGoToDefinition.ts</code>、<code>features/lsp/hooks/useLspDefinition.ts</code>；后端 preload/didOpen 环境分发在 <code>lsp/commands.rs</code> 与 <code>lsp/document_open.rs</code></td><td>子2</td><td><span class="chip mod">逻辑修复</span></td></tr>
+      <tr><td><span class="mark">9</span></td><td>注册表快照数据（上表，非界面）及其消费</td><td>后端 <code>lsp/commands.rs</code> 的 lsp_external_roots（子1）；前端新 store <code>features/lsp/store/externalRootsStore.ts</code>，被 ①③④⑤⑥ 处读取做分类/分组/提示</td><td>子1</td><td><span class="chip new">新增命令与 store</span></td></tr>
+      <tr><td>—</td><td>标题栏、dock 栏、FilesPanelHeader、状态栏、编辑器本体（CodeMirror）</td><td><code>layout/TitleBar.tsx</code>、<code>app/dock/*</code>、<code>FilesPanelHeader.tsx</code>、<code>features/status-bar/*</code>、<code>FileEditorView.tsx</code></td><td>—</td><td><span class="chip no">不改</span></td></tr>
+    </tbody>
+  </table>
+</section>
+<footer>
+  评审要点：蓝色虚线框（①②）为文件树新增面；③④为页签/头部增量；⑤⑥为既有 Dialog 的数据增量；⑦⑧无新界面；⑨为数据契约演示。<br>
+  同步文档：<code>PROTOTYPE-MAP.md</code>（本映射表的 Markdown 版）、父任务 <code>design.md</code> 第 4、5、5.1 节与各子任务 <code>design.md</code> 的落点节。路径与代码为示意数据。
+</footer>
+</div>
+<script>
+(function(){
+  var env='local';
+  var rootPrefix={
+    goroot:{local:'/opt/homebrew/opt/go/libexec/src/',wsl:'/usr/local/go/src/',ssh:'/usr/lib/golang/src/'},
+    modcache:{local:'/Users/dev/go/pkg/mod/',wsl:'/home/dev/go/pkg/mod/',ssh:'/home/dev/go/pkg/mod/'}
+  };
+  var allPrefixes=[];
+  Object.keys(rootPrefix).forEach(function(k){Object.keys(rootPrefix[k]).forEach(function(e){allPrefixes.push([rootPrefix[k][e],k]);});});
+  allPrefixes.sort(function(a,b){return b[0].length-a[0].length;});
+  var crumbs={
+    main:'<b>demo-app</b> › main.go',
+    testing:'<b>GOROOT</b> › src › testing › testing.go <span class="ro">· 只读（项目外）</span>',
+    print:'<b>GOROOT</b> › src › fmt › print.go <span class="ro">· 只读（项目外）</span>'
+  };
+  var roText={main:'',testing:'只读 · 项目外 (origin: GOROOT)',print:'只读 · 项目外 (origin: GOROOT)'};
+  var currentTab='main';
+  function switchTab(name){
+    currentTab=name;
+    document.querySelectorAll('[data-pane]').forEach(function(p){p.hidden=p.getAttribute('data-pane')!==name;});
+    document.querySelectorAll('.tab').forEach(function(t){
+      var on=t.getAttribute('data-tab')===name;
+      t.classList.toggle('active',on);t.setAttribute('aria-selected',on?'true':'false');
+    });
+    document.getElementById('crumb').innerHTML=crumbs[name];
+    var chip=document.getElementById('origin-chip');if(chip)chip.hidden=(name==='main');
+    var ro=document.getElementById('st-ro');
+    ro.textContent=roText[name];ro.className=name==='main'?'':'ro';
+  }
+  document.querySelectorAll('.tab').forEach(function(t){
+    t.addEventListener('click',function(){switchTab(t.getAttribute('data-tab'));});
+  });
+  document.querySelectorAll('[data-jump]').forEach(function(el){
+    var go=function(){switchTab(el.getAttribute('data-jump'));};
+    el.addEventListener('click',go);
+    el.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();go();}});
+  });
+  function setEnv(next){
+    env=next;
+    document.querySelectorAll('[data-env]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-env')===env?'true':'false');});
+    document.querySelectorAll('[data-p]').forEach(function(c){var v=c.getAttribute('data-'+env);if(v)c.textContent=v;});
+    document.querySelectorAll('[data-rootpath]').forEach(function(c){
+      var key=c.getAttribute('data-rootpath');var want=rootPrefix[key][env];var txt=c.textContent;
+      for(var i=0;i<allPrefixes.length;i++){if(txt.indexOf(allPrefixes[i][0])===0){c.textContent=want+txt.slice(allPrefixes[i][0].length);break;}}
+    });
+    var names={local:'Local',wsl:'WSL (Ubuntu)',ssh:'SSH (dev-box)'};
+    document.getElementById('st-env').textContent='环境：'+names[env]+'（项目类型决定，非开关）';
+  }
+  document.querySelectorAll('[data-env]').forEach(function(b){
+    b.addEventListener('click',function(){setEnv(b.getAttribute('data-env'));});
+  });
+  var extToggle=document.getElementById('extlib-toggle');
+  var extChildren=document.getElementById('extlib-children');
+  if(extToggle&&extChildren){
+    extToggle.addEventListener('click',function(){
+      var open=extChildren.hidden;
+      extChildren.hidden=!open;
+      extToggle.setAttribute('aria-expanded',open?'true':'false');
+      var tw=document.getElementById('extlib-tw');if(tw)tw.textContent=open?'▾':'▸';
+    });
+  }
+  document.querySelectorAll('[data-tw]').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      var sub=btn.nextElementSibling;
+      if(!sub||!sub.classList.contains('subtree'))return;
+      var nowHidden=sub.hidden;
+      sub.hidden=!nowHidden;
+      btn.setAttribute('aria-expanded',nowHidden?'true':'false');
+      var tw=btn.querySelector('.tw');if(tw)tw.textContent=nowHidden?'▾':'▸';
+    });
+  });
+  var qo=document.getElementById('quickopen'),qoInput=document.getElementById('qo-input');
+  var usages=document.getElementById('usagesdlg'),toast=document.getElementById('toast'),drawer=document.getElementById('roots-drawer');
+  function closeAll(){qo.classList.remove('open');usages.classList.remove('open');toast.classList.remove('open');drawer.style.display='';}
+  document.querySelectorAll('.scn').forEach(function(btn){
+    btn.addEventListener('click',function(){
+      document.querySelectorAll('.scn').forEach(function(b){b.setAttribute('aria-pressed','false');});
+      btn.setAttribute('aria-pressed','true');
+      closeAll();
+      var scn=btn.getAttribute('data-scn');
+      if(scn==='quickopen'){qo.classList.add('open');qoInput.focus();}
+      else if(scn==='usages'){usages.classList.add('open');}
+      else if(scn==='rusthint'){toast.classList.add('open');}
+      else if(scn==='roots'){drawer.scrollIntoView({behavior:'smooth',block:'start'});}
+      else{switchTab('main');}
+    });
+  });
+  qoInput.addEventListener('input',function(){
+    var q=qoInput.value.trim().toLowerCase();var any=false;
+    document.querySelectorAll('.qo-item').forEach(function(it){
+      if(it.closest('#usagesdlg'))return;
+      var hit=!q||it.getAttribute('data-q').toLowerCase().indexOf(q)>=0;
+      it.style.display=hit?'':'none';if(hit)any=true;
+    });
+    document.getElementById('qo-empty').hidden=any;
+  });
+  document.querySelectorAll('.qo-item').forEach(function(it){
+    it.addEventListener('click',function(){
+      var t=it.getAttribute('data-tab');qo.classList.remove('open');usages.classList.remove('open');
+      if(t)switchTab(t);
+    });
+  });
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'){closeAll();}});
+  switchTab('main');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "id": "external-source-navigation",
+  "name": "external-source-navigation",
+  "title": "统一外部库源码导航机制",
+  "description": "让编辑器能打开、搜索、跳转工作区外的语言底层/依赖源码（Go GOROOT与模块缓存、Java JDK与Maven仓库、Rust sysroot与Cargo registry等），参考VSCode/GoLand设计多语言统一机制",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-17",
+  "completedAt": "2026-12-18",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-17-external-roots-registry",
+    "12-17-external-navigation-chain",
+    "12-17-quick-open-external-files",
+    "12-17-external-libraries-tree"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
