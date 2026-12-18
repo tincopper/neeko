@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "树侧车状态与分桶"}
+{"file": ".trellis/spec/frontend/editor-document-model.md", "reason": "只读打开与 Tab origin"}
+{"file": ".trellis/spec/backend/lsp-domain.md", "reason": "注册表快照与门控列目录"}
+{"file": ".trellis/spec/security/allowlist.md", "reason": "subpath  containment 与红线8"}
+{"file": ".trellis/tasks/12-17-external-source-navigation/research/vscode-goland-external-sources.md", "reason": "IDEA Libraries 视图参照"}
