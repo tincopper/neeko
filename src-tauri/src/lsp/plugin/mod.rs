@@ -10,6 +10,7 @@ pub mod types;
 
 pub use registry::{DetectionMarker, LspPluginRegistry};
 pub use types::{
-    CustomLspServerConfig, ImplementationReverse, LspAutoStart, LspExtensionConflict,
-    LspExtensionMapEntry, LspInstallMethod, LspPlugin, LspServerTuning, LspSettings, RootScope,
+    CustomLspServerConfig, ExternalRootKind, ExternalRootProbe, ExternalRootProbeOp,
+    ImplementationReverse, LspAutoStart, LspExtensionConflict, LspExtensionMapEntry,
+    LspInstallMethod, LspPlugin, LspServerTuning, LspSettings, RootScope,
 };

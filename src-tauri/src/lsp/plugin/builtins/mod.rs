@@ -15,6 +15,7 @@ mod elixir;
 mod go;
 mod java;
 mod java_install;
+mod java_sources;
 mod kotlin;
 mod lua;
 mod php;
@@ -25,5 +26,12 @@ mod rust_lang;
 mod sql;
 mod swift;
 mod typescript_family;
+mod versions;
 
 pub use all::all_builtin_plugins;
+
+/// 测试用：暴露版本解析器（`versions` 模块私有，外部测试需要同一实现）。
+#[cfg(test)]
+pub(crate) use versions::parse_go_version as parse_go_version_for_test;
+#[cfg(test)]
+pub(crate) use versions::parse_java_version as parse_java_version_for_test;

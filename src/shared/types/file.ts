@@ -54,6 +54,38 @@ export type FileTreeGitStatus =
  * FileTreeRow 因此只收「节点 + 稳定回调」，渲染隔离由子树指纹统一承载
  * （S4 起为扁平行 + VirtualList 窗口化渲染）。
  */
+/**
+ * 外部库树行展示徽标（External Libraries 合成子树；仅展示，不参与文件身份）。
+ */
+export interface FileTreeExternalBadge {
+  /** 库根 label（仅 tooltip 用；行上不再渲染分类徽标）。 */
+  label?: string;
+  /** 外部文件只读标记。 */
+  readOnly?: boolean;
+  /** 不可用根 / 不可展开（禁用态）。 */
+  disabled?: boolean;
+  /** 不可用提示（如缺 rust-src）。 */
+  hint?: string;
+  /** 合成顶层节点计数（External Libraries）。 */
+  count?: number;
+  /** 是否为 External Libraries 顶层合成节点。 */
+  syntheticRoot?: boolean;
+  /**
+   * 文件形态但可展开（Maven 的 `.jar` 等「本身是库」的归档文件，IDEA 的 jar 模型）。
+   * `is_dir` 仍为 false：点击是「打开」，展开是独立动作（见 `FileTreeRow`）。
+   */
+  expandable?: boolean;
+  /**
+   * 该 jar 行尾显示「下载源码」图标（IDEA 的 Download Sources）：**仅无源码时**出现，
+   * 不额外占一行、也不需要先展开。
+   */
+  downloadSources?: boolean;
+  /** 下载图标的 hover 提示（`Download xxx-sources.jar`；文件名由后端给）。 */
+  downloadHint?: string;
+  /** 正在下载源码（行内 spinner + 文案，点击被抑制）。 */
+  downloading?: boolean;
+}
+
 export type FileTreeViewNode = FileNode & {
   // ── git 状态投影（S3 状态入模）────────────────────────────
   /** 主导 git 状态；无状态 / 非 git 项目为 undefined */
@@ -75,7 +107,22 @@ export type FileTreeViewNode = FileNode & {
   creating_input?: { kind: 'file' | 'dir'; value: string };
   /** 内联重命名命中本节点（行替换为输入框；仅命中节点携带） */
   renaming_name?: string;
+  /** 外部库行展示徽标（仅 External Libraries 合成子树携带）。 */
+  external?: FileTreeExternalBadge;
 };
+
+/**
+ * 外部文件来源标识（外部根注册表快照分类结果）：仅用于展示（页签徽标 / 头部 chip /
+ * 面包屑根段），不参与文件身份（身份仍走 FileRef，红线 12）。
+ */
+export interface FileOrigin {
+  /** 外部根分类（与后端 `ExternalRootKind` 一致）。 */
+  kind: 'sdkStdlib' | 'dependencyCache' | 'archive';
+  /** 展示名（GOROOT / Module Cache / rust stdlib / JDK Sources 等）。 */
+  label: string;
+  /** 命中的外部根路径（目标环境内绝对路径，tooltip 用）。 */
+  rootPath: string;
+}
 
 export interface FileContent {
   path: string;
@@ -108,6 +155,8 @@ export interface FileTab {
   readOnly?: boolean;
   /** LSP 虚拟文档 uri（如 jdtls 的 `jdt://` 类文件）；语义见 FileTabData.virtualUri。 */
   virtualUri?: string;
+  /** 外部文件来源标识（仅展示；项目内文件无此字段）。 */
+  origin?: FileOrigin;
 }
 
 export interface FileChangedEvent {

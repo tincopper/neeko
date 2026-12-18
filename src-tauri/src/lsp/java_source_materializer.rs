@@ -173,6 +173,65 @@ impl JavaSourcePathProvider for LspJavaSourcePath {
     }
 }
 
+/// 归档浏览的落盘实现（`LspPlugin::archive_materializer` 的语言侧提供者）。
+///
+/// **布局必须与 [`LspSourceCacheLayout`] 一致**：JDK 条目
+/// `java.base/java/lang/String.java` 落到
+/// `java-src-cache/jdk-src-<ver>/java.base/java/lang/String.java`，依赖条目
+/// `com/google/common/Strings.java` 落到 `java-src-cache/<jar stem>/com/google/...`
+/// —— 与断点 / 跳转的落盘路径**逐字相同**，因此「文件树里点开」与「定义跳转打开」
+/// 是同一个 tab（不分裂身份）。
+///
+/// 判定哪一侧（JDK 还是依赖）只用归档路径：`<jdk>/lib/src.zip` 是 JDK 源码归档，
+/// 其余 jar 是依赖源码归档 —— 这是**归档形态**判据，不是语言分支。
+pub fn materialize_archive_entry(
+    request: &crate::lsp::plugin::types::ArchiveMaterializeRequest<'_>,
+) -> Result<std::path::PathBuf, String> {
+    let archive = request.archive;
+    let entry = request.entry;
+    crate::lsp::external_archive::validate_entry(entry)?;
+    let bytes = crate::lsp::external_archive::read_entry_bytes(archive, entry)?
+        .ok_or_else(|| format!("{} does not contain {entry}", archive.display()))?;
+
+    let stem = if is_jdk_source_archive(archive) {
+        let jdk_home = archive
+            .parent()
+            .and_then(|lib| lib.parent())
+            .ok_or_else(|| {
+                format!(
+                    "unexpected JDK source archive layout: {}",
+                    archive.display()
+                )
+            })?;
+        format!("{JDK_STEM_PREFIX}{}", jdk_version(jdk_home))
+    } else {
+        archive_stem_without_sources_suffix(archive)
+    };
+
+    let target = request.cache_root.join(&stem).join(entry);
+    write_source(&target, &bytes)?;
+    Ok(target)
+}
+
+/// `<jdk>/lib/src.zip` 形态判定（JDK 源码归档）。
+fn is_jdk_source_archive(archive: &Path) -> bool {
+    archive.file_name().and_then(|n| n.to_str()) == Some("src.zip")
+        && archive
+            .parent()
+            .and_then(|lib| lib.file_name())
+            .and_then(|n| n.to_str())
+            == Some("lib")
+}
+
+/// 依赖源码 jar 的缓存 stem：主 jar 名（去掉 `-sources` 后缀），与 host 布局一致。
+fn archive_stem_without_sources_suffix(archive: &Path) -> String {
+    let stem = archive
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("archive");
+    stem.strip_suffix("-sources").unwrap_or(stem).to_string()
+}
+
 /// 相对源码路径 `<pkg 段…>/<Name>.java`（zip 条目名与缓存相对路径共用同一段序）。
 fn source_rel_path(package_segments: &[String], file_name: &str) -> String {
     package_segments
@@ -426,6 +485,72 @@ mod tests {
         assert!(!jdk_has_module(&archive, "jdk.compiler"));
         // 归档缺失 / 不可读 → false（不 panic）。
         assert!(!jdk_has_module(&tmp.path().join("absent.zip"), "java.base"));
+    }
+
+    /// 归档浏览落盘**必须与跳转落盘同一路径**：否则同一份源码会出现两个 tab
+    /// （树里点开 vs 定义跳转），断点 key 也会两套。
+    #[test]
+    fn archive_browsing_materializes_into_the_same_layout_as_navigation() {
+        use crate::lsp::plugin::types::ArchiveMaterializeRequest;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = fake_jdk(
+            tmp.path(),
+            "21.0.12.1",
+            &[("java.base/java/io/PrintStream.java", "class PrintStream {}")],
+        );
+        let cache = tmp.path().join("cache");
+        let archive = home.join("lib/src.zip");
+
+        // ① 归档浏览路径
+        let browsed = materialize_archive_entry(&ArchiveMaterializeRequest {
+            archive: &archive,
+            entry: "java.base/java/io/PrintStream.java",
+            cache_root: &cache,
+        })
+        .expect("browse materialize");
+
+        // ② 跳转/断点路径（同一份源码，另一条通道）
+        let navigated = materialize_jdk(
+            &home,
+            "java.base",
+            &["java".into(), "io".into()],
+            "PrintStream.java",
+            &cache,
+        )
+        .expect("navigation materialize");
+
+        assert_eq!(
+            browsed, navigated,
+            "归档浏览与跳转必须落到同一路径（同一份源码一种身份）"
+        );
+    }
+
+    /// 依赖 `-sources.jar` 的落盘 stem 与 host 布局一致（主 jar 名去 `-sources`）。
+    #[test]
+    fn archive_browsing_uses_main_jar_stem_for_dependency_sources() {
+        use crate::lsp::plugin::types::ArchiveMaterializeRequest;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let sources = tmp.path().join("guava-33.0-sources.jar");
+        write_zip(
+            &sources,
+            &[("com/google/common/base/Strings.java", "class Strings {}")],
+        );
+        let cache = tmp.path().join("cache");
+
+        let got = materialize_archive_entry(&ArchiveMaterializeRequest {
+            archive: &sources,
+            entry: "com/google/common/base/Strings.java",
+            cache_root: &cache,
+        })
+        .expect("materialize dependency source");
+
+        assert_eq!(
+            got,
+            cache.join("guava-33.0/com/google/common/base/Strings.java"),
+            "stem 必须是主 jar 名（去 -sources），与跳转打开的依赖源码同一路径"
+        );
     }
 
     /// JDK 落盘：路径符合 host 布局、内容正确、幂等（二次调用不重写）。

@@ -4,6 +4,8 @@ import { useImeSpaceGuard } from '@/shared/hooks/useImeSpaceGuard';
 import { fileIconSrc } from '@/shared/utils/fileIcons';
 import { noAutocorrectProps } from '@/ui/inputDefaults';
 
+import { ROW_HEIGHT_CSS } from '../utils/fileTreeRowHeight';
+
 interface InlineNameInputProps {
   kind: 'file' | 'dir';
   value?: string;
@@ -39,7 +41,12 @@ function InlineNameInput({
   }, [selectOnMount]);
 
   return (
-    <div className="flex items-center gap-1 py-0.5 pr-2" style={{ paddingLeft: indent }}>
+    // 行高与 `FileTreeRow` 同源（`ROW_HEIGHT_CSS`）：新建/重命名行替换普通行时
+    // 不改变列表高度，否则虚拟列表估计值失配 → 行重叠。
+    <div
+      className="flex items-center gap-1 pr-2"
+      style={{ paddingLeft: indent, height: ROW_HEIGHT_CSS }}
+    >
       {/* 与节点行对齐：目录行有 chevron，文件行有同宽占位符 */}
       <span className="w-3.5 h-3.5 shrink-0" />
       {kind === 'dir' ? (

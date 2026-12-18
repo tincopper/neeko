@@ -3,10 +3,17 @@
  */
 import { create } from 'zustand';
 
+import {
+  loadDefinitionTargetContent,
+  showNavigationFailure,
+} from '@/features/lsp/api/definitionTarget';
 import { fromFileUri } from '@/features/lsp/api/languageMap';
 import { lspRequest } from '@/features/lsp/api/lspApi';
+import { useExternalRootsStore } from '@/features/lsp/store/externalRootsStore';
 import type { HierarchyRole, HierarchyTarget, LspLocation } from '@/features/lsp/types';
-import { fuzzyFilter, openProjectFile } from '@/features/quick-open';
+import { fuzzyFilter, openExternalReadOnlyFile, openProjectFile } from '@/features/quick-open';
+import { useProjectStore } from '@/shared/store/projectStore';
+import { relativeToRootOrNull } from '@/shared/utils/fileRef';
 import { isJdtUri, jdtDisplayPath } from '@/shared/utils/jdt';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -30,6 +37,8 @@ export interface SymbolNavItem {
    * `openProjectFile` 的读盘路径不适用。
    */
   target?: HierarchyTarget;
+  /** findUsages 模式：原始 LSP 引用位置（uri / 行列的唯一来源，外部目标由导航端口消费）。 */
+  location?: LspLocation;
 }
 
 /** implementations 模式的跳转执行器（编辑器域注入：一律走 `NavigateGoal`）。 */
@@ -47,6 +56,10 @@ interface SymbolNavState {
   projectId: ProjectId | null;
   /** implementations 模式的跳转执行器（打开时注入，关闭即清空）。 */
   navigateTarget: SymbolNavNavigate | null;
+  /** findUsages 模式的跳转执行器（打开时注入，关闭即清空；外部/jdt 目标由 editor 域打开）。 */
+  navigateLocation: ((location: LspLocation) => void | Promise<void>) | null;
+  /** findUsages 快照的语言（外部读授权按 (project, language) 分桶，打开时需带上）。 */
+  languageId: string | null;
 
   openStructure: (opts: {
     projectId: ProjectId;
@@ -59,6 +72,10 @@ interface SymbolNavState {
     projectId: ProjectId;
     locations: LspLocation[];
     symbolHint?: string;
+    /** 源语言（外部引用授权分桶键的一部分）。 */
+    languageId?: string;
+    /** 跳转执行器：项目外 / `jdt://` 目标由 editor 域统一打开（只读 + origin）。 */
+    navigate?: (location: LspLocation) => void | Promise<void>;
   }) => void;
   openImplementations: (opts: {
     projectId: ProjectId;
@@ -94,7 +111,7 @@ function structureItems(symbols: FlatSymbol[], filePath: string): SymbolNavItem[
 
 function usagesItems(locations: LspLocation[]): SymbolNavItem[] {
   return locations.map((loc, i) => {
-    const filePath = fromFileUri(loc.uri);
+    const filePath = isJdtUri(loc.uri) ? jdtDisplayPath(loc.uri) : fromFileUri(loc.uri);
     const base = fileBaseName(filePath);
     const line = loc.range.start.line + 1;
     const col = loc.range.start.character;
@@ -106,6 +123,7 @@ function usagesItems(locations: LspLocation[]): SymbolNavItem[] {
       line,
       column: col,
       depth: 0,
+      location: loc,
     };
   });
 }
@@ -162,6 +180,8 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
   selectedIndex: 0,
   projectId: null,
   navigateTarget: null,
+  navigateLocation: null,
+  languageId: null,
 
   openStructure: ({ projectId, projectPath, languageId, uri, filePath }) => {
     set({
@@ -199,7 +219,7 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
     })();
   },
 
-  openFindUsages: ({ projectId, locations, symbolHint }) => {
+  openFindUsages: ({ projectId, locations, symbolHint, languageId, navigate }) => {
     const allItems = usagesItems(locations);
     const title = symbolHint ? `Find Usages: ${symbolHint}` : `Find Usages (${allItems.length})`;
     set({
@@ -213,6 +233,8 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
       selectedIndex: 0,
       projectId,
       navigateTarget: null,
+      navigateLocation: navigate ?? null,
+      languageId: languageId ?? null,
     });
   },
 
@@ -246,7 +268,8 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
   },
 
   confirm: async () => {
-    const { items, selectedIndex, projectId, open, navigateTarget } = get();
+    const { items, selectedIndex, projectId, open, navigateTarget, navigateLocation, languageId } =
+      get();
     if (!open || !projectId || items.length === 0) {
       get().close();
       return;
@@ -259,6 +282,52 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
     if (navigateTarget && item.target) {
       await navigateTarget(item.target);
       return;
+    }
+    // findUsages 模式：项目内仍走 openProjectFile（既有行为）；项目外 / `jdt://`
+    // 目标走注入的导航端口（editor 域统一打开：只读 + origin + preauth 兜底读）。
+    if (item.location) {
+      const projectPath =
+        useProjectStore.getState().projects.find((p) => p.id === projectId)?.path ?? '';
+      const inProject =
+        !isJdtUri(item.location.uri) && relativeToRootOrNull(projectPath, item.filePath) !== null;
+      if (!inProject) {
+        if (navigateLocation) {
+          await navigateLocation(item.location);
+          return;
+        }
+        // 无注入端口时的兜底（测试 / 其他调用方）：走 loadDefinitionTargetContent 外部只读通道。
+        const lid = languageId ?? '';
+        const loaded = await loadDefinitionTargetContent(
+          projectId,
+          projectPath,
+          lid,
+          item.location.uri,
+        );
+        if (loaded.kind === 'unavailable') {
+          await useExternalRootsStore.getState().ensure(projectPath, lid);
+          const hint = useExternalRootsStore.getState().unavailableHint(projectPath, lid);
+          if (hint) showNavigationFailure(loaded.reason, hint);
+          else showNavigationFailure(loaded.reason);
+          return;
+        }
+        if (loaded.kind === 'external-readonly') {
+          if (isJdtUri(item.location.uri)) {
+            // jdt 虚拟目标只有导航端口建得对（readOnly + virtualUri）；无端口时不误走读盘。
+            showNavigationFailure('read-failed');
+            return;
+          }
+          const origin =
+            useExternalRootsStore.getState().classify(projectPath, lid, item.filePath) ?? undefined;
+          await openExternalReadOnlyFile({
+            projectId,
+            filePath: item.filePath,
+            line: item.line,
+            column: item.column,
+            origin,
+          });
+          return;
+        }
+      }
     }
     await openProjectFile({
       projectId,
@@ -278,6 +347,8 @@ export const useSymbolNavStore = create<SymbolNavState>((set, get) => ({
       selectedIndex: 0,
       projectId: null,
       navigateTarget: null,
+      navigateLocation: null,
+      languageId: null,
     });
   },
 }));

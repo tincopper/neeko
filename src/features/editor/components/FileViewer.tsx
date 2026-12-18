@@ -32,6 +32,7 @@ function tabToFileTab(tab: Tab & { data: FileTabData }): import('@/shared/types'
     isUntitled: tab.data.isUntitled,
     untitledName: tab.data.untitledName,
     readOnly: tab.data.readOnly,
+    origin: tab.data.origin,
   };
 }
 

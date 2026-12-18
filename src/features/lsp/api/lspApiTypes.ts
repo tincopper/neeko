@@ -40,3 +40,82 @@ export interface LspServerNavigationCapabilitiesDto {
   /** `textDocument/prepareTypeHierarchy` 可用（`typeHierarchyProvider`）。 */
   typeHierarchy: boolean;
 }
+
+/**
+ * 外部根分类（后端 `ExternalRootKind` 逐字镜像，serde camelCase）。
+ *
+ * 探针字段本身不进任何 DTO：前端只消费解析后的根快照。
+ */
+export type LspExternalRootKind = 'sdkStdlib' | 'dependencyCache' | 'archive';
+
+/** 一条已注册外部根（`lsp_external_roots` 快照的条目）。 */
+export interface LspExternalRootDto {
+  kind: LspExternalRootKind;
+  label: string;
+  /** 目标环境内路径串（Local/WSL/SSH 各自语义，不互译）。 */
+  path: string;
+  languageId: string;
+  /** 路径存在为 true；带 hint 的缺失根为 false。 */
+  available: boolean;
+  /** 不可用时的可操作提示（仅 available=false 时出现）。 */
+  hint?: string;
+}
+
+/** 外部根快照（`lsp_external_roots` 载荷）：根表 + 依赖条目表。 */
+export interface LspExternalRootSnapshotDto {
+  projectPath: string;
+  languageId: string;
+  roots: LspExternalRootDto[];
+  entries: LspExternalRootDto[];
+}
+
+/** 外部根文件列举结果（`lsp_list_external_root_files` 载荷）。 */
+export interface LspExternalRootListingDto {
+  /** 目标环境内绝对路径（已按插件扩展名过滤、排序）。 */
+  files: string[];
+  /** 子目录绝对路径（文件树展开用）。 */
+  dirs: string[];
+  /** Archive 根在 `subpath` 下的子目录（条目相对路径串，`/` 分隔）。 */
+  archiveDirs: string[];
+  /** Archive 根在 `subpath` 下命中扩展名过滤的条目（相对路径串）。 */
+  archiveFiles: string[];
+  /** 该归档内是否存在命中源码扩展名的条目（`false` = 二进制 jar，无源码可看）。 */
+  archiveHasSources: boolean;
+  /**
+   * 条目实际来源的归档路径（有 sibling `-sources.jar` 时是它，否则同请求路径）。
+   *
+   * 树里只显示二进制 jar（IDEA 的交互），展开内容来自这里 —— 子节点必须继承它，
+   * 否则读取会回到二进制 jar（那里面没有 `.java`）。
+   */
+  archiveSourcePath?: string | null;
+  /**
+   * 缺源码的二进制 jar（行尾显示下载图标）：`path` + `sourcesName`（hover 提示用）。
+   * 不在 `archiveContainers` 里（那些是有 sibling 源码 jar、可展开的）。
+   */
+  downloadableArchives?: Array<{ path: string; sourcesName: string }>;
+  /**
+   * 本身是**可浏览归档**的文件（如 Maven 仓库里的 `.jar`，绝对路径）。
+   *
+   * 与 `files` 互斥：这些不是源码叶子，而是「可展开的库」（IDEA 的 jar 模型）。
+   */
+  archiveContainers: string[];
+  /** 任一上限触发截断。 */
+  truncated: boolean;
+}
+
+/** 源码下载结果（`lsp_download_archive_sources` 载荷）。 */
+export interface LspSourceDownloadOutcomeDto {
+  /** 源码归档的绝对路径（目标环境语义，与二进制 jar 同目录）。 */
+  path: string;
+  /** 已存在直接复用（未发起网络请求）。 */
+  reused: boolean;
+}
+
+/** 归档条目读取结果（`lsp_read_external_archive_entry` 载荷）。 */
+export interface LspArchiveEntryContentDto {
+  /** 落盘后的真实文件绝对路径（与定义跳转打开的是同一身份）。 */
+  path: string;
+  content: string;
+  size: number;
+  isBinary: boolean;
+}

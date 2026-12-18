@@ -123,13 +123,24 @@ function finalizeNode(
  * 后代指纹。调用方保证 children 指纹先就绪（后序），合并节点自底向上打戳。
  */
 export function computeSubtreeFingerprint(node: FileTreeViewNode, childFps: string): string {
+  const ext = node.external;
+  // 外部徽标的**全部展示字段**都进指纹 —— 漏一个，行就永远不会因它重渲染
+  // （memo 比较器按指纹浅比较）。`downloading` 曾漏在这里：spinner 状态写进了
+  // node 但指纹不变 ⇒ 行不重渲 ⇒ 用户点了下载看不到任何反馈。
+  const extKey = ext
+    ? `${ext.label ?? ''}:${ext.readOnly ? 1 : 0}:${ext.disabled ? 1 : 0}:${ext.hint ?? ''}:${
+        ext.count ?? ''
+      }:${ext.syntheticRoot ? 1 : 0}:${ext.expandable ? 1 : 0}:${
+        ext.downloadSources ? 1 : 0
+      }:${ext.downloading ? 1 : 0}:${ext.downloadHint ?? ''}`
+    : '';
   return `${node.is_dir ? 1 : 0}|${node.git_status ?? ''}|${node.is_ignored ? 1 : 0}|${
     node.is_active ? 1 : 0
   }|${node.is_selected ? 1 : 0}|${node.is_expanded ? 1 : 0}|${node.is_truncated ? 1 : 0}|${
     node.dir_state ?? ''
   }|${
     node.creating_input ? `${node.creating_input.kind}:${node.creating_input.value}` : ''
-  }|${node.renaming_name ?? ''}|${childFps}`;
+  }|${node.renaming_name ?? ''}|${extKey}|${childFps}`;
 }
 
 /** 为组装外新建的视图节点（如包视图合并行）补打子树指纹（memo 比较器依赖）。 */

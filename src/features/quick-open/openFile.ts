@@ -15,7 +15,7 @@ import { readExternalFileContent, readFileContent } from '@/features/file/api/fi
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
-import type { Tab } from '@/shared/types';
+import type { FileOrigin, Tab } from '@/shared/types';
 import { getLanguageExtension } from '@/shared/utils/codemirror';
 import { canonicalFsPath, sourceIdentityOf } from '@/shared/utils/fileRef';
 import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
@@ -92,6 +92,8 @@ export async function openExternalReadOnlyFile(opts: {
   filePath: string;
   line?: number;
   column?: number;
+  /** 外部文件来源标识（仅展示：页签徽标 / 头部 chip；缺省不显示）。 */
+  origin?: FileOrigin;
 }): Promise<void> {
   const { projectId, filePath: rawPath } = opts;
   const line = Math.max(1, opts.line ?? 1);
@@ -130,6 +132,7 @@ export async function openExternalReadOnlyFile(opts: {
       content,
       isDirty: false,
       readOnly: true,
+      origin: opts.origin,
     },
   };
   store.setNavigateGoal({ tabKey, tabId, line, col });

@@ -336,6 +336,347 @@ syntax-error（缺分号必须显示），也不让陈旧 E0425 覆盖跟随正�
     而真实原因（spawn 失败 / 插件缺失）全部丢失。合成错误响应必须带**原请求 id**，
     通知（无 id）则不得合成 —— 详见「失败路径必须响应 / 归属 / 记忆」。
 
+## 外部库归档浏览（12-17-external-libraries-tree，2026-12-17）
+
+归档根（`ExternalRootKind::Archive`：JDK `lib/src.zip`、Maven `-sources.jar`）在文件系统里
+只是一个文件 —— 列目录拿不到内容，而 JDK / 依赖源码全在 zip 里。按 IDEA 的「归档 = 可浏览的库」
+处理：模块 → 包目录 → `.java` 叶子逐层展开，叶子只读打开。
+
+| 层 | 契约 | 落点 |
+| --- | --- | --- |
+| 列举 | `subpath` 是**相对归档根的条目前缀**（不是文件系统路径）；返回 `archiveDirs` / `archiveFiles` + 首层 `archiveModules` | `lsp/external_root_list.rs::list_archive` |
+| 纯逻辑 | 条目语法校验（防 `..` 逃逸）、按前缀列一层、扩展名过滤、上限 | `lsp/external_archive.rs`（零语言名） |
+| 读取 | 条目落盘后返回真实路径 + 文本（512 KiB 上限，红线 4） | `lsp/external_archive.rs::read_entry` |
+| 落盘布局 | **插件声明**（`LspPlugin::archive_materializer` + `archive_cache_subdir`） | `plugin/types.rs`，Java 实现见 `java_source_materializer::materialize_archive_entry` |
+
+**核心不变量：落盘布局必须与该语言既有的源码缓存布局逐字相同。** 否则「文件树里点开」与
+「定义跳转打开」会落到两个路径 ⇒ 同一份源码分裂成两个 tab，断点 key 也会两套。
+护栏：`java_source_materializer` 的
+`archive_browsing_materializes_into_the_same_layout_as_navigation`（JDK 侧）与
+`archive_browsing_uses_main_jar_stem_for_dependency_sources`（依赖侧，stem = 主 jar 名去 `-sources`）。
+
+**归档仍不进 Quick Open 索引**（既有决策）：归档内全量枚举成本高（JDK src.zip 数万条目），
+入口是定义跳转与文件树逐层展开；搜索范围只到 `SdkStdlib` 根与 `DependencyCache` 依赖条目。
+
+**远程限制**：归档列举与条目读取只支持 Local（远程要经目标环境落盘，属独立工作），
+非 Local 返回明确 `InvalidInput` 而不是静默空列表。
+
+## 外部库归档文件（Maven jar）可浏览（12-17-external-libraries-tree，2026-12-17）
+
+**Bug**：Maven 仓库展开到底只有空目录，`.jar` 从不出现。
+
+**根因（两层，缺一不可）**：
+1. 依赖缓存根走文件系统列举，源码扩展名过滤（Java = `java`）把 `.jar` 全滤掉；
+2. 即便列出来，门控 `authorize_root` 只认「注册根/条目精确相等」—— jar 自身不是注册条目。
+
+**修法（IDEA 的 jar 库模型）**：
+
+| 层 | 契约 | 落点 |
+| --- | --- | --- |
+| 扩展名 | `LspPlugin::archive_file_extensions`（Java `["jar"]`） | `plugin/types.rs` |
+| 列举 | `split_archive_containers` 在**源码过滤前**摘出归档文件 → DTO `archiveContainers`（与 `files` 互斥） | `external_root_list.rs` |
+| 形态判据 | `looks_like_archive_file`（只看扩展名） | `external_root_list.rs` |
+| 权限判据 | `is_within_registered_root`（必须在 available 注册根**之下**，路径段边界） | `external_root_list.rs` |
+| 合成根 | `archive_file_root()` → `Archive` DTO，复用既有归档浏览 | `external_root_list.rs` |
+| 无源码 | `list_children` 的 `has_sources` → `archiveHasSources`；前端给禁用提示行 | `external_archive.rs` / `externalLibraryTree.ts` |
+| 行渲染 | 可展开归档文件：`is_dir=false` + `external.expandable`；有展开箭头，**点击是展开**（jar 是二进制，不能当文本打开） | `FileTreeRow.tsx` |
+
+**为什么形态与权限是两条判据**：`looks_like_archive_file` 回答「这文件像不像归档」，
+`is_within_registered_root` 回答「这个归档允不允许被读」——合在一起会把安全边界藏进
+扩展名判断里。**权限必须先于形态独立成立**（红线 8），两者各自可单测。
+
+**嵌套归档的门控 `rootPath`**：展开归档内的节点，门控路径一律用**归档路径**。
+嵌套归档节点的 `meta.rootPath` 仍是外层依赖根（注册条目是那个目录）——拿它去列举只会
+再列一遍上级目录（树里表现为自引用 / 环）；`archive.archivePath` 才是归档自身。
+护栏：`useExternalLibrariesTree.test.ts` 的「Maven 仓库根下 .jar 可展开」用例。
+
+**无源码 jar 不铺空包目录**：二进制 jar 只有 `.class`，过滤后 `archiveFiles` 为空；
+若照常铺 `archiveDirs` 会给用户一串空目录（看起来就是「文件丢了」）。判据用整个归档的
+`has_sources`，为 false 时只渲染**一条禁用提示**（IDEA 会反编译 `.class`，Neeko 不反编译）。
+
+## 外部库「下载源码」（12-17-external-libraries-tree，2026-12-17）
+
+无源码的二进制 jar 在树里给一个**可点的下载动作**（IDEA 的 Download Sources），而不是
+「没有源码」的死提示。
+
+**分层（红线 15）**：
+
+| 层 | 契约 | 落点 |
+| --- | --- | --- |
+| 语言知识 | `LspPlugin::source_downloader`：二进制归档 → 源码下载计划（URL + 目标路径） | Java 见 `builtins/java_sources.rs` |
+| 通用机制 | `download_to_blocking` / `verify_sha1` / `sources_sibling_of` / `require_local` | `lsp/source_download.rs` |
+| 门控 | 与归档列举同源（`looks_like_archive_file` + `is_within_registered_root`） | `manager::download_archive_sources` |
+| 触发 | 无源码提示行 `external.downloadSources` → 点击走下载 → `reload(archivePath)` | `externalLibraryTree.ts` / `FileTreeRow.tsx` |
+
+**四条容易写错的判据**：
+
+1. **落盘位置必须与二进制 jar 同目录**（`<stem>-sources.jar`）。Maven 布局如此，且
+   jdtls / `java_source_materializer::sources_jar_for` 都按「同目录 sibling」查找 ——
+   放别处会「下载成功但浏览仍找不到源码」。
+2. **拿不到校验和就拒绝安装**。Maven 只发布 `.sha1`（`.sha256` 对多数构件 404）；把
+   「无校验和」当成功会让未校验构件进入用户的依赖树。错误文案要说明是私服还是坐标解析错。
+3. **下载是同步阻塞**（reqwest blocking + 文件 IO）→ 必须 `run_blocking`（红线 3）。
+4. **幂等**：目标已存在直接返回 `reused: true`，不发网络请求 —— 重复点击不该重下几十 MB。
+
+**下载后刷新用 `reload(archivePath)` 而不是重探根表**：`has_sources` 是列举时读 zip 得出的，
+重新列举该归档节点即可让提示行换成真实源码条目；重探根表既慢又没必要。
+
+**已知限制（明确记录，不假装支持）**：只解析标准 Maven 布局；Gradle 缓存
+（`~/.gradle/caches`）与私服构件不在范围内 —— 反解出的中央仓库地址对私服构件会 404，
+错误文案必须说清「可能来自私服，请手工放置 sources jar」。
+
+## 外部库交互对齐 IDEA：源码 jar 是内部产物（12-17-external-libraries-tree，2026-12-17）
+
+**事故三条**：下载点击无反馈；下载完不自动展示；树里同时列出 `x.jar` 与 `x-sources.jar`。
+
+**第 3 条是设计错误**：IDEA 的 Maven 依赖只显示一个 `guava-33.0.jar`，展开即包目录；
+源码 jar 是实现细节。把它当独立库列出来 = 把内部布局泄漏给用户。
+
+| 关注点 | 契约 | 落点 |
+| --- | --- | --- |
+| 树里不列源码 jar | `is_sources_archive()`（大小写不敏感，`sources-demo.jar` 不误判） | `external_root_list.rs` |
+| 浏览解析 sibling | `effective_archive(binary)`：有 `<stem>-sources.jar` 用它，否则二进制 jar | `external_archive.rs` |
+| 列举与读取同源 | 两条通道都走 `effective_archive` | `list_archive` / `read_entry` |
+| 子节点归档上下文 | 继承 `archiveSourcePath`（实际来源归档），否则读取回到二进制 jar | `externalLibraryTree.ts` |
+| 下载反馈 | `external.downloading` → 行内 spinner（`role="status"`），重复点击抑制 | `FileTreeRow.tsx` |
+| 下载后展示 | `reload(archivePath)` 后未展开则 `toggle` | `useExternalLibrariesTree.ts` |
+
+**核心判据：二进制 jar 自己永远没有 `.java`。** 「有没有源码」只能问
+`effective_archive(binary)`，直接问二进制 jar 会恒 false —— 症状是「下载成功 → 树里仍显示
+无源码 → 再给下载按钮」的死循环。护栏：
+`effective_archive_prefers_sibling_sources_jar`（含 `has_sources == true` 断言）。
+
+**可见反馈不是 UI 装饰**：`downloadingPath` 若只写不读，用户点了会以为没生效（本次事故形态）。
+状态必须落到**行**上（`external.downloading`），并抑制重复点击（后端虽幂等，但并发请求是浪费）。
+
+## 外部库下载入口：jar 行尾图标（12-17-external-libraries-tree，2026-12-17）
+
+无源码的 jar 不再铺「提示行」：**下载图标直接挂在 `xxx.jar` 行尾**（IDEA 的 Download Sources），
+hover 提示 `Download xxx-sources.jar`；无源码时展开**没有任何子行**。
+
+| 关注点 | 契约 | 落点 |
+| --- | --- | --- |
+| 目录层分流 | `partition_archive_containers(containers, all_files)` → 可展开 / 缺源码（挂图标） | `external_root_list.rs` |
+| 判据 | 只看**文件列表**里有没有 `<stem>-sources.jar`（不 stat，远程同样成立） | 同上 |
+| DTO | `downloadableArchives: [{ path, sourcesName }]` | 同上 |
+| 图标 | `ExternalDownloadButton`（`title` = hover 提示，下载中变 spinner 且禁用） | `FileTreeRow.tsx` |
+| 下载后刷新 | `reload(entry.parentId)` → 行变可展开；再 `toggle(archivePath)` 自动展开 | `useExternalLibrariesTree.ts` |
+
+**两条容易写错的判据**：
+
+1. **目录层不知道每个 jar 有没有源码**：`archiveHasSources` 是**归档层**（列出某个 jar 内容时）
+   的字段，目录层拿不到。因此目录层必须自己分流（`downloadableArchives` vs `archiveContainers`），
+   而不是复用归档层的字段。
+2. **下载后刷新父节点**：行上的下载图标由**父层**列举决定 —— 只 reload 归档节点的话图标不会消失、
+   行也不会变可展开（用户会以为下载没生效）。顺序：`reload(parentId)` → `toggle(archivePath)`。
+
+**hover 提示的文件名由后端给**（`sourcesName` / `archiveSourcesName`）：命名规则
+（`<stem>-sources.jar`）只有 `source_download::sources_sibling_of` 一处，前端不重拼 ——
+两处各写一遍会「提示的名字和下载下来的不一样」。
+
+## 外部库树展示：根显示版本、归档全条目、无分类徽标（12-17-external-libraries-tree，2026-12-17）
+
+**用户反馈四条**：行尾不要 `jar`；归档展开看不到 `META-INF` 等非源码文件；`JDK Sources`
+这类固定文案无信息量；`Archive`/`DependencyCache`/`SdkStdlib` 徽标全部删除。
+
+| 关注点 | 契约 | 落点 |
+| --- | --- | --- |
+| 根展示名 | `label + " " + version`（`Go 1.22.3` / `JDK 21.0.2` / `Rust 1.79.0`） | `ExternalRootProbe::version_probe` |
+| 版本来源 | 插件数据：`VersionProbe::Exec`（`go version`）/ `Script`（`cat <JDK>/release`）+ `VersionParser` | `plugin/types.rs`、`builtins/versions.rs` |
+| 归档条目 | **不按扩展名过滤** —— 所有条目可见；`extensions` 只判定 `has_sources` | `external_archive.rs::list_children` |
+| 徽标 | 删除 `kind` / `archiveModule`；行尾只留下载图标，hint 只进 `title` | `types/file.ts`、`FileTreeRow.tsx` |
+
+**三条判据**：
+
+1. **版本是附加信息，不是可用性判据**：版本探针失败 → 回退静态 label，**不影响根注册**
+   （否则「装了 JDK 但 `release` 读不到」会让整棵 JDK 库消失）。
+2. **`java -version` 不可用**：它把版本打到 **stderr**，且依赖 PATH 上的 `java`（可能与
+   jdtls 用的 JDK 不同）。Java 的版本只能读 `<JAVA_HOME>/release`（`JAVA_VERSION="21.0.2"`）。
+3. **归档不是源码目录**：过滤掉非 `.java` 条目会让 `META-INF/MANIFEST.MF`、`module-info.class`、
+   资源文件在树里"消失"（用户以为文件丢了）。IDEA 的 jar 视图同样列出全部条目。
+
+**版本解析器集中在 `builtins/versions.rs`**：三个解析器形态一致（一行文本 + 首段版本号），
+集中后单测一次覆盖；「该跑哪条命令」仍留在各 builtins 的探针声明里（红线 15）。
+解析不出返回 `None`，**不返回占位串**（占位串会被当成真版本显示）。
+
+## 外部库：一条知识只能有一个判据（12-17-external-libraries-tree，2026-12-17）
+
+重构轮（用户反馈修完后按第一性原理复盘）。问题不是「代码不好看」，而是**同一个概念被
+判了多次**，每次都可能独立漂移。四处已收敛：
+
+| 概念 | 曾经的表述点 | 现在的唯一来源 |
+| --- | --- | --- |
+| 扩展名匹配 | 4 处各自实现（`looks_like_archive_file` / `filter_and_cap_files` / `split_archive_containers` / `extension_of`），大小写与「是否先取 basename」各不相同 | `external_archive::{normalize_extensions, matches_extensions}` |
+| `-sources` 后缀 | `is_sources_archive`（大小写不敏感）+ `sources_sibling_of`（大小写敏感） | `source_download::is_sources_stem`，两者都从它派生 |
+| 「语言 → 插件」解析 | `list_external_root_files` 里同一 plugin 查两次 | 一次 `resolve_by_language`，两处取字段 |
+| 归档「首层模块名」 | `archive_modules` 字段（后端算一遍、前端零消费） | `archive_dirs` 已经是模块层的唯一表达 |
+
+### 大小写判据分叉是**真 bug**，不是风格问题
+
+实测（修复前）：
+
+```
+A-SOURCES.JAR: hidden_by_is_sources_archive=true  sibling=Some("/m2/A-SOURCES-sources.jar")
+```
+
+`is_sources_archive` 认为它是源码 jar（从树里隐藏），`sources_sibling_of` 认为它不是
+（给它的主 jar 拼出 `A-SOURCES-sources.jar` 作为**下载目标**）。后果：用户在磁盘上早有
+该文件，却被提示下载一个名字不同的变体。
+
+护栏：`sources_suffix_case_folding_is_consistent_across_both_readers` —— 对同一批名字
+**同时**断言两个函数的答案，任何一个改判据就变红。
+
+### DTO 里的死字段要删，不要留作「以后可能用」
+
+`archive_modules` / `archive_sources_name` 都是上一轮设计的残留：后端算、前端不读。
+代价是 11 字段 DTO 里 2 个永远为默认值，且**每个测试字面量都要写一遍**
+（26 处 `archiveModules: []`）。删除后 DTO 9 字段、测试字面量少一半、
+`list_archive` 里那段 `BTreeSet` 首段去重整段消失。
+
+判据：新增 DTO 字段时先写消费点；写不出消费点就是死字段。
+
+### 远程列举不依赖 GNU 扩展
+
+`find -printf '%y %p\n'` 是 **GNU find 扩展**，BSD find（macOS）直接报
+`-printf: unknown primary or operator`（实测）。改成两次 `-type f -print` /
+`-type d -print`：多一个进程，换来任何 POSIX 系统都成立。
+`-maxdepth` 同为扩展但 macOS 与 GNU 都支持，保留并在函数文档注明前提。
+
+## 归档列举：目录条目不是文件（12-17-external-libraries-tree，2026-12-17）
+
+**事故**：Java 项目里展开 Maven jar，`META-INF` / `cn` 各显示**两份且互相覆盖**
+（同一行叠着两个文件名，`MANIFEST.MF` 上面压着 `maven`）。
+
+**根因**：zip 有**显式目录条目**（`META-INF/`、`cn/`，本机 hutool jar 761 条里有 71 条）。
+`normalize_entry` 剥掉末尾 `/` 得到 `META-INF`，`child_of` 对它 `split_once('/')` 返回
+`None` ⇒ 判成 **leaf** ⇒ 进 `files`；同一条 `META-INF/maven/…` 又让它进 `dirs`。
+于是**同一路径同时在两个集合里**，前端 `pushArchiveNode` 用同一 id 生成两个节点
+⇒ React key 冲突 ⇒ 两行叠在同一个 `translateY`（看起来像行高错乱，实际是 key 冲突）。
+
+| 层 | 契约 | 落点 |
+| --- | --- | --- |
+| 后端 | `raw.ends_with('/')` 的条目**直接跳过**（目录条目只是元数据） | `external_archive.rs::list_children` |
+| `has_sources` | 同样排除目录条目（`java/` 归一化后末段为空，无意义） | 同上 |
+| 前端保险 | `dirs` 优先，`files` 里与 `dirs` 重名的跳过 | `externalLibraryTree.ts::buildExternalChildren` |
+
+**判据：`dirs ∩ files = ∅`**。这是不变量而不是「顺手去重」—— 两者相交就必然产生
+同 id 节点，而 React key 冲突**不会报错**，只表现为视觉重叠（极易误判成行高问题）。
+
+护栏：`directory_entries_are_not_listed_as_files`（含交集断言）、
+`directory_entries_are_ignored_under_prefix`（嵌套前缀）、
+`real_sources_jar_first_level_has_no_duplicate_entries`（真实 jar，无则跳过）；
+前端 `externalLibraryTree.test.ts` 的「归档子项 id 唯一」。
+
+## 外部根展示名带版本：版本探针三形态（12-17-external-libraries-tree，2026-12-17）
+
+固定文案（`JDK` / `GOROOT`）对用户零信息量 —— IDEA 展示的是 SDK 名称 + 版本。
+版本是**语言知识**（用哪条命令问、文件在哪），因此由插件声明
+`ExternalRootProbe::version_probe`（红线 15）；通用 runner 只执行与拼接。
+
+| 形态 | 用途 | 例子 |
+| --- | --- | --- |
+| `Exec` | 问工具自己（stdout） | `go version` → `Go 1.22.3`、`rustc --version` → `Rust 1.79.0` |
+| `Script` | 经目标环境 shell 跑脚本体 | 需要自己拼路径的场景（尽量避免） |
+| **`FileUnderRoot`** | 读**本探针已解析出的根路径**之下的文件 | Java `release` → `JDK 21.0.2` |
+
+**为什么需要 `FileUnderRoot`（实测事故）**：Java 最初用 `Script` 形态
+`cat "${JAVA_HOME:-$(dirname $(dirname $(command -v java)))}/release"` ——
+macOS 的 `/usr/bin/java` 是 **stub**，`dirname dirname` 得到 `/usr`，`/usr/release`
+不存在 ⇒ 脚本非零退出 ⇒ 版本永远取不到，树里只显示静态 `JDK`。
+而同一个探针的 `JavaHome` op **已经**解析出真实 JDK home（`java -XshowSettings:properties`
+→ `java.home`）。让探针以**自己的基准路径**拼相对文件，就不需要 shell、不需要
+`$JAVA_HOME`、WSL/SSH 同样成立。
+
+| 判据 | 契约 |
+| --- | --- |
+| 基准来源 | `root_label_with_version(target, probe, base)` 的 `base` = 探针**原始候选**（未拼 `path_suffix`） |
+| 文件读取 | 走 `common::file::external::read_external_file`（统一 reader，红线 1/3），失败/二进制回 `None` |
+| 失败语义 | 版本是**附加信息**，探针失败回退静态 label，**不影响根注册**（否则用户会因为版本读不到而失去整个库） |
+| 禁止 | 通用层出现 `java` / `jdk` 字面量（红线 15）；用 `getComputedStyle` 式的 shell 猜路径 |
+
+**测试**：`file_under_root_version_probe_reads_relative_to_base`（人造 home + `release`）、
+`real_jdk_home_yields_java_version`（走真实 `resolve_java_home` + 真实 `release`，
+本机无 JDK 时跳过）。
+
+## 外部库列举：树看全部、索引只看源码（12-17-external-libraries-tree，2026-12-17）
+
+同一个列举命令服务两个消费者，**扩展名过滤必须由调用方决定**，不能写死：
+
+| 消费者 | `filter_extensions` | 理由 |
+| --- | --- | --- |
+| 文件树 | `false` | 用户要在库里看到真实内容（`README.md` / `LICENSE` / `*.properties` / 无扩展名） |
+| Quick Open 索引 | `true`（缺省） | 只收源码；否则 `README.md`、`testdata/` 污染文件搜索 |
+
+| 层 | 契约 | 落点 |
+| --- | --- | --- |
+| 后端纯函数 | `cap_sorted`（去重排序 + 上限，不过滤）vs `filter_and_cap_files`（带扩展名过滤） | `external_root_list.rs` |
+| 命令参数 | `filterExtensions: Option<bool>`，**缺省 true**（既有调用方语义不变） | `lsp_list_external_root_files` |
+| 树调用方 | 显式传 `filterExtensions: false` | `useExternalLibrariesTree.ts` |
+
+**为什么不做成全局放开**：Quick Open 是**按名搜索**，把 `pkg/mod` 下的 `README.md`、
+`testdata/` 塞进索引会让「输入 foo.go 出现几十个无关结果」。两个消费者的语义不同，
+必须由调用方声明 —— 默认值取**索引**侧（更保守），树显式 opt-out。
+
+**与归档通道的一致性**：归档内 `list_children` 也**不过滤**（`.class` / `MANIFEST.MF` 可见），
+`extensions` 只用于判定 `has_sources`。两条通道对「用户能看到什么」的答案必须一致。
+
+## 外部库右键菜单（12-17-external-libraries-tree，2026-12-17）
+
+外部库是**只读**的，右键菜单因此只有非破坏性动作（IDEA 模型）：打开、复制路径、
+在文件管理器中显示、重新加载、重新探测工具链。**不出现**新建 / 重命名 / 删除 / 移动。
+
+| 关注点 | 契约 | 落点 |
+| --- | --- | --- |
+| 菜单构造 | 纯函数，`meta === null` 表示顶层合成节点；禁用项不带 `action` | `features/file/utils/externalLibraryContextMenu.ts` |
+| 分流 | 外部节点开自己的菜单；工作区节点仍走 `useFileContextMenu`（两套语义不混） | `features/file/hooks/useFilesPanelExternalTree.ts` |
+| 重新探测 | `refresh(force=true)`；**只替换命中的语言**，保留其余语言快照 | `features/lsp/store/externalRootsStore.ts` |
+| 展开态保真 | 重探换模型**不得**清空展开态与已加载子项（复位判据是「输入变化」而非「模型变化」） | `features/file/hooks/useExternalTreeExpansion.ts` |
+
+**两条容易写错的判据**：
+
+1. **禁用项不编造空 action**：`ContextMenuItem` 的 `disabled: true` 与 `action` 在类型上互斥 ——
+   给禁用项配 `() => undefined` 会把「点了没反应」变成合法形态（2026-12-09 分支菜单的 `Delete` 事故）。
+2. **复位判据是输入而非模型**：`useEffect(..., [model])` 复位会让每次 Rescan 都折叠整棵树。
+   复位键必须是 `projectPath + languagesKey`。
+
+**归档节点的路径形态**：条目不在磁盘上，`Copy Path` 给 `<archive>!/<entry>`（`!` 分隔归档与条目），
+`Reveal in File Manager` 对归档节点不出现（没有可显示的目录项）。
+
+**行数 ratchet 教训**：功能加在既有 hook 里会把 `useExternalLibrariesTree`（282→368 行）与
+`FilesPanel`（300→313 行）推过线。拆分判据是**数据所有权**：快照→模型、展开态/子项缓存、
+菜单渲染三块互不依赖，因此各成一个 hook / 组件，而不是按行数硬切。
+
+## 外部库切换项目不串数据（12-17-external-libraries-tree，2026-12-17）
+
+**事故**：切换项目后 External Libraries 继续显示上一个项目的库树。
+
+**根因是两条独立路径，都不是「忘了清空」**：
+
+1. 快照模型只在「无项目 / 无语言」时 `setModel(EMPTY)` —— 切到另一个**有语言**的项目时，
+   旧模型会一直渲染到新项目的 `ensure()` 返回（异步窗口内可见旧库根）。
+2. 展开态 / 子项缓存 / 懒加载元数据的复位写在 `useEffect(..., [resetKey])` —— effect 晚一帧，
+   新项目首帧带着旧项目的状态渲染；且重探时会把旧项目的快照并进新项目结果。
+
+**契约：状态带输入键，键不匹配即视为空。** 不用 effect 抢时序 —— 那类修法只在「重置比渲染早」
+时成立，而异步加载永远给不出这个保证。
+
+| 状态 | 键 | 落点 |
+| --- | --- | --- |
+| 快照模型 + 快照表 | `projectPath \u0000 languagesKey` | `features/file/hooks/useExternalSnapshotModel.ts` |
+| 展开态 / 子项 / 加载态 / 选择态 / extraMeta | 同上（`resetKey`） | `features/file/hooks/useExternalTreeExpansion.ts` |
+
+**派生而非清空**：`state.key === key ? state.value : EMPTY`（EMPTY 是模块级常量，身份稳定）。
+写入助手永远写「当前键」的槽位，于是旧槽自然被丢弃 —— 复位 effect 可以整段删掉。
+
+**重探也要判键**：`rescanLanguages` 只在 key 匹配时复用 `snapshotsRef`，否则从空表开始；
+否则「切项目后点 Rescan」会把上一个项目的根并进新项目（`rescan` 是唯一跨语言合并点）。
+
+护栏：`useExternalSnapshotModel.test.tsx`（悬挂窗口内模型为空 / 语言变化换模型 / 切项目后重探不合并）
++ `useExternalLibrariesTree.test.ts`（切项目后 rows 为空 → 新快照到达只显示新根且不继承展开态）。
+
+**通用判据**：任何「按输入分槽」的派生状态，槽位键必须与输入同源并参与派生判定。
+「用 `useEffect` 清空另一个 state」是双数据源（状态存在但当前无效），只在同步重置时才成立。
+
 ## 失败诊断归属：证据锚定身份键（10-10-lsp-failure-diagnostics-ownership，勿回退）
 
 > 事故：项目用 `rust-toolchain.toml` 钉的 toolchain 未装 rust-analyzer 组件，rustup 代理
@@ -972,6 +1313,13 @@ Rust 的可行路径是把 `definition` 打在 `impl X for Y` 的 trait 名上�
 2. **跳转授权**：preauth 表按「跳转响应中出现过的 uri」记账
    （`record_navigation_targets`，definition / implementation 共用；分桶与容量不变）。
    通用 `lsp_request` **仍不记账** —— 否则任意方法都能授权任意 uri（红线 8）。
+   **`lsp_find_references`（12-17 子任务 2）是同族专用命令**：`textDocument/references`
+   响应同样记账（Find Usages / References Peek 才能打开项目外引用）；原样转发响应过
+   `enforce_raw_response_bytes`（红线 4）。前端 `useLspDefinition.findReferences` 走它，
+   不得退回通用 `lsp_request`。
+   **环境分发**：`preload_navigation_target` 与 `document_open::ensure_document_open` 的目标
+   按 `project_exec_target(project_path)`（兜底 `Local`，与 `read_preauthorized_target` 同款）
+   解析，不再硬编码 `Local`；远程项目的预读/代开/存在性判定与项目同环境。
 3. **字节预算**：`navigation_response(method, …)` 是两条跳转命令的唯一出口，红线 4 的
    2 MiB 判定挂在出口上，新增跳转方法不可能绕开（与 `transport_response` 同构）。
 4. **语言差异**：反向策略是 `LspPlugin::implementation_reverse`
@@ -988,3 +1336,88 @@ Rust 的可行路径是把 `definition` 打在 `impl X for Y` 的 trait 名上�
 `preauthorized_target_is_readable_only_after_recording`（命中 → 可读）、
 `navigation_response_rejects_payloads_over_the_ipc_budget`、
 `custom_plugin_implementation_reverse_is_data_not_code`。
+
+## 外部根注册表（12-17 子任务 1）
+
+> 代码：`lsp/external_roots.rs`（注册表与 runner）、`lsp/plugin/types.rs`（探针字段与
+> `ExternalRootKind` / `ExternalRootProbe` / `ExternalRootProbeOp`）、`builtins/{go,rust_lang,java}.rs`
+> （三栈声明）、`lsp/commands.rs`（`lsp_external_roots`）、`lsp/manager.rs`
+> （`external_root_snapshot`）、`src/features/lsp/api/{lspApi,lspApiTypes}.ts`。
+
+### 契约
+
+1. **模型**：`ExternalRootDto`（camelCase）= `kind`（`sdkStdlib` / `dependencyCache` /
+   `archive`）+ `label` + `path` + `languageId` + `available` + 可选 `hint`。
+   `ExternalRootSnapshot` 含 `roots`（根探针命中，含带 hint 的不可用根）与 `entries`
+   （依赖条目探针命中，只收存在者，`kind` 恒 `dependencyCache`，label 取路径末段）。
+   缺失且无 `missing_hint` 的候选**不注册**；有 hint 的缺失以 `available=false` 注册。
+2. **插件数据（红线 15）**：`LspPlugin::external_root_probes` 与
+   `external_dependency_entry_probes` 是探针声明；操作形态三臂 `Exec` / `Script` /
+   `JavaHome`（JavaHome 复用 `process::resolve_java_home` 的环境分片缓存，不另起缓存）。
+   行解析器是函数指针（默认 `parse_lines`；`cargo metadata` 的解析器在 `rust_lang.rs`，
+   通用 runner 只调函数指针）。**探针字段不进前端 extension-map DTO**——前端只消费
+   解析后的快照；`extension_map()` 的逐字段锁定测试不得因新增字段改动。
+3. **三栈声明**（语言知识只在 builtins）：
+   - Go：`go env GOROOT` + `/src`（SdkStdlib，GOROOT）、`go env GOMODCACHE`（DependencyCache，Module Cache）；
+     依赖条目 `go list -m -f {{.Dir}} all`（cwd 项目根）。
+   - Rust：`rustc --print sysroot` + `/lib/rustlib/src/rust/library`（SdkStdlib，rust stdlib，
+     `missing_hint` 含 `rustup component add rust-src`）；Cargo Registry 为 Script（`CARGO_HOME` 优先，
+     缺省 `$HOME/.cargo/registry/src`）；依赖条目 `cargo metadata --format-version 1` 解析
+     `packages[].manifest_path` 父目录去重。
+   - Java：`JavaHome` 臂 + `/lib/src.zip`（Archive，JDK Sources）、Maven Repository 为 Script
+     （`MAVEN_REPO` 优先，缺省 `$HOME/.m2/repository`）；**无依赖条目探针**（Maven 仓库整体不进 Quick Open）。
+4. **执行**：统一走 `core::exec::collect` / `collect_script`（红线 1）；JavaHome 臂包
+   `spawn_blocking`（红线 3）；目标环境经 `LspManager::require_project_exec_target`（命令层先
+   `bind_project_exec_target`）解析，不另建环境解析。存在性判定：目录根 `test -d`，Archive 文件根
+   `test -e`，经同一 `collect`。单条探针失败（工具缺失 / 非零退出）静默跳过并记 debug 日志，不拖垮整批。
+5. **缓存**：`ExternalRootRegistry` 按 `(project_path, language_id)` 分桶、内存缓存、无 TTL、不落盘
+   （Q2-A）；`force=true` 才重探并覆盖同桶。未声明探针的语言（含未知 language_id）回空快照并缓存，
+   行为与既有语言一致。懒探测：首次调用触发（Q4）。
+6. **命令**：`lsp_external_roots(project_path, language_id, force?)` 薄命令（红线 6），注册在
+   `neeko_invoke_handler!`；前端 `lspGetExternalRoots` / 别名 `getExternalRoots`。
+
+### 护栏
+
+`external_roots::tests`（逐行解析、后缀拼接、路径末段 label、候选转根三态、条目转根、注册表分桶隔离与覆盖）、
+`go_plugin_declares_external_root_probes` / `rust_plugin_declares_external_root_probes` /
+`java_plugin_declares_external_root_probes`（三栈声明逐项断言）、
+`parse_cargo_metadata_paths` 单测（正常多包 / 缺字段 / 畸形 JSON）、
+`externalRootsApi.test.ts`（命令名与 camelCase 参数名、force 默认 false 与透传）。
+
+### 外部根文件列举（12-17 子任务 3/4）
+
+- 命令 `lsp_list_external_root_files(project_path, language_id, root_path, subpath?, max_depth?)`
+  （`lsp/external_root_list.rs` + `LspManager::list_external_root_files`）：
+  门控 `authorize_root` 要求 `root_path` 与快照中 available 的根/条目**精确相等**（trim 尾斜杠），
+  否则 `InvalidInput`（红线 8）；Archive 根拒绝（不是目录）；`subpath` 经 `validate_subpath`
+  拒绝绝对路径 / 反斜杠 / NUL / 空段 / `.` / `..`（防逃逸）。
+- 列举：Local 用 `ignore::WalkBuilder`（`spawn_blocking`，红线 3；standard_filters +
+  require_git(false) + follow_links(false)）；WSL/SSH 用 `find -maxdepth N -printf "%y %p\n"`
+  argv 经 `core::exec::collect`（红线 1）。返回 `{ files, dirs, truncated }`（dirs 供子任务 4
+  文件树展开）；文件按插件 `extensions` 大小写不敏感过滤 + 排序去重 + 上限
+  `MAX_EXTERNAL_FILES_PER_ROOT`（20000），扫描总量硬上限 200000。未复用
+  `common::file::services::read_dir_tree` 的原因：其远程分支会额外跑 `git ls-files`
+  （外部根非 git 仓库）且单层上限 2000 与全局上限语义不同。
+- 前端 Quick Open（子任务 3）：`loadExternalFileIndex` 从项目文件索引的扩展名经
+  `getLspLanguageId` 推导语言集合，只列 SdkStdlib 根 + DependencyCache 依赖条目
+  （依赖缓存根整体与 Archive 根不进 Quick Open）；按项目缓存（失败不缓存可重试）；
+  `quickOpenStore` 合并项目在前、外部在后；外部条目确认走 `openExternalReadOnlyFile`
+  并携带 origin。`QuickOpenPalette.tsx` 未改（description 展示 `label · path`）。
+
+### External Libraries 文件树（12-17 子任务 4）
+
+- 前端 `features/file/utils/externalLibraryTree.ts`（纯模型）：快照 → `External Libraries`
+  顶层合成节点（`extlib:root`，计数为库根数）；库根一级（label + kind 徽标，不可用根
+  disabled + hint）；`DependencyCache` 条目按根路径包含判定嵌套在根下（`presetChildren`，
+  展开无需 IPC）；孤儿条目直挂顶层。节点 id：库根/目录/文件用目标环境绝对路径，归档模块用
+  `extlib:archive:<rootPath>:<module>` 合成 id。
+- `features/file/hooks/useExternalLibrariesTree.ts`：从 `useFileStore` 的已加载目录缓存经
+  `getLspLanguageId` 推导语言集合 → `externalRootsStore.ensure` 取快照；逐层展开调
+  `lspListExternalRootFiles(projectPath, languageId, rootPath, { subpath, maxDepth: 1 })`
+  （根节点 subpath undefined；子目录用 `relativeToRootOrNull` 计算）；失败置 `dir_state='error'`
+  可重试；不写工作区 store、不注册 watcher。`useFilesPanelExternalTree` 为 FilesPanel 接线
+  （回调经 ref 保持身份稳定，外部节点拦截选中/展开/打开，菜单直接抑制）。
+- `FileTreeRow.tsx`：外部行渲染 kind 徽标 / 计数 / 只读标记 / 禁用 hint；禁用行不响应点击；
+  外部行 `draggable=false`（不可拖入工作区）；`computeSubtreeFingerprint` 纳入 `external` 字段。
+- Archive 根：后端 `list_root_files` 分支 `list_archive_modules`（Local 读 zip 中央目录，
+  条目名第一段去重为模块名；远程与 subpath 浏览返回 InvalidInput）；前端归档模块行为禁用合成行。

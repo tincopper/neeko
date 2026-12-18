@@ -1,4 +1,6 @@
-use super::super::types::{InstallOp, LspInstallMethod, LspPlugin, LspServerTuning};
+use super::super::types::{
+    ExternalRootKind, ExternalRootProbe, InstallOp, LspInstallMethod, LspPlugin, LspServerTuning,
+};
 use super::java_install::jdtls_fallbacks;
 
 pub fn plugins() -> Vec<LspPlugin> {
@@ -59,7 +61,48 @@ pub fn plugins() -> Vec<LspPlugin> {
     // 首请求超时：JVM + Eclipse/OSGi 冷启动常超通用预算（原为前端
     // `languageId === 'java'` 分支，见 `lspClientManager`）。声明在此 = 第二个
     // 同形态服务器无需改前端。
-    .with_request_timeout_ms(120_000)]
+    .with_request_timeout_ms(120_000)
+    // 外部根探针（子任务 1）：JDK Sources（JavaHome 臂拼 /lib/src.zip）、Maven Repository。
+    // 无依赖条目探针（Maven 仓库整体不进 Quick Open，见父任务 design §5）。
+    // 归档浏览（子任务 4 补强）：JDK `src.zip` 与 Maven `-sources.jar` 都能展开到
+    // 包目录 + `.java` 叶子（IDEA 式）。落盘复用既有 `java-src-cache` 布局 ——
+    // 于是树里点开与跳转打开是**同一个 tab**（同一份源码一种身份）。
+    .with_archive_browsing(
+        crate::lsp::java_source_materializer::materialize_archive_entry,
+        crate::dap::adapter::java::source_path::CACHE_DIR_NAME,
+    )
+    // Maven 仓库里的依赖以 `.jar` 分发：声明后它们渲染为**可展开节点**（IDEA 的
+    // jar 库模型），展开即列包目录与 `.class`/`.java` 条目 —— 否则按扩展名过滤时
+    // 它们会被当作「非源码文件」全部丢弃，树里只剩一串空目录。
+    .with_archive_file_extensions(&["jar"])
+    // 「下载源码」（IDEA 的 Download Sources）：从 Maven 布局反解坐标并取
+    // `<stem>-sources.jar`。生态知识在 `java_sources`，通用通道在 `lsp::source_download`。
+    .with_source_downloader(super::java_sources::download_sources)
+    .with_external_root_probes(&[
+        ExternalRootProbe::java_home(
+            ExternalRootKind::Archive,
+            // 展示名带版本（`JDK 21.0.2`）：IDEA 展示的是 SDK 名称 + 版本，用户能一眼
+            // 看出项目用的是哪个 JDK。版本读 `<JAVA_HOME>/release`（`java -version`
+            // 打 stderr 且依赖 PATH，不可靠）。
+            "JDK",
+            "/lib/src.zip",
+            None,
+        )
+        .with_version_probe(
+            // 读 JDK home 下的 `release`（`JAVA_VERSION="21.0.2"`）。基准是**探针自己
+            // 解析出的 JDK home**，不靠 `$JAVA_HOME` / `command -v java` 猜 —— macOS 的
+            // `/usr/bin/java` 是 stub，猜出来是 `/usr`，`/usr/release` 不存在。
+            crate::lsp::plugin::types::VersionProbe::file_under_root("release"),
+            super::versions::parse_java_version,
+        ),
+        ExternalRootProbe::script(
+            "echo \"${MAVEN_REPO:-$HOME/.m2/repository}\"",
+            ExternalRootKind::DependencyCache,
+            "Maven Repository",
+            "",
+            None,
+        ),
+    ])]
 }
 
 /// jdtls 的 `initializationOptions`：java-debug bundle + import/settings。
@@ -130,6 +173,7 @@ fn java_initialization_options_for(bundle: &std::path::Path) -> serde_json::Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::plugin::types::ExternalRootProbeOp;
 
     /// jdtls 的 `extendedClientCapabilities` 契约：**只声明我们真的实现了的能力**。
     ///
@@ -167,6 +211,53 @@ mod tests {
              实测 A/B（未导入工程 + pom.xml）：声明 true → language/progressReport 43 条、\
              标准 $/progress 0 条（进度全部丢失）；不声明 → 标准 $/progress 36 条\
              （Synchronizing projects / Building / Initialize Workspace，含百分比）"
+        );
+    }
+
+    /// 外部根探针声明护栏（子任务 1）：JDK Sources 走 JavaHome 臂、Maven Repository 走 Script；
+    /// Java **不声明**依赖条目探针（Maven 仓库整体不进 Quick Open）。
+    #[test]
+    fn java_plugin_declares_external_root_probes() {
+        let plugin = plugins()
+            .into_iter()
+            .find(|p| p.language_id == "java")
+            .expect("java builtin plugin must exist");
+        assert_eq!(plugin.external_root_probes.len(), 2, "Java 声明两条根探针");
+        assert_eq!(
+            plugin.external_root_probes[0].op,
+            ExternalRootProbeOp::JavaHome,
+            "JDK Sources 必须走 JavaHome 臂（复用 resolve_java_home 的环境分片缓存）"
+        );
+        let jdk = &plugin.external_root_probes[0];
+        assert_eq!(jdk.kind, ExternalRootKind::Archive);
+        assert_eq!(jdk.label, "JDK");
+        assert!(
+            jdk.version_probe.is_some(),
+            "JDK 探针必须声明版本探针（展示名要带版本，对齐 IDEA 的 SDK 名称 + 版本）"
+        );
+        assert_eq!(jdk.path_suffix, "/lib/src.zip");
+        assert_eq!(jdk.missing_hint, None);
+
+        match &plugin.external_root_probes[1].op {
+            ExternalRootProbeOp::Script { body } => {
+                assert!(body.contains("MAVEN_REPO"), "脚本应优先 MAVEN_REPO: {body}");
+                assert!(
+                    body.contains(".m2/repository"),
+                    "脚本应缺省到 ~/.m2/repository: {body}"
+                );
+            }
+            other => panic!("Maven Repository 探针应为 Script 形态，实为 {other:?}"),
+        }
+        assert_eq!(
+            plugin.external_root_probes[1].kind,
+            ExternalRootKind::DependencyCache
+        );
+        assert_eq!(plugin.external_root_probes[1].label, "Maven Repository");
+        assert_eq!(plugin.external_root_probes[1].path_suffix, "");
+
+        assert!(
+            plugin.external_dependency_entry_probes.is_empty(),
+            "Java 无依赖条目探针"
         );
     }
 

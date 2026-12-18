@@ -157,6 +157,7 @@ function FileEditorView({
       <EditorHeader
         filePath={tab.filePath}
         projectPath={projectPath}
+        origin={tab.origin}
         isDirty={tab.isDirty}
         isMd={isMd}
         isHtml={isHtml}

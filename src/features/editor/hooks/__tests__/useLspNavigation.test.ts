@@ -17,6 +17,16 @@ function mkSession(projectId: string) {
 
 // 捕获接缝：navigateToLocation 是 hook 内部函数，经 useCmdClickGoToDefinition
 // 的参数暴露。mock 该模块抓住引用，即可直接驱动验证预读内容契约。
+const roots = vi.hoisted(() => ({
+  ensure: vi.fn(async () => null),
+  classify: vi.fn((): { kind: string; label: string; rootPath: string } | null => null),
+  unavailableHint: vi.fn((): string | null => null),
+}));
+
+vi.mock('@/features/lsp/store/externalRootsStore', () => ({
+  useExternalRootsStore: { getState: () => roots },
+}));
+
 const h = vi.hoisted(() => ({
   capturedNavigate: null as null | ((...args: unknown[]) => Promise<void>),
   addTab: vi.fn(),
@@ -115,6 +125,8 @@ describe('useLspNavigation — 预读内容契约防御', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.capturedNavigate = null;
+    roots.classify.mockReturnValue(null);
+    roots.unavailableHint.mockReturnValue(null);
   });
 
   it('should_preload_tab_content_when_preloaded_is_plain_string', async () => {
@@ -277,6 +289,62 @@ describe('useLspNavigation — 预读内容契约防御', () => {
           filePath: 'jdt:/java.base/java/lang/System.java',
         }),
       }),
+    );
+  });
+
+  it('should_mark_preloaded_external_target_readonly_and_write_origin', async () => {
+    const navigate = getNavigateToLocation();
+    roots.classify.mockReturnValue({
+      kind: 'sdkStdlib',
+      label: 'GOROOT',
+      rootPath: '/usr/local/go/src',
+    });
+    const EXTERNAL: LspLocation = {
+      uri: 'file:///usr/local/go/src/fmt/print.go',
+      range: { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } },
+    };
+
+    await navigate(EXTERNAL, '/repo', 'k1', 'proj-1', '/repo/src/main.rs', 'package fmt\n');
+
+    expect(roots.ensure).toHaveBeenCalledWith('/repo', 'rust');
+    expect(roots.classify).toHaveBeenCalledWith('/repo', 'rust', '/usr/local/go/src/fmt/print.go');
+    expect(h.addTab).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          filePath: '/usr/local/go/src/fmt/print.go',
+          readOnly: true,
+          origin: { kind: 'sdkStdlib', label: 'GOROOT', rootPath: '/usr/local/go/src' },
+        }),
+      }),
+    );
+  });
+
+  it('should_keep_preloaded_in_project_target_editable_without_origin', async () => {
+    const navigate = getNavigateToLocation();
+
+    await navigate(LOCATION, '/repo', 'k1', 'proj-1', '/repo/src/main.rs', 'file body');
+
+    const data = h.addTab.mock.calls[0]?.[0]?.data as Record<string, unknown>;
+    expect(data.readOnly).toBeUndefined();
+    expect(data.origin).toBeUndefined();
+    expect(roots.classify).not.toHaveBeenCalled();
+  });
+
+  it('should_append_unavailable_root_hint_to_failure_notification', async () => {
+    const navigate = getNavigateToLocation();
+    vi.mocked(loadDefinitionTargetContent).mockResolvedValue({
+      kind: 'unavailable',
+      reason: 'read-failed',
+    });
+    roots.unavailableHint.mockReturnValue('rustup component add rust-src');
+
+    await navigate(LOCATION, '/repo', 'k1', 'proj-1', '/repo/src/main.rs', null);
+
+    expect(roots.ensure).toHaveBeenCalledWith('/repo', 'rust');
+    expect(roots.unavailableHint).toHaveBeenCalledWith('/repo', 'rust');
+    expect(showNavigationFailure).toHaveBeenCalledWith(
+      'read-failed',
+      'rustup component add rust-src',
     );
   });
 

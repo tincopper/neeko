@@ -508,6 +508,11 @@ macro_rules! neeko_invoke_handler {
             $crate::lsp::commands::lsp_apply_settings,
             $crate::lsp::commands::lsp_push_settings_change,
             $crate::lsp::commands::lsp_resolve_language,
+            $crate::lsp::commands::lsp_external_roots,
+            $crate::lsp::commands::lsp_list_external_root_files,
+            $crate::lsp::commands::lsp_read_external_archive_entry,
+            $crate::lsp::commands::lsp_download_archive_sources,
+            $crate::lsp::commands::lsp_find_references,
             // ── dap ──────────────────────────────────────────────────────────
             $crate::dap::commands::dap_list_configs,
             $crate::dap::commands::dap_save_configs,

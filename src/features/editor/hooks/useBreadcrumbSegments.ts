@@ -51,6 +51,7 @@ export function useBreadcrumbSegments(
   projectPath: string | null,
   containerRef: React.RefObject<HTMLElement | null>,
   isDirty: boolean,
+  originRoot?: { rootPath: string; label: string } | null,
 ): UseBreadcrumbSegmentsResult {
   const [width, setWidth] = useState(0);
 
@@ -73,7 +74,17 @@ export function useBreadcrumbSegments(
 
   const budget = Math.max(60, width - extra - CRUMB_PAD);
 
-  const segments = useMemo(() => splitBreadcrumb(filePath, projectPath), [filePath, projectPath]);
+  const originRootPath = originRoot?.rootPath ?? null;
+  const originLabel = originRoot?.label ?? null;
+  const segments = useMemo(
+    () =>
+      splitBreadcrumb(
+        filePath,
+        projectPath,
+        originRootPath && originLabel ? { rootPath: originRootPath, label: originLabel } : null,
+      ),
+    [filePath, projectPath, originRootPath, originLabel],
+  );
 
   const items = useMemo(
     () => collapseBreadcrumb(segments, budget, { measure: textWidth }),

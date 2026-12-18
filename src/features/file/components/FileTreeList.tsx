@@ -2,10 +2,12 @@ import React, { useEffect, useRef } from 'react';
 
 import { VirtualList } from '@/shared/components/VirtualList';
 import type { VirtualListHandle } from '@/shared/components/VirtualList';
+import { useConfig } from '@/shared/contexts';
 import type { FileTreeViewNode } from '@/shared/types';
 import { flatRowKey, type FlatFileTreeRow } from '@/shared/utils/fileTree';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import { estimateRowHeight } from '../utils/fileTreeRowHeight';
 import { isPanelInteractiveTarget } from '../utils/fileTreeUtils';
 
 import FileTreeRow from './FileTreeRow';
@@ -97,6 +99,10 @@ function FileTreeList({
     listHandleRef.current?.scrollToIndex(idx, align);
   }, [selectedPath, rows, locateSignal]);
 
+  // 行高估计跟随界面字号（公式与行 CSS 同源：`utils/fileTreeRowHeight.ts`）。
+  const uiFontSize = useConfig((c) => c.appearanceFontSize);
+  const rowHeight = estimateRowHeight(uiFontSize);
+
   let content: React.ReactNode;
   if (isLoading) {
     content = (
@@ -128,7 +134,7 @@ function FileTreeList({
       <VirtualList
         items={rows}
         getKey={flatRowKey}
-        estimateSize={20}
+        estimateSize={rowHeight}
         overscan={10}
         className="flex-1 min-h-0 overflow-x-hidden pb-8"
         initialRect={INITIAL_LIST_RECT}

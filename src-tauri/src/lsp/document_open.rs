@@ -56,17 +56,30 @@ pub async fn ensure_document_open(
 
     let file_path = uri.strip_prefix("file://").unwrap_or(uri);
 
+    // 目标执行环境与项目同环境（Local / WSL / SSH）：硬编码 Local 会让远程项目的
+    // 外部目标代开在本机盘落空。与 `read_preauthorized_target` 同款兜底。
+    let target = state
+        .lsp_manager
+        .project_exec_target(project_path)
+        .unwrap_or(ExecTarget::Local);
+
     // 超大文件不代开：先查 metadata 判大小，避免把大文件全文读入后才弃用
     // （红线 4 的 2MB 边界：didOpen 全文过 IPC，且服务器本也吃不消）。metadata
     // 失败（文件不存在等）不阻塞：落到下面的 read_file，由它报"Could not read"。
     // 阻塞 fs 走 spawn_blocking（红线 3）。
-    let file_size = tokio::task::spawn_blocking({
-        let file_path = file_path.to_string();
-        move || std::fs::metadata(&file_path).map(|m| m.len()).ok()
-    })
-    .await
-    .ok()
-    .flatten();
+    // 仅 Local 可读宿主 metadata；远程目标的路径不是宿主路径，直接跳过此预检
+    //（落到 read_file 后仍有大小检查作防御纵深）。
+    let file_size = if matches!(target, ExecTarget::Local) {
+        tokio::task::spawn_blocking({
+            let file_path = file_path.to_string();
+            move || std::fs::metadata(&file_path).map(|m| m.len()).ok()
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
     if let Some(size) = file_size {
         if size > crate::lsp::types::MAX_AUTO_OPEN_FILE_SIZE as u64 {
             log::warn!(
@@ -81,7 +94,7 @@ pub async fn ensure_document_open(
     let Ok(text) = read_file(
         FileAccessScope::Trusted,
         FileReadRequest {
-            address: FileAddress::absolute(ExecTarget::Local, file_path.to_string()),
+            address: FileAddress::absolute(target, file_path.to_string()),
             // didOpen 全文发送给 server，不设大小上限（与既有行为一致）
             max_bytes: None,
             oversize: crate::common::file::reader::OversizePolicy::Reject,

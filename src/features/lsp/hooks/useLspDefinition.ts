@@ -3,7 +3,7 @@ import { useCallback, useMemo } from 'react';
 import { useLspStore } from '@/features/lsp/store/lspStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 
-import { lspGoToDefinition, lspRequest } from '../api/lspApi';
+import { lspFindReferences, lspGoToDefinition, lspRequest } from '../api/lspApi';
 import type { LspLocation } from '../types';
 import { firstLspLocation, toLspLocations } from '../utils/location';
 
@@ -146,11 +146,9 @@ export function useLspDefinition(projectPath: string | null) {
       if (!projectPath) return [];
 
       try {
-        const result = await lspRequest(projectPath, languageId, 'textDocument/references', {
-          textDocument: { uri },
-          position: { line, character },
-          context: { includeDeclaration: true },
-        });
+        // 专用命令：后端发请求后记账 preauth（项目外引用才能被外部只读通道打开）。
+        // 通用 lspRequest 不记账，改回去会让 Find Usages 外部条目静默打不开。
+        const result = await lspFindReferences(projectPath, languageId, uri, line, character);
 
         // 引用结果与跳转共用同一份归一（单对象 / 数组两种容器形态都接受）。
         return toLspLocations(result);

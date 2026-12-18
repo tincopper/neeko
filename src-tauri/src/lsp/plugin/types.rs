@@ -249,6 +249,286 @@ pub enum ImplementationReverse {
     ImplHeader,
 }
 
+/// 外部根的分类（子任务 1：注册表 DTO 的 `kind`，serde camelCase 与前端镜像）。
+///
+/// 新增分类只加 variant、不预留占位（开闭原则）：消费侧 `match` 会被编译器强制处理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalRootKind {
+    /// 语言 SDK / 标准库根（如 GOROOT/src、rust sysroot library）。
+    SdkStdlib,
+    /// 依赖缓存根（如 Go module cache、Cargo registry、Maven 本地仓库）。
+    DependencyCache,
+    /// 归档文件根（如 JDK `lib/src.zip`）：路径指向**文件**而非目录。
+    Archive,
+}
+
+/// 归档条目落盘请求（`ArchiveMaterializer` 的入参）。
+///
+/// 归档成员在文件系统里不存在，必须有真实文件才能被编辑器打开；**落到哪**是
+/// 「该语言的源码缓存布局」这一语言知识，因此由插件声明实现（红线 15）。
+#[derive(Debug, Clone, Copy)]
+pub struct ArchiveMaterializeRequest<'a> {
+    /// 归档文件绝对路径（如 `<JDK>/lib/src.zip`、`foo-1.0-sources.jar`）。
+    pub archive: &'a std::path::Path,
+    /// 归档内条目相对路径（`/` 分隔，已通过语法校验，如
+    /// `java.base/java/lang/String.java`）。
+    pub entry: &'a str,
+    /// 缓存根（`~/.neeko/<插件声明的子目录>`）。
+    pub cache_root: &'a std::path::Path,
+}
+
+/// 归档条目落盘实现（函数指针：无捕获、`Send + Sync`）。
+///
+/// 契约：返回**真实文件绝对路径**；该路径必须落在插件既有缓存布局内 ——
+/// 这样「文件树里点开」与「定义跳转打开」得到同一文件身份（不会分裂成两个 tab）。
+/// 已存在直接复用（幂等），失败返回可读原因。
+pub type ArchiveMaterializer =
+    fn(&ArchiveMaterializeRequest<'_>) -> Result<std::path::PathBuf, String>;
+
+/// 源码下载请求（`SourceDownloader` 的入参）。
+///
+/// 「这个二进制归档的源码在哪能下」是生态知识（Maven 坐标 / NuGet / 其他），因此由
+/// 插件声明实现（红线 15）；通用层只负责 HTTP 取回、摘要校验与原子落盘。
+#[derive(Clone)]
+pub struct SourceDownloadRequest {
+    /// 二进制归档的绝对路径（如 `~/.m2/.../demo-1.0.jar`）。
+    pub binary_archive: std::path::PathBuf,
+    /// 目标环境（Local / WSL / SSH）—— 下载落在**目标环境**，不在宿主。
+    pub target: crate::common::executor::factory::ExecTarget,
+    /// 项目路径（部分生态需要按项目解析版本）。
+    pub project_path: String,
+}
+
+/// 源码下载实现（函数指针：无捕获、`Send + Sync`）。
+///
+/// 契约：成功时返回**源码归档的目标路径**（通常与二进制归档同目录的
+/// `<stem>-sources.jar`），且该文件已就位；失败返回可读原因（含可操作提示）。
+/// 实现必须幂等：目标已存在直接返回成功（重复点击不该重下）。
+pub type SourceDownloader = fn(&SourceDownloadRequest) -> Result<std::path::PathBuf, String>;
+
+/// 一条外部根探针的操作形态（InstallOp 的 Exec/Script 二分 + JavaHome 特殊臂）。
+///
+/// `JavaHome` 臂不走命令执行：它复用 `process::resolve_java_home` 的既有**环境分片
+/// 缓存**（按 `ExecTarget::cache_key` 键控），同一环境只探测一次，不另起缓存。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalRootProbeOp {
+    /// 直接执行 `tool args…`（如 `go env GOROOT`、`cargo metadata …`）。
+    Exec {
+        /// 可执行文件名。
+        tool: &'static str,
+        /// 传给 `tool` 的参数。
+        args: &'static [&'static str],
+    },
+    /// 经目标环境的 shell 执行脚本体（如打印 `$CARGO_HOME/registry/src`）。
+    /// shell 选择由 executor 决定（红线 2：业务层禁止拼 `sh -c`）。
+    Script {
+        /// 脚本体。
+        body: &'static str,
+    },
+    /// 解析目标环境 PATH `java` 对应的 JDK home（见类型头注释）。
+    JavaHome,
+}
+
+/// 探针输出的默认行解析器：逐行取、裁剪空白、丢空行。
+///
+/// 需要结构化解析的探针（如 `cargo metadata` 的 JSON）在各自 builtins 模块提供
+/// 函数指针覆盖本默认——语言知识留在插件文件，通用 runner 只调函数指针（红线 15）。
+#[must_use]
+pub fn parse_lines(output: &str) -> Vec<String> {
+    output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// 一条外部根探针（或依赖条目探针）的声明数据。
+///
+/// 根探针与条目探针共用同一形态：条目探针的 `kind` 固定 `DependencyCache`、
+/// `label` 不用（由路径末段推导，见 `external_roots::entry_to_root`）、
+/// `path_suffix` 通常为空。
+/// 注：不派生 `PartialEq`（`parse` 是函数指针，比较无意义且触发 clippy
+/// `unpredictable_function_pointer_comparisons`）；测试逐字段断言。
+#[derive(Debug, Clone, Copy)]
+pub struct ExternalRootProbe {
+    /// 操作形态（Exec / Script / JavaHome）。
+    pub op: ExternalRootProbeOp,
+    /// 命中时注册的根分类。
+    pub kind: ExternalRootKind,
+    /// 展示名（来自探针声明，如 "GOROOT"、"rust stdlib"）。
+    pub label: &'static str,
+    /// 探针输出路径要拼的后缀（如 GOROOT 输出拼 `/src`）；空 = 原样。
+    pub path_suffix: &'static str,
+    /// 路径不存在时的可操作提示；`Some` 时以 `available=false` 注册该根，
+    /// `None` 时缺失候选直接丢弃、不注册。
+    pub missing_hint: Option<&'static str>,
+    /// 输出行解析器（函数指针，默认 [`parse_lines`]）。
+    pub parse: fn(&str) -> Vec<String>,
+    /// 可选的**版本探针**：拿到的版本串拼进展示名（`JDK 21.0.2`、`Go 1.22.3`）。
+    ///
+    /// 为什么要它：固定文案（`JDK Sources`）对用户零信息量 —— IDEA 展示的是 SDK 名称
+    /// 与版本，用户能一眼看出「这个项目用的是哪个 JDK」。版本是**语言知识**（用哪条
+    /// 命令问），因此由插件声明（红线 15）；通用 runner 只负责执行与拼接。
+    pub version_probe: Option<(VersionProbe, VersionParser)>,
+}
+
+/// 版本串解析器：从命令输出里取版本（`None` = 解析不出，回退静态 label）。
+pub type VersionParser = fn(&str) -> Option<String>;
+
+/// 版本探针：取版本串（取不到就回退静态 label）。
+///
+/// 三种形态：
+/// - `Exec`：问工具自己（`go version` / `rustc --version`）；
+/// - `Script`：经目标环境 shell 执行脚本体（`cat <file>`），**需要自己猜路径**；
+/// - `FileUnderRoot`：读**本探针已解析出的根路径**之下的文件 —— 平台无关，不靠 shell
+///   猜 JDK 装在哪。
+#[derive(Debug, Clone, Copy)]
+pub enum VersionProbe {
+    /// 直接执行 `tool args…`。
+    Exec {
+        /// 可执行文件名。
+        tool: &'static str,
+        /// 参数。
+        args: &'static [&'static str],
+    },
+    /// 经目标环境 shell 执行脚本体（shell 选择由 executor 决定，红线 2）。
+    Script {
+        /// 脚本体（通常 `cat <file>`）。
+        body: &'static str,
+    },
+    /// 读「本探针根路径 + `relative`」处的文件（如 JDK 根的 `../release`）。
+    ///
+    /// 为什么需要它（2026-12-17 实测）：`Script` 形态靠 `$JAVA_HOME` 或
+    /// `dirname $(dirname $(command -v java))` 猜 JDK 位置 —— macOS 上
+    /// `/usr/bin/java` 是 stub，猜出来是 `/usr`，`/usr/release` 不存在 ⇒ 版本永远取不到。
+    /// 而探针**已经**解析出了真实 JDK home（`JavaHome` op），再让它自己拼相对路径就
+    /// 平台无关了：不需要 shell、不需要环境变量、WSL/SSH 同样成立。
+    FileUnderRoot {
+        /// 相对根路径的文件（`../release`、`RELEASE` …）。
+        relative: &'static str,
+    },
+}
+
+impl VersionProbe {
+    /// `Exec` 形态。
+    #[must_use]
+    pub const fn exec(tool: &'static str, args: &'static [&'static str]) -> Self {
+        Self::Exec { tool, args }
+    }
+
+    /// `Script` 形态。
+    #[must_use]
+    pub const fn script(body: &'static str) -> Self {
+        Self::Script { body }
+    }
+
+    /// `FileUnderRoot` 形态。
+    #[must_use]
+    pub const fn file_under_root(relative: &'static str) -> Self {
+        Self::FileUnderRoot { relative }
+    }
+}
+
+impl ExternalRootProbe {
+    /// `Exec` 形态（默认逐行解析）。
+    #[must_use]
+    pub const fn exec(
+        tool: &'static str,
+        args: &'static [&'static str],
+        kind: ExternalRootKind,
+        label: &'static str,
+        path_suffix: &'static str,
+        missing_hint: Option<&'static str>,
+    ) -> Self {
+        Self {
+            op: ExternalRootProbeOp::Exec { tool, args },
+            kind,
+            label,
+            path_suffix,
+            missing_hint,
+            parse: parse_lines,
+            version_probe: None,
+        }
+    }
+
+    /// `Exec` 形态（自定义解析器，如 cargo metadata 的 JSON 解析）。
+    #[must_use]
+    pub const fn exec_with_parser(
+        tool: &'static str,
+        args: &'static [&'static str],
+        kind: ExternalRootKind,
+        label: &'static str,
+        path_suffix: &'static str,
+        missing_hint: Option<&'static str>,
+        parse: fn(&str) -> Vec<String>,
+    ) -> Self {
+        Self {
+            op: ExternalRootProbeOp::Exec { tool, args },
+            kind,
+            label,
+            path_suffix,
+            missing_hint,
+            parse,
+            version_probe: None,
+        }
+    }
+
+    /// `Script` 形态（默认逐行解析）。
+    #[must_use]
+    pub const fn script(
+        body: &'static str,
+        kind: ExternalRootKind,
+        label: &'static str,
+        path_suffix: &'static str,
+        missing_hint: Option<&'static str>,
+    ) -> Self {
+        Self {
+            op: ExternalRootProbeOp::Script { body },
+            kind,
+            label,
+            path_suffix,
+            missing_hint,
+            parse: parse_lines,
+            version_probe: None,
+        }
+    }
+
+    /// `JavaHome` 臂（默认逐行解析；输出为空即无候选）。
+    #[must_use]
+    pub const fn java_home(
+        kind: ExternalRootKind,
+        label: &'static str,
+        path_suffix: &'static str,
+        missing_hint: Option<&'static str>,
+    ) -> Self {
+        Self {
+            op: ExternalRootProbeOp::JavaHome,
+            kind,
+            label,
+            path_suffix,
+            missing_hint,
+            parse: parse_lines,
+            version_probe: None,
+        }
+    }
+
+    /// 声明版本探针 + 解析器（见 [`ExternalRootProbe::version_probe`]）。
+    #[must_use]
+    pub const fn with_version_probe(mut self, probe: VersionProbe, parse: VersionParser) -> Self {
+        self.version_probe = Some((probe, parse));
+        self
+    }
+
+    /// 覆盖行解析器（返回新值，其余字段不变）。
+    #[must_use]
+    pub const fn with_parse_fn(mut self, parse: fn(&str) -> Vec<String>) -> Self {
+        self.parse = parse;
+        self
+    }
+}
+
 /// Descriptor for a language server plugin (built-in or custom).
 ///
 /// Built-ins are produced by modules under [`super::builtins`]; customs via
@@ -320,6 +600,33 @@ pub struct LspPlugin {
     /// `None`（默认）= 不提供反向入口。经 extension map 下发前端，消费侧按数据
     /// 分派而**不得**按语言名分支（红线 15）。
     pub implementation_reverse: ImplementationReverse,
+    /// 外部根探针（子任务 1）：语言 SDK / 依赖缓存等项目外根的**声明数据**。
+    ///
+    /// 通用 runner 只读本字段执行探针，不认语言名（红线 15）。探针字段**不进**
+    /// 前端 extension-map DTO：前端只消费解析后的根快照 DTO，不需要探针命令本身。
+    pub external_root_probes: Vec<ExternalRootProbe>,
+    /// 依赖条目探针（子任务 1）：输出为项目根下命中的依赖目录绝对路径列表
+    /// （如 `go list -m …`、`cargo metadata`）。未声明 = 无条目（行为逐字节不变）。
+    pub external_dependency_entry_probes: Vec<ExternalRootProbe>,
+    /// 归档成员落盘实现（见 [`ArchiveMaterializer`]）；`None` = 不支持归档浏览。
+    ///
+    /// 必须是**插件数据**（红线 15）：缓存布局是「该语言把归档解到哪」的知识。
+    /// 实现须复用该语言既有的源码缓存布局 —— 于是「树里点开」与「跳转打开」得到
+    /// 同一文件身份（不会分裂成两个 tab）。
+    pub archive_materializer: Option<ArchiveMaterializer>,
+    /// 归档成员缓存的子目录（相对 `~/.neeko`），配合 [`Self::archive_materializer`]。
+    pub archive_cache_subdir: Option<&'static str>,
+    /// **可浏览归档文件的扩展名**（如 Maven 仓库里的 `.jar`）。
+    ///
+    /// 为什么是插件数据（红线 15）：哪些文件「本身是库」是生态知识 —— Java 的依赖
+    /// 以 `.jar` 分发，Go/Rust 没有这个概念。声明后，文件树里这些文件渲染为可展开
+    /// 节点（IDEA 的 jar 库模型），未声明则它们按普通文件处理。
+    pub archive_file_extensions: &'static [&'static str],
+    /// 源码下载实现（见 [`SourceDownloader`]）；`None` = 该语言不提供「下载源码」。
+    ///
+    /// 与 [`Self::archive_materializer`] 配对：前者解决「有源码 jar 但没有它」，
+    /// 后者解决「有了源码 jar 怎么浏览」。
+    pub source_downloader: Option<SourceDownloader>,
 }
 
 impl LspPlugin {
@@ -342,6 +649,12 @@ impl LspPlugin {
             detect_priority: 100,
             auto_start: LspAutoStart::OnFirstFile,
             is_custom: false,
+            external_root_probes: Vec::new(),
+            external_dependency_entry_probes: Vec::new(),
+            archive_materializer: None,
+            archive_cache_subdir: None,
+            archive_file_extensions: &[],
+            source_downloader: None,
             initialization_options: None,
             initialization_options_provider: None,
             extended_client_capabilities: None,
@@ -365,6 +678,49 @@ impl LspPlugin {
     #[must_use]
     pub fn with_detect_suppressed_by(mut self, markers: &[&str]) -> Self {
         self.detect_suppressed_by = markers.iter().map(|s| (*s).to_string()).collect();
+        self
+    }
+
+    /// 声明外部根探针（见 [`LspPlugin::external_root_probes`]）。
+    #[must_use]
+    pub fn with_external_root_probes(mut self, probes: &[ExternalRootProbe]) -> Self {
+        self.external_root_probes = probes.to_vec();
+        self
+    }
+
+    /// 声明依赖条目探针（见 [`LspPlugin::external_dependency_entry_probes`]）。
+    #[must_use]
+    pub fn with_external_dependency_entry_probes(mut self, probes: &[ExternalRootProbe]) -> Self {
+        self.external_dependency_entry_probes = probes.to_vec();
+        self
+    }
+
+    /// 声明归档浏览支持（见 [`LspPlugin::archive_materializer`]）：落盘实现 + 缓存子目录。
+    #[must_use]
+    pub const fn with_archive_browsing(
+        mut self,
+        materializer: ArchiveMaterializer,
+        cache_subdir: &'static str,
+    ) -> Self {
+        self.archive_materializer = Some(materializer);
+        self.archive_cache_subdir = Some(cache_subdir);
+        self
+    }
+
+    /// 声明源码下载实现（见 [`LspPlugin::source_downloader`]）。
+    #[must_use]
+    pub const fn with_source_downloader(mut self, downloader: SourceDownloader) -> Self {
+        self.source_downloader = Some(downloader);
+        self
+    }
+
+    /// 声明可浏览的归档文件扩展名（见 [`LspPlugin::archive_file_extensions`]）。
+    #[must_use]
+    pub const fn with_archive_file_extensions(
+        mut self,
+        extensions: &'static [&'static str],
+    ) -> Self {
+        self.archive_file_extensions = extensions;
         self
     }
 
@@ -483,6 +839,12 @@ impl LspPlugin {
                 .map(LspAutoStart::parse)
                 .unwrap_or(LspAutoStart::OnFirstFile),
             is_custom: true,
+            external_root_probes: Vec::new(),
+            external_dependency_entry_probes: Vec::new(),
+            archive_materializer: None,
+            archive_cache_subdir: None,
+            archive_file_extensions: &[],
+            source_downloader: None,
             initialization_options: cfg.initialization_options.clone(),
             initialization_options_provider: None,
             extended_client_capabilities: None,

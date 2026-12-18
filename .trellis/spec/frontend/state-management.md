@@ -369,6 +369,64 @@ Terminal 图标被点亮，用户无法从图标判断右栏到底是开还是�
 
 ---
 
+### 10. memo 指纹必须覆盖全部可视字段（2026-12-17）
+
+文件树行用 `React.memo` + `computeSubtreeFingerprint` 浅比较（`shared/utils/fileTree.ts`）。
+**指纹是渲染的判据**：字段写进了 node 但没进指纹，行就**永远不会因它重渲染** ——
+而且没有任何报错，数据层断言（`node.external.downloading === true`）照样绿。
+
+事故（`12-17-external-libraries-tree`）：下载源码时 `downloading` 已写进 node，
+但 `extKey` 漏了它 ⇒ spinner 永不出现 ⇒ 用户「点了下载没反应」。同批漏掉的还有
+`downloadSources` / `downloadHint` / `expandable`。
+
+| 层 | 断言 | 能否拦住此缺陷 |
+| --- | --- | --- |
+| hook 测试（node 上有值） | `rows[].node.external.downloading === true` | ✗（数据对了，渲染没动） |
+| 组件测试（手喂 props） | 传 `downloading: true` 断言 spinner | ✗（绕过了指纹比较） |
+| **指纹测试** | 改一个字段 ⇒ 指纹必须变化 | ✓ |
+
+判据：`FileTreeViewNode.external`（及任何进视图的侧车字段）新增**可视**字段时，
+`computeSubtreeFingerprint` 必须同步；`fileTree.test.ts` 的
+「外部徽标的每个展示字段都参与指纹」逐字段钉住。
+
+### 12. 「状态带输入键」的样板只写一次（2026-12-17）
+
+「键不匹配即视为空」这个契约在 `useExternalTreeExpansion` 里出现过 **5 次逐字复制**
+（展开态 / 子项 / 加载态 / 选择态 / 懒加载元数据），每份都是
+`{key, value}` 包装 + 判键 + 写入时绑定当前键。现已收敛为 `useScopedState`。
+
+| 判据 | 契约 |
+| --- | --- |
+| 读 | `state.key === key ? state.value : empty` —— 陈旧数据**不可表示**（不是靠 effect 抢时序） |
+| 写 | 写入永远落在**当前键**的槽位；键不匹配时从 `empty` 起算 |
+| `empty` | 必须是**稳定引用**（模块级常量），内联 `new Map()` 会每帧产出新对象，击穿下游 memo |
+| 单槽 | 只持一个槽：切到 B 写过之后 A 的旧值被覆盖。跨键记忆是另一个需求（`Map<key,T>` + 淘汰），YAGNI |
+
+护栏：`useScopedState.test.ts`（首帧即空 / 换键立刻读空 / 换键写入不带旧值 / 原引用不通知）。
+
+**为什么不做成 effect 复位**：`setState(empty)` 发生在提交之后 ⇒ 新输入的首帧仍渲染旧数据
+（用户可见「切项目后 External Libraries 还是旧的」）。键派生把窗口期消掉。
+
+### 11. 虚拟列表 `estimateSize` 是布局契约（2026-12-17）
+
+`VirtualList` 的 `estimateSize` **不是**"随便给个近似值"——它决定首次布局时每行的
+`translateY`。行实际高度与它不符时，在 `measureElement` 修正之前所有行按错误间距堆叠
+（症状：文字两两重叠）。
+
+事故（`12-17-external-libraries-tree`）：文件树 `estimateSize` 写死 `20`，而行高是
+`text-[var(--font-size)] + leading-normal + py-0.5`（默认 22px，字号调大更多）。
+用户把界面字号调大后，External Libraries 展开即重叠。
+
+| 判据 | 契约 |
+| --- | --- |
+| 高度来源 | 高度由 CSS 变量决定时，估计值必须**同源派生**，不能写死 |
+| 唯一定义处 | 行 CSS 与 `estimateSize` 引用**同一份常量**（`features/file/utils/fileTreeRowHeight.ts`） |
+| 行高确定性 | 行用 `height`（确定值）而非 `py`（内容撑开）——估计值才能等于实际值 |
+| 字号取值 | 从 config 读（`useConfig`），**不用** `getComputedStyle`（渲染期强制布局 + 不触发重渲染） |
+| 同类行一致 | 内联输入行（新建/重命名）替换普通行时高度必须相同 |
+
+护栏：`fileTreeRowHeight.test.ts`（字号变大 ⇒ 估计值必须变大；「仍返回 20」即重叠回归）。
+
 ## 何时使用全局状态
 
 本项目的全局状态是**按域拆分的 Zustand store**（`src/shared/store/` + feature store）

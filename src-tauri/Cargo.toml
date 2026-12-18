@@ -44,6 +44,8 @@ grep-regex = "0.1"
 grep-matcher = "0.1"
 zip = "2"
 sha2 = "0.10"
+# Maven 只发布 `.sha1` 校验和（`.sha256` 对多数构件 404），源码下载校验用它
+sha1 = "0.10"
 hex = "0.4"
 tempfile = "3"
 thiserror = "2"

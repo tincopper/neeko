@@ -1,32 +1,18 @@
 import type { EditorView } from '@codemirror/view';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { useLspDefinition } from '@/features/lsp';
-import {
-  jdtClassFileDisplayName,
-  loadDefinitionTargetContent,
-  showNavigationFailure,
-} from '@/features/lsp/api/definitionTarget';
-import { fromFileUri, toFileUri } from '@/features/lsp/api/languageMap';
+import { toFileUri } from '@/features/lsp/api/languageMap';
+import { useExternalRootsStore } from '@/features/lsp/store/externalRootsStore';
 import type { LspLocation } from '@/features/lsp/types';
 import { useSymbolNavStore } from '@/features/symbol-nav/store/symbolNavStore';
 import { useCodeMirrorBinding } from '@/shared/hooks/useResolvedShortcuts';
-import { useEditorStore } from '@/shared/store/editorStore';
-import type { NavLocation } from '@/shared/store/navigationHistory';
-import {
-  captureCurrentNavLocation,
-  recordNavigationJump,
-} from '@/shared/store/navigationHistoryStore';
-import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
-import type { FileTab, Tab } from '@/shared/types';
-import { getLanguageExtension, preloadLanguageExtension } from '@/shared/utils/codemirror';
-import { fileRefFromLspUri, fileRefFromTabPath, sameFile } from '@/shared/utils/fileRef';
-import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
-import { getFileName } from '@/shared/utils/fileTree';
-import { isJdtDisplayPath, isJdtUri, jdtDisplayPath, tabLspDocumentUri } from '@/shared/utils/jdt';
+import type { FileTab } from '@/shared/types';
+import { preloadLanguageExtension } from '@/shared/utils/codemirror';
+import { isJdtDisplayPath, jdtDisplayPath, tabLspDocumentUri } from '@/shared/utils/jdt';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import { applyNavigateCaret } from '../navigateCaret';
+import { navigateToLspLocation } from '../utils/navigateToLspLocation';
 
 import { buildLspKeymap } from './lspKeymapAssembly';
 import { useCmdClickGoToDefinition } from './useCmdClickGoToDefinition';
@@ -79,127 +65,16 @@ export function useLspNavigation({
       currentFilePath: string,
       preloadedContent?: string | null,
     ) => {
-      // jdt:// 类文件 uri 不是文件路径：映射为 `jdt:/<module>/<pkg>/<Name>.java`
-      // 展示路径（面包屑可读、.java 结尾让 getLanguageExtension 命中高亮；
-      // tab id / NavLocation 也用它，重跳转命中同一 tab）。file:// 原样。
-      const targetPath = isJdtUri(location.uri)
-        ? jdtDisplayPath(location.uri)
-        : fromFileUri(location.uri);
-      const targetLine = location.range.start.line;
-      const targetChar = location.range.start.character;
-      const from = captureCurrentNavLocation();
-      const to: NavLocation = {
+      await navigateToLspLocation({
+        location,
+        projectPath: projPath,
+        tabKey: tKey,
         projectId: projId,
-        tabKey: tKey,
-        filePath: targetPath,
-        workspace: activeWorkspaceSession(projId),
-        line: targetLine + 1,
-        column: targetChar,
-      };
-      recordNavigationJump(from, to);
-
-      // 同文件判定只在 FileRef 身份上比较（fileRef 是文件身份唯一所有权模块）：
-      // LSP uri 结构化解析为准，解析不出（罕见非 file/jdt scheme）时回退目标
-      // tab path。相对路径 tab（快速打开/最近文件）/绝对路径 tab/jdt 展示路径
-      // tab 三态一次归一——字符串直接比较永不相等，会把同文件跳转误开成重复
-      // tab；jdt uri 与其展示路径也收敛为同一身份。
-      const targetRef = fileRefFromLspUri(location.uri) ?? fileRefFromTabPath(projPath, targetPath);
-      if (sameFile(targetRef, fileRefFromTabPath(projPath, currentFilePath))) {
-        // Same file – caret + flash + focus so the landing spot is obvious
-        const v = editorViewRef.current;
-        if (!v) return;
-        if (!applyNavigateCaret(v, targetLine + 1, targetChar)) {
-          console.warn('[LSP] Navigation within file failed: invalid position');
-        }
-        return;
-      }
-
-      // Cross-file – warm language pack before mounting so CM configures once
-      const langWarm = getLanguageExtension(targetPath);
-      // 去重判据 = FileRef 身份（`projPath` 与本函数同文件判定用的基准同一个）：
-      // 命中既有 tab 就沿用它的稳定 id，不重新铸造（布局/React key 都引用它）。
-      const targetSpace = useEditorStore.getState().tabs[tKey];
-      const existing = targetSpace
-        ? findFileTabByPath(targetSpace.tabs, projPath, targetPath)
-        : undefined;
-      const targetTabId = existing?.id ?? createFileTabId();
-      const goalSeq = useEditorStore.getState().setNavigateGoal({
-        tabKey: tKey,
-        tabId: targetTabId,
-        line: targetLine + 1,
-        col: targetChar,
+        currentFilePath,
+        preloadedContent,
+        languageId: lspLanguageIdRef.current ?? '',
+        editorViewRef,
       });
-
-      if (existing) {
-        // Ensure language cache is warm even for existing tabs (cheap if cached)
-        void langWarm;
-        useEditorStore.getState().activateTab(tKey, targetTabId);
-        return;
-      }
-
-      try {
-        // Await language first-time import so FileViewer mounts with lang ready
-        await langWarm;
-
-        // 目标内容：后端已随 definition 预读优先；否则按「项目内 / 项目外只读」
-        // 策略加载（loadDefinitionTargetContent 区分失败原因，反馈可见）
-        let content: { path: string; content: string; size: number; is_binary: boolean };
-        let isExternalReadonly = false;
-        // 契约防御：预读内容必须是纯文本——对象误入 doc 会让 react-codemirror
-        // 渲染崩溃（整页降级）。非 string 一律丢弃预读，走下方兜底加载
-        if (typeof preloadedContent === 'string' && preloadedContent.length > 0) {
-          // size 契约为字节（对齐后端 FileContent.size 与兑底加载路径）：
-          // string.length 是 UTF-16 单元数，多字节内容会低估
-          content = {
-            path: targetPath,
-            content: preloadedContent,
-            size: new TextEncoder().encode(preloadedContent).byteLength,
-            is_binary: false,
-          };
-        } else {
-          // preauth 桶键是 fs path（后端 record/check 一致），UUID 在此恒 miss；
-          // projId 只用于 NavLocation/tab 键，门控一律走 projPath。
-          const loaded = await loadDefinitionTargetContent(
-            projId,
-            projPath,
-            lspLanguageIdRef.current ?? '',
-            location.uri,
-          );
-          if (loaded.kind === 'unavailable') {
-            useEditorStore.getState().clearNavigateGoal(goalSeq);
-            showNavigationFailure(loaded.reason);
-            return;
-          }
-          content = loaded.content;
-          isExternalReadonly = loaded.kind === 'external-readonly';
-        }
-        // jdt:// 目标：标题取类文件显示名（uri `?` 前最后一段）；tab 的
-        // filePath / id 已用 jdt 展示路径（见上），内容只读。file:// 目标沿用路径推导。
-        const title = isJdtUri(location.uri)
-          ? jdtClassFileDisplayName(location.uri)
-          : getFileName(targetPath);
-        const newTab: Tab = {
-          id: targetTabId,
-          scope: { kind: 'workspace', session: activeWorkspaceSession(projId) },
-          title,
-          data: {
-            kind: 'file' as const,
-            filePath: targetPath,
-            fileName: title,
-            content,
-            isDirty: false,
-            readOnly: isExternalReadonly || undefined,
-            // 原始 jdt:// uri：tab 内发起的 LSP 请求（definition/hover/…）必须
-            // 带它，jdtls 才能定位 IClassFile（filePath 是展示路径，非有效文档）。
-            virtualUri: isJdtUri(location.uri) ? location.uri : undefined,
-          },
-        };
-        useEditorStore.getState().addTab(newTab);
-      } catch (e) {
-        useEditorStore.getState().clearNavigateGoal(goalSeq);
-        showNavigationFailure('read-failed');
-        console.error('[LSP] Failed to open definition target:', e);
-      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refs are stable; parity with original []
     [],
@@ -210,6 +85,15 @@ export function useLspNavigation({
   // 重建整个扩展世界（lint 等惰性扩展被丢掉）——依赖只能是稳定标量，`tab` 对象不得进入。
   // `Prec.high`：`Ctrl+U`（跳超方法）必须压过 `defaultKeymap` 的 `Mod-u`（undoSelection）。
   const lspDocumentUri = projectPath ? resolveLspDocumentUri(tab, projectPath) : null;
+
+  // 外部根快照预热（fire-and-forget）：挂载该语言文档时拉一次，跳转分类无需再等 IPC；
+  // ensure 永不抛出（失败返回 null），不阻塞任何编辑行为。
+  useEffect(() => {
+    const lid = lspLanguageIdRef.current;
+    if (projectPath && lspDocumentUri && lid) {
+      void useExternalRootsStore.getState().ensure(projectPath, lid);
+    }
+  }, [projectPath, lspDocumentUri, lspLanguageIdRef]);
   const hierarchyBindings = useLspHierarchyNavigation({
     projectPath,
     tabKey,
@@ -273,8 +157,19 @@ export function useLspNavigation({
       definition.findReferences(lid, uri, line, character).then((results) => {
         useSymbolNavStore.getState().openFindUsages({
           projectId: tab.workspace.projectId,
+          languageId: lid,
           locations: results,
           symbolHint,
+          // 跳转端口：外部 / jdt 目标由 editor 域的 navigateToLocation 统一打开
+          //（只读 + origin + preauth 兜底读）；项目内目标仍走 openProjectFile。
+          navigate: (location) =>
+            navigateToLocation(
+              location,
+              projectPath,
+              tabKey,
+              tab.workspace.projectId,
+              tab.filePath,
+            ),
         });
       });
 

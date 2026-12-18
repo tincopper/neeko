@@ -330,6 +330,92 @@ pub async fn lsp_check_server_installed(
     .await?
 }
 
+/// 外部根快照（子任务 1）：探针在项目目标环境执行，结果按 (project, language) 缓存。
+///
+/// 薄命令（红线 6）：只绑定项目执行目标并调度 manager；`force=true` 时重探刷新。
+#[tauri::command]
+pub async fn lsp_external_roots(
+    project_path: String,
+    language_id: String,
+    force: Option<bool>,
+    state: State<'_, AppStateWrapper>,
+) -> Result<crate::lsp::ExternalRootSnapshot, AppError> {
+    bind_project_exec_target(&state, &project_path)?;
+    state
+        .lsp_manager
+        .external_root_snapshot(&project_path, &language_id, force.unwrap_or(false))
+        .await
+}
+
+/// 列举外部根文件/目录（子任务 3/4）：门控命中后按项目目标环境列举。
+///
+/// 薄命令（红线 6）：绑定项目执行目标后调度 manager；`root_path` 必须在
+/// 该项目该语言的注册表快照中 available（否则 InvalidInput，红线 8）。
+#[tauri::command]
+pub async fn lsp_list_external_root_files(
+    project_path: String,
+    language_id: String,
+    root_path: String,
+    subpath: Option<String>,
+    max_depth: Option<u32>,
+    // 是否按语言源码扩展名过滤：缺省 true（Quick Open 既有语义），
+    // 文件树传 false 以显示库内全部文件。
+    filter_extensions: Option<bool>,
+    state: State<'_, AppStateWrapper>,
+) -> Result<crate::lsp::ExternalRootListing, AppError> {
+    bind_project_exec_target(&state, &project_path)?;
+    state
+        .lsp_manager
+        .list_external_root_files(
+            &project_path,
+            &language_id,
+            &root_path,
+            subpath.as_deref(),
+            max_depth,
+            filter_extensions.unwrap_or(true),
+        )
+        .await
+}
+
+/// 读归档根内的一个条目（JDK `src.zip` / Maven `-sources.jar` 源码）。
+///
+/// 薄命令（红线 6）：绑定项目执行目标后调度 manager。门控与列举同源
+/// （`root_path` 必须命中该语言快照中 available 的归档根，红线 8）；条目落盘布局由
+/// 插件声明（红线 15），因此返回的 `path` 与定义跳转打开的是同一文件身份。
+#[tauri::command]
+pub async fn lsp_read_external_archive_entry(
+    project_path: String,
+    language_id: String,
+    root_path: String,
+    entry: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<crate::lsp::external_archive::ArchiveEntryContent, AppError> {
+    bind_project_exec_target(&state, &project_path)?;
+    state
+        .lsp_manager
+        .read_external_archive_entry(&project_path, &language_id, &root_path, &entry)
+        .await
+}
+
+/// 下载一个二进制归档的源码包（IDEA 的 Download Sources）。
+///
+/// 薄命令（红线 6）：绑定项目执行目标后调度 manager。门控与归档列举同源
+/// （`archive_path` 必须是注册根之下的可浏览归档文件，红线 8）；「源码在哪」由插件
+/// 声明的下载实现回答（红线 15）。仅 Local（远程落盘属独立工作）。
+#[tauri::command]
+pub async fn lsp_download_archive_sources(
+    project_path: String,
+    language_id: String,
+    archive_path: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<crate::lsp::source_download::SourceDownloadOutcome, AppError> {
+    bind_project_exec_target(&state, &project_path)?;
+    state
+        .lsp_manager
+        .download_archive_sources(&project_path, &language_id, &archive_path)
+        .await
+}
+
 /// 前端视图声明持有该文档（编辑器挂载时调用）。
 ///
 /// 为什么需要：后端代开只能读**磁盘**文本，而编辑器手里的可能是未保存缓冲区 ——
@@ -626,7 +712,11 @@ pub async fn lsp_go_to_definition(
         &navigation_target_uris(&lsp_result),
     );
 
-    let file_content = preload_navigation_target(&lsp_result).await;
+    let preload_target = state
+        .lsp_manager
+        .project_exec_target(&project_path)
+        .unwrap_or(crate::common::executor::factory::ExecTarget::Local);
+    let file_content = preload_navigation_target(&lsp_result, &preload_target).await;
     let t3 = t0.elapsed();
     log::info!(
         "[perf] lsp_go_to_definition: total {:?} (file read {:?})",
@@ -683,8 +773,60 @@ pub async fn lsp_go_to_implementation(
         &navigation_target_uris(&lsp_result),
     );
 
-    let file_content = preload_navigation_target(&lsp_result).await;
+    let preload_target = state
+        .lsp_manager
+        .project_exec_target(&project_path)
+        .unwrap_or(crate::common::executor::factory::ExecTarget::Local);
+    let file_content = preload_navigation_target(&lsp_result, &preload_target).await;
     navigation_response("textDocument/implementation", lsp_result, file_content)
+}
+
+/// Go to the references of the symbol at a position (`textDocument/references`).
+///
+/// 与 definition / implementation 同构的专用跳转命令：发请求后把响应中全部目标 uri
+/// 记入 preauth（`navigation_target_uris` 同款归一），项目外引用（标准库/依赖源码）
+/// 才可被 `lsp_read_preauthorized_file` 读取（Find Usages / References Peek 打开外部条目）。
+/// 通用 `lsp_request` 仍不记账（lsp-domain.md 契约 2 不变）。
+#[tauri::command]
+pub async fn lsp_find_references(
+    project_path: String,
+    language_id: String,
+    uri: String,
+    line: u32,
+    character: u32,
+    state: State<'_, AppStateWrapper>,
+) -> Result<serde_json::Value, AppError> {
+    ensure_session_async(&state, &project_path, &language_id, Some(&uri)).await?;
+
+    // 代开统一走唯一入口（见 `document_open`）：jdt:// 虚拟文档自动跳过，已登记则 no-op。
+    crate::lsp::document_open::ensure_document_open(&state, &project_path, &language_id, &uri)
+        .await;
+
+    let params = serde_json::json!({
+        "textDocument": { "uri": &uri },
+        "position": { "line": line, "character": character },
+        "context": { "includeDeclaration": true },
+    });
+    let lsp_result = state
+        .lsp_manager
+        .send_request_async(
+            &project_path,
+            &language_id,
+            "textDocument/references",
+            params,
+            false,
+        )
+        .await?;
+
+    // 与 definition / implementation 同一张 preauth 表：引用结果同样可能落在项目外。
+    state.lsp_manager.record_navigation_targets(
+        &project_path,
+        &language_id,
+        &navigation_target_uris(&lsp_result),
+    );
+    // 原样转发服务器响应也必须过红线 4 的字节预算（lsp-domain.md §7.9）。
+    enforce_raw_response_bytes("textDocument/references", &lsp_result)?;
+    Ok(lsp_result)
 }
 
 /// 服务器自述的导航能力（布尔投影，供前端门控 gutter / 层次视图）。
@@ -715,8 +857,12 @@ fn navigation_target_uris(lsp_result: &Value) -> Vec<String> {
 }
 
 /// 预读首个跳转目标的文件内容（definition / implementation 共用）。
+///
+/// `target` 是项目执行环境（Local / WSL / SSH）：预读与代开必须与项目同环境，
+/// 否则远程项目的外部目标会在本机盘上落空（调用方经 `project_exec_target` 解析）。
 async fn preload_navigation_target(
     lsp_result: &Value,
+    target: &crate::common::executor::factory::ExecTarget,
 ) -> Option<crate::common::types::FileContent> {
     let target_uri = UnifiedLocation::first_target_uri(lsp_result)?;
     // jdt:// 是 jdtls 的类文件虚拟 uri（JDK/依赖符号），不是文件路径——
@@ -729,7 +875,7 @@ async fn preload_navigation_target(
         crate::common::file::reader::FileAccessScope::Trusted,
         crate::common::file::reader::FileReadRequest {
             address: crate::common::file::reader::FileAddress::absolute(
-                crate::common::executor::factory::ExecTarget::Local,
+                target.clone(),
                 target_uri.strip_prefix("file://").unwrap_or(&target_uri),
             ),
             // 预读内容随响应返回，512KB 对齐前端只读查看上限
@@ -750,6 +896,12 @@ async fn preload_navigation_target(
 ///
 /// 两种跳转共用**唯一出口**，红线 4 的字节预算也挂在这里：新增跳转方法时不可能
 /// 绕开它（与 `lsp_transport` 的 `transport_response` 同构）。
+/// 原样转发服务器响应的字节预算门（红线 4）：序列化后量长，超限直接失败不截断。
+fn enforce_raw_response_bytes(method: &str, value: &Value) -> Result<(), AppError> {
+    let bytes = serde_json::to_vec(value).map_or(usize::MAX, |encoded| encoded.len());
+    enforce_response_bytes(method, bytes)
+}
+
 fn navigation_response(
     method: &str,
     lsp_result: Value,
@@ -968,8 +1120,9 @@ mod tests {
                 "end": { "line": 0, "character": 6 },
             }
         }]);
-        assert!(preload_navigation_target(&jdt).await.is_none());
-        assert!(preload_navigation_target(&serde_json::json!([]))
+        let local = crate::common::executor::factory::ExecTarget::Local;
+        assert!(preload_navigation_target(&jdt, &local).await.is_none());
+        assert!(preload_navigation_target(&serde_json::json!([]), &local)
             .await
             .is_none());
     }
@@ -987,6 +1140,20 @@ mod tests {
             err.to_string().contains("IPC budget"),
             "错误文案必须点明预算（实际：{err}）"
         );
+    }
+
+    /// 原样转发的 references 响应同样过红线 4 字节预算（超限直接失败、不截断）。
+    #[test]
+    fn raw_response_bytes_gate_rejects_payloads_over_the_ipc_budget() {
+        let huge = serde_json::json!([{
+            "uri": format!("file:///{}", "x".repeat(2 * 1024 * 1024)),
+        }]);
+        let err = enforce_raw_response_bytes("textDocument/references", &huge)
+            .expect_err("超过 2 MiB 必须失败");
+        assert!(err.to_string().contains("IPC budget"));
+
+        let ok = serde_json::json!([]);
+        enforce_raw_response_bytes("textDocument/references", &ok).expect("空响应放行");
     }
 
     /// 授权命中 → 可读（PRD AC 的另一侧；只钉「未命中被拒」等于只验了一半）。

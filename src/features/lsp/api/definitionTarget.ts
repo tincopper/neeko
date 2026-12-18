@@ -50,21 +50,28 @@ export function jdtClassFileDisplayName(uri: string): string {
  * 任何反应」）。按失败原因区分文案。与加载策略同文件：失败分类新增时反馈
  * 文案同步维护。
  */
-export function showNavigationFailure(reason: 'outside-root' | 'read-failed'): void {
-  useNotificationStore.getState().addNotification(
+export function showNavigationFailure(
+  reason: 'outside-root' | 'read-failed',
+  hint?: string | null,
+): void {
+  const base =
     reason === 'outside-root'
       ? {
-          type: 'info',
+          type: 'info' as const,
           title: 'Definition Outside Project',
           message:
             'The target file is outside the project root and has not been pre-authorized (only in-project files can be opened).',
         }
       : {
-          type: 'error',
+          type: 'error' as const,
           title: 'Navigation Failed',
           message: 'Failed to read the definition target file. See logs for details.',
-        },
-  );
+        };
+  useNotificationStore.getState().addNotification({
+    ...base,
+    // 同语言注册表有不可用根（如缺 rust-src）时追加可操作提示，不静默失败。
+    message: hint ? `${base.message} ${hint}` : base.message,
+  });
 }
 
 export async function loadDefinitionTargetContent(

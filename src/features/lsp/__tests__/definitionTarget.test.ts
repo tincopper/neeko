@@ -10,7 +10,13 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
 }));
 
-import { jdtClassFileDisplayName, loadDefinitionTargetContent } from '../api/definitionTarget';
+import { useNotificationStore } from '@/shared/store/notificationStore';
+
+import {
+  jdtClassFileDisplayName,
+  loadDefinitionTargetContent,
+  showNavigationFailure,
+} from '../api/definitionTarget';
 
 function fileContent(path: string) {
   return { path, content: 'fn main() {}', size: 12, is_binary: false };
@@ -193,5 +199,24 @@ describe('jdt:// 类文件目标 — 显示名解析与内容加载', () => {
     );
 
     expect(result).toEqual({ kind: 'unavailable', reason: 'read-failed' });
+  });
+});
+
+describe('showNavigationFailure — 不可用根 hint', () => {
+  beforeEach(() => {
+    useNotificationStore.getState().clearAll();
+  });
+
+  it('无 hint 时保持原有文案', () => {
+    showNavigationFailure('read-failed');
+    const [n] = useNotificationStore.getState().notifications;
+    expect(n?.message).toBe('Failed to read the definition target file. See logs for details.');
+  });
+
+  it('有 hint（如缺 rust-src）时追加可操作提示', () => {
+    showNavigationFailure('read-failed', 'rustup component add rust-src');
+    const [n] = useNotificationStore.getState().notifications;
+    expect(n?.message).toContain('Failed to read the definition target file');
+    expect(n?.message).toContain('rustup component add rust-src');
   });
 });

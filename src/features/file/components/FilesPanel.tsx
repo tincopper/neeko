@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import ContextMenu from '@/shared/components/ContextMenu';
 import DeleteConfirmDialog from '@/shared/components/DeleteConfirmDialog';
 import type { DirTreeResult, FileChange } from '@/shared/types';
 import { buildFileTreeView, flattenFileTreeView } from '@/shared/utils/fileTree';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useFilePanelState } from '../hooks/useFilePanelState';
+import { useFilesPanelExternalTree } from '../hooks/useFilesPanelExternalTree';
 import { useGitDecorationProjection } from '../hooks/useGitDecorationProjection';
 import { usePanelDeselect } from '../hooks/usePanelDeselect';
 import { useFileStore } from '../store';
@@ -14,6 +14,7 @@ import type { RenamePathRequest } from '../types';
 import { displayHomePath } from '../utils/fileTreeUtils';
 import { compactJavaPackages } from '../utils/javaPackageTree';
 
+import FilesPanelContextMenus from './FilesPanelContextMenus';
 import FilesPanelHeader from './FilesPanelHeader';
 import FileTreeList from './FileTreeList';
 import InlineNameInput from './InlineNameInput';
@@ -154,9 +155,21 @@ function FilesPanel({
   // S4：视图树 → 扁平行（按渲染顺序），交 FileTreeList 窗口化渲染（O(可见行数)）。
   // 定位滚动（scrollToIndex）由 FileTreeList 收口。
   const rows = useMemo(() => flattenFileTreeView(packageView), [packageView]);
+  const externalTree = useFilesPanelExternalTree({
+    projectId,
+    projectPath: projectPath ?? null,
+    dirs,
+    rows,
+    onSelectFile,
+    onSelectNode: state.handleSelectNode,
+    onToggleDir: state.handleToggleDir,
+    onRetryDir: state.expandDir,
+    onContextMenu: state.handleContextMenu,
+    onRevealInExplorer,
+    projectType,
+  });
   const selectedPath = state.selectedNode?.path ?? null;
-
-  // 首次加载（根无内容且 loading）显示全面板 Loading；失败且无内容显示重试
+  // 首次加载（根无内容且 loading）显示 Loading；失败且无内容显示重试
   const isLoading = loadStates[''] === 'loading' && !dirs[''];
   const loadFailed = loadStates[''] === 'error' && !dirs[''];
 
@@ -169,7 +182,6 @@ function FilesPanel({
       void locateFile(locateTargetPath);
     }
   }, [locateTargetPath, locateFile]);
-
   // 切换 file tab（locateTargetPath 变化）时自动定位 —— 与点击定位按钮走同一
   // 选中流程。用 ref 记住上一次目标，避免每次渲染重复定位。
   // 关闭 autoLocateFileOnTabSwitch 后不做自动定位（按钮仍可手动定位）。
@@ -184,7 +196,6 @@ function FilesPanel({
     }
     prevLocateTargetRef.current = locateTargetPath;
   }, [autoLocateFileOnTabSwitch, locateTargetPath, locateFile]);
-
   // 面板空白选根 + 面板外点击全局取消选中（数据流收口见 usePanelDeselect）
   const { panelRef, handlePanelBackgroundClick } = usePanelDeselect({
     handleSelectNode: state.handleSelectNode,
@@ -239,18 +250,18 @@ function FilesPanel({
       )}
       {/* 树列表：loading / error / empty 三态 + 虚拟化渲染 + 定位滚动（FileTreeList 收口） */}
       <FileTreeList
-        rows={rows}
+        rows={externalTree.rows}
         selectedPath={selectedPath}
         locateSignal={locateSignal}
         isLoading={isLoading}
         loadFailed={loadFailed}
         projectId={projectId}
-        onSelectFile={onSelectFile}
-        onToggleDir={state.handleToggleDir}
-        onRetryDir={state.expandDir}
+        onSelectFile={externalTree.onSelectFile}
+        onToggleDir={externalTree.onToggleDir}
+        onRetryDir={externalTree.onRetryDir}
         onRefresh={onRefresh}
-        onContextMenu={state.handleContextMenu}
-        onSelectNode={state.handleSelectNode}
+        onContextMenu={externalTree.onContextMenu}
+        onSelectNode={externalTree.onSelectNode}
         onSelectRoot={() => state.handleSelectNode('', true)}
         onCreatingValueChange={state.setCreatingValue}
         onCreatingSubmit={state.submitCreating}
@@ -260,16 +271,15 @@ function FilesPanel({
         onRenamingCancel={state.cancelRenaming}
       />
 
-      {/* Context Menu */}
-      {state.contextMenu && (
-        <ContextMenu
-          items={state.buildContextMenuItems(state.contextMenu.node)}
-          position={state.contextMenu.position}
-          onClose={state.closeContextMenu}
-        />
-      )}
+      {/* 两套右键菜单：工作区节点 / 外部库节点（语义不同，见组件注释） */}
+      <FilesPanelContextMenus
+        workspaceNode={state.contextMenu}
+        buildWorkspaceItems={state.buildContextMenuItems}
+        onCloseWorkspace={state.closeContextMenu}
+        external={externalTree.externalMenu}
+        onCloseExternal={externalTree.closeExternalMenu}
+      />
 
-      {/* Delete Confirmation */}
       <DeleteConfirmDialog
         pending={state.confirmDelete}
         onCancel={state.closeDeleteConfirm}
@@ -279,9 +289,7 @@ function FilesPanel({
         }}
         title={(item) => `Delete ${item.isDir ? 'Folder' : 'File'}`}
         describe={(item) => (
-          <>
-            Are you sure you want to delete &quot;{item.path}&quot;? This action cannot be undone.
-          </>
+          <>Are you sure you want to delete &quot;{item.path}&quot;? This cannot be undone.</>
         )}
       />
     </div>

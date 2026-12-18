@@ -47,6 +47,14 @@ describe('splitBreadcrumb', () => {
     });
   });
 
+  it('外部来源根：以根 label 为首段、按根路径剥离（项目根外）', () => {
+    const segs = splitBreadcrumb('/usr/local/go/src/fmt/print.go', PROJECT, {
+      rootPath: '/usr/local/go/src',
+      label: 'GOROOT',
+    });
+    expect(segs).toEqual({ root: 'GOROOT', dirs: ['fmt'], fileName: 'print.go' });
+  });
+
   it('无 projectPath：按整条路径拆分', () => {
     const segs = splitBreadcrumb('home/dev/backend/src/main.rs', null);
     expect(segs).toEqual({

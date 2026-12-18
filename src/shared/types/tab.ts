@@ -1,7 +1,7 @@
 // ─── Tab Types ──────────────────────────────────────────────────────────────
 import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import type { FileContent } from './file';
+import type { FileContent, FileOrigin } from './file';
 import type { DiffSource, ViewMode, CommitFileChange } from './git';
 import type { ConversationMeta } from './session';
 
@@ -135,6 +135,8 @@ export interface FileTabData {
   untitledName?: string;
   /** 只读 tab（如 LSP 跳转打开的项目外定义文件）：不可编辑、不进入保存流程。 */
   readOnly?: boolean;
+  /** 外部文件来源标识（仅展示；项目内文件无此字段）。 */
+  origin?: FileOrigin;
   /**
    * LSP 虚拟文档 uri（如 jdtls 的 `jdt://` 类文件）：tab 的 filePath 是展示路径
    * （`jdt:/<module>/…/<Name>.java`，供面包屑/高亮），而 LSP 请求（definition/hover/

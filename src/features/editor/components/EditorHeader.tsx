@@ -3,6 +3,7 @@ import React, { useMemo, useRef } from 'react';
 
 import { cn } from '@/lib/utils';
 import { Eye, FileCode, Globe, ExternalLink, Languages, Search } from '@/shared/components/icons';
+import type { FileOrigin } from '@/shared/types';
 import { fileIconSrc } from '@/shared/utils/fileIcons';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -16,6 +17,8 @@ interface EditorHeaderProps {
   filePath: string;
   /** 项目根路径，用于相对面包屑显示 */
   projectPath: string | null;
+  /** 外部文件来源标识（仅展示：chip + 面包屑根段；项目内文件无）。 */
+  origin?: FileOrigin | null;
   /** 未保存状态（脏点 ●） */
   isDirty: boolean;
   isMd: boolean;
@@ -55,6 +58,7 @@ const FOLDER_ICON = '/icons/_folder.svg';
 function EditorHeader({
   filePath,
   projectPath,
+  origin = null,
   isDirty,
   isMd,
   isHtml,
@@ -71,7 +75,17 @@ function EditorHeader({
   commentTranslation,
 }: EditorHeaderProps) {
   const crumbRef = useRef<HTMLDivElement>(null);
-  const { items, segments } = useBreadcrumbSegments(filePath, projectPath, crumbRef, isDirty);
+  const originRoot = useMemo(
+    () => (origin ? { rootPath: origin.rootPath, label: origin.label } : null),
+    [origin],
+  );
+  const { items, segments } = useBreadcrumbSegments(
+    filePath,
+    projectPath,
+    crumbRef,
+    isDirty,
+    originRoot,
+  );
 
   // 完整绝对路径（tooltip），文件已为绝对时原样，否则拼项目根
   const fullPath = useMemo(() => {
@@ -147,6 +161,17 @@ function EditorHeader({
           </span>
         )}
       </div>
+
+      {/* 外部文件来源 chip（子任务 2）：label + tooltip（根路径 + 完整文件路径） */}
+      {origin && (
+        <span
+          className="shrink-0 inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-bg-hover text-text-secondary"
+          title={`${origin.rootPath}\n${fullPath}`}
+          data-testid="editor-origin-chip"
+        >
+          {origin.label}
+        </span>
+      )}
 
       {/* 按钮栏：纯图标 + hover tooltip 显示文字 */}
       <div className="flex items-center gap-1 shrink-0">

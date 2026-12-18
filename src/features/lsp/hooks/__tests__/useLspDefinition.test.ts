@@ -10,6 +10,7 @@ const mockGoToDefinition = vi.hoisted(() =>
   vi.fn().mockResolvedValue({ lspResult: null, fileContent: null }),
 );
 const mockLspRequest = vi.hoisted(() => vi.fn().mockResolvedValue(null));
+const mockFindReferences = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 
 vi.mock('@/features/lsp/api/lspApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/features/lsp/api/lspApi')>();
@@ -17,6 +18,7 @@ vi.mock('@/features/lsp/api/lspApi', async (importOriginal) => {
     ...actual,
     lspGoToDefinition: (...args: unknown[]) => mockGoToDefinition(...args),
     lspRequest: (...args: unknown[]) => mockLspRequest(...args),
+    lspFindReferences: (...args: unknown[]) => mockFindReferences(...args),
   };
 });
 
@@ -176,5 +178,38 @@ describe('useLspDefinition — 无定义时的 hover 兜底提示（语言无关
     );
     const msgs = useNotificationStore.getState().notifications.map((n) => n.message);
     expect(msgs.some((m) => m === 'No navigable definition at this position.')).toBe(true);
+  });
+});
+
+describe('useLspDefinition — findReferences 专用命令（记账 preauth）', () => {
+  beforeEach(() => {
+    mockFindReferences.mockReset();
+    mockLspRequest.mockReset();
+  });
+
+  it('findReferences 走 lspFindReferences 专用命令，不退回通用 lspRequest', async () => {
+    mockFindReferences.mockResolvedValue([
+      {
+        uri: 'file:///usr/local/go/src/fmt/print.go',
+        range: { start: { line: 1, character: 2 }, end: { line: 1, character: 8 } },
+      },
+    ]);
+    const { result } = renderHook(() => useLspDefinition('/proj'));
+
+    let res: Awaited<ReturnType<typeof result.current.findReferences>> = [];
+    await act(async () => {
+      res = await result.current.findReferences('go', 'file:///proj/main.go', 10, 4);
+    });
+
+    expect(mockFindReferences).toHaveBeenCalledWith('/proj', 'go', 'file:///proj/main.go', 10, 4);
+    // 通用请求通道不记账 → 改回去会让项目外引用静默打不开（红线 8）。
+    expect(mockLspRequest).not.toHaveBeenCalledWith(
+      '/proj',
+      'go',
+      'textDocument/references',
+      expect.anything(),
+    );
+    expect(res).toHaveLength(1);
+    expect(res[0]?.uri).toBe('file:///usr/local/go/src/fmt/print.go');
   });
 });

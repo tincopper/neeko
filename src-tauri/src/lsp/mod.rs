@@ -12,6 +12,11 @@ pub(crate) mod creation_failure;
 pub mod diag_bus;
 /// didOpen 唯一入口（见模块头注释）。
 pub mod document_open;
+/// 外部根文件列举（门控命中后按目标环境列文件/目录）。
+pub mod external_archive;
+pub mod external_root_list;
+/// 外部根注册表：插件探针 → 目标环境执行 → (project, language) 缓存快照。
+pub mod external_roots;
 pub mod inflight;
 pub mod installer;
 pub mod java_debug_bundle;
@@ -20,6 +25,7 @@ pub mod java_source_materializer;
 pub mod manager;
 pub mod plugin;
 pub mod plugin_manager;
+pub mod source_download;
 
 /// Pre-authorized external reads for definition targets.
 pub mod preauth;
@@ -41,6 +47,8 @@ pub mod transport;
 /// Serializable types for LSP IPC with the frontend.
 pub mod types;
 
+pub use external_root_list::ExternalRootListing;
+pub use external_roots::{ExternalRootDto, ExternalRootSnapshot};
 pub use java_debug_bundle::{ensure_bundle_blocking, existing_bundle};
 pub use java_debug_probe::LspJavaDebugCapability;
 pub use java_source_materializer::LspJavaSourcePath;

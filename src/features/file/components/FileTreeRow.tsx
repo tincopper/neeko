@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 
 import { GitStatusBadge } from '@/shared/components/GitStatusBadge';
-import { ChevronRight } from '@/shared/components/icons';
+import { ChevronRight, Library } from '@/shared/components/icons';
 import type { FileTreeViewNode } from '@/shared/types';
 import { fileIconSrc } from '@/shared/utils/fileIcons';
 import {
@@ -11,7 +11,9 @@ import {
 
 import { setDragFile } from '../hooks/useFileDrop';
 import { disposeDragGhost, setDragGhost } from '../utils/dragGhost';
+import { ROW_HEIGHT_CSS } from '../utils/fileTreeRowHeight';
 
+import ExternalDownloadButton from './ExternalDownloadButton';
 import { areFileTreeRowPropsEqual } from './fileTreeRowProps';
 import type { FileTreeRowProps } from './fileTreeRowProps';
 import InlineNameInput from './InlineNameInput';
@@ -77,14 +79,36 @@ function FileTreeRow({
     }
   }, [isSelected, node.path]);
 
+  const external = node.external;
+  const isDisabledExternal = external?.disabled === true;
+  // 「本身是归档」的库文件（Maven 的 `.jar`，IDEA 的 jar 模型）：`is_dir` 仍为 false，
+  // 但行要渲染展开箭头，且**点击是展开**（而不是把 jar 当文本打开 —— 那是二进制）。
+  const isExpandableArchive = !node.is_dir && external?.expandable === true;
+  // 无源码 jar：行尾挂下载图标（IDEA 的 Download Sources），点行本身无动作。
+  const isDownloadSources = external?.downloadSources === true;
+  const isDownloading = external?.downloading === true;
+
   const handleClick = useCallback(() => {
+    // 不可用根：禁用态，不可展开也不触发打开。
+    if (isDisabledExternal) return;
     onSelectNode?.(node.path, node.is_dir);
-    if (node.is_dir) {
+    // 无源码 jar：行本身不承载动作（下载由行尾图标触发，见 ExternalDownloadButton）。
+    if (isDownloadSources) return;
+    if (node.is_dir || isExpandableArchive) {
       onToggleDir(node.path);
     } else {
       onSelectFile(node.path);
     }
-  }, [node.is_dir, node.path, onSelectFile, onToggleDir, onSelectNode]);
+  }, [
+    isDisabledExternal,
+    isExpandableArchive,
+    isDownloadSources,
+    node.is_dir,
+    node.path,
+    onSelectFile,
+    onToggleDir,
+    onSelectNode,
+  ]);
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
@@ -97,7 +121,8 @@ function FileTreeRow({
 
   const handleDragStart = useCallback(
     (e: React.DragEvent) => {
-      if (!projectId) return;
+      // 外部库节点不可拖入工作区（只读合成子树，不参与工作区变更类操作）。
+      if (!projectId || node.external) return;
       e.dataTransfer.effectAllowed = 'copy';
       setDragFile(node.path, projectId);
       // 自定义拖影（去 chevron 等行内 UI 装饰），图标尺寸与行内一致
@@ -154,11 +179,14 @@ function FileTreeRow({
       aria-selected={isHighlighted}
       data-active={isActive || undefined}
       data-selected={isSelected || undefined}
-      className={`flex items-center gap-1 py-0.5 pr-2 text-[var(--font-size)] cursor-pointer rounded select-none min-w-0 ${
+      className={`flex items-center gap-1 pr-2 text-[var(--font-size)] cursor-pointer rounded select-none min-w-0 ${
         isHighlighted ? 'bg-bg-selected' : 'hover:bg-bg-hover'
       }`}
-      style={{ paddingLeft: indent }}
-      draggable={!!projectId}
+      // **确定行高**（不是 py 撑开）：虚拟列表的 `estimateSize` 必须与实际高度一致，
+      // 否则在 `measureElement` 修正前会按估计值排 translateY ⇒ 行重叠渲染。
+      // 高度表达式来自 `utils/fileTreeRowHeight`（与 estimateSize 同一份定义）。
+      style={{ paddingLeft: indent, height: ROW_HEIGHT_CSS }}
+      draggable={!!projectId && !node.external}
       onDragStart={handleDragStart}
       onDragEnd={disposeDragGhost}
       onClick={(e) => {
@@ -173,23 +201,40 @@ function FileTreeRow({
         }
       }}
       onContextMenu={handleContextMenu}
-      title={node.path}
+      title={external?.hint ?? node.path}
     >
       {node.is_dir ? (
         <>
-          <ChevronRight
-            className={`w-3.5 h-3.5 shrink-0 text-text-muted transition-transform duration-150 ${
-              isExpanded ? 'rotate-90' : ''
+          {isDisabledExternal ? (
+            <span className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <ChevronRight
+              className={`w-3.5 h-3.5 shrink-0 text-text-muted transition-transform duration-150 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
+            />
+          )}
+          {external?.syntheticRoot ? (
+            <Library className="w-4 h-4 shrink-0 text-accent-blue" aria-hidden="true" />
+          ) : (
+            <img
+              className="w-4 h-4 shrink-0 block"
+              src={nodeIconSrc(node)}
+              alt=""
+              width={16}
+              height={16}
+            />
+          )}
+          <span
+            className={`flex-1 font-medium truncate ${
+              isDisabledExternal ? 'text-text-muted' : nameColorClass
             }`}
-          />
-          <img
-            className="w-4 h-4 shrink-0 block"
-            src={nodeIconSrc(node)}
-            alt=""
-            width={16}
-            height={16}
-          />
-          <span className={`flex-1 font-medium truncate ${nameColorClass}`}>{node.name}</span>
+          >
+            {node.name}
+          </span>
+          {external?.count != null && (
+            <span className="shrink-0 text-[10px] text-text-muted">{external.count}</span>
+          )}
           {statusBadge && <GitStatusBadge badge={statusBadge.badge} chip={statusBadge.chip} />}
           {node.is_truncated && (
             <span
@@ -218,7 +263,15 @@ function FileTreeRow({
         </>
       ) : (
         <>
-          <span className="w-3.5 h-3.5 shrink-0" />
+          {isExpandableArchive ? (
+            <ChevronRight
+              className={`w-3.5 h-3.5 shrink-0 text-text-muted transition-transform duration-150 ${
+                isExpanded ? 'rotate-90' : ''
+              }`}
+            />
+          ) : (
+            <span className="w-3.5 h-3.5 shrink-0" />
+          )}
           <img
             className="w-3.5 h-3.5 shrink-0 block"
             src={fileIconSrc(node.name)}
@@ -229,6 +282,13 @@ function FileTreeRow({
           <span className={`flex-1 truncate ${isActive ? 'font-medium ' : ''}${nameColorClass}`}>
             {node.name}
           </span>
+          {isDownloadSources && (
+            <ExternalDownloadButton
+              hint={external?.downloadHint}
+              downloading={isDownloading}
+              onDownload={() => onSelectFile(node.path)}
+            />
+          )}
           {statusBadge && <GitStatusBadge badge={statusBadge.badge} chip={statusBadge.chip} />}
         </>
       )}

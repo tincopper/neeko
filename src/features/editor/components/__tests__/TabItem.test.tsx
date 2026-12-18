@@ -40,6 +40,31 @@ function renderTabItem(
   );
 }
 
+describe('TabItem 外部文件页签（子任务 2）', () => {
+  it('外部文件页签只渲染文件名，不渲染来源徽标（避免挤占文件名；来源见编辑器头部）', () => {
+    const externalTab: Tab = {
+      id: 'file-tab:ext',
+      scope: { kind: 'workspace', session: mkSession('proj-1') },
+      title: 'print.go',
+      data: {
+        kind: 'file',
+        filePath: '/usr/local/go/src/fmt/print.go',
+        fileName: 'print.go',
+        content: { path: '/usr/local/go/src/fmt/print.go', content: '', size: 0, is_binary: false },
+        isDirty: false,
+        readOnly: true,
+        origin: { kind: 'sdkStdlib', label: 'GOROOT', rootPath: '/usr/local/go/src' },
+      },
+    };
+
+    renderTabItem(externalTab);
+
+    expect(screen.getByRole('tab')).toHaveTextContent('print.go');
+    expect(screen.queryByTestId('tab-origin-badge')).not.toBeInTheDocument();
+    expect(screen.queryByText('GOROOT')).not.toBeInTheDocument();
+  });
+});
+
 describe('TabItem agent icon', () => {
   const terminalTab: Tab = {
     id: 'tab-1',

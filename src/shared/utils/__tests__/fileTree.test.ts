@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Tab, FileTabData } from '@/shared/types';
 import {
   buildFileTreeView,
+  computeSubtreeFingerprint,
   getTabDisplayName,
   isDirtyFileTab,
   isImageFile,
@@ -286,5 +287,33 @@ describe('isJsonFile', () => {
     expect(isJsonFile('DATA.JSON')).toBe(true);
     expect(isJsonFile('config.jsonc')).toBe(false);
     expect(isJsonFile('a.ts')).toBe(false);
+  });
+});
+
+describe('computeSubtreeFingerprint — 外部徽标的每个展示字段都参与指纹', () => {
+  const base = {
+    name: 'demo-1.0.jar',
+    path: '/m2/demo-1.0.jar',
+    is_dir: false,
+    children: [],
+  } as const;
+
+  /** 只改一个 external 字段，指纹必须变化（否则该字段永远无法触发重渲染）。 */
+  function fpWith(external: Record<string, unknown>): string {
+    return computeSubtreeFingerprint({ ...base, external } as never, '');
+  }
+
+  it('downloading 翻转必须改变指纹（spinner 曾因漏此字段而永不显示）', () => {
+    const idle = fpWith({ downloadSources: true, downloading: false });
+    const busy = fpWith({ downloadSources: true, downloading: true });
+    expect(busy).not.toBe(idle);
+  });
+
+  it('downloadSources / downloadHint / expandable 同样参与指纹', () => {
+    expect(fpWith({ downloadSources: true })).not.toBe(fpWith({}));
+    expect(fpWith({ downloadHint: 'Download a-sources.jar' })).not.toBe(
+      fpWith({ downloadHint: 'Download b-sources.jar' }),
+    );
+    expect(fpWith({ expandable: true })).not.toBe(fpWith({}));
   });
 });

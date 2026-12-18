@@ -1,4 +1,7 @@
-use super::super::types::{ImplementationReverse, InstallOp, LspInstallMethod, LspPlugin};
+use super::super::types::{
+    ExternalRootKind, ExternalRootProbe, ImplementationReverse, InstallOp, LspInstallMethod,
+    LspPlugin,
+};
 
 /// rust-analyzer 的扩展能力声明：
 ///
@@ -43,12 +46,87 @@ pub fn plugins() -> Vec<LspPlugin> {
     // （见 `.trellis/spec/backend/lsp-domain.md`「冷启动就绪语义」）。取 120s（与 jdtls
     // 同款）覆盖竞争环境的最坏观测；红线 15：超时预算是插件数据，不按语言分支。
     .with_request_timeout_ms(120_000)
-    .with_client_capabilities(client_capabilities())]
+    .with_client_capabilities(client_capabilities())
+    // 外部根探针（子任务 1）：rust stdlib（缺 rust-src 时带可操作 hint）、Cargo Registry。
+    .with_external_root_probes(&[
+        ExternalRootProbe::exec(
+            "rustc",
+            &["--print", "sysroot"],
+            ExternalRootKind::SdkStdlib,
+            // 展示名带版本（`Rust 1.79.0`）。
+            "Rust",
+            "/lib/rustlib/src/rust/library",
+            Some(
+                "The Rust standard library sources are not installed. Run `rustup component add rust-src` to install them.",
+            ),
+        )
+        .with_version_probe(
+            crate::lsp::plugin::types::VersionProbe::exec("rustc", &["--version"]),
+            super::versions::parse_rustc_version,
+        ),
+        ExternalRootProbe::script(
+            "echo \"${CARGO_HOME:-$HOME/.cargo}/registry/src\"",
+            ExternalRootKind::DependencyCache,
+            "Cargo Registry",
+            "",
+            None,
+        ),
+    ])
+    .with_external_dependency_entry_probes(&[ExternalRootProbe::exec_with_parser(
+        "cargo",
+        &["metadata", "--format-version", "1"],
+        ExternalRootKind::DependencyCache,
+        "",
+        "",
+        None,
+        parse_cargo_metadata_paths,
+    )])]
+}
+
+/// `cargo metadata` 输出解析：取各 package `manifest_path` 的父目录并去重。
+///
+/// 解析器放在本插件模块（红线 15：语言知识留在插件文件，通用 runner 只调函数指针）。
+/// 畸形 JSON / 缺字段一律回空列表（探针失败整条跳过，由 runner 记日志）。
+#[must_use]
+fn parse_cargo_metadata_paths(output: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(output) else {
+        return Vec::new();
+    };
+    let Some(packages) = value.get("packages").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for pkg in packages {
+        let Some(manifest) = pkg.get("manifest_path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(parent) = parent_dir(manifest) else {
+            continue;
+        };
+        if seen.insert(parent.clone()) {
+            out.push(parent);
+        }
+    }
+    out
+}
+
+/// 路径父目录（通用串规则：`/` 与 `\\` 皆可为分隔符；根目录的父目录为 `/`）。
+fn parent_dir(path: &str) -> Option<String> {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    let idx = trimmed.rfind(['/', '\\'])?;
+    let parent = &trimmed[..idx];
+    if parent.is_empty() {
+        Some("/".to_string())
+    } else {
+        Some(parent.to_string())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::plugin::types::ExternalRootProbeOp;
 
     /// 护栏：rust-analyzer 插件必须声明 `experimental.runnables` 能力 —— 否则
     /// `experimental/runnables` 无结果（实测 1.97.1），P1 的确定性参数全部退化为快路径。
@@ -84,6 +162,95 @@ mod tests {
             caps["experimental"]["serverStatusNotification"],
             serde_json::json!(true)
         );
+    }
+
+    /// 外部根探针声明护栏（子任务 1）：sysroot 库根（带 rust-src hint）+ Cargo Registry Script，
+    /// 条目探针走 cargo metadata 且解析器必须是本模块的函数指针。
+    #[test]
+    fn rust_plugin_declares_external_root_probes() {
+        let all = plugins();
+        let rust = all.first().expect("rust plugin exists");
+        assert_eq!(rust.external_root_probes.len(), 2, "Rust 声明两条根探针");
+        match &rust.external_root_probes[0].op {
+            ExternalRootProbeOp::Exec { tool, args } => {
+                assert_eq!(*tool, "rustc");
+                assert_eq!(args.to_vec(), vec!["--print", "sysroot"]);
+            }
+            other => panic!("rust stdlib 探针应为 Exec 形态，实为 {other:?}"),
+        }
+        let stdlib = &rust.external_root_probes[0];
+        assert_eq!(stdlib.kind, ExternalRootKind::SdkStdlib);
+        assert_eq!(stdlib.label, "Rust");
+        assert!(
+            stdlib.version_probe.is_some(),
+            "rust stdlib 探针必须声明版本探针（展示名要带版本）"
+        );
+        assert_eq!(stdlib.path_suffix, "/lib/rustlib/src/rust/library");
+        let hint = stdlib
+            .missing_hint
+            .expect("rust stdlib 探针必须带 missing_hint");
+        assert!(
+            hint.contains("rustup component add rust-src"),
+            "hint 必须给出可操作的修法，实为 {hint}"
+        );
+
+        match &rust.external_root_probes[1].op {
+            ExternalRootProbeOp::Script { body } => {
+                assert!(body.contains("CARGO_HOME"), "脚本应优先 CARGO_HOME: {body}");
+                assert!(
+                    body.contains("registry/src"),
+                    "脚本应指向 registry/src: {body}"
+                );
+            }
+            other => panic!("Cargo Registry 探针应为 Script 形态，实为 {other:?}"),
+        }
+        assert_eq!(
+            rust.external_root_probes[1].kind,
+            ExternalRootKind::DependencyCache
+        );
+        assert_eq!(rust.external_root_probes[1].label, "Cargo Registry");
+        assert_eq!(rust.external_root_probes[1].path_suffix, "");
+
+        assert_eq!(rust.external_dependency_entry_probes.len(), 1);
+        let entry = &rust.external_dependency_entry_probes[0];
+        match &entry.op {
+            ExternalRootProbeOp::Exec { tool, args } => {
+                assert_eq!(*tool, "cargo");
+                assert_eq!(args.to_vec(), vec!["metadata", "--format-version", "1"]);
+            }
+            other => panic!("依赖条目探针应为 Exec 形态，实为 {other:?}"),
+        }
+        assert!(
+            std::ptr::fn_addr_eq(
+                entry.parse,
+                parse_cargo_metadata_paths as fn(&str) -> Vec<String>
+            ),
+            "cargo metadata 解析器必须是 rust_lang.rs 的函数指针（语言知识留在插件模块）"
+        );
+    }
+
+    /// cargo metadata 解析：取各 package `manifest_path` 的父目录并去重。
+    #[test]
+    fn cargo_metadata_paths_extract_parent_dirs_deduped() {
+        let json = r#"{"packages":[
+            {"manifest_path":"/repo/crates/a/Cargo.toml"},
+            {"manifest_path":"/repo/crates/a/Cargo.toml"},
+            {"manifest_path":"/repo/crates/b/Cargo.toml"},
+            {"name":"no-manifest"},
+            {"manifest_path":42}
+        ]}"#;
+        assert_eq!(
+            parse_cargo_metadata_paths(json),
+            vec!["/repo/crates/a".to_string(), "/repo/crates/b".to_string()]
+        );
+    }
+
+    /// 畸形 JSON 不炸：回空列表（探针失败整条跳过，由 runner 记日志）。
+    #[test]
+    fn cargo_metadata_paths_survive_malformed_json() {
+        assert!(parse_cargo_metadata_paths("not json").is_empty());
+        assert!(parse_cargo_metadata_paths("{}").is_empty());
+        assert!(parse_cargo_metadata_paths("").is_empty());
     }
 
     /// 护栏：冷启动慢的服务器必须声明大于通用默认（15s）的请求超时 ——

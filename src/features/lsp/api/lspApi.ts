@@ -12,7 +12,16 @@ import type {
   ProjectLanguageProfile,
 } from '../types';
 
-import type { LspExtensionMapEntryDto, LspServerNavigationCapabilitiesDto } from './lspApiTypes';
+import type {
+  LspArchiveEntryContentDto,
+  LspSourceDownloadOutcomeDto,
+  LspExtensionMapEntryDto,
+  LspExternalRootListingDto,
+  LspExternalRootSnapshotDto,
+  LspServerNavigationCapabilitiesDto,
+} from './lspApiTypes';
+
+export type { LspExternalRootDto, LspExternalRootSnapshotDto } from './lspApiTypes';
 
 export type { LspAttemptOutcome, LspServerInfo, LspServerLogEntry };
 
@@ -180,6 +189,29 @@ export function lspGoToImplementation(
 }
 
 /**
+ * Find references (`textDocument/references`), 专用命令（与 definition/implementation 同构）。
+ *
+ * 后端发请求后把响应中的目标 uri 记入 preauth 表，项目外引用（标准库/依赖源码）才能
+ * 经 `loadDefinitionTargetContent` 的外部只读通道打开（Find Usages / References Peek）。
+ * 返回原始 LSP 响应（`Location[] | null`）；**不得**改回通用 `lspRequest`——那条通道不记账。
+ */
+export function lspFindReferences(
+  projectPath: string,
+  languageId: string,
+  uri: string,
+  line: number,
+  character: number,
+): Promise<unknown> {
+  return lspInvoke<unknown>('lsp_find_references', {
+    projectPath,
+    languageId,
+    uri,
+    line,
+    character,
+  });
+}
+
+/**
  * 服务器自述的导航能力（布尔投影）。
  *
  * 无会话 / 缺字段时后端返回 `{ implementation: false, typeHierarchy: false }` 而**不抛错**：
@@ -221,6 +253,92 @@ export function lspCheckServerInstalled(
  */
 export function lspResolveLanguage(filePath: string): Promise<string | null> {
   return lspInvoke<string | null>('lsp_resolve_language', { filePath });
+}
+
+/**
+ * 外部根快照（子任务 1）：探针在项目目标环境执行，结果按 (project, language) 缓存。
+ *
+ * `force=true` 时后端重探并刷新缓存；缺省走缓存。未声明探针的语言回空快照。
+ */
+export function lspGetExternalRoots(
+  projectPath: string,
+  languageId: string,
+  force = false,
+): Promise<LspExternalRootSnapshotDto> {
+  return lspInvoke<LspExternalRootSnapshotDto>('lsp_external_roots', {
+    projectPath,
+    languageId,
+    force,
+  });
+}
+
+/** `lspGetExternalRoots` 的短名别名（与后端命令名对应）。 */
+export const getExternalRoots = lspGetExternalRoots;
+
+/**
+ * 列举外部根文件/目录（门控：`rootPath` 必须命中该项目该语言的可用注册根，
+ * 否则后端 InvalidInput）。Quick Open 走递归缺省；文件树展开传 `subpath` 与 `maxDepth: 1`。
+ */
+export function lspListExternalRootFiles(
+  projectPath: string,
+  languageId: string,
+  rootPath: string,
+  options?: {
+    subpath?: string;
+    maxDepth?: number;
+    /**
+     * 是否按语言源码扩展名过滤。**缺省 true**（Quick Open 索引语义：只收源码）。
+     * 文件树传 `false` —— 库内 `.md` / `.properties` / 无扩展名文件同样要能看到。
+     */
+    filterExtensions?: boolean;
+  },
+): Promise<LspExternalRootListingDto> {
+  return lspInvoke<LspExternalRootListingDto>('lsp_list_external_root_files', {
+    projectPath,
+    languageId,
+    rootPath,
+    subpath: options?.subpath,
+    maxDepth: options?.maxDepth,
+    filterExtensions: options?.filterExtensions,
+  });
+}
+
+/**
+ * 读归档根内的一个条目（JDK `src.zip` / Maven `-sources.jar` 源码）。
+ *
+ * 门控与 `lspListExternalRootFiles` 同源（`rootPath` 必须是可用归档根）；后端把条目
+ * 落盘到该语言既有源码缓存布局并返回真实路径 —— 与定义跳转打开同一身份。
+ */
+export function lspReadExternalArchiveEntry(
+  projectPath: string,
+  languageId: string,
+  rootPath: string,
+  entry: string,
+): Promise<LspArchiveEntryContentDto> {
+  return lspInvoke<LspArchiveEntryContentDto>('lsp_read_external_archive_entry', {
+    projectPath,
+    languageId,
+    rootPath,
+    entry,
+  });
+}
+
+/**
+ * 下载一个二进制归档的源码包（IDEA 的 Download Sources）。
+ *
+ * 门控与归档列举同源（`archivePath` 必须是注册根之下的可浏览归档文件）；后端按插件
+ * 声明的坐标解析取回 `<stem>-sources.jar`（校验 + 原子落盘，幂等）。仅 Local。
+ */
+export function lspDownloadArchiveSources(
+  projectPath: string,
+  languageId: string,
+  archivePath: string,
+): Promise<LspSourceDownloadOutcomeDto> {
+  return lspInvoke<LspSourceDownloadOutcomeDto>('lsp_download_archive_sources', {
+    projectPath,
+    languageId,
+    archivePath,
+  });
 }
 
 /** Built-in + custom extension map from the live backend registry. */

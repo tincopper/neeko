@@ -1,3 +1,5 @@
+import { relativeToRootOrNull } from '@/shared/utils/fileRef';
+
 /**
  * 编辑器标题栏面包屑（VS Code / IDEA 风格）纯函数。
  *
@@ -42,10 +44,24 @@ const normalize = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
  *
  * - 归一化 `\` → `/`、去掉末尾斜杠（兼容 Windows / WSL / SSH 路径）。
  * - 优先剥离 `projectPath` 前缀：根段显示项目名，剩余为相对目录 + 文件名。
+ * - `originRoot`（外部文件来源根，如 GOROOT）：以根 label 为首段、按根路径剥离
+ *   （包含判定走 fileRef 边界函数 `relativeToRootOrNull`，红线 12）。
  * - 剥离失败（文件在项目根外 / 无 projectPath）时按整条路径拆分，根段为 null。
  */
-export function splitBreadcrumb(filePath: string, projectPath: string | null): BreadcrumbSegments {
+export function splitBreadcrumb(
+  filePath: string,
+  projectPath: string | null,
+  originRoot?: { rootPath: string; label: string } | null,
+): BreadcrumbSegments {
   const fp = normalize(filePath || '');
+  if (originRoot) {
+    const rel = relativeToRootOrNull(originRoot.rootPath, fp);
+    if (rel !== null) {
+      const parts = rel.split('/').filter(Boolean);
+      const fileName = parts.pop() ?? (fp || '');
+      return { root: originRoot.label, dirs: parts, fileName };
+    }
+  }
   const root = projectPath ? normalize(projectPath) : null;
   // 绝对路径判定：Unix `/` 开头或 Windows 盘符
   const isAbsolute = /^\/|[A-Za-z]:[\\/]/.test(fp);
