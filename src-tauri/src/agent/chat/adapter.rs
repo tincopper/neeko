@@ -145,6 +145,29 @@ impl AgentContext {
     }
 }
 
+/// 每会话独占 chat 进程的 spawn env：**唯一合成点**。
+///
+/// 用户配置的 base env 先剥掉全部 Neeko 身份键（用户配置不能伪造会话归属），再在
+/// **最后**写入本会话的 `NEEKO_SESSION_ID`（边界权威，同名覆盖）。只给「专属这一条
+/// 会话」的进程使用（pi-rpc / acp / deepseek）；进程级共享的 `opencode serve` 不得
+/// 调用它（单会话 id 对服务全部会话的进程是错误事实），依赖执行层默认清洗即可。
+#[must_use]
+pub fn chat_process_env<'a>(
+    ctx: &'a AgentContext,
+    base: &'a std::collections::BTreeMap<String, String>,
+) -> Vec<(&'a str, &'a str)> {
+    let mut env: Vec<(&str, &str)> = base
+        .iter()
+        .filter(|(key, _)| !crate::common::identity_env::AMBIENT_KEYS.contains(&key.as_str()))
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    env.push((
+        crate::common::identity_env::NEEKO_SESSION_ID,
+        ctx.session_id.as_str(),
+    ));
+    env
+}
+
 /// How an agent session is obtained (IO shape axis, A1/A5). The trait stays
 /// transport-agnostic; each adapter picks Spawn / Connect / Serve internally.
 #[async_trait]
@@ -608,6 +631,55 @@ mod adapter_for_tests {
             body.matches("return Err(AppError::Unsupported").count(),
             2,
             "adapter_for 只应有 2 条前置早退"
+        );
+    }
+}
+
+#[cfg(test)]
+mod chat_process_env_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn ctx() -> AgentContext {
+        AgentContext {
+            agent_id: "pi".into(),
+            session_id: "ac_chat_1".into(),
+            cwd: "/tmp".into(),
+            project_name: "p".into(),
+            env: "local".into(),
+            skills: vec![],
+            files: vec![],
+            mode: "auto".into(),
+            prompt: String::new(),
+            model_id: None,
+            workspace: crate::common::git::WorkspaceSession::main("p1"),
+        }
+    }
+
+    /// 用户 chat_env 永远不能伪造/覆盖会话身份；其余用户变量照常传递。
+    #[test]
+    fn session_identity_is_authoritative_and_last() {
+        let mut base = BTreeMap::new();
+        base.insert("NEEKO_SESSION_ID".to_string(), "spoof".to_string());
+        base.insert("NEEKO_TEAM_ID".to_string(), "tm_x".to_string());
+        base.insert("CUSTOM_FLAG".to_string(), "1".to_string());
+
+        let ctx = ctx();
+        let env = chat_process_env(&ctx, &base);
+        assert!(
+            !env.iter()
+                .any(|(k, v)| *k == "NEEKO_SESSION_ID" && *v == "spoof"),
+            "用户配置的 NEEKO_SESSION_ID 必须被剥掉"
+        );
+        assert!(
+            !env.iter().any(|(k, _)| *k == "NEEKO_TEAM_ID"),
+            "用户配置的团队身份键不得透传"
+        );
+        assert!(env.contains(&("CUSTOM_FLAG", "1")), "普通用户变量照常传递");
+        let last = env.last().copied().expect("env 非空");
+        assert_eq!(
+            last,
+            (crate::common::identity_env::NEEKO_SESSION_ID, "ac_chat_1")
         );
     }
 }

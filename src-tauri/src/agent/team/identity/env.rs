@@ -2,43 +2,19 @@
 //!
 //! # 单一源
 //!
-//! env 名的常量**只在这里定义**；注入侧（`team_spawn`）必须调 [`member_env`]，
-//! 上报侧的字段名由 `hooks::ingest::attribution::EnvHints` 承载 —— 两侧因此不可能漂移。
+//! env 名的常量**只在** [`crate::common::identity_env`] 定义（本模块仅 re-export
+//! 保持既有路径）；注入侧（`team_spawn`）必须调 [`member_env`]，上报侧的字段名由
+//! `hooks::ingest::attribution::EnvHints` 承载 —— 两侧因此不可能漂移。
 //!
 //! # 为什么返回 `Vec` 而不是 `HashMap`
 //!
 //! 调用方（`create_session` 的 env 列表）需要**稳定顺序**，且同名重复项要能被发现，
 //! 而不是被静默覆盖。
 
-/// 成员身份 env：团队 id。**常量只在这里定义**（注入与测试断言同源）。
-pub const TEAM_ID_ENV: &str = "NEEKO_TEAM_ID";
-
-/// 成员身份 env：成员 id（`{name}@{team}`，见 `TeamMember.id`）。
-pub const TEAM_MEMBER_ID_ENV: &str = "NEEKO_TEAM_MEMBER_ID";
-
-/// 团队**共享区** env：长内容交接的落点目录（`paths::team_share_dir` 的装配结果）。
-///
-/// 成员把大文件写进这里，工具只传路径 —— 正文不再挤在 4 KiB 的 `summary` 与 PTY
-/// 字节流里。它是**身份/事实** env，不是凭证（无害于 `/proc/<pid>/environ` 与子进程
-/// 继承），所以走 [`member_env`]，**不走** [`TEAM_TOKEN_ENV`] 那条 `credentials_env`
-/// 通道。名字在这里钉住：preamble 的交接说明、summary 超限的可行动文案、artifacts
-/// 的路径校验都引用同一个常量 —— 任一处手写字面量，漂移的表现是「成员拿着一个
-/// 不存在的路径交接」。
-pub const TEAM_SHARE_DIR_ENV: &str = "NEEKO_TEAM_SHARE_DIR";
-
-/// 成员**凭证** env：那一族的 CLI（`bearer_token_env_var`）从环境变量读 token。
-///
-/// # 为什么它必须是一个常量（而写两个字面量就会出错）
-///
-/// 同一个名字要在**三处**重合：① 启动参数模板里的 `{{token_env}}`（渲染出来是这个名字）；
-/// ② 子进程 env 的 key（`SpawnPlan::credentials_env`）；③ 端点读的 header 值
-/// （由 CLI 自己加进 header）。任一处靠手写字面量，错误形态都是"成员起来了但 401"，
-/// 而 401 在花名册上与"成员偷懒"无法区分。
-///
-/// 与 [`TEAM_ID_ENV`] / [`TEAM_MEMBER_ID_ENV`] 分开写，是因为**含义不同**：那两条是身份
-/// （可以进 `/proc/<pid>/environ` 也无害），这一条是凭证明文（进 env 是一次有意的例外，
-/// 见 `SpawnPlan::credentials_env` 的文档）。
-pub const TEAM_TOKEN_ENV: &str = "NEEKO_TEAM_TOKEN";
+pub use crate::common::identity_env::{
+    NEEKO_TEAM_ID as TEAM_ID_ENV, NEEKO_TEAM_MEMBER_ID as TEAM_MEMBER_ID_ENV,
+    NEEKO_TEAM_SHARE_DIR as TEAM_SHARE_DIR_ENV, NEEKO_TEAM_TOKEN as TEAM_TOKEN_ENV,
+};
 
 /// 注入到成员 PTY 的 env（与既有 `NEEKO_SESSION_ID` / `NEEKO_PROJECT_ID` 并列）。
 ///

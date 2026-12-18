@@ -14,6 +14,7 @@ pub mod error;
 pub mod executor;
 pub mod file;
 pub mod git;
+pub mod identity_env;
 pub mod logger;
 /// 应用数据目录与版本化库目录（`NEEKO_DB_DIR` 隔离旋钮）。
 pub mod paths;

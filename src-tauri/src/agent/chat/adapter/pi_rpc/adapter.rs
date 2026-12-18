@@ -36,18 +36,27 @@ impl PiRpcAdapter {
     ///
     /// 抽在一处只为让「program / args / env 怎么拼」只有一份 —— 会话与命令查询
     /// 两条 spawn 路径各自拼一遍，就是 env 漏传 / argv 形状漂移的来源。
-    async fn spawn_in(&self, cwd: &str, tail: &[&str]) -> Result<PiRpcProcess, AppError> {
+    async fn spawn_in(
+        &self,
+        cwd: &str,
+        tail: &[&str],
+        session_ctx: Option<&AgentContext>,
+    ) -> Result<PiRpcProcess, AppError> {
         let program = self
             .cmd
             .first()
             .ok_or_else(|| AppError::InvalidInput("pi-rpc: empty command".into()))?;
         let args = extra_args(&self.cmd, tail);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let env_ref: Vec<(&str, &str)> = self
-            .env
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
+        let env_ref: Vec<(&str, &str)> = match session_ctx {
+            Some(ctx) => crate::agent::chat::adapter::chat_process_env(ctx, &self.env),
+            // 会话外查询（commands / models）：不带任何会话身份；执行层默认清洗负责无菌。
+            None => self
+                .env
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect(),
+        };
         PiRpcProcess::spawn(program, cwd, &arg_refs, &env_ref).await
     }
 
@@ -60,7 +69,7 @@ impl PiRpcAdapter {
         ctx: &AgentContext,
         tail: &[&str],
     ) -> Result<PiRpcProcess, AppError> {
-        self.spawn_in(&ctx.cwd, tail).await
+        self.spawn_in(&ctx.cwd, tail, Some(ctx)).await
     }
 }
 
@@ -136,7 +145,7 @@ impl AgentAdapter for PiRpcAdapter {
         _config: &AgentConfig,
         _directory: Option<&str>,
     ) -> Result<Vec<AgentCommand>, AppError> {
-        let proc = self.spawn_in(".", &[]).await?;
+        let proc = self.spawn_in(".", &[], None).await?;
         let result = list_commands_with(&proc).await;
         proc.dispose();
         result

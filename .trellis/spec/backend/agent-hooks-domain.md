@@ -1207,3 +1207,36 @@ Settings → Agents（`AgentHooksSettingsSection`），数据面仍是同一个�
 `saveNotificationSettings` 是整份 load-modify-save，拿挂载快照当基线会把别的面板期间改过的
 键吃掉，且没有任何报错。判据：
 `merges onto the value read inside the write gate, not the mount snapshot`。
+
+## 7. 会话身份 env 的默认清洗与边界授权（2026-12-18，任务 `12-18-neeko-session-id-env-leak`）
+
+`NEEKO_SESSION_ID`（以及 `NEEKO_PROJECT_ID` / `NEEKO_TEAM_*` 同族键）是 hook **精确归因**
+的凭据，但环境变量沿进程树无条件继承、不表达作用域：Neeko 应用若从某个 Neeko 终端
+（如 dev 的 `pnpm tauri dev` 任务终端）启动，会继承该终端的身份；它再拉起 chat agent
+子进程时会继续传递 —— pi 扩展据此把别的项目 agent-chat 的标题/状态写回启动终端行。
+
+两条不变量（**默认无菌 + 边界授权**）：
+
+1. **默认无菌**：任何由应用发起的子进程 spawn 的继承环境里都不得含 Neeko 身份键。
+   键名唯一键表 = `common::identity_env`（`NEEKO_SESSION_ID` / `NEEKO_PROJECT_ID` /
+   `NEEKO_TEAM_{ID,MEMBER_ID,SHARE_DIR,TOKEN}`；`AMBIENT_KEYS` 是唯一清单）。
+   - 统一执行层 `LocalExecutor::spawn_with` / `spawn_detached` 与 `WslExecutor::spawn_login_script`：
+     创建 `Command` 后先对 `AMBIENT_KEYS` 逐个 `env_remove`，**再**应用调用方显式 env；
+   - PTY `terminal/manager.rs`（local / WSL 宿主）：`CommandBuilder` 先 `env_remove` 同一清单；
+   - **禁止**应用启动时 `std::env::set_var/remove_var` 做全局清理（线程不安全，违背
+     `common/executor/env_defaults.rs` 的否决）。
+2. **边界授权**：只有专属某一会话的进程子树根才写入会话身份，且写入优先级最高
+   （覆盖用户 env / 调用方 `extra_env`）：
+   - PTY：local / WSL / SSH 同样 `NEEKO_SESSION_ID = 该终端 id`（local 在清洗 → `extra_env`
+     → 最后写身份；团队成员 `extra_env` 照常生效）；WSL/SSH 仍由 shell `export` 注入；
+   - 每会话独占 chat 进程（`pi_rpc` / `acp` / `deepseek`）：统一经
+     `agent::chat::adapter::chat_process_env(ctx, base)` 合成 env —— 用户 base env 先剥掉全部
+     `AMBIENT_KEYS`（用户不能伪造归属），最后写 `NEEKO_SESSION_ID = ctx.session_id`；
+     会话外查询 spawn 不带身份；
+   - `opencode serve` 是 `OnceCell` 进程级共享单例、服务全部会话：**不写**任何单会话 id
+     （单会话身份对多会话进程是错误事实），依赖默认清洗即可。
+
+2026-12-18 之前 `live_sessions::SESSION_ID_ENV` 与 `agent::team::identity::env::TEAM_*`
+是各自独立的字面量；现均 re-export 自 `common::identity_env`，路径不变、字面量只剩一处。
+`NEEKO_PROJECT_ID` 当前无生产者（模板仍读取）—— 本任务只把它纳入清洗清单，是否注入或
+从模板删除另立任务决策。

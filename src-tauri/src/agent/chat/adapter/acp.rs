@@ -547,11 +547,8 @@ impl AgentAdapter for AcpAdapter {
                 let program = &cmd[0];
                 let args: Vec<&str> = cmd[1..].iter().map(|s| s.as_str()).collect();
                 log::info!("[AcpAdapter::create] Spawning: {} {:?}", program, args);
-                let env_ref: Vec<(&str, &str)> = self
-                    .env
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect();
+                // 每会话独占进程：用户 env 之后写入本会话身份（边界权威）。
+                let env_ref = crate::agent::chat::adapter::chat_process_env(ctx, &self.env);
                 let mut child = exec::spawn(
                     &target,
                     program,

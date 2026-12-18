@@ -132,7 +132,9 @@ impl TerminalManager {
     ///
     /// 团队成员的 `NEEKO_TEAM_*` 由 `agent::team::identity::member_env` 组装（env 名的单一源），
     /// terminal 域不新增 team 词汇（依赖方向：team → terminal，不是反过来）。
-    /// 写入顺序在 `TERM` / `COLORTERM` / locale **之后**：调用方显式给了同名键就以调用方为准。
+    /// 写入顺序：先剥除应用继承来的 Neeko 身份键 → `TERM` / `COLORTERM` / locale →
+    /// 调用方 `extra_env`（团队身份等）→ 最后写本会话 `NEEKO_SESSION_ID`（边界权威，
+    /// 调用方 extra_env 不能覆盖会话身份）。
     ///
     /// 仅本地路径生效：WSL / SSH 分支忽略它（跨传输注入环境是另一个功能，见 `router` 的守卫）。
     pub(crate) fn create_session(
@@ -186,17 +188,23 @@ impl TerminalManager {
             crate::terminal::services::build_local_shell_cmd(&launch.shell)
         };
 
+        // 默认无菌：先剥掉应用进程继承来的 Neeko 身份键（从 Neeko 终端启动时携带的
+        // `NEEKO_SESSION_ID` / 团队身份等不属于本终端）。随后显式写入本会话身份。
+        for key in crate::common::identity_env::AMBIENT_KEYS {
+            cmd.env_remove(key);
+        }
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
-        // 会话身份下发给子进程：`CommandBuilder::env` 只作用于**这个**子进程，多会话互不影响。
-        // hook shim 读它做精确归因（见 `live_sessions::SESSION_ID_ENV`）。
-        cmd.env(crate::live_sessions::SESSION_ID_ENV, &id);
         // 平台差异(Unix locale 环境变量)集中化于 crate::platform::shell_launch。
         crate::platform::shell_launch::apply_locale_env(&mut cmd);
-        // 调用方注入的身份 env（不透明；见本方法的文档）—— 放在内置值之后，显式值优先。
+        // 调用方注入的身份 env（不透明；见本方法的文档）：团队成员的 `NEEKO_TEAM_*` 由
+        // 调用方显式提供（清洗之后写入，所以不会被吃掉）。
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
+        // 会话身份**最后**写入（边界权威）：即使调用方 extra_env 误带同名键，也以本终端
+        // 自己的 session id 为准；hook shim 读它做精确归因（见 `live_sessions::SESSION_ID_ENV`）。
+        cmd.env(crate::live_sessions::SESSION_ID_ENV, &id);
         cmd.cwd(cwd);
 
         let child = pair.slave.spawn_command(cmd)?;
@@ -238,6 +246,10 @@ impl TerminalManager {
         ));
 
         let mut cmd = CommandBuilder::new("wsl.exe");
+        // 宿主侧 `wsl.exe` 同样先剥掉继承来的 Neeko 身份键（默认无菌基线）。
+        for key in crate::common::identity_env::AMBIENT_KEYS {
+            cmd.env_remove(key);
+        }
         cmd.arg("-d");
         cmd.arg(distro);
         cmd.arg("--cd");

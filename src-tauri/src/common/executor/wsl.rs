@@ -76,6 +76,10 @@ impl WslExecutor {
         wsl_args.push(script);
 
         let mut command = tokio::process::Command::new("wsl.exe");
+        // 默认无菌：宿主侧同样剥掉继承来的 Neeko 身份键（不依赖 WSLENV 是否放行）。
+        for key in crate::common::identity_env::AMBIENT_KEYS {
+            command.env_remove(key);
+        }
         command
             .args(&wsl_args)
             .stdin(std::process::Stdio::piped())

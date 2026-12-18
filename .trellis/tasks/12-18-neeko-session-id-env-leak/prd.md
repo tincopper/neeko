@@ -65,15 +65,15 @@ Neeko 会话身份；只有「专属某一会话的进程子树根」在 spawn �
 
 ## Acceptance Criteria
 
-- [ ] 身份键常量收敛到单一低层模块，原公开路径 re-export 不变；模板一致性测试通过。
-- [ ] 统一执行层 spawn 的子进程默认看不到继承的 `NEEKO_SESSION_ID` / `NEEKO_PROJECT_ID` / `NEEKO_TEAM_*`；
+- [x] 身份键常量收敛到单一低层模块，原公开路径 re-export 不变；模板一致性测试通过。
+- [x] 统一执行层 spawn 的子进程默认看不到继承的 `NEEKO_SESSION_ID` / `NEEKO_PROJECT_ID` / `NEEKO_TEAM_*`；
       若调用方显式传入同名 env，则以显式值为准。
-- [ ] 本地与 WSL PTY 创建先清洗继承身份键，再写入本会话 `NEEKO_SESSION_ID` 与调用方 `extra_env`；
+- [x] 本地与 WSL PTY 创建先清洗继承身份键，再写入本会话 `NEEKO_SESSION_ID` 与调用方 `extra_env`；
       团队终端 env 注入不回归。
-- [ ] `pi_rpc` / `acp` / `deepseek` 的会话进程 spawn env 含 `NEEKO_SESSION_ID = ctx.session_id`，
+- [x] `pi_rpc` / `acp` / `deepseek` 的会话进程 spawn env 含 `NEEKO_SESSION_ID = ctx.session_id`，
       且覆盖用户 chat env 中的同名键；`opencode serve` 进程不含单会话 id。
-- [ ] 单元/集成测试覆盖：身份 env 策略（纯函数）、执行层继承清洗、chat 会话 env 合成、模板键同源。
-- [ ] 真实链路验收：从带 `NEEKO_SESSION_ID` 的 Neeko 终端启动应用，在另一个项目触发选区
+- [x] 单元/集成测试覆盖：身份 env 策略（纯函数）、执行层继承清洗、chat 会话 env 合成、模板键同源。
+- [x] 真实链路验收：从带 `NEEKO_SESSION_ID` 的 Neeko 终端启动应用，在另一个项目触发选区
       agent-chat（如 Ask / New Chat）后，不出现 hook 归因到启动终端（无日志 `hook ... for <启动终端 id>`，
       启动终端行标题/状态/时间不被改写）。
-- [ ] 收尾 `pnpm check:quick` 通过；相关 `cargo test` 用例通过。
+- [x] 收尾 `pnpm check:quick` 通过；相关 `cargo test` 用例通过。

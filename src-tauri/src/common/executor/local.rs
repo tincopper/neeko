@@ -28,6 +28,17 @@ const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// keep working.
 pub struct LocalExecutor;
 
+/// 剥掉本进程继承来的 Neeko 身份环境变量（默认无菌基线）。
+///
+/// 环境变量沿进程树无条件继承；Neeko 应用自身若从某个 Neeko 终端启动，会继承该终端的
+/// `NEEKO_SESSION_ID` 等身份键。这些键描述的是「启动它的那个终端」，不是它创建的任何
+/// 会话，绝不能被继续传给子进程。显式 `env` 在调用点随后应用（会话边界由那里授予身份）。
+fn strip_ambient_identity_env(command: &mut Command) {
+    for key in crate::common::identity_env::AMBIENT_KEYS {
+        command.env_remove(key);
+    }
+}
+
 #[async_trait]
 impl CommandExecutor for LocalExecutor {
     async fn spawn_with(&self, opts: SpawnOptions<'_>) -> Result<ExecChild, ExecError> {
@@ -35,6 +46,8 @@ impl CommandExecutor for LocalExecutor {
         let resolved = crate::common::utils::command::local::resolve_command_path(opts.cmd, &path);
 
         let mut command = Command::new(&resolved);
+        // 默认无菌：先剥掉继承来的 Neeko 身份键，再应用显式 env（身份由 spawn 边界授予）。
+        strip_ambient_identity_env(&mut command);
         command
             .args(opts.args)
             .env("PATH", &path)
@@ -122,6 +135,7 @@ impl CommandExecutor for LocalExecutor {
         let resolved = crate::common::utils::command::local::resolve_command_path(cmd, &path);
 
         let mut command = Command::new(&resolved);
+        strip_ambient_identity_env(&mut command);
         command
             .args(args)
             .env("PATH", &path)
@@ -340,6 +354,70 @@ mod tests {
             pgid_of(true).await,
             ours,
             "声明 kill_tree 时必须自成进程组（组号 = 自身 pid）"
+        );
+    }
+
+    /// 默认无菌：执行层必须剥掉继承来的 Neeko 身份键；调用方显式 env 仍可覆盖/授予。
+    ///
+    /// 回归背景：Neeko 从自身终端启动时继承终端的 `NEEKO_SESSION_ID`，随后所有子进程
+    /// （含其他项目的 chat agent）都带着它 ⇒ hook 把标题写到启动终端上。
+    #[tokio::test]
+    async fn spawned_children_do_not_inherit_neeko_identity_env() {
+        struct EnvRestore(&'static str, Option<std::ffi::OsString>);
+        impl Drop for EnvRestore {
+            fn drop(&mut self) {
+                match &self.1 {
+                    Some(v) => std::env::set_var(self.0, v),
+                    None => std::env::remove_var(self.0),
+                }
+            }
+        }
+
+        let _session_guard = EnvRestore(
+            crate::common::identity_env::NEEKO_SESSION_ID,
+            std::env::var_os(crate::common::identity_env::NEEKO_SESSION_ID),
+        );
+        let _team_guard = EnvRestore(
+            crate::common::identity_env::NEEKO_TEAM_ID,
+            std::env::var_os(crate::common::identity_env::NEEKO_TEAM_ID),
+        );
+        std::env::set_var(
+            crate::common::identity_env::NEEKO_SESSION_ID,
+            "stale-terminal",
+        );
+        std::env::set_var(crate::common::identity_env::NEEKO_TEAM_ID, "stale-team");
+
+        use tokio::io::AsyncReadExt;
+
+        async fn run(opts: SpawnOptions<'_>) -> String {
+            let mut child = LocalExecutor.spawn_with(opts).await.expect("spawn sh");
+            let mut out = String::new();
+            child
+                .stdout
+                .take()
+                .expect("stdout piped")
+                .read_to_string(&mut out)
+                .await
+                .expect("read stdout");
+            let _ = child.wait.await;
+            out
+        }
+
+        let script = "printf '%s|%s' \"${NEEKO_SESSION_ID-<unset>}\" \"${NEEKO_TEAM_ID-<unset>}\"";
+        let out = run(SpawnOptions::new("sh", &["-c", script])).await;
+        assert_eq!(
+            out, "<unset>|<unset>",
+            "继承环境中的 Neeko 身份键必须被剥除"
+        );
+
+        let explicit = [(
+            crate::common::identity_env::NEEKO_SESSION_ID,
+            "explicit-session",
+        )];
+        let out = run(SpawnOptions::new("sh", &["-c", script]).with_env(&explicit)).await;
+        assert_eq!(
+            out, "explicit-session|<unset>",
+            "显式传入的 env 在清洗之后应用（会话边界授予身份）"
         );
     }
 }
