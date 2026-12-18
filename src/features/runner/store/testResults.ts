@@ -44,6 +44,12 @@ export interface AlignedCaseResult {
 interface FileResults {
   /** beginRun 置位；applyResults/invalidate 结束。running 期间无用例命中时选择器给 running 占位。 */
   running: boolean;
+  /**
+   * 本次运行的目标用例（单跑的源码侧名）。为空 = 不知道单跑了谁（文件级运行），此时
+   * `statusForCase` 对未命中用例仍给 running 占位（旧语义）；非空时只有名单内用例
+   * 是 running——gutter 转圈/禁点据此精确到目标，不再整文件误伤。
+   */
+  runningCases: Record<string, true>;
   cases: Record<string, TestCaseStatusInfo>;
   /**
    * 动态发现的子测试全名：父用例名 → 全名列表（`<父>/<层级>`，Go t.Run 语义）。
@@ -56,8 +62,8 @@ interface TestResultsState {
   files: Record<string, FileResults>;
   /** 每文件单调递增版本（gutter 刷新信号，不渲染）。 */
   versions: Record<string, number>;
-  /** Run 开始：清该文件旧状态并标记进行中（保留子测试发现缓存）。 */
-  beginRun: (projectId: ProjectId, filePath: string) => void;
+  /** Run 开始：清该文件旧状态并标记进行中（保留子测试发现缓存）。`caseName` 为单跑目标的源码侧名，给定时转圈只亮该用例及其父用例。 */
+  beginRun: (projectId: ProjectId, filePath: string, caseName?: string) => void;
   /** 落库对齐后的结果并结束 running；空结果 = 本次运行无状态可落（如编译失败）。 */
   applyResults: (projectId: ProjectId, filePath: string, results: AlignedCaseResult[]) => void;
   /** 归并本次运行发现的子测试全名（无新增 → 不变更、不 bump）。 */
@@ -84,20 +90,33 @@ export const useTestResultsStore = create<TestResultsState>((set) => ({
   files: {},
   versions: {},
 
-  beginRun: (projectId, filePath) =>
+  beginRun: (projectId, filePath, caseName) =>
     set((state) => {
       const key = testResultsFileKey(projectId, filePath);
       bumpVersion(state, key);
       // 子测试发现缓存跨运行保留（清掉会让菜单在一次运行期间闪空并丢掉兄弟子测试）
       const subtests = state.files[key]?.subtests ?? {};
-      return { files: { ...state.files, [key]: { running: true, cases: {}, subtests } } };
+      const runningCases: Record<string, true> = {};
+      // 单跑子测试（Go t.Run 的 `<父>/<层级>`）同样标父用例：源码行只对应父用例，
+      // 子测试自己的行/无行不转圈；前缀链全部入名单，与现有层级命名约定同源。
+      for (let name = caseName; name; name = name.slice(0, name.lastIndexOf('/'))) {
+        runningCases[name] = true;
+      }
+      return {
+        files: { ...state.files, [key]: { running: true, runningCases, cases: {}, subtests } },
+      };
     }),
 
   applyResults: (projectId, filePath, results) =>
     set((state) => {
       const key = testResultsFileKey(projectId, filePath);
       // upsert：无 beginRun 前置（如视图重挂载后晚到的结果）也照常落库
-      const prev = state.files[key] ?? { running: false, cases: {}, subtests: {} };
+      const prev = state.files[key] ?? {
+        running: false,
+        runningCases: {},
+        cases: {},
+        subtests: {},
+      };
       const cases = { ...prev.cases };
       for (const r of results) {
         cases[r.caseName] = {
@@ -107,8 +126,12 @@ export const useTestResultsStore = create<TestResultsState>((set) => ({
         };
       }
       bumpVersion(state, key);
+      // 本次运行已落库结束：目标名单清空（转圈熄灭由 versions 变化驱动 gutter 重读）。
       return {
-        files: { ...state.files, [key]: { running: false, cases, subtests: prev.subtests } },
+        files: {
+          ...state.files,
+          [key]: { running: false, runningCases: {}, cases, subtests: prev.subtests },
+        },
       };
     }),
 
@@ -116,7 +139,12 @@ export const useTestResultsStore = create<TestResultsState>((set) => ({
     set((state) => {
       if (names.length === 0) return state;
       const key = testResultsFileKey(projectId, filePath);
-      const prev = state.files[key] ?? { running: false, cases: {}, subtests: {} };
+      const prev = state.files[key] ?? {
+        running: false,
+        runningCases: {},
+        cases: {},
+        subtests: {},
+      };
       const known = prev.subtests[parentCaseName] ?? [];
       const merged = [...known];
       const seen = new Set(known);
@@ -160,7 +188,12 @@ export function statusForCase(
   if (!file) return null;
   const info = file.cases[caseName];
   if (info) return info;
-  if (file.running) return { status: 'running' };
+  // 单跑且知道目标：只有目标用例是 running（兄弟用例不转圈、不禁点）。
+  if (file.runningCases?.[caseName]) return { status: 'running' };
+  // 不知道单跑了谁（runningCases 空）时回落整文件占位（旧语义）。
+  if (file.running && Object.keys(file.runningCases ?? {}).length === 0) {
+    return { status: 'running' };
+  }
   return null;
 }
 

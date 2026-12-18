@@ -197,7 +197,7 @@ describe('runNativeDebug — 构建进度与互斥', () => {
     start.mockRestore();
   });
 
-  it('rejects a duplicate submission while the same target session is live', async () => {
+  it('waits for the live same-target session to end before building', async () => {
     useDebugStore.getState().registerSession(
       {
         sessionId: 'live-1',
@@ -211,12 +211,19 @@ describe('runNativeDebug — 构建进度与互斥', () => {
       'beginFlow',
       'target-key',
     );
-    const build = vi.fn();
+    const build = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'compile error' }));
 
-    await runNativeDebug(hooks(build), target, ctx, 'target-key');
-
+    const pending = runNativeDebug(hooks(build), target, ctx, 'target-key');
+    await Promise.resolve();
+    await Promise.resolve();
+    // 同目标会话仍在运行：先等待，不构建、不落诊断。
     expect(build).not.toHaveBeenCalled();
     expect(diagnostics()).toEqual([]);
+
+    await useDebugStore.getState().stop('live-1');
+    await pending;
+
+    expect(build).toHaveBeenCalledTimes(1);
   });
 
   it('clears progress even when build cannot start', async () => {

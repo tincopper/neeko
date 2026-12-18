@@ -15,6 +15,7 @@ import {
   isTerminalSessionStatus,
   notifyError,
   patchSessionRecord,
+  withSessionRecord,
 } from './shared';
 import type { DebugEventsSlice, DebugSliceCreator } from './types';
 
@@ -35,7 +36,7 @@ export const createEventsSlice: DebugSliceCreator<DebugEventsSlice> = (set, get)
       configName: '',
       status: payload.kind === 'stopped' ? 'stopped' : 'starting',
     });
-    set({ sessionsById: { ...get().sessionsById, [payload.sessionId]: record } });
+    set(withSessionRecord(get(), record));
     return true;
   };
 
@@ -45,16 +46,14 @@ export const createEventsSlice: DebugSliceCreator<DebugEventsSlice> = (set, get)
     // 终态粘滞：已 terminated/ended 的会话不得被迟到事件写回 running/stopped/starting。
     if (isTerminalSessionStatus(record.info.status)) return;
     if (TERMINAL.has(status)) {
-      set({
-        sessionsById: {
-          ...get().sessionsById,
-          [sessionId]: {
-            ...endedSessionRecord(record, record, statusMessage ?? 'Session terminated'),
-            info: { ...record.info, status, statusMessage },
-            location: null,
-          },
-        },
-      });
+      // 进入终态经 withSessionRecord 同步剪同名旧终态（live 兄弟先后结束只留最新一条）。
+      set(
+        withSessionRecord(get(), {
+          ...endedSessionRecord(record, record, statusMessage ?? 'Session terminated'),
+          info: { ...record.info, status, statusMessage },
+          location: null,
+        }),
+      );
       return;
     }
     set(patchSessionRecord(get(), sessionId, { info: { ...record.info, status, statusMessage } }));
@@ -128,8 +127,7 @@ export const createEventsSlice: DebugSliceCreator<DebugEventsSlice> = (set, get)
             return;
           }
           if (!record) {
-            const created = createSessionRecord(info);
-            set({ sessionsById: { ...get().sessionsById, [info.sessionId]: created } });
+            set(withSessionRecord(get(), createSessionRecord(info)));
             return;
           }
           updateStatus(info.sessionId, info.status, info.statusMessage);

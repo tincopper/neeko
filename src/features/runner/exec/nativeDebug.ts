@@ -13,7 +13,11 @@ import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 
 import { langIo } from '../languages/io';
 import type { RunTarget } from '../runTarget';
-import { hasLiveSubmission, isProjectLaunchBusy } from '../store/debug/sessionSelectors';
+import {
+  hasLiveSubmission,
+  isProjectLaunchBusy,
+  waitForNoLiveSubmission,
+} from '../store/debug/sessionSelectors';
 
 import type { TestActionContext } from './context';
 import { runCwdOf } from './context';
@@ -97,8 +101,16 @@ export async function runNativeDebug(
   const debug = useDebugStore.getState();
   // 构建期也属于启动链：与 DAP 启动共用忙判定，避免并发点击产生重复构建/重复会话。
   if (isProjectLaunchBusy(debug, ctx.projectId)) return;
-  // 重复提交校验：同目标已有 live 会话时直接拒绝，不重新构建、不覆盖上一轮记录/日志。
-  if (hasLiveSubmission(debug, ctx.projectId, submissionKey)) return;
+  // 同目标已有 live 会话时排队等待它结束，再构建启动本次提交（不重新构建、不覆盖上一轮记录/日志）。
+  // 未被阻塞时保持同步直达 beginLaunch（构建进度要立即可见）。
+  if (hasLiveSubmission(debug, ctx.projectId, submissionKey)) {
+    try {
+      await waitForNoLiveSubmission(useDebugStore, ctx.projectId, { submissionKey });
+    } catch (error) {
+      failDebugSession({ projectId: ctx.projectId, message: String(error) });
+      return;
+    }
+  }
   const label = target.kind === 'test' ? 'Building test binary…' : 'Building main binary…';
   // 新起点：清空上一轮启动缓冲 + 打开面板（构建进度必须立即可见）。
   debug.beginLaunch(ctx.projectId);

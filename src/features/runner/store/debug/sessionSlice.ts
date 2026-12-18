@@ -16,6 +16,7 @@ import {
   hasLiveSubmission,
   isProjectLaunchBusy,
   selectedSessionIdForProject,
+  waitForNoLiveSubmission,
 } from './sessionSelectors';
 import {
   endedSessionRecord,
@@ -23,10 +24,11 @@ import {
   isTerminalSessionStatus,
   notifyError,
   patchSessionRecord,
+  withSessionRecord,
 } from './shared';
 import type { DebugSessionSlice, DebugSliceCreator } from './types';
 
-export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, get) => {
+export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, get, api) => {
   const { registerSession, selectSession, launchSession, setIntent } = createSessionLaunch(
     (patch) => set(patch),
     get,
@@ -66,9 +68,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       const id = activeTargetId(get(), sessionId);
       const record = id ? get().sessionsById[id] : null;
       if (!id || !record) return;
-      set({
-        sessionsById: { ...get().sessionsById, [id]: resetSessionRecord(record) },
-      });
+      set(withSessionRecord(get(), resetSessionRecord(record)));
     },
     start: async (projectId, currentFile) => {
       if (isProjectLaunchBusy(get(), projectId)) return;
@@ -82,8 +82,13 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           config = get().configs.find((entry) => entry.name === get().selectedConfigName);
         }
         if (!config) throw new Error('No launch configuration or entry point found.');
-        // 重复提交校验：同 configName 已有 live 会话 → 拒绝，不动现有会话/日志。
-        if (hasLiveSessionForConfig(get(), projectId, config.name)) return;
+        // 同 configName 已有 live 会话 → 排队等它结束再启动（不覆盖、不丢弃本次提交）。
+        // 未被阻塞时不进 await：保持 beginLaunch 同步直达。
+        if (hasLiveSessionForConfig(get(), projectId, config.name)) {
+          await waitForNoLiveSubmission(api, projectId, { configName: config.name });
+          // 等待期间别的入口可能已起启动链：busy 则放弃本次（不并发启动）。
+          if (isProjectLaunchBusy(get(), projectId)) return;
+        }
         get().beginLaunch(projectId);
         prepared = true;
         get().setLaunchingFor(projectId, true);
@@ -107,10 +112,26 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     },
     startWithConfig: async (projectId, config, opts) => {
       if (isProjectLaunchBusy(get(), projectId)) return null;
-      // 重复提交校验（启动前、任何状态变更之前）：同 configName 或同提交目标已有 live 会话
-      // → 拒绝本次提交，不覆盖上一轮会话与日志（一次运行只跑一次）。
-      if (hasLiveSessionForConfig(get(), projectId, config.name)) return null;
-      if (hasLiveSubmission(get(), projectId, opts?.submissionKey)) return null;
+      // 重复提交排队（启动前、任何状态变更之前）：同 configName 或同提交目标已有 live
+      // 会话 → 等它进入终态再继续本次启动，不覆盖上一轮会话与日志（一次运行只跑一次，
+      // 但排队的这一次不会被丢弃）。
+      if (
+        hasLiveSessionForConfig(get(), projectId, config.name) ||
+        hasLiveSubmission(get(), projectId, opts?.submissionKey)
+      ) {
+        try {
+          await waitForNoLiveSubmission(api, projectId, {
+            submissionKey: opts?.submissionKey,
+            configName: config.name,
+          });
+        } catch (error) {
+          // 等待超时/取消：落项目 console + 通知后放弃本次（不静默挂起）。
+          get().pushLaunchConsole(projectId, 'err', String(error));
+          notifyError(String(error));
+          return null;
+        }
+        if (isProjectLaunchBusy(get(), projectId)) return null;
+      }
       const workspaceRoot = activeWorkspaceRoot(projectId);
       if (opts?.reset !== false) get().beginLaunch(projectId);
       get().setLaunchingFor(projectId, true);
@@ -166,13 +187,9 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
             get().pushSessionConsole(record.info.sessionId, 'err', String(error));
           }
           const current = get().sessionsById[record.info.sessionId];
-          if (current)
-            set({
-              sessionsById: {
-                ...get().sessionsById,
-                [record.info.sessionId]: endedSessionRecord(current, current, 'Stopped'),
-              },
-            });
+          if (current) {
+            set(withSessionRecord(get(), endedSessionRecord(current, current, 'Stopped')));
+          }
         }),
       );
     },
@@ -209,13 +226,9 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         get().pushSessionConsole(id, 'err', String(error));
       }
       const current = get().sessionsById[id];
-      if (current)
-        set({
-          sessionsById: {
-            ...get().sessionsById,
-            [id]: endedSessionRecord(current, current, 'Stopped'),
-          },
-        });
+      if (current) {
+        set(withSessionRecord(get(), endedSessionRecord(current, current, 'Stopped')));
+      }
     },
     control: async (action, sessionId) => {
       // 同上：不得回退到「任意项目的第一个选择」（那会把控制发给别的项目的会话）。

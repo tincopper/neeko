@@ -27,11 +27,15 @@ import { EditorView, ViewPlugin } from '@codemirror/view';
 import {
   capabilitiesFor,
   isRunnableFile,
+  isRunTargetRunning,
   overlayProviderFor,
+  runningSignatureForFile,
   targetLang,
   type LineTarget,
   type RunTarget,
 } from '@/features/runner';
+import { useDebugStore } from '@/features/runner/store/debugStore';
+import { useTestResultsStore } from '@/features/runner/store/testResults';
 
 import { debouncedRefresh } from '../utils/debouncedRefresh';
 
@@ -47,7 +51,13 @@ import {
   refreshRunCodelensEffect,
   setLspRunnablesEffect,
 } from './runLspOverlay';
-import { buildRunElement, runCodelensField, runCodelensCoreTheme } from './runMarkers';
+import {
+  buildRunElement,
+  refreshRunRunningEffect,
+  runCodelensField,
+  runCodelensCoreTheme,
+  runRunningVersionField,
+} from './runMarkers';
 
 /**
  * 异步拉取 LSP runnable 并注入 field（tier ①）。**只在 rust 文件 + RA 就绪时**发起；
@@ -101,6 +111,50 @@ const lspRunnablesLoader = ViewPlugin.fromClass(
 );
 
 /**
+ * 运行态订阅：debug 会话启停 / 本文件结果版本推进时，若运行签名变化则 dispatch
+ * `refreshRunRunningEffect`（自增版本字段 → 统一 gutter 快照重建 → 目标行转圈/恢复）。
+ * console 输出洪流期间签名不变（只含 live 提交键集合），不会反复触发重建。
+ */
+const runRunningLoader = ViewPlugin.fromClass(
+  class {
+    private lastSignature = '';
+    private scheduled = false;
+    private unsubDebug: () => void = () => {};
+    private unsubResults: () => void = () => {};
+
+    constructor(view: EditorView) {
+      const config = view.state.facet(runCodelensConfig);
+      const projectId = config?.projectId;
+      if (!projectId) return;
+      const filePath = config.fileName;
+      this.lastSignature = runningSignatureForFile(projectId, filePath);
+      const onChange = (): void => {
+        const signature = runningSignatureForFile(projectId, filePath);
+        if (signature === this.lastSignature) return;
+        this.lastSignature = signature;
+        if (this.scheduled) return;
+        this.scheduled = true;
+        queueMicrotask(() => {
+          this.scheduled = false;
+          try {
+            view.dispatch({ effects: refreshRunRunningEffect.of(null) });
+          } catch {
+            // view destroyed between schedule and microtask
+          }
+        });
+      };
+      this.unsubDebug = useDebugStore.subscribe(onChange);
+      this.unsubResults = useTestResultsStore.subscribe(onChange);
+    }
+
+    destroy(): void {
+      this.unsubDebug();
+      this.unsubResults();
+    }
+  },
+);
+
+/**
  * 可运行检测核心扩展：仅装配 facet + field + 防抖重解析监听，
  * 不注册独立 gutter 列（图标列由统一 gutter `cm-annotations-gutter` 提供）。
  * 断点不在这条列里 —— 它画在行号槽内（`breakpointLineNumberMarkers`）。
@@ -110,8 +164,10 @@ export function createRunCodelensCore(options: RunCodelensConfig): Extension {
     runCodelensConfig.of(options),
     runCodelensField,
     lspRunnablesField,
+    runRunningVersionField,
     runCodelensCoreTheme,
     lspRunnablesLoader,
+    runRunningLoader,
     debouncedRefresh(
       (update) => update.docChanged,
       (view) => {
@@ -165,9 +221,15 @@ export function runAtLine(state: EditorState, line: number): RunTarget | null {
   }
 }
 
+/** run 贡献 payload：目标 + 该目标是否正在执行（驱动转圈图标与点击吞噬）。 */
+export interface RunGutterPayload {
+  target: RunTarget;
+  running: boolean;
+}
+
 export function createRunContribution(
   options: RunContributionOptions,
-): GutterContribution<RunTarget> {
+): GutterContribution<RunGutterPayload> {
   const { onRun, onMenuRequest } = options;
   return {
     id: 'run',
@@ -179,16 +241,24 @@ export function createRunContribution(
       return ctx.editable && isRunnableFile(ctx.fileName);
     },
 
-    // 推模型（T2）：依赖 = 检测 field + tier①覆盖 field（引用比较，未变则复用快照）。
+    // 推模型（T2）：依赖 = 检测 field + tier①覆盖 field + 运行态版本字段
+    //（引用比较，未变则复用快照）。运行态变化经 runRunningLoader dispatch 自增版本。
     dependencies(state: EditorState): readonly unknown[] {
-      return [state.field(runCodelensField, false), state.field(lspRunnablesField, false)];
+      return [
+        state.field(runCodelensField, false),
+        state.field(lspRunnablesField, false),
+        state.field(runRunningVersionField, false),
+      ];
     },
 
     // 一次遍历 RangeSet（O(M)），行号去重语义与旧 runLinesOf + 逐行 runAtLine 一致
-    // （每行至多一个目标：builder 每行只 add 一次）。
-    markers(state: EditorState): readonly GutterLineMarker<RunTarget>[] {
-      const items: GutterLineMarker<RunTarget>[] = [];
+    // （每行至多一个目标：builder 每行只 add 一次）。payload 附 running 运行态。
+    markers(state: EditorState): readonly GutterLineMarker<RunGutterPayload>[] {
+      const items: GutterLineMarker<RunGutterPayload>[] = [];
       try {
+        const config = state.facet(runCodelensConfig);
+        const projectId = config?.projectId;
+        const filePath = config?.fileName ?? '';
         const field = state.field(runCodelensField);
         const iter = field.iter();
         let lastLine = -1;
@@ -196,7 +266,14 @@ export function createRunContribution(
           const lineNo = state.doc.lineAt(iter.from).number;
           if (lineNo !== lastLine) {
             lastLine = lineNo;
-            items.push({ line: lineNo, payload: iter.value.target });
+            const target = iter.value.target;
+            items.push({
+              line: lineNo,
+              payload: {
+                target,
+                running: projectId ? isRunTargetRunning(projectId, filePath, target) : false,
+              },
+            });
           }
           iter.next();
         }
@@ -206,25 +283,24 @@ export function createRunContribution(
       return items;
     },
 
-    render(hit: GutterHit<RunTarget>): HTMLElement | null {
-      const el = buildRunElement(hit.payload);
+    render(hit: GutterHit<RunGutterPayload>): HTMLElement | null {
+      const el = buildRunElement(hit.payload.target, hit.payload.running);
       el.setAttribute('data-gutter-contribution', 'run');
       return el;
     },
 
-    onClick(hit: GutterHit<RunTarget>): boolean {
+    onClick(hit: GutterHit<RunGutterPayload>): boolean {
       // 直跑 vs 菜单由注册表能力声明驱动（`directRun`），不再按 lang 字符串判断。
       // 菜单含 Run + Debug（Debug 通道由同一注册表的 `debug` 能力声明，Java 为外部端点）。
       // 返回 true 吞掉，不冒泡给列级 toggle。
-      if (capabilitiesFor(targetLang(hit.payload)).directRun) {
-        onRun(hit.payload);
+      // 运行中：吞掉点击（转圈不可点），等当前任务结束后再执行。
+      if (hit.payload.running) return true;
+      const target = hit.payload.target;
+      if (capabilitiesFor(targetLang(target)).directRun) {
+        onRun(target);
       } else {
         // 原型锚定：浮层紧贴图标（rect.right + 4 / rect.top），不用鼠标裸坐标。
-        onMenuRequest(
-          hit.payload,
-          Math.round(hit.anchorRect.right + 4),
-          Math.round(hit.anchorRect.top),
-        );
+        onMenuRequest(target, Math.round(hit.anchorRect.right + 4), Math.round(hit.anchorRect.top));
       }
       return true;
     },

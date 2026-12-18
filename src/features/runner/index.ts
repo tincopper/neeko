@@ -29,6 +29,9 @@ export { default as DebugRunButton } from './components/DebugRunButton';
 export { default as DebugPanel } from './components/DebugPanel';
 export type { LaunchConfig } from './types';
 export type { RunTarget } from './runTarget';
+// 运行目标运行态（gutter 执行按钮转圈/禁用）唯一判定：editor 只消费谓词与刷新签名，
+// submissionKey 格式与两 store 的读取都封闭在本域内。
+export { isRunTargetRunning, runningSignatureForFile } from './runTargetRunning';
 export { targetLang, targetLine } from './runTarget';
 export type { LanguageOverlay, LineTarget } from './languages/contract';
 export type { TestCaseInfo } from './syntax/contract';

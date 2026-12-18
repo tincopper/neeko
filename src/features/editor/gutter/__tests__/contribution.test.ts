@@ -142,14 +142,20 @@ describe('runContribution', () => {
     const ts = testState(TS_DOC, 'a.test.ts');
     expect(markerAt(makeContrib(), ts, 2)).toEqual({
       line: 2,
-      payload: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+      payload: {
+        target: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+        running: false,
+      },
     });
     expect(markerAt(makeContrib(), ts, 1)).toBeNull();
 
     const rust = testState(RUST_DOC, 'lib.rs');
     expect(markerAt(makeContrib(), rust, 1)).toEqual({
       line: 1,
-      payload: { kind: 'test', testCase: { name: 'parse_simple', line: 1, lang: 'rust' } },
+      payload: {
+        target: { kind: 'test', testCase: { name: 'parse_simple', line: 1, lang: 'rust' } },
+        running: false,
+      },
     });
     expect(markerAt(makeContrib(), rust, 2)).toBeNull();
 
@@ -157,7 +163,7 @@ describe('runContribution', () => {
     const go = testState('package main\n\nfunc main() {}\n', 'main.go');
     expect(markerAt(makeContrib(), go, 3)).toEqual({
       line: 3,
-      payload: { kind: 'main', entry: { line: 3, language: 'go' } },
+      payload: { target: { kind: 'main', entry: { line: 3, language: 'go' } }, running: false },
     });
   });
 
@@ -180,7 +186,12 @@ describe('runContribution', () => {
     const tsCase: RunTarget = { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } };
     expect(
       contrib.onClick?.(
-        { contributionId: 'run', line: 2, payload: tsCase, anchorRect: new DOMRect() },
+        {
+          contributionId: 'run',
+          line: 2,
+          payload: { target: tsCase, running: false },
+          anchorRect: new DOMRect(),
+        },
         new MouseEvent('mousedown'),
       ),
     ).toBe(true);
@@ -195,7 +206,12 @@ describe('runContribution', () => {
     const rect = { right: 112, top: 200 } as DOMRect;
     expect(
       contrib.onClick?.(
-        { contributionId: 'run', line: 3, payload: rustCase, anchorRect: rect },
+        {
+          contributionId: 'run',
+          line: 3,
+          payload: { target: rustCase, running: false },
+          anchorRect: rect,
+        },
         new MouseEvent('mousedown'),
       ),
     ).toBe(true);
@@ -204,10 +220,30 @@ describe('runContribution', () => {
     // main 入口同样走菜单（与测试同路由）
     const mainCase: RunTarget = { kind: 'main', entry: { line: 3, language: 'go' } };
     contrib.onClick?.(
-      { contributionId: 'run', line: 3, payload: mainCase, anchorRect: rect },
+      {
+        contributionId: 'run',
+        line: 3,
+        payload: { target: mainCase, running: false },
+        anchorRect: rect,
+      },
       new MouseEvent('mousedown'),
     );
     expect(onMenuRequest).toHaveBeenCalledWith(mainCase, 116, 200);
+
+    // 运行中：吞掉点击，不开菜单、不直跑（等当前任务结束后再执行）。
+    expect(
+      contrib.onClick?.(
+        {
+          contributionId: 'run',
+          line: 3,
+          payload: { target: rustCase, running: true },
+          anchorRect: rect,
+        },
+        new MouseEvent('mousedown'),
+      ),
+    ).toBe(true);
+    expect(onMenuRequest).toHaveBeenCalledTimes(2);
+    expect(onRun).toHaveBeenCalledTimes(1);
   });
 
   it('render_returns_tagged_play_fragment', () => {
@@ -215,11 +251,32 @@ describe('runContribution', () => {
     const el = contrib.render({
       contributionId: 'run',
       line: 2,
-      payload: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+      payload: {
+        target: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+        running: false,
+      },
       anchorRect: new DOMRect(),
     });
     expect(el?.classList.contains('cm-run-marker')).toBe(true);
+    expect(el?.classList.contains('cm-run-marker--running')).toBe(false);
     expect(el?.getAttribute('data-gutter-contribution')).toBe('run');
+    expect(el?.querySelector('svg')).not.toBeNull();
+  });
+
+  it('render_running_shows_spinner_marker', () => {
+    const contrib = createRunContribution({ onRun: vi.fn(), onMenuRequest: vi.fn() });
+    const el = contrib.render({
+      contributionId: 'run',
+      line: 2,
+      payload: {
+        target: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+        running: true,
+      },
+      anchorRect: new DOMRect(),
+    });
+    expect(el?.classList.contains('cm-run-marker--running')).toBe(true);
+    expect(el?.title).toBe('Running…');
+    expect(el?.getAttribute('aria-disabled')).toBe('true');
     expect(el?.querySelector('svg')).not.toBeNull();
   });
 

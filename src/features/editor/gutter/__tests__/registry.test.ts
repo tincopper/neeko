@@ -3,6 +3,9 @@ import { EditorView, lineNumbers, type BlockInfo } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TestCaseInfo } from '@/features/runner';
+import { useDebugStore } from '@/features/runner/store/debugStore';
+import { useTestResultsStore } from '@/features/runner/store/testResults';
+import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import {
   clearBreakpointHoverLine,
@@ -29,6 +32,8 @@ interface MakeOverrides {
   includeTestMarkers?: boolean;
   /** 行上下文可编辑性（readOnly/binary/超大文件 → when 门控关闭测试标记）。 */
   editable?: boolean;
+  /** 项目 id（run 贡献的运行态判定按项目+文件查 store）。 */
+  projectId?: ProjectId;
   extraContributions?: GutterContribution<unknown>[];
 }
 
@@ -46,7 +51,16 @@ function makeRegistry(doc: string, fileName: string, overrides: MakeOverrides = 
       doc,
       extensions: [
         ...breakpointContributionExtensions,
-        ...(testRun ? [createRunCodelensCore({ fileName, onRun, onMenuRequest })] : []),
+        ...(testRun
+          ? [
+              createRunCodelensCore({
+                fileName,
+                onRun,
+                onMenuRequest,
+                ...(overrides.projectId ? { projectId: overrides.projectId } : {}),
+              }),
+            ]
+          : []),
         createUnifiedGutterExtension({
           fileName,
           editable: overrides.editable ?? true,
@@ -281,11 +295,86 @@ describe('registry single column', () => {
     const el = contrib.render({
       contributionId: 'run',
       line: 2,
-      payload: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+      payload: {
+        target: { kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } },
+        running: false,
+      },
       anchorRect: new DOMRect(),
     })!;
     el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('should_spin_and_block_the_run_marker_while_the_same_test_is_debugging', async () => {
+    const onMenuRequest = vi.fn();
+    const P1 = 'p1' as ProjectId;
+    useDebugStore.setState({
+      sessionsById: {},
+      selectedSessionIdByProject: {},
+      launchingProjects: {},
+      earlyTerminalSessionIds: {},
+    });
+    useDebugStore.getState().registerSession(
+      {
+        sessionId: 'dbg-1',
+        projectId: P1,
+        projectPath: '/proj',
+        configName: 'Debug test: parse_simple',
+        status: 'running',
+      },
+      true,
+      null,
+      'beginFlow',
+      'p1|test|rust|lib.rs|parse_simple',
+    );
+    const { view } = makeRegistry(RUST_DOC, 'lib.rs', { projectId: P1, onMenuRequest });
+    drawGutter(view);
+    stubLine(view, 1);
+
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
+    const running = gutter.querySelector('.cm-run-marker--running');
+    expect(running).not.toBeNull();
+    expect(running!.getAttribute('data-gutter-contribution')).toBe('run');
+
+    // 运行中点击被吞：不开菜单。
+    mockRect(running as HTMLElement, { right: 112, top: 200 });
+    running!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(onMenuRequest).not.toHaveBeenCalled();
+
+    // 会话结束 → 签名变化触发刷新 → 转圈消失、恢复可点击。
+    await useDebugStore.getState().stop('dbg-1');
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(view.dom.querySelector('.cm-run-marker--running')).toBeNull();
+    expect(view.dom.querySelector('.cm-run-marker')).not.toBeNull();
+
+    view.destroy();
+    useDebugStore.setState({ sessionsById: {}, selectedSessionIdByProject: {} });
+  });
+
+  it('should_spin_only_the_running_case_marker_for_a_single_test_run', async () => {
+    const P1 = 'p1' as ProjectId;
+    useTestResultsStore.setState({ files: {}, versions: {} });
+    useTestResultsStore.getState().beginRun(P1, 'lib.rs', 'parse_simple');
+    const { view } = makeRegistry(RUST_DOC, 'lib.rs', { projectId: P1 });
+    drawGutter(view);
+
+    // 单跑 parse_simple：只有它的 marker 转圈，兄弟用例 other 不受影响。
+    const all = Array.from(view.dom.querySelectorAll('.cm-run-marker'));
+    expect(all).toHaveLength(2);
+    expect(all.filter((el) => el.classList.contains('cm-run-marker--running'))).toHaveLength(1);
+
+    useTestResultsStore
+      .getState()
+      .applyResults(P1, 'lib.rs', [{ caseName: 'parse_simple', status: 'passed' }]);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(view.dom.querySelector('.cm-run-marker--running')).toBeNull();
+
+    view.destroy();
+    useTestResultsStore.setState({ files: {}, versions: {} });
   });
 
   it('should_bubble_to_toggle_when_contribution_declines_click', () => {

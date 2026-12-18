@@ -10,7 +10,13 @@
  * - marker 经 `RangeSetBuilder` 惰性构建。
  */
 import { ensureSyntaxTree } from '@codemirror/language';
-import { RangeSet, RangeSetBuilder, StateField, type EditorState } from '@codemirror/state';
+import {
+  RangeSet,
+  RangeSetBuilder,
+  StateEffect,
+  StateField,
+  type EditorState,
+} from '@codemirror/state';
 import { EditorView, GutterMarker } from '@codemirror/view';
 
 import {
@@ -41,19 +47,42 @@ const SYNTAX_PARSE_BUDGET_MS = 50;
 const RUN_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
 
-/** play 图标 DOM（纯视觉片段，无事件监听，路由见 `runContribution.ts` 模块头；测试与 main 同形同款）。 */
-export function buildRunElement(target: RunTarget): HTMLElement {
+/** 运行中转圈图标（lucide Loader2 路径，ISC；弧形缺口靠主题 animation 旋转）。 */
+const RUNNING_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>';
+
+/** play 图标 DOM（纯视觉片段，无事件监听，路由见 `runContribution.ts` 模块头；测试与 main 同形同款）。
+ *  `running` 时渲染转圈并标记 aria-disabled（点击吞噬由贡献 onClick 负责）。 */
+export function buildRunElement(target: RunTarget, running = false): HTMLElement {
   const el = document.createElement('div');
-  el.className = 'cm-run-marker';
+  el.className = running ? 'cm-run-marker cm-run-marker--running' : 'cm-run-marker';
+  if (running) el.setAttribute('aria-disabled', 'true');
   // 文案按**能力位**分流（`directRun` 语言只跑不调）：不再比较语言字面量。
-  el.title = capabilitiesFor(targetLang(target)).directRun
-    ? 'Run test'
-    : target.kind === 'main'
-      ? 'Run or Debug main'
-      : 'Run or Debug test';
-  el.innerHTML = RUN_ICON_SVG;
+  el.title = running
+    ? 'Running…'
+    : capabilitiesFor(targetLang(target)).directRun
+      ? 'Run test'
+      : target.kind === 'main'
+        ? 'Run or Debug main'
+        : 'Run or Debug test';
+  el.innerHTML = running ? RUNNING_ICON_SVG : RUN_ICON_SVG;
   return el;
 }
+
+/** 运行态签名翻转 → gutter 重读信号（无数据载荷，仅触发一次 view update）。 */
+export const refreshRunRunningEffect = StateEffect.define<null>();
+
+/** 运行态版本号：订阅插件在签名变化时 dispatch `refreshRunRunningEffect` 自增，
+ *  run 贡献把它列入 `dependencies`，使统一 gutter 快照在该事务重建并重读运行态。 */
+export const runRunningVersionField = StateField.define<number>({
+  create: () => 0,
+  update(version, tr) {
+    for (const e of tr.effects) {
+      if (e.is(refreshRunRunningEffect)) return version + 1;
+    }
+    return version;
+  },
+});
 
 /** 可运行行数据载体（field 缓存；贡献经 markers(state) 产出 target，合并器不见 field）。 */
 export class RunMarker extends GutterMarker {
@@ -172,6 +201,9 @@ export const runCodelensField = StateField.define<RangeSet<RunMarker>>({
 
 /** play 图标样式（gutter 列样式由统一 gutter 提供，本模块不注册独立列）。 */
 export const runCodelensCoreTheme = EditorView.theme({
+  '@keyframes cm-run-spin': {
+    to: { transform: 'rotate(360deg)' },
+  },
   '.cm-run-marker': {
     width: '12px',
     height: '12px',
@@ -187,5 +219,13 @@ export const runCodelensCoreTheme = EditorView.theme({
     width: '12px',
     height: '12px',
     display: 'block',
+  },
+  '.cm-run-marker--running': {
+    color: 'var(--accent-blue, #61afef)',
+    cursor: 'default',
+    filter: 'none',
+  },
+  '.cm-run-marker--running svg': {
+    animation: 'cm-run-spin 0.9s linear infinite',
   },
 });

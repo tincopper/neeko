@@ -7,7 +7,11 @@
  * IO 一律经 `languages/io` 的 [`langIo`]（LSP bundle / 重启、文件与构建），
  * 故本模块不直接 import lsp / settings / shared store。
  */
-import { hasLiveSubmission } from '@/features/runner/store/debug/sessionSelectors';
+import {
+  hasLiveSessionForConfig,
+  hasLiveSubmission,
+  waitForNoLiveSubmission,
+} from '@/features/runner/store/debug/sessionSelectors';
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useJavaDebugStore } from '@/features/runner/store/javaDebugStore';
 import type { JavaJdtlsTarget } from '@/features/runner/types';
@@ -217,9 +221,27 @@ export async function debugJava(
   submissionKey?: string,
 ): Promise<void> {
   const debug = useDebugStore.getState();
-  // 重复提交校验：同目标已有会话仍在运行（或旧版本 record 无 submissionKey 时同 configName）
-  // 时直接拒绝，不重编译、不覆盖上一轮日志。
-  if (hasLiveSubmission(debug, ctx.projectId, submissionKey)) return;
+  // 同目标已有会话仍在运行时排队等待它结束，再重编译并启动本次提交（不覆盖上一轮日志）。
+  // 按 submissionKey 与会话名双维度判定：旧记录无提交键时靠 configName 兜底（会话名即
+  // 本链路发给后端的 testName，同一 label 函数生成，不另算一份）。
+  const sessionLabel =
+    target.kind === 'test'
+      ? javaTestSessionLabel('Debug', ctx.filePath, target.testCase)
+      : javaMainSessionLabel('Debug', ctx.filePath);
+  if (
+    hasLiveSubmission(debug, ctx.projectId, submissionKey) ||
+    hasLiveSessionForConfig(debug, ctx.projectId, sessionLabel)
+  ) {
+    try {
+      await waitForNoLiveSubmission(useDebugStore, ctx.projectId, {
+        submissionKey,
+        configName: sessionLabel,
+      });
+    } catch (error) {
+      failDebugSession({ projectId: ctx.projectId, message: String(error) });
+      return;
+    }
+  }
   // 本入口自己推出的行（如 `Compiling test classes once: …`）必须有归属：不依赖前门先认领。
   debug.beginLaunch(ctx.projectId);
   const cwd = runCwdOf(ctx);

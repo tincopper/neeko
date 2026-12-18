@@ -29,6 +29,7 @@ describe('testResults store', () => {
     expect(useTestResultsStore.getState().files[testResultsFileKey('p1', 'src/a.test.ts')]).toEqual(
       {
         running: true,
+        runningCases: {},
         cases: {},
         subtests: {},
       },
@@ -57,7 +58,7 @@ describe('testResults store', () => {
     s.applyResults('p1', 'src/lib.rs', []);
 
     const file = useTestResultsStore.getState().files[testResultsFileKey('p1', 'src/lib.rs')];
-    expect(file).toEqual({ running: false, cases: {}, subtests: {} });
+    expect(file).toEqual({ running: false, runningCases: {}, cases: {}, subtests: {} });
   });
 
   it('invalidateFile_removes_all_states_for_the_file', () => {
@@ -91,6 +92,19 @@ describe('testResults store', () => {
     useTestResultsStore.getState().applyResults('p1', 'src/lib.rs', [aligned('other', 'failed')]);
     // 未命中的用例在 run 结束后无占位状态
     expect(statusForCase('p1', 'src/lib.rs', 'parse_simple')).toBeNull();
+  });
+
+  it('beginRun_with_a_case_name_marks_only_that_case_running', () => {
+    const s = useTestResultsStore.getState();
+    s.beginRun('p1', 'src/lib.rs', 'parse_simple');
+
+    expect(statusForCase('p1', 'src/lib.rs', 'parse_simple')).toEqual({ status: 'running' });
+    // 兄弟用例不在本次单跑名单内：不转圈、不禁点。
+    expect(statusForCase('p1', 'src/lib.rs', 'other')).toBeNull();
+
+    s.applyResults('p1', 'src/lib.rs', [aligned('parse_simple', 'passed')]);
+    expect(statusForCase('p1', 'src/lib.rs', 'parse_simple')).toEqual({ status: 'passed' });
+    expect(statusForCase('p1', 'src/lib.rs', 'other')).toBeNull();
   });
 
   it('mutations_bump_monotonic_version_for_gutter_refresh_signal', () => {

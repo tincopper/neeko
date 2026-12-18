@@ -18,7 +18,12 @@ import { activeWorkspaceRoot } from '../exec/context';
 import { failDebugSession } from '../exec/debugConsole';
 import type { DapSessionInfo, JavaDebugStartResult, JavaJdtlsTarget } from '../types';
 
-import { hasLiveSubmission, isProjectLaunchBusy } from './debug/sessionSelectors';
+import {
+  hasLiveSessionForConfig,
+  hasLiveSubmission,
+  isProjectLaunchBusy,
+  waitForNoLiveSubmission,
+} from './debug/sessionSelectors';
 import { useDebugStore } from './debugStore';
 
 interface JavaDebugState {
@@ -69,7 +74,22 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
   startJavaDebug: async (projectId, target, submissionKey) => {
     // 互斥位 + 重复提交校验：JDTLS 是独立链（不经过 startWithConfig），自行 check+set+finally（评审 P3）。
     if (isProjectLaunchBusy(useDebugStore.getState(), projectId)) return undefined;
-    if (hasLiveSubmission(useDebugStore.getState(), projectId, submissionKey)) return undefined;
+    // 同目标已有 live 会话 → 排队等它结束再走 JDTLS 启动链（重跑不被丢弃）。
+    // 无提交键的旧记录靠 configName（= 发给后端的 testName）兜底判定。
+    if (
+      hasLiveSubmission(useDebugStore.getState(), projectId, submissionKey) ||
+      hasLiveSessionForConfig(useDebugStore.getState(), projectId, target.testName)
+    ) {
+      try {
+        await waitForNoLiveSubmission(useDebugStore, projectId, {
+          submissionKey,
+          configName: target.testName,
+        });
+      } catch (error) {
+        failDebugSession({ projectId, message: String(error) });
+        return undefined;
+      }
+    }
     useDebugStore.getState().setLaunchingFor(projectId, true);
     try {
       const debug = useDebugStore.getState();

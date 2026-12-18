@@ -106,6 +106,45 @@ describe('eventsSlice session identity routing', () => {
     expect(useDebugStore.getState().sessionsById.s2.info.sessionId).toBe('s2');
     expect(useDebugStore.getState().sessionsById.s2.info.status).toBe('starting');
   });
+
+  it('prunes same-name terminal history when a status event creates the session record', async () => {
+    useDebugStore.getState().registerSession({
+      ...info('old-1', 'terminated'),
+      configName: 'Debug test: pkg.TestA',
+    });
+    const handler = await grabStatusListener();
+
+    handler({
+      payload: { ...info('new', 'running'), configName: 'Debug test: pkg.TestA' },
+    });
+
+    // 状态事件直建记录也走同一去重：同名终态旧记录被剪，列表只留最新一条。
+    expect(Object.keys(useDebugStore.getState().sessionsById)).toEqual(['new']);
+  });
+
+  it('prunes the earlier same-name terminal when a sibling session terminates via event', async () => {
+    useDebugStore.getState().registerSession({
+      ...info('live-1', 'running'),
+      configName: 'Debug test: pkg.TestA',
+    });
+    useDebugStore.getState().registerSession({
+      ...info('live-2', 'running'),
+      configName: 'Debug test: pkg.TestA',
+    });
+    const handler = await grabStatusListener();
+
+    handler({
+      payload: { ...info('live-2', 'terminated'), configName: 'Debug test: pkg.TestA' },
+    });
+    // live-1 仍在跑，两条并存（不剪 live）。
+    expect(Object.keys(useDebugStore.getState().sessionsById).sort()).toEqual(['live-1', 'live-2']);
+
+    handler({
+      payload: { ...info('live-1', 'terminated'), configName: 'Debug test: pkg.TestA' },
+    });
+    // 后结束的这条成为最新终态，先结束的同名终态被剪。
+    expect(Object.keys(useDebugStore.getState().sessionsById)).toEqual(['live-1']);
+  });
 });
 
 /**

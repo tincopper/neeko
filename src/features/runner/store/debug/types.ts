@@ -63,7 +63,7 @@ export interface DebugSessionRecord {
   originSource: string | null;
   /**
    * 调试提交身份（目标 key，如 `project|lang|file|testCase`）。
-   * 同一 key 已有 live 会话时拒绝重复提交 —— 一次运行只跑一次，不覆盖上一轮记录。
+   * 同一 key 已有 live 会话时重复提交排队等待其结束 —— 一次运行只跑一次，不覆盖上一轮记录。
    */
   submissionKey: string | null;
   frames: StackFrameDto[];
@@ -159,7 +159,7 @@ export interface DebugSessionSlice {
       reset?: boolean;
       /** 会话发起源文件（语言模块给出）；切换会话时用作无帧回退的跳转目标。 */
       originSource?: string | null;
-      /** 调试提交身份（目标 key）；同 key 已有 live 会话或存在同 configName live 会话时拒绝重复提交。 */
+      /** 调试提交身份（目标 key）；同 key 已有 live 会话或存在同 configName live 会话时排队等待其结束再启动。 */
       submissionKey?: string | null;
     },
   ) => Promise<DapSessionInfo | null>;

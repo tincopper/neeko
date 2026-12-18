@@ -8,7 +8,12 @@ import { languageHooks } from '../languageHooks';
 
 import { createSessionRecord } from './sessionRecord';
 import { selectedSessionIdForProject } from './sessionSelectors';
-import { isTerminalSessionStatus, notifyError, patchSessionRecord } from './shared';
+import {
+  isTerminalSessionStatus,
+  notifyError,
+  patchSessionRecord,
+  withSessionRecord,
+} from './shared';
 import type { DebugLaunchIntent, DebugSessionRecord, DebugStore } from './types';
 
 /** 目标 session：显式传入且存在则用它，否则回退到该项目当前选择。 */
@@ -120,12 +125,12 @@ export function createSessionLaunch(
             submissionKey: submissionKey ?? null,
             ...(originSource ? { originSource } : {}),
           };
-    // 不自动删除同 configName 的旧终态会话：历史保留供查看/手动删除；
-    // 重复执行由提交校验（hasLiveSubmission / hasLiveSessionForConfig）在启动前拦截。
+    // 注册经 withSessionRecord 同步剪同名终态：新建与事件占位合并都算记录诞生
+    // （占位先由 eventsSlice 建好时 existing 已存在，只在新建时剪会漏掉同名终态）。
     const earlyTerminalSessionIds = { ...state.earlyTerminalSessionIds };
     if (earlyTerminal) delete earlyTerminalSessionIds[info.sessionId];
     set({
-      sessionsById: { ...state.sessionsById, [info.sessionId]: record },
+      ...withSessionRecord(state, record),
       earlyTerminalSessionIds,
       ...(select
         ? {
@@ -236,7 +241,7 @@ export function createSessionLaunch(
       projectId: get().sessionsById[sessionId]?.info.projectId ?? ('' as ProjectId),
       label: config.name,
       replay: async () => {
-        // 重跑 = 先停掉旧 live 会话，再重新提交；否则重复提交校验会把它当重复请求拒绝。
+        // 重跑 = 先停掉旧 live 会话，再重新提交（立即重跑，不必排队等它自然结束）。
         const previous = get().sessionsById[sessionId];
         if (previous && !isTerminalSessionStatus(previous.info.status)) {
           await get().stop(sessionId);

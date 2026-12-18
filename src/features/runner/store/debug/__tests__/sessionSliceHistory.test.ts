@@ -6,6 +6,8 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type * as DebugApi from '../../../api/debugApi';
 import type { DapSessionInfo, LaunchConfig } from '../../../types';
 import { useDebugStore } from '../../debugStore';
+import { createSessionRecord } from '../sessionRecord';
+import { waitForNoLiveSubmission, LIVE_SESSION_WAIT_TIMEOUT_MS } from '../sessionSelectors';
 
 const dapCheckAdapter = vi.hoisted(() => vi.fn());
 const dapStartSession = vi.hoisted(() => vi.fn());
@@ -64,7 +66,6 @@ beforeEach(() => {
 });
 
 const state = () => useDebugStore.getState();
-const sessionRecord = (id = 's1') => state().sessionsById[id];
 
 describe('session history dedupe and deletion', () => {
   const named = (sessionId: string, configName: string, status: string): DapSessionInfo => ({
@@ -75,31 +76,81 @@ describe('session history dedupe and deletion', () => {
     status,
   });
 
-  it('keeps previous terminal history when a new session starts (does not overwrite)', () => {
+  it('prunes previous terminal history with the same configName when a new session starts', () => {
     state().registerSession(named('old-1', 'Debug test: pkg.TestA', 'terminated'));
     state().registerSession(named('other', 'Debug test: pkg.TestB', 'ended'), false);
 
     state().registerSession(named('new', 'Debug test: pkg.TestA', 'running'));
 
-    expect(Object.keys(state().sessionsById).sort()).toEqual(['new', 'old-1', 'other']);
+    // 同名终态旧记录被剪掉（列表里同一测试只留最新一条），异名历史保留。
+    expect(Object.keys(state().sessionsById).sort()).toEqual(['new', 'other']);
     expect(state().selectedSessionIdByProject.p1).toBe('new');
   });
 
-  it('rejects a duplicate launch while the same configName session is live', async () => {
-    dapStartSession.mockResolvedValueOnce({ ...sessionFor('s1'), configName: CFG.name });
-    await state().start('p1');
-    const before = sessionRecord('s1').consoleLines;
-    const starter = vi.fn(async () => sessionFor('s2'));
+  it('prunes same-name terminal history when registering over an event-created placeholder', () => {
+    state().registerSession(named('old-1', 'Debug test: pkg.TestA', 'terminated'));
+    // 事件先于 invoke 响应到达时 eventsSlice 先建占位记录（configName 空、status starting），
+    // 随后的 registerSession 走同 id 合并——同名终态旧记录仍须被剪掉。
+    useDebugStore.setState((s) => ({
+      sessionsById: {
+        ...s.sessionsById,
+        new: createSessionRecord({
+          sessionId: 'new',
+          projectId: 'p1',
+          projectPath: '',
+          configName: '',
+          status: 'starting',
+        }),
+      },
+    }));
 
-    const result = await state().startWithConfig('p1', CFG, { starter });
+    state().registerSession(named('new', 'Debug test: pkg.TestA', 'running'));
 
-    expect(result).toBeNull();
-    expect(starter).not.toHaveBeenCalled();
-    expect(Object.keys(state().sessionsById)).toEqual(['s1']);
-    expect(sessionRecord('s1').consoleLines).toEqual(before);
+    expect(Object.keys(state().sessionsById)).toEqual(['new']);
   });
 
-  it('rejects a duplicate submissionKey while its session is live and allows after termination', async () => {
+  it('keeps only the latest same-name record when live siblings end one after another', async () => {
+    state().registerSession(named('live-1', 'Debug test: pkg.TestA', 'running'));
+    state().registerSession(named('live-2', 'Debug test: pkg.TestA', 'running'));
+
+    await state().stop('live-1');
+    // live-2 仍在跑：live-1 的终态记录与 live-2 并存（不剪 live）。
+    expect(Object.keys(state().sessionsById).sort()).toEqual(['live-1', 'live-2']);
+
+    await state().stop('live-2');
+    // 最后一个终态时剪掉先结束的同名终态记录——列表只留最新一条。
+    expect(Object.keys(state().sessionsById)).toEqual(['live-2']);
+  });
+
+  it('does not prune sessions with an empty configName (placeholder sessions)', () => {
+    state().registerSession(named('old-1', '', 'terminated'));
+    state().registerSession(named('new', '', 'running'));
+
+    expect(Object.keys(state().sessionsById).sort()).toEqual(['new', 'old-1']);
+  });
+
+  it('waits for the live same-configName session to end before launching again', async () => {
+    dapStartSession.mockResolvedValueOnce({ ...sessionFor('s1'), configName: CFG.name });
+    await state().start('p1');
+    const starter = vi.fn(async () => ({ ...sessionFor('s2'), configName: CFG.name }));
+
+    const pending = state().startWithConfig('p1', CFG, { starter });
+    await Promise.resolve();
+    await Promise.resolve();
+    // 前一个同名会话仍在运行：不启动、不覆盖，排队等待。
+    expect(starter).not.toHaveBeenCalled();
+    expect(Object.keys(state().sessionsById)).toEqual(['s1']);
+
+    await state().stop('s1');
+    const result = await pending;
+
+    expect(result?.sessionId).toBe('s2');
+    expect(starter).toHaveBeenCalledTimes(1);
+    // s1 已终态且与新会话同名：注册时被剪掉，列表只剩最新一条。
+    expect(Object.keys(state().sessionsById)).toEqual(['s2']);
+  });
+
+  it('waits for the live submissionKey session to end, then launches and prunes the old record', async () => {
     state().registerSession(
       named('live-1', 'Debug test: pkg.TestA', 'running'),
       true,
@@ -107,29 +158,56 @@ describe('session history dedupe and deletion', () => {
       'beginFlow',
       'target-key',
     );
-    const blocked = await state().startWithConfig(
+    const starter = vi.fn(async () => sessionFor('s3'));
+    const pending = state().startWithConfig(
       'p1',
       { ...CFG, name: 'Debug test: pkg.TestA' },
-      { starter: vi.fn(async () => sessionFor('s2')), submissionKey: 'target-key' },
+      { starter, submissionKey: 'target-key' },
     );
-    expect(blocked).toBeNull();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(starter).not.toHaveBeenCalled();
     expect(Object.keys(state().sessionsById)).toEqual(['live-1']);
 
-    // 旧会话结束后同一目标可再次提交（上一个会话记录保留，不覆盖历史）
+    // 旧会话结束（终态）后排队中的提交才继续；新会话与旧记录同 submissionKey，
+    // 注册时剪掉旧终态记录（列表只留最新一条）。
     await state().stop('live-1');
-    const next = await state().startWithConfig(
-      'p1',
-      { ...CFG, name: 'Debug test: pkg.TestA' },
-      { starter: async () => sessionFor('s3'), submissionKey: 'target-key' },
-    );
+    const next = await pending;
     expect(next?.sessionId).toBe('s3');
-    expect(Object.keys(state().sessionsById).sort()).toEqual(['live-1', 's3']);
+    expect(starter).toHaveBeenCalledTimes(1);
+    expect(Object.keys(state().sessionsById)).toEqual(['s3']);
+  });
+
+  it('stopSilent leaves only the latest same-name record', async () => {
+    state().registerSession(named('live-1', 'Debug test: pkg.TestA', 'running'));
+    state().registerSession(named('live-2', 'Debug test: pkg.TestA', 'running'));
+
+    await state().stopSilent('p1');
+
+    expect(Object.keys(state().sessionsById)).toEqual(['live-2']);
   });
 
   it('keeps live sessions with the same configName (does not prune running siblings)', () => {
     state().registerSession(named('live-1', 'cfg', 'running'));
     state().registerSession(named('live-2', 'cfg', 'running'));
     expect(Object.keys(state().sessionsById).sort()).toEqual(['live-1', 'live-2']);
+  });
+
+  it('startWithConfig surfaces a wait timeout as console error instead of hanging', async () => {
+    vi.useFakeTimers();
+    try {
+      state().registerSession(named('live-1', 'cfg', 'running'));
+      const pending = state().startWithConfig('p1', CFG, {
+        starter: vi.fn(async () => sessionFor('s2')),
+      });
+      await vi.advanceTimersByTimeAsync(LIVE_SESSION_WAIT_TIMEOUT_MS);
+
+      expect(await pending).toBeNull();
+      expect(state().projectDiagnostics.p1?.some((line) => line.kind === 'err')).toBe(true);
+      expect(Object.keys(state().sessionsById)).toEqual(['live-1']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('deleteSession removes terminal history and falls back selection to the latest remaining', () => {
@@ -160,5 +238,51 @@ describe('session history dedupe and deletion', () => {
     state().deleteSession('live');
     state().deleteSession('missing');
     expect(state().sessionsById.live).toBeDefined();
+  });
+});
+
+describe('waitForNoLiveSubmission', () => {
+  const named = (sessionId: string, configName: string, status: string): DapSessionInfo => ({
+    sessionId,
+    projectId: 'p1',
+    projectPath: '/proj',
+    configName,
+    status,
+  });
+
+  it('resolves immediately when nothing is live', async () => {
+    await expect(
+      waitForNoLiveSubmission(useDebugStore, 'p1', { configName: 'cfg' }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('unblocks when the live session reaches a terminal status', async () => {
+    state().registerSession(named('live-1', 'cfg', 'running'));
+    const pending = waitForNoLiveSubmission(useDebugStore, 'p1', {
+      configName: 'cfg',
+      timeoutMs: false,
+    });
+
+    await state().stop('live-1');
+    await expect(pending).resolves.toBeUndefined();
+  });
+
+  it('rejects on timeout instead of hanging forever on a stuck session', async () => {
+    state().registerSession(named('stuck', 'cfg', 'running'));
+    await expect(
+      waitForNoLiveSubmission(useDebugStore, 'p1', { configName: 'cfg', timeoutMs: 20 }),
+    ).rejects.toThrow('Timed out waiting');
+  });
+
+  it('rejects with AbortError when the signal aborts', async () => {
+    state().registerSession(named('live-1', 'cfg', 'running'));
+    const controller = new AbortController();
+    const pending = waitForNoLiveSubmission(useDebugStore, 'p1', {
+      configName: 'cfg',
+      timeoutMs: false,
+      signal: controller.signal,
+    });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

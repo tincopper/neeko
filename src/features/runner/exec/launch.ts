@@ -19,11 +19,12 @@ import { capabilitiesFor, runnerFor } from '../languages';
 import type { LanguageOverlay } from '../languages/contract';
 import { langIo } from '../languages/io';
 import { targetLang, type RunTarget } from '../runTarget';
-import { hasLiveSubmission, isProjectLaunchBusy } from '../store/debug/sessionSelectors';
+import { isProjectLaunchBusy, waitForNoLiveSubmission } from '../store/debug/sessionSelectors';
 import { useTestResultsStore } from '../store/testResults';
 import type { MainEntry, TestCaseInfo } from '../syntax/contract';
 
 import { MAX_CAPTURED_OUTPUT_CHARS, runCwdOf, type TestActionContext } from './context';
+import { failDebugSession } from './debugConsole';
 import { finalizeRunResults } from './results';
 
 /**
@@ -84,8 +85,9 @@ export function runTestCase(
 ): void {
   void (async () => {
     const runRoot = runCwdOf(ctx);
-    // Run 开始：清该文件旧状态并标记进行中（gutter 半透明占位）
-    useTestResultsStore.getState().beginRun(ctx.projectId, ctx.filePath);
+    // Run 开始：清该文件旧状态并标记进行中（gutter 半透明占位）。把单跑目标名交进去，
+    // 转圈/禁点只亮该用例，不再整文件误伤兄弟用例。
+    useTestResultsStore.getState().beginRun(ctx.projectId, ctx.filePath, testCase.name);
     await launchRun(testCase, ctx, runRoot, lsp);
   })();
 }
@@ -147,12 +149,24 @@ export function runTarget(
  */
 const debugChainsInFlight = new Set<string>();
 
-/** 调试提交身份：同项目 + 语言 + 文件 + 目标（测试名/行号）唯一；用于重复提交校验。 */
-export function debugSubmissionKey(target: RunTarget, ctx: TestActionContext): string {
+/** 调试提交身份：同项目 + 语言 + 文件 + 目标（测试名/行号）唯一；用于重复提交校验与运行态判定。 */
+export function debugSubmissionKey(
+  target: RunTarget,
+  ctx: Pick<TestActionContext, 'projectId' | 'filePath'>,
+): string {
   if (target.kind === 'test') {
     return `${ctx.projectId}|test|${target.testCase.lang}|${ctx.filePath}|${target.testCase.name}`;
   }
   return `${ctx.projectId}|main|${target.entry.language}|${ctx.filePath}|${target.entry.line}`;
+}
+
+/**
+ * 提交键所属文件（与 `debugSubmissionKey` 同源解析，段位知识只在这里维护）：
+ * 第 4 段 = 文件。调用方按文件收窄刷新范围时用——不自行拆键、不硬编码索引。
+ */
+export function debugSubmissionKeyFile(key: string): string | null {
+  const file = key.split('|')[3];
+  return file ? file : null;
 }
 
 export function debugTarget(
@@ -166,11 +180,7 @@ export function debugTarget(
   if (!capabilitiesFor(lang).debug || !planDebug) return;
   const submissionKey = debugSubmissionKey(target, ctx);
   const initialStore = useDebugStore.getState();
-  if (
-    debugChainsInFlight.has(ctx.projectId) ||
-    isProjectLaunchBusy(initialStore, ctx.projectId) ||
-    hasLiveSubmission(initialStore, ctx.projectId, submissionKey)
-  ) {
+  if (debugChainsInFlight.has(ctx.projectId) || isProjectLaunchBusy(initialStore, ctx.projectId)) {
     return;
   }
   debugChainsInFlight.add(ctx.projectId);
@@ -178,13 +188,18 @@ export function debugTarget(
     try {
       if (!ctx.workspace || !(await beforeStart(ctx.workspace))) return;
       if (activeWorkspaceSession(ctx.projectId).key !== ctx.workspace.key) return;
-      // 保存期间可能已有别的入口（TitleBar/另一次点击）起了启动链或对应会话：再判一次。
+      // 保存期间可能已有别的入口（TitleBar/另一次点击）起了启动链：busy 仍直接放弃；
+      // 同目标已有 live 会话则排队等它结束再启动本次提交（不丢弃、不重复构建）。
       const store = useDebugStore.getState();
-      if (
-        isProjectLaunchBusy(store, ctx.projectId) ||
-        hasLiveSubmission(store, ctx.projectId, submissionKey)
-      )
+      if (isProjectLaunchBusy(store, ctx.projectId)) return;
+      try {
+        await waitForNoLiveSubmission(useDebugStore, ctx.projectId, { submissionKey });
+      } catch (error) {
+        // 等待超时/取消是预会话失败：走统一失败出口落证据，不静默挂起整条启动链。
+        failDebugSession({ projectId: ctx.projectId, message: String(error) });
         return;
+      }
+      if (isProjectLaunchBusy(useDebugStore.getState(), ctx.projectId)) return;
       // Debug 面板前置：各语言入口（native / java）自己负责 beginLaunch 与构建日志。
       store.beginFlow(ctx.projectId, 'console');
       await planDebug({ ctx, target, io: langIo, submissionKey });

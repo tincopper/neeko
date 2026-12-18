@@ -3167,10 +3167,16 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
    运行中永远没有帧；切换会话时若 `frames.length === 0` 就用 `originSource` 合成一个
    **位置载体**（`SYNTHETIC_FRAME_ID = -1`）复用同一条 tab 生命周期。
    合成帧只回答"打开哪个文件"，**不得**写 `location` / `navigateGoal`（否则会伪造停点）。
-8. **历史保留，不覆盖上一轮**：`registerSession` 不再自动剔除同 `configName` 的旧终态记录
-   （历史供查看/手动删除）；`deleteSession(sessionId)` 只删除终态记录（live no-op），删除当前
-   选中项后把 `selectedSessionIdByProject[projectId]` 置 `null`，由 selector 回退到剩余最新会话。
-   重复执行靠提交校验在启动前拦截（见第 11 条），不是「最近一次覆盖上一次」。
+8. **同名终态只留最新（结构强制）**：不变式是「同项目同名（`configName` 非空相等或
+   `submissionKey` 相等）的终态至多一条」。写入漏斗是唯一入口：`withSessionRecord`（建记录/
+   进入终态）与 `patchSessionRecord`（patch 入终态时同样执行）在内部调
+   `pruneSameNameTerminalSessions`，新建、事件占位合并、状态事件直建（`eventsSlice`）全部
+   经漏斗，新增写入点漏调在结构上被消除（仅 console 行追加不经漏斗，它们 spread 不改变
+   身份字段，不变式按构造保持）。live 同名会话不剪（并发调试互不干扰），空 `configName` 且
+   无提交键的占位记录不参与去重。异名终态记录仍保留供查看/手动删除；`deleteSession(sessionId)`
+   只删除终态记录（live no-op），删除当前选中项后把 `selectedSessionIdByProject[projectId]`
+   置 `null`，由 selector 回退到剩余最新会话。重复执行时同名 live 会话靠排队等待处理
+   （见第 11 条），不是拒绝、也不是覆盖。
 9. **启动忙判定单一来源** `isProjectLaunchBusy(state, projectId) = launchingProjects ||
    buildProgressByProject`。`start` / `startWithConfig` / `rerun` / `startJavaDebug` /
    `runNativeDebug` 全部复用它（构建期同样互斥，避免重复点击产生重复构建与会话）。
@@ -3179,16 +3185,23 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
 10. **Console 清理只清当前可见范围** `clearConsole(projectId, sessionId?)`：清
     `projectDiagnostics[projectId]`、`pendingLaunchLinesByProject[projectId]` 与目标（缺省=选中）
     会话的 `consoleLines`；**不动** `projectErrors`、其他项目与其他会话。
-11. **重复提交校验（一次运行只跑一次）**：
+11. **重复提交排队（一次运行只跑一次，排队不丢弃）**：
     - 提交身份 `debugSubmissionKey(target, ctx)`（`project|test|lang|file|name` / `project|main|lang|file|line`）
       随 `debugTarget` → 语言 `planDebug` → `startWithConfig` → `registerSession` 落到
       `DebugSessionRecord.submissionKey`；
     - 三道闸门：`debugTarget` 项目级 in-flight 集合（同步占位覆盖 preflight→构建→启动）+
-      `hasLiveSubmission`（同提交身份已有 live 会话）+ `hasLiveSessionForConfig`（同
-      `configName` 已有 live 会话，覆盖 TitleBar 等无 key 入口）；任一命中直接拒绝，**不触碰
-      现有会话/console/构建**（不覆盖上一轮）。
-    - `rerun` / Java replay 先停旧 live 会话再重新提交（否则会被当作重复请求拒绝）；
-      `deleteSession` 之外的旧终态记录保留。
+      `waitForNoLiveSubmission`（`hasLiveSubmission` 同提交身份 /
+      `hasLiveSessionForConfig` 同 `configName`（覆盖 TitleBar 等无 key 入口）命中 live 时
+      **订阅式**等待其进入终态——监听 store 变更即时复核，无轮询）；启动忙（launching/building）
+      仍直接放弃本次点击，同名 live 会话则排队等它结束再继续启动，**不触碰现有会话/console/
+      构建**（不覆盖上一轮，本次提交不丢弃）。未被阻塞时各入口保持同步直达 `beginLaunch`
+      （等待只在命中 live 时进 await）。**等待必须可终结**：缺省 10 分钟超时拒绝 + 可传
+      `AbortSignal` 取消；超时/取消由入口翻译为各自失败出口（`failDebugSession` / 项目 console
+      + 通知），不得静默挂起也不能把快速拒绝换回无界等待。Java 入口按 `submissionKey` 与
+      会话名（= 发给后端的 `testName`，同一 label 函数生成）双维度判定，兼容无提交键的旧记录。
+    - `rerun`（setIntent replay）先停旧 live 会话再重新提交（立即重跑，不必等自然结束）；
+      Java replay 经 `startJavaDebug` 同样排队等待。旧同名终态记录在新会话注册时剪除
+      （见第 8 条），异名终态记录保留。
     - 会话建立前到达的终态事件（`session_status` terminated / `debug_event` terminated）记入
       `earlyTerminalSessionIds` 墓碑；`registerSession` 消费墓碑落成 `terminated`，避免快速退出
       的测试进程 UI 永远 Running（事件早于 invoke 响应到达时不再被丢弃）。
@@ -3196,6 +3209,17 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
       （后端重启 / HMR），重建空 record 而不是合并旧 `consoleLines`。
 12. **Console Clear 按钮不占独立行**：按钮放在 Debug 面板标题栏（console 页签且有输出时显示），
     `DebugConsolePane` 不再自带工具条行。
+13. **编辑器 run gutter 运行态**：`isRunTargetRunning(projectId, filePath, target)`
+    （runner `runTargetRunning.ts`，经门面导出）是唯一判定——Debug live `submissionKey`
+    命中或 testResults 该用例 `running`，精度到单个用例：Run 入口 `beginRun(projectId, filePath,
+    caseName)` 记入 `runningCases` 名单（含 `/` 层级前缀链，单跑子测试同样点亮父用例行），
+    `statusForCase` 只对名单内（或名单为空时的文件级兜底）
+    给 running 占位——单跑 TestA 时兄弟用例不转圈、不禁点。run 贡献 payload 为
+    `{ target, running }`：`running` 时图标转圈（`cm-run-marker--running` + `aria-disabled`）且
+    `onClick` 吞噬点击，不开菜单、不直跑。刷新信号 `runningSignatureForFile` = 本文件（按
+    `debugSubmissionKeyFile` 解析的文件段过滤）live 提交键集合 + 本文件结果版本：会话启停/结果
+    推进才变化，别的文件会话与
+    console 行洪流不触发本文件 gutter 重建。
 
 ### 4. Validation & Error Matrix
 
@@ -3240,13 +3264,16 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
 | Rust Run 用文件所属 crate | 同上「workspace member 的 Run label 用该文件所属 crate」 |
 | 短名投影（含 `$` 嵌套类 / TS 文件段） | `shared/utils/__tests__/sessionLabel.test.ts` |
 | Console tab 短名 + 全名 title | `features/task/__tests__/TaskConsolePanel.tabs.test.tsx` |
-| 历史保留（不覆盖上一轮）与 `deleteSession` 仅终态 | `store/debug/__tests__/sessionSlice.test.ts`「session history dedupe and deletion」 |
+| 同名终态只留最新（注册时剪除）与 `deleteSession` 仅终态 | `store/debug/__tests__/sessionSliceHistory.test.ts`「session history dedupe and deletion」 |
 | 构建期忙判定 / 进度态 / `reset:false` 保留构建日志 | `exec/__tests__/nativeDebug.test.ts`「构建进度与互斥」 |
 | `clearConsole` 只清当前项目与选中会话 | `store/debug/__tests__/consoleSlice.test.ts`「consoleSlice clearConsole」 |
 | 下拉列表终态会话删除按钮（不触发选中） | `components/__tests__/DebugSessionBadge.test.tsx`「history deletion」 |
 | Console Clear 按钮与空态 / 启动进度条 | `components/__tests__/DebugPanel.test.tsx`「Console 清理与启动进度」 |
 | 调试双击单飞 / 串行重跑仍独立构建 | `hooks/__tests__/useRunActions.test.ts`「ignores a duplicate Debug click…」/「should_build_independently_on_repeated_clicks_without_reuse」 |
-| 同 configName / submissionKey 重复提交拒绝、结束后可重跑且保留旧历史 | `store/debug/__tests__/sessionSlice.test.ts`「rejects a duplicate launch…」/「rejects a duplicate submissionKey…」 |
+| 同 configName / submissionKey 重复提交排队等待、结束后自动启动并剪旧同名终态 | `store/debug/__tests__/sessionSliceHistory.test.ts`「waits for the live … session to end」/ `exec/__tests__/nativeDebug.test.ts`「waits for the live same-target session to end before building」 |
+| 等待器：即时返回 / 终态解除 / 超时拒绝 / AbortError / stopSilent 剪枝 / 事件终态剪枝 | `store/debug/__tests__/sessionSliceHistory.test.ts`「waitForNoLiveSubmission」/ `eventsSlice.test.ts`「prunes the earlier same-name terminal…」 |
+| Run 精度到用例（runningCases）：兄弟用例不转圈、单跑目标转圈与落库恢复 | `store/__tests__/testResults.test.ts`「beginRun_with_a_case_name…」/ `editor/gutter/__tests__/registry.test.ts`「should_spin_only_the_running_case_marker…」 |
+| gutter 执行按钮运行态：转圈 + 禁点，Debug/Run 双源判定 | `editor/gutter/__tests__/contribution.test.ts`「runContribution」/ `registry.test.ts`「should_spin_and_block_the_run_marker…」/ `runner/__tests__/runTargetRunning.test.ts` |
 | 早期终态事件墓碑（register 前到达的 terminated 仍落终态） | `store/debug/__tests__/eventsSlice.test.ts`「early terminal tombstones」 |
 | sessionId 复用（终态→live）重建 record 不继承旧输出 | `store/debug/__tests__/sessionSlice.test.ts`「resets stale terminal record…」 |
 
