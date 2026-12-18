@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "核对绑定/状态单源与新契约一致，无影子副本回潮"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "核对 hook 依赖稳定、无渲染期副作用、代码规范"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "核对改动文件行数不破 ratchet，抽取符合单职责"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "核对测试独立、无假绿（deferred/flush）、覆盖正常+边界+错误"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "核对新增回归用例的变异判别力（去掉单飞/CAS/正向恢复后应失败）"}

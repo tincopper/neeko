@@ -4153,3 +4153,44 @@ targetScrollTop(snapTop, viewport, content) // null = 挂起；否则 clamp 到 
   换回 `Math.min(snap, max)` —— 三条各自必须变红。
 - 锚点：`useEditorViewSnapshot.restore.test.ts`、`useScrollPortSnapshot.test.ts`、
   `FileEditor.compose.test.tsx`（A4 真实接线）。
+
+## 场景：Agent Chat 会话获取单飞与世代 CAS 绑定 2026-12-18
+
+> 任务 `12-18-agent-chat-session-acquisition-race`。症状：右侧栏 Agent Chat（侧边 dock 承载，
+> 与选区 AI「新建 Chat」/「已打开 Chat」及 New action 中央 tab 共用同一 `AgentChatTabView`）发送后，
+> 界面无 WorkingIndicator / 无回复，但后台实际在跑；后续消息进队列永不再发。
+> 根因：静默预开（`agent_chat_open`）与 `pendingPrompt` 触发的 `agent_stream(sessionId=None)`
+> 并发创建两条后端会话；晚返回的静默会话覆盖绑定，真实会话事件被 sid 过滤丢弃，live 快照
+> 又把 streaming 清空，队列 `busyRef` 永挂。
+
+### 1. 三条不变量
+
+| # | 不变量 | 违反后果 |
+| --- | --- | --- |
+| I1 | **单一创建者 / 单飞**：会话获取只有 `ensureSession` 一个入口；预开是预取，与首次发送共享同一在途 Promise | 两条后端会话 + 进程泄漏 + 发送与绑定分裂 |
+| I2 | **绑定是世化 CAS 提交**：任何异步结果只能凭发起时 `SessionToken` 提交，不匹配则拒绝并 `cancelAgentStream`；成功提交 / 作废 / 外部接管都推进世代 | 迟到结果覆盖已绑定 sid |
+| I3 | **运行时状态只认已绑定 sid**：live 快照仅对 `sessionIdRef.current === sessionId` 生效，且只正向恢复（running/awaitingApproval→true；failed/stopped→false；ready/unverified 不写） | 旧/空闲快照清掉真实 running 指示 |
+
+### 2. 落点与签名
+
+```ts
+// hooks/useSessionAcquisition.ts —— 会话身份唯一所有者
+interface SessionToken { generation: number; agentId: string }
+ensureSession(open: (token) => Promise<string>): Promise<string> // 已绑定→sid；同世代在途→同一 Promise；否则创建并提交
+bindSession(sid, token): boolean  // 过期→cancel(sid)+false；成功→generation+=1 + 写 ref/tab + flushPendingEvents
+discardSession()                  // generation+=1 + 清 ref/tab + cancel 旧会话
+prepareExternalSession(agentId)   // generation+=1 + 清旧会话 + 设目标 agent → token
+```
+
+- `useAgentSessionLifecycle` 只保留 agent 变化 effect / 恢复目标抑制 / `ensureSession` 包装；
+- `useQueueCoordinator` 的发送在 `queueDispatch.ts`：`await ensureSession()` → 捕获 token →
+  `startAgentChat({ sessionId: sid })`；成功不重绑、保持 busy 到结算；失败（含 `StaleSessionError`）
+  统一 `fail + pauseAll + 系统消息 + 清 busy/streaming`；
+- `useLiveSessionActivity` 收 `sessionIdRef` 做绑定守卫，行为按 I3。
+
+### 3. 测试要点（变异验证）
+
+- `useSessionAcquisition.test.ts`：并发单飞只 open 一次、旧 token 拒绝+取消、外部接管后迟到结果不覆盖；
+- `useQueueCoordinator.test.ts`：ensure 挂起时不发 `agent_stream`，落定后带同一 sid 续聊；
+- `AgentChatTabView.test.tsx`：`pendingPrompt` autoSend / 静默预开未返回时手动发送与延迟 `agent_chat_open` 并发只建一条会话；
+- `useLiveSessionActivity.test.ts`：ready/unverified 不清 streaming、绑定 sid 不匹配不写。

@@ -60,7 +60,7 @@ export interface ChatRestore {
 /** 会话 owner 的四个动作（由 `useAgentSessionLifecycle` 提供，见该 hook 的契约）。 */
 export interface SessionOwner {
   prepareExternalSession: (agentId: string) => SessionToken;
-  bindSession: (sid: string, token?: SessionToken) => boolean;
+  bindSession: (sid: string, token: SessionToken) => boolean;
   abortExternalSession: (token: SessionToken) => void;
   isCurrent: (token: SessionToken) => boolean;
 }

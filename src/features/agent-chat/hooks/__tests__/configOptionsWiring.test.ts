@@ -24,6 +24,8 @@ import { describe, expect, it } from 'vitest';
 const HOOK = 'src/features/agent-chat/hooks/useAgentChat.ts';
 /** 会话失效 effect 已抽到独立 hook（本文件的三处断言需要同时看两个文件）。 */
 const LIFECYCLE = 'src/features/agent-chat/hooks/useAgentSessionLifecycle.ts';
+/** 会话身份/世代/取消的唯一所有者（discardSession 的实际清除体在此）。 */
+const ACQUISITION = 'src/features/agent-chat/hooks/useSessionAcquisition.ts';
 
 function codeOnly(source: string): string {
   return source
@@ -112,14 +114,9 @@ describe('session invalidation key', () => {
     const effect = invalidationEffect();
     expect(effect).toContain('discardSession()');
 
-    const lifecycle = codeOnly(readFileSync(LIFECYCLE, 'utf8'));
-    const start = lifecycle.indexOf('const discardSession = useCallback(');
-    expect(start).toBeGreaterThan(-1);
-    const body = lifecycle.slice(start, lifecycle.indexOf('}, [', start));
-    // 本地身份必须清（否则事件继续匹配旧会话）
-    expect(body).toContain('sessionIdRef.current = undefined');
-    // 后端必须被告知（否则每切一次泄漏一个 agent 子进程）
-    expect(body).toContain('cancelAgentStream(');
+    const acquisition = codeOnly(readFileSync(ACQUISITION, 'utf8'));
+    expect(acquisition).toContain('sessionIdRef.current = undefined');
+    expect(acquisition).toContain('cancelAgentStream(');
   });
 
   /**

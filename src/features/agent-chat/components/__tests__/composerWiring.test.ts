@@ -30,6 +30,13 @@ const LIFECYCLE = readFileSync(
   resolve(ROOT, 'agent-chat/hooks/useAgentSessionLifecycle.ts'),
   'utf8',
 );
+/** 会话身份与单飞获取的唯一所有者（flushPendingEvents 消费点在这里）。 */
+const ACQUISITION = readFileSync(
+  resolve(ROOT, 'agent-chat/hooks/useSessionAcquisition.ts'),
+  'utf8',
+);
+/** 队列发送事务（等待会话获取 → 带 sid 续聊）。 */
+const DISPATCH = readFileSync(resolve(ROOT, 'agent-chat/hooks/queueDispatch.ts'), 'utf8');
 /** 发送 / 排队 / 回合结算（`useAgentChat` 于 2026-12 把这一块整体搬到这里）。 */
 const COORDINATOR = readFileSync(resolve(ROOT, 'agent-chat/hooks/useQueueCoordinator.ts'), 'utf8');
 const PICKER = readFileSync(resolve(ROOT, 'agent-chat/components/AttachFilePicker.tsx'), 'utf8');
@@ -130,7 +137,7 @@ describe('composer wiring', () => {
    * 表现就是「选中 agent 后模型列表还是会话外那份（`--list-models`）」。
    */
   it('should drain buffered events after the silent session is opened', () => {
-    expect(LIFECYCLE).toContain('flushPendingEvents?.(sid)');
+    expect(ACQUISITION).toContain('flushPendingEvents?.(sid)');
     // 消费函数必须真的按 sid 过滤后应用，而不是丢弃
     expect(DRAIN).toMatch(/for \(const seqEv of buffered\) \{[\s\S]{0,80}?apply\(seqEv\)/);
   });
@@ -143,11 +150,14 @@ describe('composer wiring', () => {
    * 后两条路都调它。
    */
   it('should share one drain implementation between send and silent open', () => {
-    // 发送路径不再自己写 session id：它走 owner 的 bindSession，drain 由 bind 内部完成
-    expect(COORDINATOR).toContain('bindSession(');
+    // 发送只在会话获取完成之后带上 sid 续聊（禁止 sessionId=None 另开会话）
+    expect(COORDINATOR).toContain('dispatchQueuedPrompt(');
+    expect(DISPATCH).toContain('await env.ensureSession()');
+    expect(DISPATCH).toContain('sessionId: sid');
+    expect(DISPATCH).not.toContain('sessionId: sessionIdRef.current');
     expect(COORDINATOR).not.toContain('drainPending');
-    // 消费实现只有一份（bind 与静默会话共用 `flushPendingEvents`）
-    expect(LIFECYCLE).toContain('flushPendingEvents?.(sid)');
+    // 消费实现只有一份（提交绑定与静默会话共用 `flushPendingEvents`）
+    expect(ACQUISITION).toContain('flushPendingEvents?.(sid)');
     const defs = DRAIN.match(/const drain = useCallback/g) ?? [];
     expect(defs.length).toBe(1);
     // 清空动作只允许出现在 drain 内部（一次），不允许再内联一份

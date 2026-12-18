@@ -8,6 +8,7 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { SequencedEvent, StreamEvent } from '@/shared/types/agentChat';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { insertAgentInput } from '../../api/agentInputRegistry';
 import AgentChatTabView, { clearMessageCache } from '../AgentChatTabView';
@@ -140,6 +141,7 @@ const editorMock = vi.hoisted(() => {
       if (!tab) return;
       if ('sessionId' in partial) tab.data.sessionId = partial.sessionId;
       if ('queuedPrompts' in partial) tab.data.queuedPrompts = partial.queuedPrompts;
+      if ('pendingPrompt' in partial) tab.data.pendingPrompt = partial.pendingPrompt;
     }),
     activateTab: vi.fn(),
     addTab: vi.fn(),
@@ -1072,8 +1074,12 @@ describe('AgentChatTabView', () => {
   it('切换 agent 后发送消息创建新会话，不复用旧 agent 的 sessionId', async () => {
     const utils = await renderView(); // agentId='opencode', sessionId='s1'
 
-    // 切到另一个 agent（tab data 的 agentId 变化）→ 会话必须重置，
-    // 否则新 agent 的 prompt 会被后端路由到旧 agent 的会话（旧模型）。
+    // 切到另一个 agent（tab data 的 agentId 变化）→ 会话必须重置并预开新会话；
+    // 发送必须带新会话 id，不能复用旧 agent 的 s1（也不能无 id 另开）。
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === 'agent_chat_open') return 's2';
+      return 's1';
+    });
     utils.rerender(
       <AgentChatTabView
         tabKey={TAB_SESSION.key}
@@ -1093,8 +1099,9 @@ describe('AgentChatTabView', () => {
       // invoke 第二参是 `{ req }`（命令签名 agent_stream(req, state, app_handle)）
       const req = (call?.[1] as { req?: { sessionId?: string } }).req;
       expect(req).toBeDefined();
-      // 关键断言：新会话请求不得携带旧 sessionId
-      expect(req?.sessionId).toBeUndefined();
+      // 关键断言：发送携带新 agent 的会话 id，不得复用旧 agent 的 s1
+      expect(req?.sessionId).toBe('s2');
+      expect(req?.sessionId).not.toBe('s1');
     });
   });
 
@@ -1311,5 +1318,139 @@ describe('AgentChatTabView', () => {
     expect(await screen.findByTestId('working-indicator')).toBeInTheDocument();
     // 旧文案不得再出现
     expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
+  });
+  /**
+   * **选区 AI / pendingPrompt 回归（2026-12-18 真机）**：新建 chat tab 挂载即自动
+   * 发送，此时静默预开 `agent_chat_open` 尚未返回。旧实现直接以 `sessionId=None`
+   * 调 `agent_stream` → 后端两条会话，后返回的静默会话覆盖绑定。
+   *
+   * 新契约：发送等待同一个在途会话获取，再带该 `sessionId` 续聊；`agent_chat_open`
+   * 只调用一次，`agent_stream` 绝不以无 sid 形态发出。
+   */
+  it('pendingPrompt 自动发送与静默预开并发时不另开会话：等待后带同一 sid 续聊', async () => {
+    let resolveOpen!: (sid: string) => void;
+    const openPromise = new Promise<string>((resolve) => {
+      resolveOpen = resolve;
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd: string, payload: unknown) => {
+      if (cmd === 'agent_chat_open') return openPromise;
+      if (cmd === 'agent_stream') {
+        return (payload as { req: { sessionId?: string } }).req.sessionId ?? 'detached';
+      }
+      if (cmd === 'agent_chat_supports_resume') return false;
+      if (cmd === 'list_conversations') return [];
+      return undefined;
+    });
+
+    const session = WorkspaceSession.of('test-project', null);
+    const data = {
+      kind: 'agent-chat' as const,
+      agentId: 'opencode',
+      pendingPrompt: { text: 'race prompt', autoSend: true, nonce: 'n1' },
+    };
+    editorMock.tabs[session.key] = { tabs: [{ id: 't1', data: { ...data } }] };
+    useAgentStore.setState({ agents: CHAT_AGENTS as never, loading: false });
+
+    render(
+      <AgentChatTabView
+        tabKey={session.key}
+        session={session}
+        tabId="t1"
+        projectId="test-project"
+        data={data}
+      />,
+    );
+    await screen.findByTestId('agent-chat-tab');
+
+    await waitFor(() => {
+      expect(
+        vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open'),
+      ).toHaveLength(1);
+    });
+    // 会话尚未落定：不得抢跑发 agent_stream（更不能带 sessionId=None）
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream')).toHaveLength(0);
+
+    await act(async () => {
+      resolveOpen('sid-open');
+      await flushMicrotasks();
+    });
+
+    await waitFor(() => {
+      const calls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream');
+      expect(calls).toHaveLength(1);
+      const req = (calls[0][1] as { req: { sessionId?: string; prompt: string } }).req;
+      expect(req.sessionId).toBe('sid-open');
+      expect(req.prompt).toBe('race prompt');
+    });
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open')).toHaveLength(
+      1,
+    );
+  });
+  /**
+   * **右侧栏 Agent Chat 入口 `+ 手动发送` 回归**：点右侧栏条目在侧边打开 Agent Chat
+   * （`useDockBarOpenTab` 新建或激活停靠 tab）；视图挂载即开始静默预开，若用户在
+   * `agent_chat_open` 未返回前就发送消息，旧实现会以 `sessionId=None` 另开一条会话，
+   * 随后静默会话覆盖绑定。
+   *
+   * 停靠（侧边）与中央 tab 挂载的是同一个 `AgentChatTabView`，单飞获取 + 世代 CAS
+   * 在 hook 层消除竞态，与 surface 无关。
+   */
+  it('静默预开未返回时手动发送：等待同一会话获取后带 sid 续聊，不另开会话', async () => {
+    let resolveOpen!: (sid: string) => void;
+    const openPromise = new Promise<string>((resolve) => {
+      resolveOpen = resolve;
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd: string, payload: unknown) => {
+      if (cmd === 'agent_chat_open') return openPromise;
+      if (cmd === 'agent_stream') {
+        return (payload as { req: { sessionId?: string } }).req.sessionId ?? 'detached';
+      }
+      if (cmd === 'agent_chat_supports_resume') return false;
+      if (cmd === 'list_conversations') return [];
+      return undefined;
+    });
+
+    const session = WorkspaceSession.of('test-project', null);
+    const data = { kind: 'agent-chat' as const, agentId: 'opencode' };
+    editorMock.tabs[session.key] = { tabs: [{ id: 't1', data: { ...data } }] };
+    useAgentStore.setState({ agents: CHAT_AGENTS as never, loading: false });
+
+    render(
+      <AgentChatTabView
+        tabKey={session.key}
+        session={session}
+        tabId="t1"
+        projectId="test-project"
+        data={data}
+      />,
+    );
+    await screen.findByTestId('agent-chat-tab');
+    await waitFor(() => {
+      expect(
+        vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open'),
+      ).toHaveLength(1);
+    });
+
+    typeIntoComposer('manual prompt');
+    fireEvent.click(screen.getByTitle('Send'));
+    expect(await screen.findByText('manual prompt')).toBeInTheDocument();
+    // 会话未落定前不得发出 agent_stream（更不能带 sessionId=None）
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream')).toHaveLength(0);
+
+    await act(async () => {
+      resolveOpen('sid-open');
+      await flushMicrotasks();
+    });
+
+    await waitFor(() => {
+      const calls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream');
+      expect(calls).toHaveLength(1);
+      const req = (calls[0][1] as { req: { sessionId?: string; prompt: string } }).req;
+      expect(req.sessionId).toBe('sid-open');
+      expect(req.prompt).toBe('manual prompt');
+    });
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open')).toHaveLength(
+      1,
+    );
   });
 });

@@ -189,7 +189,7 @@ describe('useAgentSessionLifecycle', () => {
     );
 
     act(() => {
-      expect(result.current.bindSession('sid-new')).toBe(true);
+      expect(result.current.bindSession('sid-new', result.current.currentToken())).toBe(true);
     });
 
     expect(result.current.sessionIdRef.current).toBe('sid-new');
@@ -278,6 +278,54 @@ describe('useAgentSessionLifecycle', () => {
     renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
     await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
     expect(vi.mocked(openAgentChat).mock.calls[0][0].modelId).toBeUndefined();
+  });
+
+  /** 静默预开与首次发送共用同一在途 Promise：只调用一次 `agent_chat_open`。 */
+  it('ensureSession reuses the in-flight silent open (single-flight)', async () => {
+    const slow = deferred<string>();
+    vi.mocked(openAgentChat).mockImplementationOnce(() => slow.promise);
+    const { result } = renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
+
+    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    let first!: Promise<string>;
+    let second!: Promise<string>;
+    act(() => {
+      first = result.current.ensureSession();
+      second = result.current.ensureSession();
+    });
+    expect(second).toBe(first);
+
+    await act(async () => {
+      slow.resolve('sid-silent');
+      await flushMicrotasks();
+    });
+    await expect(first).resolves.toBe('sid-silent');
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
+    expect(result.current.sessionIdRef.current).toBe('sid-silent');
+  });
+
+  /** 迟到的静默结果不得覆盖已绑定的外部会话，且必须被取消（不泄漏进程）。 */
+  it('rejects and cancels a late silent open after an external restore binds', async () => {
+    const slow = deferred<string>();
+    vi.mocked(openAgentChat).mockImplementationOnce(() => slow.promise);
+    const { result } = renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
+
+    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    let token: SessionToken | undefined;
+    act(() => {
+      token = result.current.prepareExternalSession('pi');
+    });
+    act(() => {
+      expect(result.current.bindSession('sid-restore', token as SessionToken)).toBe(true);
+    });
+
+    await act(async () => {
+      slow.resolve('sid-late');
+      await flushMicrotasks();
+    });
+
+    expect(cancelAgentStream).toHaveBeenCalledWith('sid-late');
+    expect(result.current.sessionIdRef.current).toBe('sid-restore');
   });
 
   /** 静默会话失败只记日志，不打断用户（真正的错误留给发消息那一轮）。 */

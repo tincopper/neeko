@@ -8,6 +8,7 @@ import { deferred, flushMicrotasks } from '@/testing/async';
 
 vi.mock('../../api/agentChatApi', () => ({
   startAgentChat: vi.fn(),
+  cancelAgentStream: vi.fn(() => Promise.resolve()),
 }));
 
 import { startAgentChat } from '../../api/agentChatApi';
@@ -55,10 +56,9 @@ function submission(text: string) {
 /** 把队列动作包进有状态的 harness：`streaming` 与 `messages` 是真实 React 状态。 */
 function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: boolean } = {}) {
   const sessionIdRef = { current: 's1' as string | undefined };
-  const bindSession = vi.fn((sid: string) => {
-    sessionIdRef.current = sid;
-    return true;
-  });
+  const ensureSession = vi.fn(() => Promise.resolve(sessionIdRef.current ?? 's1'));
+  const currentToken = vi.fn(() => ({ generation: 1, agentId: 'opencode' }));
+  const isCurrent = vi.fn(() => true);
   const discardSession = vi.fn(() => {
     sessionIdRef.current = undefined;
   });
@@ -78,7 +78,9 @@ function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: b
       modelId: 'm1',
       toRequestSkills,
       sessionIdRef,
-      bindSession,
+      ensureSession,
+      currentToken,
+      isCurrent,
       discardSession,
       setMessages: vi.fn(),
       setStreaming: vi.fn(),
@@ -96,7 +98,17 @@ function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: b
     await flushMicrotasks();
   };
 
-  return { ...view, settle, bindSession, discardSession, toRequestSkills, sessionIdRef, setInput };
+  return {
+    ...view,
+    settle,
+    ensureSession,
+    currentToken,
+    isCurrent,
+    discardSession,
+    toRequestSkills,
+    sessionIdRef,
+    setInput,
+  };
 }
 
 describe('useQueueCoordinator', () => {
@@ -288,6 +300,98 @@ describe('useQueueCoordinator', () => {
 
     expect(mockStart).toHaveBeenCalledTimes(2);
     expect(mockStart.mock.calls[1][0].prompt).toBe('two');
+  });
+
+  it('发送前等待在途会话获取：ensureSession 未落定不发 agent_stream，落定后带该 sid 续聊', async () => {
+    const pendingSession = deferred<string>();
+    const { result, ensureSession, sessionIdRef } = setup();
+    mockStart.mockResolvedValueOnce('sid-opened');
+    ensureSession.mockImplementationOnce(() =>
+      pendingSession.promise.then((sid) => {
+        sessionIdRef.current = sid;
+        return sid;
+      }),
+    );
+
+    act(() => {
+      result.current.handleSend(submission('first'));
+    });
+    await flushMicrotasks();
+    expect(ensureSession).toHaveBeenCalledTimes(1);
+    expect(mockStart).not.toHaveBeenCalled();
+
+    // 等待会话获取期间再次提交：必须入队，不能并发起第二次发送。
+    act(() => {
+      result.current.handleSend(submission('second'));
+    });
+    expect(result.current.queueItems.map((i) => i.text)).toEqual(['second']);
+
+    await act(async () => {
+      pendingSession.resolve('sid-opened');
+      await flushMicrotasks();
+    });
+
+    expect(mockStart).toHaveBeenCalledTimes(1);
+    expect(mockStart.mock.calls[0][0]).toMatchObject({
+      prompt: 'first',
+      sessionId: 'sid-opened',
+    });
+    // 首条仍未结算，第二条仍排在后头
+    expect(storedQueue().map((i) => i.text)).toEqual(['second']);
+  });
+
+  it('会话获取失败：项标 failed、后续项暂停、不发 agent_stream', async () => {
+    const pending = deferred<string>();
+    const { result, ensureSession } = setup();
+    ensureSession.mockReturnValueOnce(pending.promise);
+
+    act(() => {
+      result.current.handleSend(submission('one'));
+      result.current.handleSend(submission('two'));
+    });
+    await flushMicrotasks();
+    expect(mockStart).not.toHaveBeenCalled();
+
+    await act(async () => {
+      pending.reject(new Error('ipc down'));
+      await flushMicrotasks();
+    });
+
+    expect(mockStart).not.toHaveBeenCalled();
+    const items = result.current.queueItems;
+    expect(items[0]).toMatchObject({
+      text: 'one',
+      status: 'failed',
+      error: 'Error: ipc down',
+    });
+    expect(items[1]).toMatchObject({ text: 'two', status: 'paused' });
+    expect(result.current.queuePaused).toBe(true);
+  });
+
+  it('会话身份在请求在途期间被替换：不视为成功，项标 failed 并暂停', async () => {
+    let current = true;
+    const pending = deferred<string>();
+    mockStart.mockReturnValueOnce(pending.promise);
+    const { result, isCurrent } = setup();
+    isCurrent.mockImplementation(() => current);
+
+    act(() => {
+      result.current.handleSend(submission('one'));
+    });
+    await flushMicrotasks();
+    expect(mockStart).toHaveBeenCalledTimes(1);
+
+    current = false;
+    await act(async () => {
+      pending.resolve('s1');
+      await flushMicrotasks();
+    });
+
+    expect(result.current.queueItems[0]).toMatchObject({
+      text: 'one',
+      status: 'failed',
+    });
+    expect(result.current.queueItems[0].error).toContain('会话身份已被替换');
   });
 
   it('removeQueued 删除单条，不触发发送', async () => {

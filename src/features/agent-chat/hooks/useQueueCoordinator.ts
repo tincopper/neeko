@@ -3,13 +3,14 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { AgentChatQueuedPrompt } from '@/shared/types/tab';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import { startAgentChat } from '../api/agentChatApi';
 import type { ComposerSubmission } from '../components/composer/submitComposer';
 import { nextBlockId, nextMsgId, type ChatMessage } from '../components/messageModel';
 import type { TurnSettlement } from '../types';
 import { formatChatTime } from '../utils/chatFormat';
 
+import { dispatchQueuedPrompt } from './queueDispatch';
 import { readQueuedPrompts, useCommandQueue } from './useCommandQueue';
+import type { SessionToken } from './useSessionAcquisition';
 
 /**
  * 一次回合的**终态**（单一结算入口）。
@@ -73,8 +74,11 @@ export function useQueueCoordinator(params: {
   /** skills 的唯一读点（入队时快照，回合结束后不再重读）。 */
   toRequestSkills: () => string[];
   sessionIdRef: React.MutableRefObject<string | undefined>;
-  /** 会话 owner 的唯一身份写入点（含 pending event drain）。 */
-  bindSession: (sid: string) => boolean;
+  /** 单飞获取当前会话（等待在途静默预开，或复用它）。 */
+  ensureSession: () => Promise<string>;
+  /** 获取完成后用于校验发送期间身份未被替换。 */
+  currentToken: () => SessionToken;
+  isCurrent: (token: SessionToken) => boolean;
   /** 会话 owner 的丢弃动作（Stop / continuation conflict 后不能继续持有死 id）。 */
   discardSession: () => void;
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
@@ -99,7 +103,9 @@ export function useQueueCoordinator(params: {
     modelId,
     toRequestSkills,
     sessionIdRef,
-    bindSession,
+    ensureSession,
+    currentToken,
+    isCurrent,
     discardSession,
     setMessages,
     setStreaming,
@@ -157,6 +163,7 @@ export function useQueueCoordinator(params: {
       return;
     }
 
+    // 同步占位：等待会话获取/请求在途期间，后续提交必须排队而不是并发发送。
     busyRef.current = true;
     streamingRef.current = true;
     setMessages((prev) => [
@@ -172,45 +179,30 @@ export function useQueueCoordinator(params: {
     setStreaming(true);
     resetTurn();
 
-    void startAgentChat({
-      agentId: item.agentId,
+    dispatchQueuedPrompt({
+      item,
       workspace: target,
-      prompt: item.text,
-      files: item.files,
-      skills: item.skills,
-      mode: 'auto',
-      sessionId: sessionIdRef.current,
-      modelId: item.modelId,
-    })
-      .then((sid) => {
-        if (bindSession(sid)) return;
-        // 会话身份在 await 期间被换代（切 agent / 另一次恢复）：这轮作废。
-        busyRef.current = false;
-        streamingRef.current = false;
-        setStreaming(false);
-        fail(item, '会话身份已被替换，本条未提交');
-        pauseAll();
-        appendSystemMessage('⚠ 启动会话失败: 会话身份已被替换');
-      })
-      .catch((err: unknown) => {
-        const message = String(err);
-        busyRef.current = false;
-        streamingRef.current = false;
-        setStreaming(false);
-        // 后端对失效 session 的续写返回 Conflict：前端不能继续持有这个死 id
-        //（否则下一条还会带着它去「续写」，后端静默新建会话）。
-        if (message.includes('Conflict')) discardSession();
-        fail(item, message);
-        pauseAll();
-        appendSystemMessage(`⚠ 启动会话失败: ${message}`);
-      });
+      ensureSession,
+      currentToken,
+      isCurrent,
+      discardSession,
+      sessionIdRef,
+      busyRef,
+      streamingRef,
+      setStreaming,
+      fail,
+      pauseAll,
+      appendSystemMessage,
+    });
   }, [
     tabKey,
     tabId,
     agentId,
-    sessionIdRef,
-    bindSession,
+    ensureSession,
+    currentToken,
+    isCurrent,
     discardSession,
+    sessionIdRef,
     setMessages,
     setStreaming,
     setInput,

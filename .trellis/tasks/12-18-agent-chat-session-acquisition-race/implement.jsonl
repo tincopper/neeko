@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "单源事实 / 禁止影子副本 / 确保态 vs 翻转态 / agent-chat pendingPrompt 与 streaming 既有契约"}
+{"file": ".trellis/spec/frontend/hook-guidelines.md", "reason": "Hook 抽取与职责拆分（useSessionAcquisition / useAgentEventStream）及依赖稳定性约定"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "文件 300 行限制与 ratchet（useAgentChat 484 基线、lifecycle/coordinator 295 行）"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "§15 稳定引用依赖禁止易变容器进入 applyEvent 依赖；代码规范与禁止模式"}
+{"file": ".trellis/spec/frontend/api-layer.md", "reason": "Tauri 事件监听 / safeUnlisten / invoke API 包装约定（useAgentEventStream 抽取）"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "renderHook/mock invoke 断言、异步 flush 与测试独立性要求"}
+{"file": ".trellis/spec/unit-test/mock-strategies.md", "reason": "组件级 mock invoke、hook 测试 mock 策略"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "回归测试必须能做变异验证（剥离实现后应转红）"}

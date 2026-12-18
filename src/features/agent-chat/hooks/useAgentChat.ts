@@ -1,10 +1,7 @@
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
-import { AGENT_CHAT_EVENT } from '@/shared/events';
 import type { SequencedEvent } from '@/shared/types/agentChat';
 import type { AgentChatTabData } from '@/shared/types/tab';
-import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import type { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
 import { approveAgentCall, sendAgentInput } from '../api/agentChatApi';
@@ -18,6 +15,7 @@ import {
 } from '../components/messageModel';
 import type { PendingApproval, TurnSettlement } from '../types';
 
+import { useAgentEventStream } from './useAgentEventStream';
 import { useAgentSessionLifecycle } from './useAgentSessionLifecycle';
 import { useChatAgents } from './useChatAgents';
 import { useChatAttachments } from './useChatAttachments';
@@ -118,9 +116,6 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   // 消息缓存同步 / 通知可见性事实源上报（两个单职责小 hook，见各自文件头）。
   useMessagesCacheSync(tabId, messages);
   useVisibleChatSession(data.sessionId);
-  // 视图重挂载时用**后端 live 快照**恢复「还在跑」的指示（见该 hook 的 docstring）。
-  // 卸载不再结束会话（见下），所以本地 `streaming` 归零后需要这份事实把它拉回来。
-  useLiveSessionActivity({ sessionId: data.sessionId, setStreaming });
 
   // 暂存/消费「会话 id 赋值之前到达」的事件（见该 hook 文档）。
   const { buffer: bufferPending, drain: drainPending, setApplier } = usePendingEventDrain();
@@ -150,6 +145,8 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   }, [resetConfigOptions, clearSelectedModel]);
   const {
     sessionIdRef,
+    ensureSession,
+    currentToken,
     discardSession,
     prepareExternalSession,
     bindSession,
@@ -166,7 +163,10 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     flushPendingEvents: drainPending,
   });
 
-  const unlistenRef = useRef<UnlistenFn | null>(null);
+  // 视图重挂载时用**后端 live 快照**恢复「还在跑」的指示（见该 hook 的 docstring）。
+  // 卸载不再结束会话（见下），所以本地 `streaming` 归零后需要这份事实把它拉回来。
+  useLiveSessionActivity({ sessionId: data.sessionId, sessionIdRef, setStreaming });
+
   const { models, selectModel } = useModelSelection({
     agentId: settled,
     sessionConfigOptions,
@@ -226,39 +226,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     setApplier(applyEvent);
   }, [applyEvent, setApplier]);
 
-  useEffect(() => {
-    let disposed = false;
-    void (async () => {
-      // 方案 B1（合帧）：Rust 侧 bridge 按 16ms 窗口聚合 emit 数组（一次事件
-      // = 一次 evaluateJavaScript，macOS 上 Tauri 事件送达即 eval），payload
-      // 可能为 SequencedEvent[]（合帧）或单条 SequencedEvent（错误/边界），
-      // 这里统一归一为数组顺序应用（reducer 按 seq 幂等，顺序即正确时序）。
-      const unlisten = await listen<SequencedEvent[] | SequencedEvent>(
-        AGENT_CHAT_EVENT,
-        (event) => {
-          const evs = Array.isArray(event.payload) ? event.payload : [event.payload];
-          for (const seqEv of evs) {
-            const sid = sessionIdRef.current;
-            if (sid) {
-              if (seqEv.session_id === sid) applyEvent(seqEv);
-            } else {
-              bufferPending(seqEv);
-            }
-          }
-        },
-      );
-      if (disposed) {
-        safeUnlisten(unlisten)();
-      } else {
-        unlistenRef.current = safeUnlisten(unlisten);
-      }
-    })();
-    return () => {
-      disposed = true;
-      unlistenRef.current?.();
-      unlistenRef.current = null;
-    };
-  }, [applyEvent]);
+  useAgentEventStream({ sessionIdRef, applyEvent, bufferPending });
 
   // Mock 演示模式的接线（置 streaming + 回放假事件序列）—— 与真实流共用 applyEvent reducer。
   useMockChatFeed({
@@ -411,7 +379,9 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     modelId: selectedModel?.id,
     toRequestSkills,
     sessionIdRef,
-    bindSession,
+    ensureSession,
+    currentToken,
+    isCurrent,
     discardSession,
     setMessages,
     setStreaming,
