@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "hook 身份上报契约（NEEKO_SESSION_ID / EnvHints / 模板锚点）与多实例坐标，本任务清洗与常量同源必须遵守"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "四条 chat 传输的协议事实与「执行地址是会话身份」；确定哪些 adapter 是每会话进程、哪些是共享进程"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "统一命令执行层（core::exec / common::executor）是子进程 spawn 的唯一出口，默认清洗落在这里"}
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "live sessions 注册表与归因/状态写入口，确认本任务不改变状态机与事件契约"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端编码规范与平台差异约束，确保命令构造与测试写法合规"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "后端测试规范（临时目录 / 进程 env 测试隔离等）"}

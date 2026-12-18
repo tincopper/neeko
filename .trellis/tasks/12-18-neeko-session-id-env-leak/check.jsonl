@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "检查 hook 上报契约与模板锚点测试仍一致，身份键未出现第二份字面量"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "检查各 chat adapter spawn env 处理正确：每会话进程绑定身份、共享 serve 不带单会话身份"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "检查执行层默认清洗覆盖全部 spawn 出口且不破坏显式 env 语义"}
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "检查未改变状态机 / 归因判据 / 事件名 / 持久化 schema"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查代码风格、平台差异处理、无红线违反"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "检查测试隔离、夹具路径、覆盖充分性"}

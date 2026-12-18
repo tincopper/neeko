@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 588
+- **Total Sessions**: 589
 - **Last Active**: 2026-12-18
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~606 | Active |
+| `journal-11.md` | ~642 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 589 | 2026-12-18 | 会话身份 env 默认清洗与边界授权 | - | `main` |
 | 588 | 2026-12-18 | External source navigation parent task archived | `cc0dc3bd` | `main` |
 | 587 | 2026-12-18 | External source navigation subtasks archived | `cc0dc3bd` | `main` |
 | 586 | 2026-12-17 | T6/T7/T8 性能实现审查修复与归档收尾 | - | `main` |

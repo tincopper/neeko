@@ -604,3 +604,39 @@ Parent task 12-17-external-source-navigation archived per user instruction (no n
 ### Status
 
 [OK] **Completed**
+
+
+## Session 589: 会话身份 env 默认清洗与边界授权
+<!-- trellis-session: v=2 fp=7f7dd7711668611f -->
+
+**Date**: 2026-12-18
+**Task**: 会话身份 env 默认清洗与边界授权
+**Branch**: `main`
+
+### Summary
+
+从第一性原理修复 Neeko 从自身终端启动时 NEEKO_SESSION_ID 等身份 env 泄漏：子进程默认剥除身份键，仅会话边界显式写入；chat 每会话进程绑定 NEEKO_SESSION_ID，opencode serve 共享进程不带身份。
+
+### Main Changes
+
+- 新增 common::identity_env 单一键表 + AMBIENT_KEYS；live_sessions::SESSION_ID_ENV / team identity env 改为 re-export
+- LocalExecutor spawn_with/spawn_detached 与 WslExecutor 先 env_remove 身份键；PTY local/WSL 同样先清洗，本地写入顺序调整为 extra_env → 最后写会话 id
+- chat adapter 新增 chat_process_env：剥掉用户 base env 里的身份键并以 NEEKO_SESSION_ID=ctx.session_id 结尾；pi_rpc/acp/deepseek 接入，opencode serve 保持无单会话身份
+- 补充 identity_env / chat_process_env / executor 继承清洗测试与 agent-hooks-domain 规范段落
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib identity_env / chat_process_env / common::executor / terminal:: / agent::chat::adapter / live_sessions::wiring::hooks 均通过
+- [OK] pnpm check:quick 通过（17 护栏 + rust clippy）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机确认：从带 NEEKO_SESSION_ID 的 Neeko 终端启动应用并在另一项目触发 agent-chat，确认启动终端行不再被改写；随后提交代码并归档任务
