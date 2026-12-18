@@ -123,7 +123,9 @@ Session summary was not supplied.
 
 ### Git Commits
 
-(No commits - planning session)
+| Hash | Message |
+|------|---------|
+| `2ac62eb0` | fix(agent-chat): serialize session acquisition and bind by generation CAS |
 
 ### Testing
 
@@ -640,3 +642,40 @@ Parent task 12-17-external-source-navigation archived per user instruction (no n
 ### Next Steps
 
 - 真机确认：从带 NEEKO_SESSION_ID 的 Neeko 终端启动应用并在另一项目触发 agent-chat，确认启动终端行不再被改写；随后提交代码并归档任务
+
+
+## Session 590: Agent Chat 静默预开与首条发送竞态修复（单飞获取 + 世代 CAS 绑定）
+<!-- trellis-session: v=2 fp=4fbc9c218c2e31ac -->
+
+**Date**: 2026-12-18
+**Task**: Agent Chat 静默预开与首条发送竞态修复（单飞获取 + 世代 CAS 绑定）
+**Branch**: `main`
+
+### Summary
+
+修复右侧栏 Agent Chat（侧边 dock）/选区 AI 自动发送与静默 agent_chat_open 并发造成双后端会话、绑定漂移（后台在跑但界面无运行/回复、队列永挂）
+
+### Main Changes
+
+- 新增 useSessionAcquisition：会话身份唯一所有者，ensureSession 单飞 + SessionToken 世代 CAS 提交 + 过期结果 cancel 回收
+- useAgentSessionLifecycle 改为编排层（agent 变化 effect / 恢复目标抑制 / 静默预开包装），bindSession 改为 token 必填
+- 队列发送抽 queueDispatch：await ensureSession → 带 sessionId 续聊，失败统一 fail+pause+系统消息+清 busy/streaming
+- useLiveSessionActivity 加绑定守卫且只正向恢复（running/awaiting→true，failed/stopped→false，ready/unverified no-op）
+- useAgentChat 事件订阅抽 useAgentEventStream（守 484 行基线），接线新会话获取参数
+- 更新/新增回归测试：useSessionAcquisition、lifecycle 单飞与迟到覆盖、coordinator 等待与失败、live 正向恢复、AgentChatTabView pendingPrompt 并发回归、静态接线护栏
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 19/19 护栏通过（含 eslint + tsc + 改动文件单测）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户真机验证右侧栏 Agent Chat（侧边）与选区 AI 自动发送只建一条会话并正常显示运行/回复
