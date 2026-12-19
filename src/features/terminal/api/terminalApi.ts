@@ -86,6 +86,21 @@ export function detachTerminalSession(sessionId: string, detached: boolean): Pro
   return invoke<boolean>('detach_terminal_session', { sessionId, detached });
 }
 
+/**
+ * 让会话里的 TUI 整屏重绘（接回既有会话 / 重建模拟器之后调）。
+ *
+ * 后端做 SIGWINCH 双跳：先把 PTY 置为 `(cols, rows)`（第一跳同步生效），再改到多一行、
+ * 再改回 —— 内核只在尺寸真的变化时才投递 SIGWINCH，所以同尺寸 resize 逼不出重绘。
+ * 后两跳在后台完成，命令立即返回；期间同尺寸的显式 resize 会被后端吸收（不打断序列）。
+ */
+export function repaintTerminalSession(
+  sessionId: string,
+  cols: number,
+  rows: number,
+): Promise<void> {
+  return invoke<void>('repaint_terminal_session', { sessionId, cols, rows });
+}
+
 export function closeTerminalSession(sessionId: string): Promise<void> {
   return invoke<void>('close_terminal_session', { sessionId });
 }
@@ -113,13 +128,22 @@ export function drainTerminalWait(sessionId: string, timeoutMs: number): Promise
 
 /**
  * 多路复用 long-poll drain（T8）：一次 IPC 等待多个会话的积压输出/关闭/超时。
+ *
+ * `backgroundIds` 是其中的**隐藏**会话（`backgroundIds ⊆ sessionIds`，tab 开着但没显示）。
+ * 隐藏会话的输出同样一个字节都不能丢 —— xterm 的屏幕是对完整字节流的 fold，agent TUI 只做
+ * 差量重绘。可见性只调时延：后端对隐藏会话按时延预算批量放行，而不是来一帧返回一次。
  * 返回二进制帧：`[u32 id_len][id utf8][u32 data_len|0xFFFFFFFF][data]`（小端）。
  */
 export function drainTerminalWaitMulti(
   sessionIds: string[],
+  backgroundIds: string[],
   timeoutMs: number,
 ): Promise<ArrayBuffer> {
-  return invoke<ArrayBuffer>('terminal_drain_wait_multi', { sessionIds, timeoutMs });
+  return invoke<ArrayBuffer>('terminal_drain_wait_multi', {
+    sessionIds,
+    backgroundIds,
+    timeoutMs,
+  });
 }
 
 /** 唤醒挂起的多路复用 long-poll，让循环以最新请求集合立即重启。 */

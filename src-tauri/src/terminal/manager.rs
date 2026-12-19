@@ -109,6 +109,17 @@ impl TerminalManager {
         crate::common::terminal::drain::get_drain(&self.drains, session_id)
     }
 
+    /// 仅测试：不建 PTY 直接登记一个 drain —— 路由层多路等待的映射用例需要「有 drain 的会话」。
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn register_drain_for_test(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<crate::common::terminal::drain::SessionDrain>> {
+        crate::common::terminal::drain::insert_drain(&self.drains, session_id);
+        self.drain_handle(session_id)
+    }
+
     /// 切换该会话的分离态（后台运行 / 接回界面）。
     pub(crate) fn set_drain_detached(&self, session_id: &str, detached: bool) -> bool {
         crate::common::terminal::drain::set_drain_detached(&self.drains, session_id, detached)

@@ -1,7 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DrainSchedulerDeps } from '@/shared/utils/drainLoop';
 import { MAX_IN_FLIGHT_WRITES } from '@/shared/utils/drainLoop';
+
+import {
+  DRAIN_RETRY_MIN_MS,
+  __eligibleTerminalDrainIdsForTest,
+  __resetTerminalDrainMultiplexForTest,
+  registerTerminalDrainConsumer,
+} from '../terminalDrainMultiplex';
 
 const api = vi.hoisted(() => ({
   drainTerminalWaitMulti: vi.fn(),
@@ -13,14 +20,10 @@ vi.mock('../terminalApi', () => ({
   wakeTerminalDrainMultiplex: api.wakeTerminalDrainMultiplex,
 }));
 
-import {
-  __eligibleTerminalDrainIdsForTest,
-  __resetTerminalDrainMultiplexForTest,
-  registerTerminalDrainConsumer,
-} from '../terminalDrainMultiplex';
-
 interface PendingWait {
   ids: string[];
+  /** 请求里带后台（隐藏）标记的会话，顺序同后端收到的 `backgroundIds`。 */
+  backgroundIds: string[];
   resolve: (buf: ArrayBuffer) => void;
 }
 
@@ -28,9 +31,9 @@ let waits: PendingWait[] = [];
 
 function setupWaits(): void {
   api.drainTerminalWaitMulti.mockImplementation(
-    (ids: string[]) =>
+    (ids: string[], backgroundIds: string[]) =>
       new Promise<ArrayBuffer>((resolve) => {
-        waits.push({ ids: [...ids], resolve });
+        waits.push({ ids: [...ids], backgroundIds: [...backgroundIds], resolve });
       }),
   );
   api.wakeTerminalDrainMultiplex.mockResolvedValue(undefined);
@@ -78,12 +81,20 @@ function textOf(buffer: ArrayBuffer): string {
   return new TextDecoder().decode(new Uint8Array(buffer));
 }
 
+function bytes(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
 beforeEach(() => {
   __resetTerminalDrainMultiplexForTest();
   waits = [];
   api.drainTerminalWaitMulti.mockReset();
   api.wakeTerminalDrainMultiplex.mockReset();
   setupWaits();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('terminalDrainMultiplex（T8 N 会话 → 1 条 long-poll）', () => {
@@ -94,6 +105,7 @@ describe('terminalDrainMultiplex（T8 N 会话 → 1 条 long-poll）', () => {
     await flush();
     expect(waits).toHaveLength(1);
     expect(waits[0]?.ids).toEqual(['s1']);
+    expect(waits[0]?.backgroundIds).toEqual([]);
 
     const h2 = registerTerminalDrainConsumer('s2', deps('s2', w2));
     await flush();
@@ -106,8 +118,8 @@ describe('terminalDrainMultiplex（T8 N 会话 → 1 条 long-poll）', () => {
 
     waits[1]?.resolve(
       encodeFrames([
-        { id: 's1', data: new TextEncoder().encode('aa') },
-        { id: 's2', data: new TextEncoder().encode('bb') },
+        { id: 's1', data: bytes('aa') },
+        { id: 's2', data: bytes('bb') },
       ]),
     );
     await flush();
@@ -119,27 +131,6 @@ describe('terminalDrainMultiplex（T8 N 会话 → 1 条 long-poll）', () => {
     expect(waits).toHaveLength(3);
     h1.dispose();
     h2.dispose();
-  });
-
-  it('pause 的会话不进入下一轮请求；resume 后立即重启挂起', async () => {
-    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
-    await flush();
-    expect(waits).toHaveLength(1);
-    waits[0]?.resolve(new ArrayBuffer(0));
-    await flush();
-    expect(waits).toHaveLength(2);
-
-    h1.pause();
-    waits[1]?.resolve(new ArrayBuffer(0));
-    await flush();
-    // 无 eligible 会话 → 循环退出，不再发起请求
-    expect(waits).toHaveLength(2);
-
-    h1.resume();
-    await flush();
-    expect(waits).toHaveLength(3);
-    expect(waits[2]?.ids).toEqual(['s1']);
-    h1.dispose();
   });
 
   it('closed 帧标记关闭并从后续请求剔除（其余会话继续）', async () => {
@@ -210,36 +201,6 @@ describe('terminalDrainMultiplex（T8 N 会话 → 1 条 long-poll）', () => {
     h1.dispose();
   });
 
-  it('pause 后集合变化 → wake，下一轮请求剔除该会话；resume 再 wake 纳入', async () => {
-    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
-    const h2 = registerTerminalDrainConsumer('s2', deps('s2', vi.fn()));
-    await flush();
-    waits[0]?.resolve(new ArrayBuffer(0));
-    await flush();
-    expect(waits).toHaveLength(2);
-    expect(waits[1]?.ids.slice().sort()).toEqual(['s1', 's2']);
-    api.wakeTerminalDrainMultiplex.mockClear();
-
-    h1.pause();
-    await flush();
-    expect(api.wakeTerminalDrainMultiplex).toHaveBeenCalledTimes(1);
-    waits[1]?.resolve(new ArrayBuffer(0));
-    await flush();
-    expect(waits).toHaveLength(3);
-    expect(waits[2]?.ids).toEqual(['s2']);
-
-    api.wakeTerminalDrainMultiplex.mockClear();
-    h1.resume();
-    await flush();
-    expect(api.wakeTerminalDrainMultiplex).toHaveBeenCalledTimes(1);
-    waits[2]?.resolve(new ArrayBuffer(0));
-    await flush();
-    expect(waits).toHaveLength(4);
-    expect(waits[3]?.ids.slice().sort()).toEqual(['s1', 's2']);
-    h1.dispose();
-    h2.dispose();
-  });
-
   it('背压剔除的会话在 digest 解除后经 wake 重入请求集', async () => {
     const pending = { value: MAX_IN_FLIGHT_WRITES };
     const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn(), pending));
@@ -259,5 +220,155 @@ describe('terminalDrainMultiplex（T8 N 会话 → 1 条 long-poll）', () => {
     expect(waits[1]?.ids.slice().sort()).toEqual(['s1', 's2']);
     h1.dispose();
     h2.dispose();
+  });
+});
+
+describe('可见性只调时延：hide / show 不把会话踢出请求集合', () => {
+  it('hide：会话仍在请求集合、带后台标记，隐藏期间的数据照常分发（无损）', async () => {
+    const w1 = vi.fn();
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', w1));
+    await flush();
+    expect(waits).toHaveLength(1);
+    expect(waits[0]?.backgroundIds).toEqual([]);
+    api.wakeTerminalDrainMultiplex.mockClear();
+
+    h1.hide();
+    await flush();
+    // 会话集合没变、标记变了：仍要让后端以新请求重启
+    expect(api.wakeTerminalDrainMultiplex).toHaveBeenCalledTimes(1);
+    waits[0]?.resolve(new ArrayBuffer(0));
+    await flush();
+    expect(waits).toHaveLength(2);
+    expect(waits[1]?.ids).toEqual(['s1']);
+    expect(waits[1]?.backgroundIds).toEqual(['s1']);
+    expect(__eligibleTerminalDrainIdsForTest()).toEqual(['s1']);
+
+    waits[1]?.resolve(encodeFrames([{ id: 's1', data: bytes('hidden output') }]));
+    await flush();
+    expect(w1).toHaveBeenCalledTimes(1);
+    expect(textOf(w1.mock.calls[0]![0] as ArrayBuffer)).toBe('hidden output');
+    // 后续请求继续带着后台标记（不是写完一次就断）
+    expect(waits).toHaveLength(3);
+    expect(waits[2]?.backgroundIds).toEqual(['s1']);
+    h1.dispose();
+  });
+
+  it('show：清除后台标记并 wake，积压由后端立即放行', async () => {
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
+    await flush();
+    h1.hide();
+    await flush();
+    waits[0]?.resolve(new ArrayBuffer(0));
+    await flush();
+    expect(waits[1]?.backgroundIds).toEqual(['s1']);
+    api.wakeTerminalDrainMultiplex.mockClear();
+
+    h1.show();
+    await flush();
+    expect(api.wakeTerminalDrainMultiplex).toHaveBeenCalledTimes(1);
+    waits[1]?.resolve(new ArrayBuffer(0));
+    await flush();
+    expect(waits).toHaveLength(3);
+    expect(waits[2]?.ids).toEqual(['s1']);
+    expect(waits[2]?.backgroundIds).toEqual([]);
+    h1.dispose();
+  });
+
+  it('hide / show 幂等：可见性未变不发 wake', async () => {
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
+    await flush();
+    api.wakeTerminalDrainMultiplex.mockClear();
+
+    h1.show(); // 本来就可见
+    await flush();
+    expect(api.wakeTerminalDrainMultiplex).not.toHaveBeenCalled();
+
+    h1.hide();
+    await flush();
+    expect(api.wakeTerminalDrainMultiplex).toHaveBeenCalledTimes(1);
+    waits[0]?.resolve(new ArrayBuffer(0));
+    await flush();
+
+    api.wakeTerminalDrainMultiplex.mockClear();
+    h1.hide(); // 已经隐藏
+    await flush();
+    expect(api.wakeTerminalDrainMultiplex).not.toHaveBeenCalled();
+    expect(waits).toHaveLength(2);
+    h1.dispose();
+  });
+
+  it('多个会话：只有隐藏的带后台标记，可见的保持即时', async () => {
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
+    const h2 = registerTerminalDrainConsumer('s2', deps('s2', vi.fn()));
+    await flush();
+    h1.hide();
+    await flush();
+    waits[0]?.resolve(new ArrayBuffer(0));
+    await flush();
+    expect(waits[1]?.ids.slice().sort()).toEqual(['s1', 's2']);
+    expect(waits[1]?.backgroundIds).toEqual(['s1']);
+    h1.dispose();
+    h2.dispose();
+  });
+
+  it('隐藏会话 dispose 后不再出现在请求集合里', async () => {
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
+    await flush();
+    h1.hide();
+    await flush();
+    h1.dispose();
+    waits[0]?.resolve(new ArrayBuffer(0));
+    await flush();
+    // 无可消费会话 → 循环退出
+    expect(waits).toHaveLength(1);
+    expect(__eligibleTerminalDrainIdsForTest()).toEqual([]);
+  });
+});
+
+describe('全局循环的韧性（全部终端的唯一消费通道）', () => {
+  it('拉取失败后退避重试并恢复消费，而不是停摆到下一次无关唤醒', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const w1 = vi.fn();
+    // 注册那一刻就会同步发出第一次拉取 —— 失败桩必须先就位
+    api.drainTerminalWaitMulti
+      .mockRejectedValueOnce(new Error('ipc down'))
+      .mockRejectedValueOnce(new Error('ipc still down'));
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', w1));
+    await flush();
+    expect(api.drainTerminalWaitMulti).toHaveBeenCalledTimes(1);
+
+    // 首次退避：起点之前不重试
+    await vi.advanceTimersByTimeAsync(DRAIN_RETRY_MIN_MS - 1);
+    expect(api.drainTerminalWaitMulti).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(api.drainTerminalWaitMulti).toHaveBeenCalledTimes(2);
+
+    // 第二次失败：退避翻倍（2 × 起点之前不重试）
+    await vi.advanceTimersByTimeAsync(DRAIN_RETRY_MIN_MS);
+    expect(api.drainTerminalWaitMulti).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(DRAIN_RETRY_MIN_MS);
+    await flush();
+    expect(api.drainTerminalWaitMulti).toHaveBeenCalledTimes(3);
+
+    // 第三次成功（setupWaits 的挂起桩）→ 恢复正常消费：数据照常分发
+    expect(waits).toHaveLength(1);
+    expect(waits[0]?.ids).toEqual(['s1']);
+    waits[0]?.resolve(encodeFrames([{ id: 's1', data: bytes('recovered') }]));
+    await flush();
+    expect(w1).toHaveBeenCalledTimes(1);
+    expect(textOf(w1.mock.calls[0]![0] as ArrayBuffer)).toBe('recovered');
+    h1.dispose();
+  });
+
+  it('退避等待期间会话全部注销：不再发起请求', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    api.drainTerminalWaitMulti.mockRejectedValueOnce(new Error('ipc down'));
+    const h1 = registerTerminalDrainConsumer('s1', deps('s1', vi.fn()));
+    await flush();
+    h1.dispose();
+    await vi.advanceTimersByTimeAsync(DRAIN_RETRY_MIN_MS * 2);
+    expect(api.drainTerminalWaitMulti).toHaveBeenCalledTimes(1);
+    expect(waits).toHaveLength(0);
   });
 });

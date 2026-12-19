@@ -11,9 +11,10 @@
 //! `(环境, 已解析运行根 cwd)` 快照，本模块只做"往哪个后端发"。
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::common::terminal::repaint::{self, RepaintKnocks};
 use crate::common::terminal::types::TerminalSession;
 use crate::core::project::ProjectEnvironment;
 use crate::live_sessions::lifecycle::close_and_notify;
@@ -54,6 +55,8 @@ pub struct TerminalRouter {
     live_sessions: Option<std::sync::Arc<Registry>>,
     /// 纯 shell 终端历史日志的单一所有者，由组合根注入。三端共用一份 `prepare` 结果。
     history: Option<crate::common::terminal::history::SharedHistoryStore>,
+    /// 进行中的接回重绘 knock（见 [`crate::common::terminal::repaint`]）。
+    knocks: RepaintKnocks,
 }
 
 impl Default for TerminalRouter {
@@ -72,6 +75,7 @@ impl TerminalRouter {
             owners: Mutex::new(HashMap::new()),
             live_sessions: None,
             history: None,
+            knocks: RepaintKnocks::new(),
         }
     }
 
@@ -93,11 +97,8 @@ impl TerminalRouter {
     #[must_use]
     pub fn with_live_sessions(live_sessions: std::sync::Arc<Registry>) -> Self {
         Self {
-            local: TerminalManager::new(),
-            remote: RemoteTerminalManager::new(),
-            owners: Mutex::new(HashMap::new()),
             live_sessions: Some(live_sessions),
-            history: None,
+            ..Self::new()
         }
     }
 
@@ -262,7 +263,20 @@ impl TerminalRouter {
     }
 
     /// Resize a terminal session, dispatching to the correct backend.
+    ///
+    /// 进行中的接回重绘 knock 期间，**同尺寸**的显式 resize 被吸收（见 [`RepaintKnocks`]）：
+    /// 接回后前端必然再发一次同尺寸的 fit 同步，放它过去会把 knock 的两次 SIGWINCH 挤成一次。
     pub fn resize_session(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), AppError> {
+        self.knocks
+            .resize_explicit(session_id, (cols, rows), |size| {
+                self.apply_size(session_id, size)
+            })
+            .unwrap_or(Ok(()))
+    }
+
+    /// 把网格尺寸下发到会话所属后端。
+    fn apply_size(&self, session_id: &str, size: (u16, u16)) -> Result<(), AppError> {
+        let (cols, rows) = size;
         match self.owner_of(session_id) {
             Some(SessionOwner::Pty) => self
                 .local
@@ -324,23 +338,30 @@ impl TerminalRouter {
     }
 
     /// 多路复用 long-poll（T8）：一次 IPC 等待多个会话的任一输出/关闭/超时。
+    ///
+    /// `background_ids` 是其中的**隐藏**会话（`⊆ session_ids`，tab 开着但未显示）：它们的输出
+    /// 同样一个字节不丢，只是由 [`crate::common::terminal::drain::wait_drain_multi`] 按时延
+    /// 预算批量放行。标记随请求走而不是存成后端状态 —— 请求集合是唯一事实源。
+    ///
     /// 返回二进制帧（`[id_len][id][data_len|MAX][data]`，见 `drain::encode_multi_drain_frames`）。
     pub async fn drain_wait_multi(
         &self,
         session_ids: &[String],
+        background_ids: &[String],
         timeout_ms: u64,
     ) -> Result<tauri::ipc::Response, AppError> {
         let timeout = clamp_drain_timeout(timeout_ms);
-        let mut active = Vec::new();
+        let mut active = Vec::with_capacity(session_ids.len());
         let mut initially_closed = Vec::new();
         for id in session_ids {
+            let hidden = background_ids.contains(id);
             let handle = match self.owner_of(id) {
                 Some(SessionOwner::Pty) => self.local.drain_handle(id),
                 Some(SessionOwner::Ssh) => self.remote.drain_handle(id),
                 None => None,
             };
             match handle {
-                Some(drain) => active.push((id.clone(), drain)),
+                Some(drain) => active.push((id.clone(), drain, hidden)),
                 None => initially_closed.push(id.clone()),
             }
         }
@@ -360,6 +381,58 @@ impl TerminalRouter {
         Ok(tauri::ipc::Response::new(
             crate::common::terminal::drain::encode_multi_drain_frames(&result),
         ))
+    }
+
+    /// 接回既有会话时逼 TUI 整屏重绘：`真实尺寸 → 多一行 → 真实尺寸`（SIGWINCH 双跳，
+    /// 为什么必须双跳见 [`crate::common::terminal::repaint`]）。Local / WSL / SSH 同一条序列。
+    ///
+    /// 第一跳同步下发 —— 会话已结束在这里就报给调用方。后两跳交给后台任务，每一步连同
+    /// 「是否仍该发」的裁决一起进阻塞池：裁决与 PTY ioctl 必须在同一个临界区，而 ioctl 属于
+    /// portable-pty 的阻塞面（红线 3），不在 tokio worker 上直接做。
+    pub fn repaint_session(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), AppError> {
+        let target = (cols, rows);
+        let Some(owner) = self.owner_of(session_id) else {
+            return Err(unknown_session(session_id));
+        };
+        let guard = Arc::new(self.knocks.begin(session_id, target));
+        let started = self
+            .knocks
+            .step(&guard, target, |size| self.apply_size(session_id, size));
+        if let Some(Err(err)) = started {
+            return Err(err);
+        }
+
+        let knocks = self.knocks.clone();
+        let local = self.local.clone();
+        let remote = self.remote.clone();
+        let id = session_id.to_string();
+        crate::common::runtime::AppRuntime::try_current_or_tauri().spawn(async move {
+            repaint::run_repaint_knock(target, |size| {
+                let knocks = knocks.clone();
+                let guard = Arc::clone(&guard);
+                let id = id.clone();
+                let (local, remote) = (local.clone(), remote.clone());
+                async move {
+                    crate::common::runtime::run_blocking(move || {
+                        knocks.step(&guard, size, |(cols, rows)| match owner {
+                            SessionOwner::Pty => local.resize_session(&id, cols, rows),
+                            SessionOwner::Ssh => remote.resize_session(&id, cols, rows),
+                        })
+                    })
+                    .await
+                    .map(|outcome| outcome.unwrap_or(Ok(())))
+                    .and_then(|result| result.map_err(AppError::from))
+                }
+            })
+            .await;
+        });
+        Ok(())
+    }
+
+    /// 仅测试观测：该会话进行中的 knock 目标尺寸。
+    #[cfg(test)]
+    fn knock_target_for_test(&self, session_id: &str) -> Option<(u16, u16)> {
+        self.knocks.target_for_test(session_id)
     }
 
     /// Close a terminal session, dispatching to the correct backend.
@@ -571,6 +644,80 @@ mod tests {
         assert_eq!(clamp_drain_timeout(u64::MAX), DRAIN_WAIT_MAX);
     }
 
+    /// 解码多路帧的会话 id 序列（`[u32 id_len][id][u32 data_len][data]`，小端）。
+    fn frame_ids(bytes: &[u8]) -> Vec<String> {
+        let read_u32 = |off: &mut usize| -> u32 {
+            let v = u32::from_le_bytes(bytes[*off..*off + 4].try_into().expect("u32 header"));
+            *off += 4;
+            v
+        };
+        let mut off = 0;
+        let mut ids = Vec::new();
+        while off + 4 <= bytes.len() {
+            let id_len = read_u32(&mut off) as usize;
+            ids.push(String::from_utf8_lossy(&bytes[off..off + id_len]).into_owned());
+            off += id_len;
+            let data_len = read_u32(&mut off);
+            off += if data_len == u32::MAX {
+                0
+            } else {
+                data_len as usize
+            };
+        }
+        ids
+    }
+
+    /// 后台标记随请求走到多路等待：被点名的隐藏会话在预算内被 hold（数据原样留在缓冲里），
+    /// 未点名的会话照常立即返回。
+    #[tokio::test(start_paused = true)]
+    async fn drain_wait_multi_holds_only_the_sessions_marked_background() {
+        use crate::common::terminal::drain::BACKGROUND_FLUSH_DELAY;
+        use tauri::ipc::{InvokeResponseBody, IpcResponse};
+
+        let router = TerminalRouter::new();
+        router.register_owner_for_test("visible");
+        router.register_owner_for_test("hidden");
+        let visible = router
+            .local()
+            .register_drain_for_test("visible")
+            .expect("visible drain");
+        let hidden = router
+            .local()
+            .register_drain_for_test("hidden")
+            .expect("hidden drain");
+        hidden.push(b"held", || {});
+        tokio::time::sleep(BACKGROUND_FLUSH_DELAY / 10).await;
+        visible.push(b"now", || {});
+
+        let ids = vec!["visible".to_string(), "hidden".to_string()];
+        let background = vec!["hidden".to_string()];
+        // 空返回就重新请求（前端循环的语义；并行的其它用例会触发全局 wake 造成空返回）
+        let bytes = loop {
+            let response = router
+                .drain_wait_multi(&ids, &background, 5_000)
+                .await
+                .expect("multiplex wait succeeds");
+            let InvokeResponseBody::Raw(bytes) = response.body().expect("ipc body") else {
+                panic!("terminal drain must answer with binary frames");
+            };
+            if !bytes.is_empty() {
+                break bytes;
+            }
+        };
+        assert_eq!(frame_ids(&bytes), vec!["visible".to_string()]);
+
+        // 隐藏数据既没被带走也没丢：原样留在缓冲里
+        let InvokeResponseBody::Raw(held) = router
+            .drain("hidden")
+            .expect("hidden drain still registered")
+            .body()
+            .expect("ipc body")
+        else {
+            panic!("terminal drain must answer with raw bytes");
+        };
+        assert_eq!(held, b"held".to_vec());
+    }
+
     /// 路由表未命中：三个返回 `Result` 的操作都必须是 `NotFound`（不进任何后端），
     /// `close_session` 只告警不 panic。
     #[tokio::test]
@@ -596,6 +743,44 @@ mod tests {
 
         // 未知会话关闭：不得 panic，且如实回答「不是我处理的」（不是错误路径）。
         assert!(!router.close_session(id, None), "未登记会话不属于本路由");
+    }
+
+    /// 接回重绘 knock：未登记会话 `NotFound`，不进任何后端。
+    #[test]
+    fn repaint_of_an_unknown_session_is_not_found() {
+        let router = TerminalRouter::new();
+        let err = router
+            .repaint_session("no-such-session", 80, 24)
+            .expect_err("repaint");
+        assert!(
+            matches!(err, AppError::NotFound(_)),
+            "未登记会话必须 NotFound，实为 {err:?}"
+        );
+        assert_eq!(router.knock_target_for_test("no-such-session"), None);
+    }
+
+    /// knock 进行中：同尺寸的显式 resize 不打断它（序列末尾本来就落在那个尺寸上）；
+    /// 真改尺寸（用户拖窗口）则让位 —— 那本身已经带了一次 SIGWINCH。
+    #[test]
+    fn a_knock_absorbs_same_size_resizes_and_yields_to_real_ones() {
+        let router = TerminalRouter::new();
+        router.register_owner_for_test("s");
+        router.repaint_session("s", 80, 24).expect("knock starts");
+
+        assert_eq!(router.knock_target_for_test("s"), Some((80, 24)));
+        router.resize_session("s", 80, 24).expect("absorbed");
+        assert_eq!(
+            router.knock_target_for_test("s"),
+            Some((80, 24)),
+            "同尺寸不得打断 knock"
+        );
+
+        router.resize_session("s", 100, 30).expect("applied");
+        assert_eq!(
+            router.knock_target_for_test("s"),
+            None,
+            "真改尺寸取消 knock"
+        );
     }
 
     /// 「这个 id 背后有没有 PTY」—— 删除会话时据此决定要不要先结束进程。

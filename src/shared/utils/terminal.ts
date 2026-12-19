@@ -3,7 +3,13 @@ import type { Terminal, ITheme, ITerminalOptions } from '@xterm/xterm';
 import { reportFrontendError } from './errorReporting';
 import { isDarkTheme } from './theme';
 import { buildMonoStack, resolveTerminalLineHeight, TERMINAL_FONT_WEIGHT } from './typography';
-import { planWebglRecovery, shouldHealWebgl, type WebglRecoveryState } from './webglRecovery';
+import {
+  createWarmSet,
+  planWebglRecovery,
+  shouldHealWebgl,
+  WEBGL_WARM_CAPACITY,
+  type WebglRecoveryState,
+} from './webglRecovery';
 
 /** xterm scrollback 行数预算：控制 WebContent 常驻 DOM/内存上限（原 10000）。 */
 export const TERMINAL_SCROLLBACK = 5000;
@@ -128,6 +134,10 @@ export function isTerminalDisposed(term: Terminal): boolean {
 }
 
 export function safeDisposeTerminal(term: Terminal): void {
+  // 暖集是强引用：不摘除的话，已销毁的终端会一直占着一个暖集名额（它的 GL 配额也回不来）。
+  // GL 也在这里显式释放 —— addon.dispose 只移除画布，驱动侧上下文要等 GC 才归还配额。
+  warmSet.remove(term);
+  disposeRegistration(term);
   try {
     term.dispose();
   } catch {
@@ -264,9 +274,23 @@ interface RendererMeta {
    * 共用戳会被节流吞掉 → 首帧锁死的 fallback 字形补不回来）。
    */
   fontHealAt: number;
+  /**
+   * 视图当前不可见（tab 切走）。隐藏期间 GL 留在暖集里；此时发生的上下文丢失按「挂起」
+   * 处理而不是消耗恢复预算去重建（见 createContextLossHandler）。
+   */
+  hidden: boolean;
 }
 
 const rendererMeta = new WeakMap<object, RendererMeta>();
+
+/**
+ * WebGL 暖集（LRU，容量 [`WEBGL_WARM_CAPACITY`]）：最近隐藏的几个终端不销毁 GL，切回来
+ * 只清一次图集。隐藏期间不绘制由 xterm 的 IntersectionObserver 门负责（元素不在文档里），
+ * 留着的只是一个空闲上下文的显存。
+ *
+ * 只有**带活 GL** 的终端才在里面：canvas 计划 / 已降级 / 已挂起的不占名额。
+ */
+const warmSet = createWarmSet<Terminal>(WEBGL_WARM_CAPACITY);
 
 function getOrCreateMeta(term: Terminal): RendererMeta {
   let meta = rendererMeta.get(term);
@@ -278,6 +302,7 @@ function getOrCreateMeta(term: Terminal): RendererMeta {
       canvasFallback: false,
       lastHealAt: 0,
       fontHealAt: 0,
+      hidden: false,
     };
     rendererMeta.set(term, meta);
   }
@@ -320,6 +345,9 @@ function mountWebglAddon(
   );
   term.loadAddon(addon as unknown as Parameters<Terminal['loadAddon']>[0]);
   webglAddons.set(term, { addon, unsubscribe });
+  // 注册落定时它已经是隐藏态（渲染器装载晚于切走、或隐藏期间重建了模拟器）⇒ 直接进暖集，
+  // 否则这个上下文会被当成「可见的」而不受暖集容量约束。
+  if (rendererMeta.get(term)?.hidden) enterWarmSet(term);
   // P0-B 兜底：addon 已装载、但打包字体可能尚未就绪（P0-A gate 未覆盖的
   // 路径，如启动窗口已创建的终端）→ 注册字体就绪后的补 heal。
   registerFontsReadyHeal(term);
@@ -434,13 +462,15 @@ function clearAtlasAndRefresh(term: Terminal, addon: WebglAddonLike): boolean {
  * 不推进时间戳 → 下个 attach 重试。
  *
  * 节流（30s 窗口）：高频 tab 切换的重复 clear 无实质收益；只约束「图集失效」，
- * 不约束 resumeWebglRenderer（重建渲染器，语义不同）。
+ * 不约束 resumeWebglRenderer（重建渲染器，语义不同）。`force` 跳过节流 —— 给「GL 是旧的、
+ * 但 DOM 刚移动过」的路径用（[ `showWebglRenderer` ] 从暖集切回）：那里没有「每次切回都是
+ * 新图集」这层保护。
  */
-export function healWebglRenderer(term: Terminal): void {
+export function healWebglRenderer(term: Terminal, options: { force?: boolean } = {}): void {
   const addon = webglAddons.get(term)?.addon;
   if (!addon?.clearTextureAtlas) return;
   const meta = getOrCreateMeta(term);
-  if (!shouldHealWebgl(meta.lastHealAt, Date.now())) return;
+  if (!options.force && !shouldHealWebgl(meta.lastHealAt, Date.now())) return;
   // 成功自愈才推进节流时间戳；失败 → 下个 attach 重试
   if (clearAtlasAndRefresh(term, addon)) meta.lastHealAt = Date.now();
 }
@@ -507,18 +537,62 @@ function disposeRegistration(term: Terminal): WebglAddonLike | null {
 }
 
 /**
- * 终端 WebGL 上下文挂起（tab 切走 / 组件卸载 → TerminalViewBase cleanup）：
- * 释放 GPU 上下文配额（Chromium/WKWebView 上限约 8~16，多 tab 累积正是
- * context-loss 的系统性源头 —— suspend 是「防」而非「治」）。注销链路经
- * disposeRegistration 统一收口（退订 + 放配额 + dispose）；终端缓冲数据
- * 完好，下次可见经 resumeWebglRenderer 重建。
+ * 终端 WebGL 上下文挂起：立即销毁 GL、释放配额（Chromium/WKWebView 上限约 8~16，多 tab
+ * 累积正是 context-loss 的系统性源头）。注销链路经 disposeRegistration 统一收口
+ * （退订 + 放配额 + dispose）；终端缓冲数据完好，下次可见经 resumeWebglRenderer 重建。
+ *
+ * tab 切走**不再**直接走这里（走 [ `hideWebglRenderer` ] 进暖集）；这里是暖集容量满时的
+ * 逐出，以及隐藏期间上下文丢失后的收尾。
  *
  * 幂等安全：Canvas 计划终端 / 已 degrade 终端无 addon 注册项 → no-op。
  */
 export function suspendWebglRenderer(term: Terminal): void {
+  // 挂起 = 离开暖集（没有 GL 可暖了）。
+  warmSet.remove(term);
   if (!disposeRegistration(term)) return;
   const meta = rendererMeta.get(term);
   if (meta) meta.suspended = true;
+}
+
+/** 进暖集；容量已满则挂起最久未隐藏的那个，把配额让出来。 */
+function enterWarmSet(term: Terminal): void {
+  for (const evicted of warmSet.touch(term)) suspendWebglRenderer(evicted);
+}
+
+/**
+ * 终端转入隐藏（tab 切走 → TerminalViewBase cleanup）。GL **不立即销毁**，进暖集 ——
+ * 切回来只是把元素放回文档，上下文、shader、图集都还在，省掉一次完整的上下文重建。
+ * 容量由 [`WEBGL_WARM_CAPACITY`] 封顶，超出的最久未隐藏者在这里被挂起（同 suspend）。
+ *
+ * 还没有 GL 可留时只记下「隐藏」这个事实：canvas 计划 / 已降级 / 已挂起的终端无事可做；
+ * 渲染器仍在装载的（隐藏期间重建模拟器）会在注册落定时由 mountWebglAddon 补进暖集。
+ */
+export function hideWebglRenderer(term: Terminal): void {
+  getOrCreateMeta(term).hidden = true;
+  if (!webglAddons.has(term)) return;
+  enterWarmSet(term);
+}
+
+/**
+ * 终端重新可见（tab 切回 → attach）。
+ *
+ * - 在暖集里：GL 还在，不重建；但**强制**清一次图集并整屏重绘 —— 元素刚被移回文档，
+ *   这正是 attach-heal 要防的「DOM 移动后纹理失同步」，且暖集路径上没有「每次切回都是
+ *   新图集」这层保护，所以不受 30s 节流。
+ * - 不在暖集里（被逐出 / 隐藏中丢了上下文 / 从未暖过）：走 resume 重建。
+ *
+ * canvas 计划 / 未装载渲染器的终端：no-op。
+ */
+export function showWebglRenderer(term: Terminal): void {
+  const meta = rendererMeta.get(term);
+  if (!meta) return;
+  meta.hidden = false;
+  if (warmSet.remove(term)) {
+    healWebglRenderer(term, { force: true });
+    return;
+  }
+  void resumeWebglRenderer(term);
+  healWebglRenderer(term);
 }
 
 /**
@@ -607,6 +681,12 @@ async function reloadWebglAddon(
 function createContextLossHandler(): WebglRecoveryHandler {
   return async (t) => {
     const meta = getOrCreateMeta(t);
+    if (meta.hidden) {
+      // 隐藏期间的丢失多半是配额逐出（WebKit 优先挑不可见的画布）：不算恢复预算，也不在
+      // 没人看的时候重建上下文 —— 直接挂起，下次可见时 resume。
+      suspendWebglRenderer(t);
+      return null;
+    }
     const action = planWebglRecovery(meta.state, Date.now());
     if (action.kind === 'degrade') {
       meta.canvasFallback = true;

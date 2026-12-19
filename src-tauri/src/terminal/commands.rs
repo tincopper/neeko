@@ -115,6 +115,24 @@ pub fn resize_terminal(
         .resize_session(&session_id, cols, rows)
 }
 
+/// 接回既有会话时逼 TUI 整屏重绘（SIGWINCH 双跳：真实尺寸 → 多一行 → 真实尺寸）。
+///
+/// 新建的 xterm 从输出流的**中段**开始解析，而 TUI 只做差量重绘 —— 屏幕与它的模型错位。
+/// 与 TUI 无关的「请整屏重画」信号只有 SIGWINCH，同尺寸 resize 不产生它，所以必须先改到
+/// 临时尺寸再改回。第一跳同步生效，后两跳在后台完成，命令立即返回；序列与裁决见
+/// `common::terminal::repaint`。
+#[tauri::command]
+pub fn repaint_terminal_session(
+    session_id: String,
+    cols: u16,
+    rows: u16,
+    state: State<AppStateWrapper>,
+) -> Result<(), AppError> {
+    state
+        .terminal_router
+        .repaint_session(&session_id, cols, rows)
+}
+
 /// Drains all buffered terminal output for a session as raw bytes.
 ///
 /// 内存治理（credit-pull 协议）：数据走二进制 Response（前端得 ArrayBuffer），
@@ -148,15 +166,17 @@ pub async fn terminal_drain_wait(
 
 /// 多路复用 long-poll drain（T8）：一次 IPC 拉取多个会话的积压输出（二进制帧）。
 /// 无数据时挂起至任一请求会话 push/close/超时；前端全局仅保持 1 条挂起请求。
+/// `background_ids` 是其中的隐藏会话（tab 开着但未显示）：输出不丢，按时延预算批量放行。
 #[tauri::command]
 pub async fn terminal_drain_wait_multi(
     session_ids: Vec<String>,
+    background_ids: Vec<String>,
     timeout_ms: u64,
     state: State<'_, AppStateWrapper>,
 ) -> Result<tauri::ipc::Response, AppError> {
     state
         .terminal_router
-        .drain_wait_multi(&session_ids, timeout_ms)
+        .drain_wait_multi(&session_ids, &background_ids, timeout_ms)
         .await
 }
 

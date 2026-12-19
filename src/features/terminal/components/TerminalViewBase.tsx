@@ -1,51 +1,32 @@
 import { emit, listen } from '@tauri-apps/api/event';
-import { FitAddon } from '@xterm/addon-fit';
-import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { observeContainerSize } from '@/shared/utils/containerObserver';
+import { reportFrontendError } from '@/shared/utils/errorReporting';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { createScrollIdleTag, type ScrollIdleTag } from '@/shared/utils/scrollAutoHide';
-import {
-  applyRenderer,
-  buildTerminalOptions,
-  healWebglRenderer,
-  resumeWebglRenderer,
-  suspendWebglRenderer,
-} from '@/shared/utils/terminal';
+import { hideWebglRenderer, showWebglRenderer } from '@/shared/utils/terminal';
 import { terminalClosedEvent, terminalInputEvent } from '@/shared/utils/terminalEvents';
-import { setupTerminalInput } from '@/shared/utils/terminalInput';
-import {
-  buildMonoStack,
-  ensureTerminalFontsReady,
-  resolveTerminalLineHeight,
-} from '@/shared/utils/typography';
+import { buildMonoStack, resolveTerminalLineHeight } from '@/shared/utils/typography';
 
-import { detachTerminalSession, drainTerminal, drainTerminalWait } from '../api/terminalApi';
-import { createTerminalDrainTransportScheduler } from '../api/terminalDrainMultiplex';
+import { drainTerminal, drainTerminalWait } from '../api/terminalApi';
+import {
+  createTerminalDrainTransportScheduler,
+  type TerminalDrainControl,
+} from '../api/terminalDrainMultiplex';
 import type { TerminalStrategy, CacheEntry } from '../strategies/types';
 import { scheduleAgentAutoLaunch } from '../utils/agentAutoLaunch';
 import { createFitScheduler, type FitScheduler } from '../utils/fitScheduler';
 import { attachLiveSession } from '../utils/sessionAttach';
 import { installTerminalReporting } from '../utils/sessionTitleReporter';
 
-import { refreshTerminalEntry } from './terminalCache';
+import { bindEmulator, createTerminalEmulator, rebuildTerminalEmulator } from './terminalEmulator';
 import TerminalScrollToBottom from './TerminalScrollToBottom';
 import TerminalTurnOverlay, { type TurnView } from './TerminalTurnOverlay';
-import { createTerminalWritePipeline, type TerminalWritePipeline } from './terminalWritePipeline';
-
-/** 静默切换 drain 分离态（测试/失效环境下 invoke 可能返回非 Promise，不抛错）。 */
-function detachDrainQuietly(sessionId: string, detached: boolean): void {
-  try {
-    void Promise.resolve(detachTerminalSession(sessionId, detached)).catch(() => undefined);
-  } catch {
-    /* ignore */
-  }
-}
 
 /**
- * 哨兵重建冷却闸：同一 cacheKey 两次哨兵重建的最小间隔。防止「重建后再次
+ * 哨兵重建冷却闸：同一组件两次模拟器重建的最小间隔。防止「重建后再次
  * 触发 → 无限重建风暴」（每次重建含 WebGL 上下文创建，风暴会拖死共享
  * WebContent 的渲染管线 —— 全部 tab 一起黑屏的放大器）。
  */
@@ -94,6 +75,10 @@ export default React.memo(function TerminalViewBase({
   const currentTermRef = useRef<Terminal | null>(null);
   const strategyRef = useRef(strategy);
   strategyRef.current = strategy;
+  // 事件出口读 ref 而不是进依赖：`onSessionCreated` 的身份随宿主的 useCallback 变，
+  // 而会话身份（cacheKey）没变 —— 进依赖会让「宿主换了回调」等于「把会话重建一次」。
+  const onSessionCreatedRef = useRef(onSessionCreated);
+  onSessionCreatedRef.current = onSessionCreated;
   const [rebuildCount, setRebuildCount] = useState(0);
   const [turnView, setTurnView] = useState<TurnView>('connecting');
   const [isAtBottom, setIsAtBottom] = useState(true);
@@ -174,15 +159,10 @@ export default React.memo(function TerminalViewBase({
       }
       // attach 触发源（2）：统一经 scheduleFit 合帧，避免与 RO 竞态
       scheduleFit();
-      // WebGL 状态恢复（借鉴 orca pane-webgl suspend/resume 裁剪版）：
-      //  - 终端在后台被 suspend（tab 切走时 cleanup dispose 了 addon 释放
-      //    GPU 配额）→ resume 重建渲染器 + 恢复链（内部自判 suspended，
-      //    非 suspend 态同步 no-op，不受 heal 节流约束）；
-      //  - 终端始终在页面（从未离开）→ heal 图集（30s 节流），防 DOM 移动
-      //    后纹理失同步乱码（中文断裂成方块）。suspend 后 addon 已清，
-      //    heal 自然 no-op，无重复动作。
-      void resumeWebglRenderer(entry.term);
-      healWebglRenderer(entry.term);
+      // WebGL：在暖集里（最近切走的几个终端）GL 还在 —— 只强制清一次图集重绘，不重建；
+      // 被逐出 / 丢了上下文的走 resume 重建 + 恢复链；终端始终在页面的只是 heal（30s 节流）。
+      // 细节见 shared/utils/terminal 的 showWebglRenderer。
+      showWebglRenderer(entry.term);
       requestAnimationFrame(() => {
         if (currentKeyRef.current !== cacheKey) return;
         entry.term.focus();
@@ -215,9 +195,8 @@ export default React.memo(function TerminalViewBase({
     if (existingCache) {
       setTurnView(existingCache.sessionId ? 'ready' : 'connecting');
       attach(existingCache);
-      // T6：切回隐藏终端 → 恢复 drain（并解除分离态，恢复背压）。
-      existingCache.drainControl?.resume();
-      if (existingCache.sessionId) detachDrainQuietly(existingCache.sessionId, false);
+      // 切回隐藏终端：恢复即时拉取 —— 隐藏期间后端按时延预算攒下的输出立即放行。
+      existingCache.drainControl?.show();
       currentTermRef.current = existingCache.term;
       scrollDisposable = existingCache.term.onScroll(() => {
         setIsAtBottom(
@@ -227,39 +206,20 @@ export default React.memo(function TerminalViewBase({
       });
       // 复用的终端：session id 在 entry 上（输入控制器与捕获器也随 entry 存活）。
     } else {
-      const element = document.createElement('div');
-      element.style.width = '100%';
-      element.style.height = '100%';
-
-      const term = new Terminal(
-        buildTerminalOptions({
-          terminalFontSize: fontSizeVal,
-          monoFontFamily: fontFamilyVal,
-        }),
-      );
-      const fitAddon = new FitAddon();
-      term.loadAddon(fitAddon);
-      const unicode11 = new Unicode11Addon();
-      term.loadAddon(unicode11);
-      term.unicode.activeVersion = '11';
-
-      // P0-A 字体门闩（根治字体加载竞态，见 shared/utils/typography）：
-      // 打包 mono 字体就绪前 open() 会令 xterm 按 fallback 字形测量，且 WebGL
-      // 图集首帧把 fallback 字形锁死进纹理缓存 —— 表现即「开 GPU 后 TUI 渲染
-      // 不精细/乱码」（Canvas 每帧重绘自愈故无此现象，orca 用系统 SF Mono 无
-      // 加载窗口故同样 WebGL 却精细）。gate 通过才 append + open，首帧即真实
-      // 字形；等待期间组件卸载/rebuild（cancelled）则放弃本次创建。
+      // 模拟器构造（字体门闩 → Terminal + addon → 挂进 wrapper → open → 渲染器 → 文件链接）
+      // 在 `terminalEmulator.ts`。字体门闩是一个 await：期间组件卸载 / 切走 ⇒ `shouldAbort`
+      // ⇒ 什么都不建（防幽灵终端在已 detach 的 wrapper 上 open + 覆盖 cache entry）。
       void (async () => {
-        await ensureTerminalFontsReady(buildMonoStack(fontFamilyVal), fontSizeVal);
-        if (cancelled) return;
-
-        wrapper.appendChild(element);
-        term.open(element);
-        // 渲染器：确定性 RendererPlan 选型（启动期探测 + 预热，见 shared/utils/terminal）。
-        // GPU 配置开启且 webgl 可用 → WebGL，否则 Canvas（xterm 6 默认 DOM renderer
-        // 在 TUI 高频重绘下内存爆炸）。
-        void applyRenderer(term, gpuAccelVal);
-        if (setupFileLinksVal) setupFileLinksVal(term);
+        const emulator = await createTerminalEmulator({
+          fontSize: fontSizeVal,
+          fontFamily: fontFamilyVal,
+          gpuAccel: gpuAccelVal,
+          setupFileLinks: setupFileLinksVal,
+          host: wrapper,
+          shouldAbort: () => cancelled,
+        });
+        if (!emulator) return;
+        const { term, fitAddon, element } = emulator;
         fitAddon.fit();
 
         currentTermRef.current = term;
@@ -268,16 +228,16 @@ export default React.memo(function TerminalViewBase({
           scrollIdleRef.current?.reveal(wrapperRef.current);
         });
 
-        const entry = {
+        const entry: CacheEntry = {
           term,
           fitAddon,
           element,
-          sessionId: null as string | null,
+          sessionId: null,
           attached: false, // 探针之后确定（见下）
-          unlisten: null as (() => void) | null,
-          inputController: null as ReturnType<typeof setupTerminalInput> | null,
-          drainControl: null as { pause: () => void; resume: () => void } | null,
-          writePipeline: null as TerminalWritePipeline | null,
+          unlisten: null,
+          inputController: null,
+          drainControl: null,
+          writePipeline: null,
         };
         cache.set(cacheKey, entry);
 
@@ -311,7 +271,7 @@ export default React.memo(function TerminalViewBase({
           entry.sessionId = sessionId;
           setTurnView('ready');
           onSessionReadyVal?.();
-          onSessionCreated?.(sessionId);
+          onSessionCreatedRef.current?.(sessionId);
 
           // taskCommand / 接回既有会话时跳过 auto-launch；动作本体见 `utils/agentAutoLaunch`。
           const outputActivity = { last: 0 };
@@ -326,43 +286,63 @@ export default React.memo(function TerminalViewBase({
             });
           }
 
-          // credit-pull 输出协议（内存治理）：后端把 PTY 输出汇入有界
-          // SessionDrain；前端经调度器拉取：draining 期间的新数据记
-          // pendingWake 闩锁、门闸早退置 maybePending 残留证据、parse 回调经
-          // onWriteDigested 续拉 —— 闭合全部丢失路径（冻结故障回炉，
-          // 见任务 design.md §8）。事件队列不再无界积压。
-          // 方案 B（去 eval 化）：触发源由 terminal-drain-{id} 事件改为 fetch
-          // 拉取 ——macOS 上事件送达 = 每次 evaluateJavaScript，WebKit 无条件
-          // 克隆+stringify 完成值导致 WebContent RSS 只增不减；invoke 走
-          // custom protocol fetch，零 eval 零克隆。默认全局多路复用 long-poll
-          // （createTerminalDrainTransportScheduler），VITE_TERMINAL_DRAIN_POLL=1
-          // 时回退 100ms 全局轮询。
-          const rebuildTerminal = (key: string): void => {
-            // 冷却闸：风暴防护。冷却期内放弃本次自愈（下个哨兵周期再试）。
+          // 写流水线卡死的自愈：**只换模拟器，PTY 会话不动**。卡死说明坏的是渲染这一侧
+          // （xterm / WebView），不是进程 —— 关掉 PTY 再建一条新会话对跑着任务的 agent 是
+          // 毁灭性的。隐藏期间（tab 切走）同样有效：哨兵挂在条目的流水线上，自愈后进程照跑。
+          const rebuildTerminal = (): void => {
+            // 冷却闸：风暴防护。冷却期内放弃本次自愈（流水线仍卡着的话会按同样节奏再报）。
             const now = Date.now();
             if (now - lastRebuildAtRef.current < TERMINAL_REBUILD_COOLDOWN_MS) {
-              console.warn('[Terminal] rebuild skipped (cooldown)', key);
+              console.warn('[Terminal] emulator rebuild skipped (cooldown)', cacheKey);
               return;
             }
             lastRebuildAtRef.current = now;
-            // 按精确键刷新（键在三个物理 Map 中唯一命中其一，不再从 key 猜 env 前缀）。
-            refreshTerminalEntry(key);
+            void rebuildTerminalEmulator(
+              entry,
+              // 建新模拟器要过字体门闩：期间条目可能已被销毁 / 被新条目取代。
+              () => strategyRef.current.cache.get(cacheKey) === entry,
+              {
+                fontSize: fontSizeVal,
+                fontFamily: fontFamilyVal,
+                gpuAccel: gpuAccelVal,
+                setupFileLinks: setupFileLinksVal,
+              },
+              // 视图还挂在这个条目上 ⇒ 重挂（cleanup 里的 refs / 订阅还指着旧终端）。
+              () => rebuildCallbacks.get(cacheKey)?.(),
+            ).catch((err) => reportFrontendError('terminal.emulatorRebuild', err));
           };
 
-          let scheduler: { onWriteDigested(): void } | null = null;
-          entry.writePipeline = createTerminalWritePipeline({
-            term,
+          // credit-pull 输出协议（内存治理）：后端把 PTY 输出汇入有界 SessionDrain，前端经
+          // 全局多路复用 long-poll 拉取（T8；invoke 走 custom protocol fetch，零 eval 零克隆）；
+          // parse 回调经 onWriteDigested 续拉。方案与取舍见任务 08-25 / T6 / T8 的 design.md。
+          let drainScheduler: TerminalDrainControl | null = null;
+          // 终端 I/O 只上报「用户提交过输入」这一活动事实；标题来自改名 / hook /
+          // conversation 缓存，不经终端（源隔离，见 `sessionTitleReporter`）。
+          const reporting = installTerminalReporting({ getSessionId: () => entry.sessionId });
+          // 输出 / 输入两侧接线。**必须先于 drain 调度器**：调度器的 `write` 经
+          // `entry.writePipeline` 间接读，晚一步接上的话先到的输出会落空（丢字节）。
+          bindEmulator(entry, {
             outputFilter: outputFilterVal,
             onOutputActivity: () => {
               outputActivity.last = Date.now();
             },
-            onDigested: () => scheduler?.onWriteDigested(),
+            onDigested: () => drainScheduler?.onWriteDigested(),
             onStalled: () => {
-              console.error('[Terminal] write pipeline stalled, rebuilding terminal', sessionId);
-              rebuildTerminal(cacheKey);
+              console.error('[Terminal] write pipeline stalled, rebuilding emulator', sessionId);
+              rebuildTerminal();
+            },
+            // 每次提交都上报：置位可见性 + 清权威状态门，行文本的去向由后端按会话类型裁决。
+            // **只在这条路径上报**：自动启动 agent 的命令走 `emit(...)` 直写，不经过这里。
+            sendInput: (text: string) => {
+              if (!entry.sessionId) return;
+              const bytes = Array.from(new TextEncoder().encode(text));
+              // 静默豁免：终端输入，尽力而为，失败无需上报
+              emit(terminalInputEvent(entry.sessionId), bytes).catch(() => {});
+              reporting.reportUserInput(text);
             },
           });
-          const drainScheduler = createTerminalDrainTransportScheduler({
+
+          const scheduler = createTerminalDrainTransportScheduler({
             sessionId,
             drain: drainTerminal,
             drainWait: drainTerminalWait,
@@ -370,52 +350,27 @@ export default React.memo(function TerminalViewBase({
             write: (chunk) => entry.writePipeline?.write(chunk),
             pendingWrites: () => entry.writePipeline?.pendingWrites() ?? 0,
           });
-          scheduler = drainScheduler;
-          // T6：把 scheduler 的 pause/resume 挂到 cache entry 上，供切回复用路径恢复；
-          // cleanup 时暂停并转分离尾态（避免隐藏终端持续 drain / PTY 背压堵死）。
-          entry.drainControl = {
-            pause: () => drainScheduler.pause(),
-            resume: () => drainScheduler.resume(),
-          };
+          drainScheduler = scheduler;
+          // 可见性控制面挂在 cache entry 上，供复用 existingCache 的重挂路径使用。它只调时延、
+          // 不停止消费 —— 隐藏终端为什么必须继续消费见 cleanup 处的不变式说明。
+          entry.drainControl = { hide: () => scheduler.hide(), show: () => scheduler.show() };
 
           // 会话自然退出（shell exit）后后端已移除 drain 条目并 close：
           // 挂起的 drainWait 得 NotFound 自停；dispose 幂等收口，closed 后
           // 无数据可拉，注销绝对安全。
           const rawUnlistenClosed = await listen(terminalClosedEvent(sessionId), () => {
-            drainScheduler.dispose();
+            scheduler.dispose();
           });
           const unlistenClosed = safeUnlisten(rawUnlistenClosed);
-
-          // 终端 I/O 只上报「用户提交过输入」这一活动事实；标题来自改名 / hook /
-          // conversation 缓存，不经终端（源隔离，见 `sessionTitleReporter`）。
-          const reporting = installTerminalReporting({
-            getSessionId: () => entry.sessionId,
-          });
 
           // 调度器注销挂到 entry.unlisten 槽位：terminalCache 销毁/重建统一经
           // entry.unlisten?.() 清理，幂等安全。closed 与 Tauri 事件表一并收口，避免残留死闭包。
           // 活动上报无需解绑：它不订阅任何东西（OSC 标题已从生产者集合里删除）。
           entry.unlisten = () => {
-            drainScheduler.dispose();
+            scheduler.dispose();
             unlistenClosed();
           };
 
-          // 每个会话一个捕获器：只在**会话创建**时构造（换 tab 是 reattach 既有 entry，不重建）。
-          // 每次提交都上报：置位可见性 + 清权威状态门，行文本的去向由后端按会话类型裁决。
-          entry.inputController = setupTerminalInput({
-            term,
-            sendInput: (text: string) => {
-              if (!entry.sessionId) return;
-              const bytes = Array.from(new TextEncoder().encode(text));
-              // 静默豁免：终端输入，尽力而为，失败无需上报
-              emit(terminalInputEvent(entry.sessionId), bytes).catch(() => {});
-              // 用户提交 ⇒ 上报活动（has_user_input / 清权威门）+ 行文本（纯 shell 的
-              // 唯一标题素材，是否采用由后端按 `agent_id` 裁决）。
-              // **只在这条路径上报**：自动启动 agent 的命令走 `emit(...)` 直写，
-              // 不经过 `sendInput`。
-              reporting.reportUserInput(text);
-            },
-          });
           // session-ready 触发源（3）：统一经 scheduleFit
           scheduleFit();
           requestAnimationFrame(() => {
@@ -429,20 +384,6 @@ export default React.memo(function TerminalViewBase({
         }
       })();
     }
-
-    // 字体同步（触发源 1）。**必须声明在主 effect 之后** —— scheduleFit 只是
-    // schedulerRef.current?.scheduleFit()，而 schedulerRef 由上面的主 effect 创建。
-    // React 按声明顺序执行 effect；若本 effect 在前，cacheKey 变化时主 effect 尚未
-    // 跑完（新 scheduler 未建），scheduleFit 会打到 null → 字体变更的 resize 静默丢失。
-    const syncFont = () => {
-      const c = strategyRef.current.cache.get(cacheKey);
-      if (!c) return;
-      c.term.options.fontSize = strategyRef.current.fontSize;
-      c.term.options.fontFamily = buildMonoStack(strategyRef.current.fontFamily);
-      c.term.options.lineHeight = resolveTerminalLineHeight(strategyRef.current.fontSize);
-      scheduleFit();
-    };
-    syncFont();
 
     // ── ResizeObserver 断自激改造 ─────────────────────────────────────
     // 共享 guarded 形态见 shared/utils/containerObserver（原先是本文件手抄的
@@ -460,30 +401,36 @@ export default React.memo(function TerminalViewBase({
       schedulerRef.current?.dispose();
       schedulerRef.current = null;
       containerObserver.disconnect();
-      // 哨兵卫生：只清未决 stall 定时器，**不能销毁流水线引用**（复用 existingCache 的
-      // 重挂路径不重建长轮询调度器，write 回调经 entry.writePipeline 继续工作）。
+      // 切走 = 隐藏：**不拆流水线、不停 stall 哨兵**。复用 existingCache 的重挂路径不重建
+      // 长轮询调度器，write 回调经 entry.writePipeline 继续工作；哨兵留着是因为隐藏期间
+      // 渲染侧同样可能卡死，而自愈只换模拟器、不动会话 —— 隐藏的终端也该自己好起来。
       const staleEntry = strategyRef.current.cache.get(cacheKey);
-      staleEntry?.writePipeline?.dispose();
-      // WebGL 挂起（tab 切走 / 组件卸载 = orca pane-hide）：dispose addon 释放 GPU 上下文
-      // 配额；term 缓冲完好，下次 mount attach 经 resumeWebglRenderer 重建。
-      {
-        if (staleEntry?.drainControl) {
-          staleEntry.drainControl.pause();
-          if (staleEntry.sessionId) detachDrainQuietly(staleEntry.sessionId, true);
-        }
-        const termToSuspend =
-          staleEntry?.term ?? (currentKeyRef.current === cacheKey ? currentTermRef.current : null);
-        if (termToSuspend) suspendWebglRenderer(termToSuspend);
-      }
+      // 隐藏终端**必须继续消费**（无损不变式）：xterm 的屏幕是对完整字节流的 fold，而 agent TUI
+      // 只做差量重绘 —— 少一段字节，屏幕就与它的模型永久错位（内容重叠、局部不再更新）；切回时
+      // fit 发的 resize 尺寸未变、不产生 SIGWINCH，TUI 不会整屏重绘，只有手动拖拽改尺寸才自愈。
+      // 所以这里既不暂停 drain，也不切分离态（分离态 = 丢最旧字节，只属于 `destroyCache(keepSession)`
+      // 的「关 tab 后台运行」）。隐藏只降时延：`hide()` 让后端按时延预算批量放行；不绘制由下面的
+      // WebGL suspend 与 xterm 的可见性门承担。
+      staleEntry?.drainControl?.hide();
+      // WebGL 转入隐藏（tab 切走 / 组件卸载）：进 LRU 暖集而不是立刻销毁 —— 最近几个终端的
+      // 上下文留着，切回不必重建；容量封顶，超出的最久未隐藏者在那里被挂起（释放配额）。
+      // term 缓冲完好。隐藏期间不绘制由 xterm 的可见性门负责（元素不在文档里）。
+      const termToHide =
+        staleEntry?.term ?? (currentKeyRef.current === cacheKey ? currentTermRef.current : null);
+      if (termToHide) hideWebglRenderer(termToHide);
       detachAll();
       rebuildCallbacks.delete(cacheKey);
       wrapperRefs.delete(cacheKey);
       scrollDisposable?.dispose();
       currentTermRef.current = null;
     };
-    // `initialPrompt` / `onInitialPromptConsumed` / `resumeFrom` 刻意**不在**依赖里：
-    // 它们是「这次挂载要不要做某件事」的一次性输入，进依赖会让「消费完清空」直接重跑
-    // 整个 effect（= 把刚建好的会话重建一次）。消费者的守卫在各自分支内部。
+    // 这个 effect 的依赖**只能是会话身份**（cacheKey / 任务 / agent / 接回目标 / 重建计数）：
+    // 依赖里每多一个瞬态值，那个值一变就把可见终端的 WebGL 挂起再重建一遍。
+    // - 字体：独立 effect（见下）—— xterm 支持运行期改 options（清图集 + 重排），不需要换终端；
+    // - `initialPrompt` / `onInitialPromptConsumed` / `resumeFrom`：「这次挂载要不要做某件事」
+    //   的一次性输入，进依赖会让「消费完清空」直接重跑整个 effect（= 把刚建好的会话重建一次）；
+    // - `onSessionCreated`：事件出口，读 ref。
+    // 其余 strategy 值经 strategyRef 读取。
   }, [
     cacheKey,
     rebuildCount,
@@ -492,13 +439,25 @@ export default React.memo(function TerminalViewBase({
     taskCommand,
     taskConfigId,
     attachSessionId,
-    onSessionCreated,
     scheduleFit,
-    // 字体属性：syncFont 在 effect 体内同步执行，须作为依赖（原本是独立 effect 的依赖）
-    fontSize,
-    fontFamilyProp,
-    // Strategy values (via strategyRef to avoid unnecessary re-runs)
   ]);
+
+  // 字体同步（触发源 1）：字体是**显示属性**，不是会话身份 —— 改它只动活着的终端，不走
+  // 上面的生命周期 effect。**必须声明在主 effect 之后** —— scheduleFit 只是
+  // schedulerRef.current?.scheduleFit()，而 schedulerRef 由上面的主 effect 创建。
+  // React 按声明顺序执行 effect；若本 effect 在前，cacheKey 变化时主 effect 尚未
+  // 跑完（新 scheduler 未建），scheduleFit 会打到 null → 字体变更的 resize 静默丢失。
+  //
+  // 依赖里的 `rebuildCount`：stall 自愈换了一个新模拟器，它用的是建会话那一刻的字体；
+  // 视图可见时没有 cacheKey 变化来带一次同步，所以要在这里补 —— 字体取**当前**值。
+  useEffect(() => {
+    const entry = strategyRef.current.cache.get(cacheKey);
+    if (!entry) return;
+    entry.term.options.fontSize = strategyRef.current.fontSize;
+    entry.term.options.fontFamily = buildMonoStack(strategyRef.current.fontFamily);
+    entry.term.options.lineHeight = resolveTerminalLineHeight(strategyRef.current.fontSize);
+    scheduleFit();
+  }, [cacheKey, fontSize, fontFamilyProp, scheduleFit, rebuildCount]);
 
   return (
     <div className="relative flex-1 flex flex-col overflow-hidden min-w-0 min-h-0">

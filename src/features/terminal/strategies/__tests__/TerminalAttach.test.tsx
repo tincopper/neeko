@@ -59,9 +59,8 @@ vi.mock('@xterm/addon-unicode11', () => ({ Unicode11Addon: xtermMocks.MockUnicod
 vi.mock('@/shared/utils/terminal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/shared/utils/terminal')>()),
   applyRenderer: vi.fn().mockResolvedValue(undefined),
-  resumeWebglRenderer: vi.fn().mockResolvedValue(undefined),
-  suspendWebglRenderer: vi.fn(),
-  healWebglRenderer: vi.fn(),
+  hideWebglRenderer: vi.fn(),
+  showWebglRenderer: vi.fn(),
   safeDisposeTerminal: vi.fn(),
 }));
 

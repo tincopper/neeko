@@ -144,3 +144,61 @@ describe('接管来的会话不归 entry 所有（关闭只销毁缓存，不杀
     expect(rebuild).toHaveBeenCalled();
   });
 });
+
+describe('销毁条目时停掉写流水线的 stall 哨兵', () => {
+  // 哨兵挂在条目的流水线上、切走 tab 时刻意**不**停（隐藏期间也要能自愈）—— 所以每一条
+  // 真正的销毁路径都必须停它：否则已销毁终端的哨兵会继续走完整整两个窗口才自检出局。
+  const key = terminalAddress(session, 'tab3');
+
+  function seed(): ReturnType<typeof vi.fn> {
+    const dispose = vi.fn();
+    wslTerminalCache.set(key, {
+      term: makeTerm(),
+      fitAddon: {} as FitAddon,
+      element: document.createElement('div'),
+      sessionId: 's1',
+      unlisten: null,
+      unlistenOutput: null,
+      unlistenClosed: null,
+      inputController: null,
+      writePipeline: { write: vi.fn(), pendingWrites: () => 0, dispose },
+    });
+    return dispose;
+  }
+
+  beforeEach(() => {
+    useProjectStore.setState({
+      projects: [
+        { id: 'proj1', environment: { type: 'Wsl', distro: 'Ubuntu' } } as unknown as Project,
+      ],
+      activeProject: null,
+    });
+    wslWrapperRefs.set(key, document.createElement('div'));
+  });
+
+  afterEach(() => {
+    wslTerminalCache.clear();
+    wslRebuildCallbacks.clear();
+    wslWrapperRefs.clear();
+    useProjectStore.setState({ projects: [], activeProject: null });
+    closeSessionMock.mockClear();
+  });
+
+  it('关 tab（destroyCache）', () => {
+    const dispose = seed();
+    destroyTerminalsForTab(session, 'tab3');
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('刷新（refreshTerminal）', () => {
+    const dispose = seed();
+    refreshTerminalEntry(key);
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('切换 agent', async () => {
+    const dispose = seed();
+    await switchAgentInSessionTerminal(session, 'tab3', 'agent1');
+    expect(dispose).toHaveBeenCalledTimes(1);
+  });
+});

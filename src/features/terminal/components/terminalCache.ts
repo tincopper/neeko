@@ -40,8 +40,11 @@ interface CacheEntry {
    * 队长 —— 而界面上看不出因果。
    */
   attached?: boolean;
-  /** T6：隐藏 tab 暂停 drain / 切回恢复。 */
-  drainControl?: { pause: () => void; resume: () => void } | null;
+  /**
+   * 可见性控制面（`hide` / `show`）：挂到 entry 上供复用路径使用。只调拉取时延、不停止消费 ——
+   * 隐藏终端必须继续无损消费，见 `TerminalViewBase` cleanup 处的不变式说明。
+   */
+  drainControl?: { hide: () => void; show: () => void } | null;
   writePipeline?: import('./terminalWritePipeline').TerminalWritePipeline | null;
 }
 export interface CacheBackendOptions {
@@ -99,6 +102,8 @@ export function createTerminalCacheBackend<TCache extends CacheEntry>(
     if (entry.unlistenOutput) entry.unlistenOutput();
     if (entry.unlistenClosed) entry.unlistenClosed();
 
+    // 哨兵在切走 tab 时刻意不停（隐藏期间也要能自愈），所以真正的销毁路径必须停它。
+    entry.writePipeline?.dispose();
     entry.inputController?.dispose();
     safeDisposeTerminal(entry.term);
 
@@ -132,6 +137,7 @@ export function createTerminalCacheBackend<TCache extends CacheEntry>(
     if (entry.unlisten) entry.unlisten();
     if (entry.unlistenOutput) entry.unlistenOutput();
     if (entry.unlistenClosed) entry.unlistenClosed();
+    entry.writePipeline?.dispose();
     entry.inputController?.dispose();
 
     if (entry.sessionId) {
@@ -354,6 +360,7 @@ export async function switchAgentInSessionTerminal(
     oldCache.unlisten?.();
     oldCache.unlistenOutput?.();
     oldCache.unlistenClosed?.();
+    oldCache.writePipeline?.dispose();
     oldCache.inputController?.dispose();
   }
 

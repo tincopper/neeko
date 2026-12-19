@@ -651,6 +651,10 @@ useEffect(() => {
 （`converged`）当作去重判据 —— 它同时错在两处：作为「无需同步 PTY」的理由是
 语义错误（不变量 1），而直接删除又会丢掉它在途去重的作用（不变量 2）。
 
+**与后端重绘 knock 的交接**：接回既有会话后，后端会在约 120ms 内做一次 SIGWINCH 双跳
+（见 `backend/concurrency-guidelines.md`「接回既有会话的整屏重绘 knock」）。期间 fit 发出的
+**同尺寸** `resize_terminal` 由后端吸收，前端不需要任何配合；异尺寸照常生效并取消 knock。
+
 回归锁定：`features/terminal/utils/__tests__/fitScheduler.test.ts`（"在途 resize 未回执" /
 "去重状态按终端归属" 两个用例）与
 `features/terminal/components/__tests__/TerminalViewBase.fitScheduler.test.tsx`
@@ -658,7 +662,122 @@ useEffect(() => {
 
 ---
 
-## 场景：本地资产 / 二进制预览的通道契约 2026-10-29
+## 场景：终端模拟器生命周期 —— 会话身份 effect、WebGL 暖集、写流水线 stall 自愈（2026-12-19）
+
+### 1. Scope / Trigger
+
+- Trigger：`12-19-terminal-hidden-lossless-drain` 的四项后续。三个缺陷同源 —— **把「显示侧的
+  东西」当成了「会话本身」**：改字号重建会话、切 tab 销毁 GL、写流水线卡死就杀 PTY。
+- Scope：`features/terminal/components/TerminalViewBase.tsx`（两个 effect）、
+  `components/terminalEmulator.ts`（构造 / 接线 / 原地重建）、`components/terminalWritePipeline.ts`、
+  `components/terminalCache.ts`（销毁路径）、`shared/utils/terminal.ts` +
+  `shared/utils/webglRecovery.ts`（暖集）。
+
+### 2. Signatures
+
+```typescript
+// terminalEmulator.ts
+export async function createTerminalEmulator(options): Promise<TerminalEmulator | null>; // null = 门闩期间被取消
+export function bindEmulator(entry: CacheEntry, bindings: EmulatorBindings): void;       // 输出 + 输入两侧接线
+export async function rebuildTerminalEmulator(entry, isCurrent, options, onSwapped?): Promise<boolean>;
+
+// shared/utils/terminal.ts（视图只碰这两个入口；suspend/resume 退为其内部原语）
+export function hideWebglRenderer(term: Terminal): void;   // 进 LRU 暖集，满了逐出最久未隐藏的
+export function showWebglRenderer(term: Terminal): void;   // 暖集内：强制 heal 不重建；否则 resume
+// shared/utils/webglRecovery.ts
+export const WEBGL_WARM_CAPACITY = 3;
+
+// utils/sessionAttach.ts
+export async function attachLiveSession(sessionId, cols, rows): Promise<string | null>; // 探活 → repaint
+export async function repaintLiveSession(sessionId, cols, rows): Promise<void>;         // 尽力而为
+```
+
+### 3. Contracts
+
+1. **生命周期 effect 的依赖只能是会话身份**（cacheKey / 任务 / agent / 接回目标 / 重建计数）。
+   字体是显示属性：独立 effect，声明在主 effect **之后**（fit 调度器由主 effect 创建），改字号只动
+   活着的终端的 options（xterm 原生支持：清图集 + 重排 + 整屏刷新）。`onSessionCreated` 是事件
+   出口，读 ref。进依赖的每个瞬态值都会让可见终端走一遍 cleanup → setup。
+2. **接线与会话同寿、与模拟器实例无关**：`CacheEntry.bindings` 记着输出 / 输入两侧的回调；
+   drain 调度器的 `write` / `pendingWrites` 经 `entry.writePipeline` 间接读。`bindEmulator` 必须先于
+   drain 调度器创建 —— 晚一步，先到的输出会落空（丢字节）。
+3. **写流水线卡死 = 渲染侧坏了，不是会话坏了**：`onStalled` 只允许原地重建模拟器
+   （`rebuildTerminalEmulator`），**禁止** `refreshTerminalEntry` / `closeTerminalSession` —— 那会杀掉
+   跑着任务的 agent。`sessionId`、所有权（`attached`）、drain 控制面、事件监听全部保留。
+4. **stall 要连续两个 `TERMINAL_WRITE_STALL_MS` 窗口无回调**：xterm 的 `write()` 先挂 0ms 定时器
+   才解析，单片超 12ms 还会切片；主线程长阻塞 / 系统睡眠后，过期定时器按到期时间出队，续体晚于
+   12s 哨兵。单窗口会把「刚睡醒」误判成卡死。上报后若仍卡住，按同样节奏继续报。
+5. **哨兵在 tab 切走时不停**（隐藏期间也要能自愈），所以每条**销毁**路径（`destroyCache` /
+   `refreshTerminal` / `switchAgentInSessionTerminal`）都必须 `writePipeline.dispose()`。自愈回调按
+   「条目仍是 cache 里那一个」判定，已销毁 / 被取代的条目上的陈旧回调是 no-op。
+6. **重建沿用原网格**并请 TUI 整屏重绘（`repaintLiveSession`）：隐藏期间没有可 fit 的容器，网格
+   不对会把重绘解析错位；新屏幕从空白开始，只有整屏重画后才与 TUI 一致。新模拟器先按隐藏处理
+   （`hideWebglRenderer`），视图还挂着的话由重挂走 cleanup → attach。
+7. **WebGL 暖集**：切走不再一律销毁 GL，最近 `WEBGL_WARM_CAPACITY` 个隐藏终端留着；只有带活 GL
+   的终端占名额（canvas 计划 / 已降级 / 已挂起的不占）。暖集内切回**强制**清图集（不受 30s 节流）：
+   元素刚移回文档，而这条路径上没有「每次切回都是新图集」的保护。容量即配额边界
+   （WKWebView 最低报价 8 个上下文，可见终端各占一个）。
+8. **隐藏期间的上下文丢失不算恢复预算**：多半是配额逐出（WebKit 优先挑不可见画布）—— 直接挂起，
+   下次可见时 resume；不消耗 `WEBGL_RELOAD_MAX`、不在没人看时重建上下文。
+9. **暖集是强引用**：`safeDisposeTerminal` 负责摘除并显式释放 GL，否则已销毁的终端占着名额、
+   配额等 GC 才回。渲染器注册晚于切走的，在 `mountWebglAddon` 落定时补进暖集。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 预期 | 风险 |
+|---|---|---|
+| 改字号 / 换 `onSessionCreated` 身份 | 只同步字体 + fit；零 GL 重建、零 drain wake | 进依赖 ⇒ 可见终端每次重建 WebGL |
+| 切走最近 3 个 tab 内来回切 | 不重建 GL，切回只清一次图集 | — |
+| 切走第 4 个 | 最久未隐藏的那个被挂起，切回时 resume 重建 | 容量过大 ⇒ 配额逐出波及可见终端 |
+| 主线程长阻塞 / 睡眠唤醒时有片在途 | 起疑后重臂；续体到达即清除，不上报 | 单窗口 ⇒ 误报 |
+| 真卡死（两窗口无回调） | 只换模拟器 + 请求 TUI 重绘；进程不动 | 走 `refreshTerminalEntry` ⇒ agent 被杀 |
+| 自愈重建期间条目被销毁 | 丢弃新模拟器，原条目不动 | 否则往已销毁的会话上接新终端 |
+| 隐藏中的终端上下文丢失 | 挂起；下次可见 resume | 计入预算 ⇒ 几次之后永久降级 Canvas |
+
+### 5. Good/Base/Bad Cases
+
+- Good：agent 跑着任务时合盖睡醒 —— 屏幕不卡则无事发生，卡了也只是换一个模拟器。
+- Base：canvas 计划终端 hide / show / 自愈全程 no-op。
+- Bad：`fontSize` 进生命周期 effect 的依赖；stall 回调里 `refreshTerminalEntry(key)`；
+  切走时 `suspendWebglRenderer` 一刀切；`bindEmulator` 排在 drain 调度器之后。
+
+### 6. Tests Required
+
+- `TerminalViewBase.effectSplit.test.tsx`：改字号 / 换回调身份不重跑生命周期 effect（零 GL、零 wake）。
+- `terminalWritePipeline.test.ts`（两窗口）：起疑 → 上报 / 起疑后回调到达不上报 / dispose 清嫌疑 / 持续上报。
+- `terminalEmulator.test.ts`：重建只换模拟器与接线、会话身份不变、沿用网格、请求重绘；条目失效时丢弃。
+- `TerminalViewBase.stallRebuild.test.tsx`：可见与隐藏两条端到端路径，`closeSession` 零调用。
+- `terminalCache.test.ts`：三条销毁路径都停哨兵。
+- `terminalRenderer.test.ts`（暖集）+ `webglRecovery.test.ts`（LRU）+ `sessionAttach.test.ts`。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```typescript
+// 把显示属性当会话身份：改一次字号 = WebGL 挂起再重建一遍
+}, [cacheKey, /* … */ fontSize, fontFamilyProp, onSessionCreated]);
+
+// 把渲染侧的故障当成会话故障：杀掉跑着任务的 agent
+onStalled: () => refreshTerminalEntry(cacheKey);
+
+// 接回后只同步尺寸：同尺寸不发 SIGWINCH，TUI 不重画
+await resizeTerminal(sessionId, cols, rows);
+```
+
+#### Correct
+
+```typescript
+// 生命周期 effect 只认会话身份；字体另起一个 effect
+useEffect(() => { syncFont(); scheduleFit(); }, [cacheKey, fontSize, fontFamilyProp, scheduleFit, rebuildCount]);
+
+// 只换模拟器，PTY 不动
+onStalled: () => rebuildTerminal();   // → rebuildTerminalEmulator(entry, isCurrent, …)
+
+// 新模拟器接旧 PTY：让后端逼 TUI 整屏重绘
+await repaintLiveSession(sessionId, cols, rows);
+```
+
 
 ### 1. Scope / Trigger
 

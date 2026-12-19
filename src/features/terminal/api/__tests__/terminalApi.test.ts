@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import { createTerminalSession } from '../terminalApi';
+import { createTerminalSession, repaintTerminalSession } from '../terminalApi';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
@@ -67,6 +67,25 @@ describe('createTerminalSession — resumeFrom', () => {
       command: 'echo hi',
       agentId: null,
       resumeFrom: 'old',
+    });
+  });
+});
+
+describe('repaintTerminalSession — 跨栈参数名与后端命令一致', () => {
+  beforeEach(async () => {
+    const invoke = await invokeMock();
+    invoke.mockReset();
+    invoke.mockResolvedValue(undefined);
+  });
+
+  it('以 sessionId / cols / rows 调 repaint_terminal_session', async () => {
+    await repaintTerminalSession('s1', 120, 40);
+    const invoke = await invokeMock();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('repaint_terminal_session', {
+      sessionId: 's1',
+      cols: 120,
+      rows: 40,
     });
   });
 });

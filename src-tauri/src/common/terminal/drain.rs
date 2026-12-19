@@ -14,11 +14,18 @@
 //!
 //! 唤醒事件本身零载荷，仅是 "可能有数据" 的 hint；正确性以 drain-to-empty
 //! 为准（design.md §6 权衡 4）。
+//!
+//! **可见性只调时延，不动字节完整性**（任务 `12-19-terminal-hidden-lossless-drain`）：隐藏会话
+//! （tab 开着但未显示）的 xterm 仍在，输出一个字节都不能丢 —— TUI 只做差量重绘，缺口会让屏幕
+//! 与它的模型永久错位。所以隐藏不是「暂停」，而是多路等待按 [`BACKGROUND_FLUSH_DELAY`] /
+//! [`BACKGROUND_FLUSH_BYTES`] 批量放行：字节不丢，只是不必来一帧送一次。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::time::Instant;
 
 /// 默认缓冲容量：大于泵 `max_buffer`(256KB)，数学上排除"单批即超限"死锁
 /// （design.md §2.2 / §3）。
@@ -29,6 +36,17 @@ pub(crate) const DRAIN_BUFFER_CAPACITY: usize = 512 * 1024;
 /// 分离后没有消费者：照常背压会把 PTY 写入堵死 → 后台的 agent 冻在那里。所以分离态
 /// 永远接收、丢**最旧**的字节，只留尾部 —— 重新接回来时至少能看到最近的输出。
 pub(crate) const DETACHED_TAIL_CAPACITY: usize = 256 * 1024;
+
+/// 隐藏会话的时延预算：缓冲里最旧的字节攒够这么久就放行。
+///
+/// 任一隐藏会话到期即**整批**放行（见 [`wait_drain_multi`]）：放行后它们同时清空、下一轮起点
+/// 对齐，返回次数收敛到约 1/预算，而不是每个会话各自到期各触发一次。
+pub(crate) const BACKGROUND_FLUSH_DELAY: Duration = Duration::from_millis(500);
+
+/// 隐藏会话的体量阈值：攒够这么多字节立即放行，大量输出不被预算限速。
+///
+/// 远小于 [`DRAIN_BUFFER_CAPACITY`]，隐藏会话不会因为预算触发泵背压。
+pub(crate) const BACKGROUND_FLUSH_BYTES: usize = 64 * 1024;
 
 /// 多路复用 long-poll 的全局唤醒源（T8）：任何会话 push / close 都唤醒等待者，
 /// 等待者自行扫描请求集合里的各个 drain。`notify_one` 存 permit 闭合「扫描后、
@@ -50,6 +68,11 @@ fn wake_multiplex() {
 pub(crate) struct DrainBuffer {
     data: Vec<u8>,
     max_capacity: usize,
+    /// 缓冲从空变非空的时刻（隐藏会话时延预算的起点）；缓冲为空时是 `None`。
+    ///
+    /// 用 tokio 的 `Instant`：运行时内取运行时时钟（测试可暂停），无运行时的 reader 线程
+    /// 回落系统时钟。
+    oldest: Option<Instant>,
 }
 
 impl DrainBuffer {
@@ -58,6 +81,7 @@ impl DrainBuffer {
         Self {
             data: Vec::new(),
             max_capacity,
+            oldest: None,
         }
     }
 
@@ -69,12 +93,14 @@ impl DrainBuffer {
         if !self.data.is_empty() && self.data.len() + bytes.len() > self.max_capacity {
             return false;
         }
+        self.stamp_oldest();
         self.data.extend_from_slice(bytes);
         true
     }
 
     /// Swap out all buffered bytes, leaving the buffer empty.
     fn take_all(&mut self) -> Vec<u8> {
+        self.oldest = None;
         std::mem::take(&mut self.data)
     }
 
@@ -86,11 +112,34 @@ impl DrainBuffer {
     ///
     /// 一次多丢一些（削到半容量）避免每次 push 都做 O(n) 的前移。
     fn push_dropping_head(&mut self, bytes: &[u8], tail_capacity: usize) {
+        self.stamp_oldest();
         self.data.extend_from_slice(bytes);
         if self.data.len() > tail_capacity {
             let excess = self.data.len() - tail_capacity / 2;
             self.data.drain(..excess);
         }
+    }
+
+    fn stamp_oldest(&mut self) {
+        if self.data.is_empty() {
+            self.oldest = Some(Instant::now());
+        }
+    }
+
+    /// 隐藏会话是否该放行：体量达标立即放行；否则等最旧字节攒够时延预算。空缓冲不放行。
+    fn background_ready(&self, now: Instant) -> bool {
+        match self.oldest {
+            None => false,
+            Some(oldest) => {
+                self.data.len() >= BACKGROUND_FLUSH_BYTES
+                    || now.saturating_duration_since(oldest) >= BACKGROUND_FLUSH_DELAY
+            }
+        }
+    }
+
+    /// 最旧字节的放行时刻（无积压为 `None`）—— 多路等待据此决定最晚何时自查。
+    fn background_deadline(&self) -> Option<Instant> {
+        self.oldest.map(|oldest| oldest + BACKGROUND_FLUSH_DELAY)
     }
 }
 
@@ -124,6 +173,7 @@ impl SessionDrain {
             buffer: Mutex::new(DrainBuffer {
                 data: Vec::new(),
                 max_capacity,
+                oldest: None,
             }),
             wake_in_flight: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -209,6 +259,16 @@ impl SessionDrain {
         self.notify.notify_one();
     }
 
+    /// 隐藏会话的时延预算是否到期（体量达标，或最旧字节攒够了预算）。
+    fn background_ready(&self) -> bool {
+        lock(&self.buffer).background_ready(Instant::now())
+    }
+
+    /// 隐藏会话最旧字节的放行时刻；无积压为 `None`。
+    fn background_deadline(&self) -> Option<Instant> {
+        lock(&self.buffer).background_deadline()
+    }
+
     /// 消费侧挂起等待（仅 async 上下文调用）。
     /// 返回 `Some(bytes)`：非空积压（含等待后被唤醒）；
     /// 返回 `Some(vec![])`：idle 超时（前端续挂）；
@@ -289,14 +349,21 @@ pub(crate) struct MultiDrainWait {
     pub closed: Vec<String>,
 }
 
-/// 多路复用 long-poll：等待请求集合里任一 drain 有数据 / 关闭 / 超时。
-/// 返回的 `chunks` 为各自 `take_and_rearm` 取走的全部积压；`closed` 为已关闭的会话。
+/// 多路复用 long-poll：等待请求集合里任一会话有数据 / 关闭 / 超时。
+///
+/// 三元组 = `(会话 id, drain, 是否隐藏)`。返回的 `chunks` 为各自 `take_and_rearm` 取走的
+/// 全部积压；`closed` 为已关闭的会话。
+///
+/// 隐藏会话按批放行：任一隐藏会话到期（时延预算或体量阈值）就把**所有**有积压的隐藏会话
+/// 一并取走 —— 它们随后同时清空、下一轮起点对齐，返回次数收敛到约 1/预算，而不是每个
+/// 会话各自到期各触发一次。未到期时隐藏数据原样留在缓冲里（无损），等待上限取「最早后台
+/// 到期时刻」，到点回循环顶自查而不是直接返回：没有新 push 也要按时放行。
 pub(crate) async fn wait_drain_multi(
-    drains: &[(String, Arc<SessionDrain>)],
+    targets: &[(String, Arc<SessionDrain>, bool)],
     timeout: Duration,
 ) -> MultiDrainWait {
     use std::sync::atomic::Ordering;
-    let deadline = tokio::time::Instant::now() + timeout;
+    let deadline = Instant::now() + timeout;
     let start_epoch = MULTIPLEX_EPOCH.load(Ordering::Acquire);
     loop {
         // 先注册 notified 再扫描：即便 push 发生在扫描期间，permit（notify_one）也保证不漏醒。
@@ -304,9 +371,15 @@ pub(crate) async fn wait_drain_multi(
         tokio::pin!(notified);
         let mut chunks = Vec::new();
         let mut closed = Vec::new();
-        for (id, drain) in drains {
+        let flush_background = targets
+            .iter()
+            .any(|(_, drain, hidden)| *hidden && drain.background_ready());
+        for (id, drain, hidden) in targets {
             if drain.is_closed() {
                 closed.push(id.clone());
+                continue;
+            }
+            if *hidden && !flush_background {
                 continue;
             }
             let data = drain.take_and_rearm(|| {});
@@ -321,13 +394,23 @@ pub(crate) async fn wait_drain_multi(
         if MULTIPLEX_EPOCH.load(Ordering::Acquire) != start_epoch {
             return MultiDrainWait { chunks, closed };
         }
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let now = Instant::now();
+        let remaining = deadline.saturating_duration_since(now);
         if remaining.is_zero() {
             return MultiDrainWait { chunks, closed };
         }
-        if tokio::time::timeout(remaining, notified).await.is_err() {
-            return MultiDrainWait { chunks, closed };
-        }
+        // 最晚等到最早的隐藏会话到期：它到点时没有 push，只能靠这里的上限把自己叫醒。
+        let next_background = targets
+            .iter()
+            .filter(|(_, _, hidden)| *hidden)
+            .filter_map(|(_, drain, _)| drain.background_deadline())
+            .min();
+        let wait = match next_background {
+            Some(at) => remaining.min(at.saturating_duration_since(Instant::now())),
+            None => remaining,
+        };
+        // 被唤醒或等待到期都不在这里下结论：回循环顶自查，由剩余超时决定是否真的结束。
+        let _ = tokio::time::timeout(wait, notified).await;
     }
 }
 
@@ -735,26 +818,49 @@ mod tests {
         );
     }
 
+    /// 前端循环的等价物：空返回就重新请求，直到拿到数据或总预算耗尽（`None`）。
+    ///
+    /// 必须循环：`MULTIPLEX_EPOCH` 是进程级静态量，并行执行的其它用例调用 `notify_multiplex()`
+    /// 也会把这里的等待叫醒并空返回 —— 那正是前端的 wake 语义，不是数据丢了。
+    async fn next_chunks(
+        targets: &[(String, Arc<SessionDrain>, bool)],
+        budget: Duration,
+    ) -> Option<Vec<(String, Vec<u8>)>> {
+        let deadline = Instant::now() + budget;
+        loop {
+            let result =
+                wait_drain_multi(targets, deadline.saturating_duration_since(Instant::now())).await;
+            if !result.chunks.is_empty() {
+                return Some(result.chunks);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+        }
+    }
+
     #[tokio::test]
     async fn wait_drain_multi_returns_chunk_from_any_session() {
         use std::time::Duration;
         let a = Arc::new(SessionDrain::default());
         let b = Arc::new(SessionDrain::default());
         let drains = vec![
-            ("a".to_string(), Arc::clone(&a)),
-            ("b".to_string(), Arc::clone(&b)),
+            ("a".to_string(), Arc::clone(&a), false),
+            ("b".to_string(), Arc::clone(&b), false),
         ];
-        let waiter =
-            tokio::spawn(
-                async move { wait_drain_multi(&drains, Duration::from_millis(500)).await },
-            );
+        let waiter = tokio::spawn({
+            let drains = drains.clone();
+            async move { next_chunks(&drains, Duration::from_millis(500)).await }
+        });
         tokio::time::sleep(Duration::from_millis(20)).await;
         b.push(b"hello", || {});
-        let result = waiter.await.expect("waiter panicked");
-        assert_eq!(result.chunks.len(), 1);
-        assert_eq!(result.chunks[0].0, "b");
-        assert_eq!(result.chunks[0].1, b"hello");
-        assert!(result.closed.is_empty());
+        let chunks = waiter
+            .await
+            .expect("waiter panicked")
+            .expect("chunk within budget");
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].0, "b");
+        assert_eq!(chunks[0].1, b"hello");
     }
 
     #[tokio::test]
@@ -764,14 +870,14 @@ mod tests {
         let closed = Arc::new(SessionDrain::default());
         closed.close();
         let drains = vec![
-            ("open".to_string(), Arc::clone(&open)),
-            ("closed".to_string(), Arc::clone(&closed)),
+            ("open".to_string(), Arc::clone(&open), false),
+            ("closed".to_string(), Arc::clone(&closed), false),
         ];
         let result = wait_drain_multi(&drains, Duration::from_millis(100)).await;
         assert!(result.chunks.is_empty());
         assert_eq!(result.closed, vec!["closed".to_string()]);
 
-        let only_open = vec![("open".to_string(), open)];
+        let only_open = vec![("open".to_string(), open, false)];
         let timeout_result = wait_drain_multi(&only_open, Duration::from_millis(20)).await;
         assert!(timeout_result.chunks.is_empty());
         assert!(timeout_result.closed.is_empty());
@@ -807,7 +913,7 @@ mod tests {
     async fn wait_drain_multi_returns_early_on_frontend_wake() {
         use std::time::{Duration, Instant};
         let drain = Arc::new(SessionDrain::default());
-        let drains = vec![("s1".to_string(), drain)];
+        let drains = vec![("s1".to_string(), drain, false)];
         let waiter = tokio::spawn(async move {
             let start = Instant::now();
             let result = wait_drain_multi(&drains, Duration::from_secs(5)).await;
@@ -821,5 +927,126 @@ mod tests {
             elapsed < Duration::from_millis(500),
             "wake must return promptly: {elapsed:?}"
         );
+    }
+
+    // ── 隐藏会话的时延预算（可见性只调时延，不动字节完整性）──────────────
+    //
+    // 隐藏 = tab 开着但未显示：它的 xterm 仍在，输出一个字节都不能丢；只是不必来一帧就
+    // 往前端送一次。以下用例跑在暂停的 tokio 时钟上（`start_paused`）：500ms 预算即时推进，
+    // 不真等、不受 CI 负载影响。
+
+    /// 纯判定：空缓冲不放行；小体积要等预算；预算到期或体量达标才放行。
+    #[test]
+    fn background_ready_waits_for_delay_or_size() {
+        let mut buf = DrainBuffer::new(4 * BACKGROUND_FLUSH_BYTES);
+        assert!(
+            !buf.background_ready(Instant::now()),
+            "空缓冲没有可放行的东西"
+        );
+
+        buf.push(b"spinner-frame");
+        let oldest = buf.oldest.expect("push 时起算时延预算");
+        assert!(!buf.background_ready(oldest), "刚到的小体积数据必须 hold");
+        assert!(
+            !buf.background_ready(oldest + BACKGROUND_FLUSH_DELAY / 2),
+            "预算过半仍不放行"
+        );
+        assert!(
+            buf.background_ready(oldest + BACKGROUND_FLUSH_DELAY),
+            "预算到期即放行"
+        );
+
+        buf.take_all();
+        buf.push(&vec![0u8; BACKGROUND_FLUSH_BYTES]);
+        assert!(
+            buf.background_ready(Instant::now()),
+            "体量达标立即放行：大量输出不被预算限速"
+        );
+    }
+
+    /// 隐藏数据在预算内被 hold：期间因前端 wake 返回时**不带**它；预算到期后没有新 push 也按时
+    /// 放行（等待上限取「最早后台到期时刻」，不是整个超时窗）。
+    #[tokio::test(start_paused = true)]
+    async fn hidden_data_is_held_until_the_delay_budget_elapses() {
+        use std::time::Duration;
+        let hidden = Arc::new(SessionDrain::default());
+        let targets = vec![("h".to_string(), Arc::clone(&hidden), true)];
+        hidden.push(b"frame-1", || {});
+        let pushed_at = Instant::now();
+
+        // 预算内被前端显式 wake：立即返回，但隐藏数据还在缓冲里
+        let waiter = tokio::spawn({
+            let targets = targets.clone();
+            async move { wait_drain_multi(&targets, Duration::from_secs(5)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        notify_multiplex();
+        let result = waiter.await.expect("waiter panicked");
+        assert!(result.chunks.is_empty(), "预算内不得放行隐藏数据");
+        assert!(!hidden.is_empty(), "数据必须原样留在缓冲里（无损）");
+
+        // 预算到期：没有新 push、没有 wake，等待自己醒来放行
+        let chunks = next_chunks(&targets, Duration::from_secs(5))
+            .await
+            .expect("预算到期后放行");
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].0, "h");
+        assert_eq!(chunks[0].1, b"frame-1");
+        assert!(
+            Instant::now() >= pushed_at + BACKGROUND_FLUSH_DELAY,
+            "必须等到预算到期才放行"
+        );
+        assert!(hidden.is_empty());
+    }
+
+    /// 任一隐藏会话到期 ⇒ 整批放行：后到者一并取走，返回次数收敛而不是每个会话各触发一次。
+    #[tokio::test(start_paused = true)]
+    async fn any_ready_hidden_session_flushes_the_whole_background_batch() {
+        use std::time::Duration;
+        let first = Arc::new(SessionDrain::default());
+        let second = Arc::new(SessionDrain::default());
+        let targets = vec![
+            ("first".to_string(), Arc::clone(&first), true),
+            ("second".to_string(), Arc::clone(&second), true),
+        ];
+        first.push(b"older", || {});
+        tokio::time::sleep(BACKGROUND_FLUSH_DELAY / 2).await;
+        second.push(b"younger", || {});
+
+        let chunks = next_chunks(&targets, Duration::from_secs(5))
+            .await
+            .expect("first 的预算到期后放行");
+        let mut ids: Vec<String> = chunks.iter().map(|(id, _)| id.clone()).collect();
+        ids.sort();
+        // second 自己的预算还差一半，但随 first 的到期一起放行
+        assert_eq!(ids, vec!["first".to_string(), "second".to_string()]);
+        assert!(first.is_empty() && second.is_empty());
+    }
+
+    /// 前台会话不受预算影响：有输出立即返回；且不顺手带走尚未到期的隐藏数据。
+    #[tokio::test(start_paused = true)]
+    async fn foreground_output_returns_immediately_without_flushing_hidden_data() {
+        use std::time::Duration;
+        let visible = Arc::new(SessionDrain::default());
+        let hidden = Arc::new(SessionDrain::default());
+        let targets = vec![
+            ("visible".to_string(), Arc::clone(&visible), false),
+            ("hidden".to_string(), Arc::clone(&hidden), true),
+        ];
+        hidden.push(b"held", || {});
+        let waiter = tokio::spawn({
+            let targets = targets.clone();
+            async move { next_chunks(&targets, Duration::from_secs(5)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        visible.push(b"now", || {});
+        let chunks = waiter
+            .await
+            .expect("waiter panicked")
+            .expect("前台输出立即返回");
+
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].0, "visible");
+        assert!(!hidden.is_empty(), "隐藏数据留到自己的预算");
     }
 }

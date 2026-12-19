@@ -3,7 +3,24 @@ import type { Terminal } from '@xterm/xterm';
 
 import type { TerminalInputController } from '@/shared/utils/terminalInput';
 
-import type { TerminalWritePipeline } from '../components/terminalWritePipeline';
+import type {
+  TerminalWritePipeline,
+  TerminalWritePipelineOptions,
+} from '../components/terminalWritePipeline';
+
+/**
+ * 模拟器实例的两侧接线（输出：写流水线；输入：键盘 → PTY）。
+ *
+ * 与**会话**同寿、与具体的 xterm 实例无关：stall 自愈原地换模拟器时原样复用
+ * （见 `components/terminalEmulator.ts` 的 `bindEmulator`）。
+ */
+export interface EmulatorBindings {
+  outputFilter?: TerminalWritePipelineOptions['outputFilter'];
+  onOutputActivity?: () => void;
+  onDigested: () => void;
+  onStalled: () => void;
+  sendInput: (text: string) => void;
+}
 
 export interface CacheEntry {
   term: Terminal;
@@ -20,10 +37,15 @@ export interface CacheEntry {
    * 关掉队长终端 tab 就会 `kill` 掉整个团队的队长，而在界面上看不出是谁干的。
    */
   attached?: boolean;
-  /** T6：隐藏 tab 暂停 drain / 切回恢复（挂到 entry 上供复用路径访问）。 */
-  drainControl?: { pause: () => void; resume: () => void } | null;
-  /** T6：终端写入流水线（跨 tab 复用存活；cleanup 只清 stall 定时器）。 */
+  /**
+   * 可见性控制面（`hide` / `show`）：挂到 entry 上供复用路径使用。只调拉取时延、不停止消费 ——
+   * 隐藏终端必须继续无损消费，见 `TerminalViewBase` cleanup 处的不变式说明。
+   */
+  drainControl?: { hide: () => void; show: () => void } | null;
+  /** T6：终端写入流水线（跨 tab 复用存活）。 */
   writePipeline?: TerminalWritePipeline | null;
+  /** 模拟器的两侧接线（建会话时由 `bindEmulator` 写入；重建模拟器时复用）。 */
+  bindings?: EmulatorBindings | null;
 }
 
 export interface TerminalStrategy {

@@ -73,10 +73,6 @@ export interface DrainScheduler {
   onWake(): void;
   /** Parse-callback hook: resumes pulling after xterm digests when residual data may exist. */
   onWriteDigested(): void;
-  /** 暂停消费（隐藏 tab）：不再发起新的拉取；已挂起的一次可完成。 */
-  pause(): void;
-  /** 恢复消费（切回 tab）：继续拉取。 */
-  resume(): void;
 }
 
 /**
@@ -87,15 +83,18 @@ export interface DrainScheduler {
  * - 门闸早退置 `maybePending=true`；xterm 消化回调经 `onWriteDigested`
  *   在压力下降后续拉；
  * - 稳态（empty 终止且无闩锁）下 digest 回调零 invoke 空转。
+ *
+ * 刻意**没有**「暂停消费」：终端的可见性只允许调时延，不允许让字节不到达 xterm
+ * （TUI 差量重绘，丢一段就永久错位）。隐藏终端走 `terminalDrainMultiplex` 的
+ * `hide` / `show` —— 无损、按时延预算批量放行。
  */
 export function createDrainScheduler(deps: DrainSchedulerDeps): DrainScheduler {
   let draining = false;
   let pendingWake = false;
   let maybePending = false;
-  let paused = false;
 
   const startLoop = (): void => {
-    if (draining || paused) return;
+    if (draining) return;
     draining = true;
     void runDrainLoop(deps.sessionId, deps)
       .then((result) => {
@@ -117,7 +116,7 @@ export function createDrainScheduler(deps: DrainSchedulerDeps): DrainScheduler {
 
   return {
     onWake() {
-      if (draining || paused) {
+      if (draining) {
         pendingWake = true;
         return;
       }
@@ -127,16 +126,6 @@ export function createDrainScheduler(deps: DrainSchedulerDeps): DrainScheduler {
       if (!maybePending) return;
       if (deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES) return;
       startLoop();
-    },
-    pause() {
-      paused = true;
-    },
-    resume() {
-      if (!paused) return;
-      paused = false;
-      const rerun = pendingWake;
-      pendingWake = false;
-      if (rerun || maybePending) startLoop();
     },
   };
 }
@@ -250,9 +239,8 @@ export type DrainTransportScheduler = PollingDrainScheduler | LongPollDrainSched
  * Long-poll 驱动的 drain 调度器：每 session 一条挂起 fetch 循环，
  * 返回数据块直接 `write`，不经 `runDrainLoop` 补拉（旧实现每次 write 后
  * 的 `onWake` 会多打一次 `terminal_drain` 拉空队列，纯浪费 IPC）。
- * 背压/暂停在循环顶部成闸：`pendingWrites` 达上限或 `pause()` 后停在
- * waiter 上，`onWriteDigested`/`onWake`/`resume()` 唤醒后续跑；
- * `wait` 在途的那一块仍会写出（暂停语义与轮询调度器一致）。
+ * 背压在循环顶部成闸：`pendingWrites` 达上限后停在 waiter 上，
+ * `onWriteDigested`/`onWake` 唤醒后续跑；`wait` 在途的那一块仍会写出。
  *
  * 终止语义：`drainWait` 抛错（NotFound=会话已关闭/移除）即停；
  * `dispose` 后循环即停、迟到结果丢弃（invoke 无 AbortSignal，
@@ -264,12 +252,11 @@ export function createLongPollScheduler(deps: DrainSchedulerDeps): LongPollDrain
     throw new Error('createLongPollScheduler requires deps.drainWait');
   }
   let disposed = false;
-  let paused = false;
   let resumeWaiters: Array<() => void> = [];
 
   const wakeWaitersIfReady = (): void => {
     if (disposed) return;
-    if (paused || deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES) return;
+    if (deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES) return;
     const list = resumeWaiters;
     resumeWaiters = [];
     for (const resolve of list) resolve();
@@ -285,8 +272,8 @@ export function createLongPollScheduler(deps: DrainSchedulerDeps): LongPollDrain
   longPollDisposers.add(dispose);
   void (async () => {
     while (!disposed) {
-      // 背压 / 暂停闸：在发起下一轮 long-poll 前检查（不额外消耗 terminal_drain）。
-      while (!disposed && (paused || deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES)) {
+      // 背压闸：在发起下一轮 long-poll 前检查（不额外消耗 terminal_drain）。
+      while (!disposed && deps.pendingWrites() >= MAX_IN_FLIGHT_WRITES) {
         await new Promise<void>((resolve) => resumeWaiters.push(resolve));
       }
       if (disposed) break;
@@ -305,14 +292,6 @@ export function createLongPollScheduler(deps: DrainSchedulerDeps): LongPollDrain
   return {
     onWake: wakeWaitersIfReady,
     onWriteDigested: wakeWaitersIfReady,
-    pause() {
-      paused = true;
-    },
-    resume() {
-      if (!paused) return;
-      paused = false;
-      wakeWaitersIfReady();
-    },
     dispose,
   };
 }

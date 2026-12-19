@@ -156,6 +156,11 @@ windows-sys = { version = "0.52", features = [
     "Win32_System_IO",
 ] }
 
+[dev-dependencies]
+# 仅测试构建启用 tokio 的暂停时钟（`#[tokio::test(start_paused)]`）：时延预算类逻辑
+# （终端 drain 对隐藏会话的批量放行）不真等、不受 CI 负载影响。生产构建不受影响。
+tokio = { version = "1", features = ["test-util"] }
+
 [profile.dev]
 debug = true  # 保留自己项目代码的完整调试信息
 

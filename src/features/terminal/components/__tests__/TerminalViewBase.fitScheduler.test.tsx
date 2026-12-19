@@ -88,9 +88,8 @@ describe('TerminalViewBase fit 调度器归属', () => {
     vi.doMock('@/shared/utils/terminal', async (importOriginal) => ({
       ...(await importOriginal<typeof import('@/shared/utils/terminal')>()),
       applyRenderer: vi.fn().mockResolvedValue(undefined),
-      resumeWebglRenderer: vi.fn().mockResolvedValue(undefined),
-      suspendWebglRenderer: vi.fn(),
-      healWebglRenderer: vi.fn(),
+      hideWebglRenderer: vi.fn(),
+      showWebglRenderer: vi.fn(),
       safeDisposeTerminal: vi.fn(),
     }));
 
@@ -140,9 +139,8 @@ describe('TerminalViewBase fit 调度器归属', () => {
     vi.doMock('@/shared/utils/terminal', async (importOriginal) => ({
       ...(await importOriginal<typeof import('@/shared/utils/terminal')>()),
       applyRenderer: vi.fn().mockResolvedValue(undefined),
-      resumeWebglRenderer: vi.fn().mockResolvedValue(undefined),
-      suspendWebglRenderer: vi.fn(),
-      healWebglRenderer: vi.fn(),
+      hideWebglRenderer: vi.fn(),
+      showWebglRenderer: vi.fn(),
       safeDisposeTerminal: vi.fn(),
     }));
 

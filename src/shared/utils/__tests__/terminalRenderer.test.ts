@@ -7,6 +7,7 @@ import {
   RENDERER_EVENT_WEBGL,
   RENDERER_EVENT_WEBGL_NULL,
 } from '../terminal';
+import { WEBGL_WARM_CAPACITY } from '../webglRecovery';
 
 /**
  * RendererPlan（启动期能力探测 + 模块预热 + 确定性降级）测试。
@@ -947,5 +948,147 @@ describe('WebGL 精细度对齐（design D1–D4）', () => {
     const dead = loadedAddon(term, 1);
     expect(() => mod.healWebglRenderer(term)).not.toThrow();
     expect(dead.clearTextureAtlas).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * **WebGL 暖集（LRU）**：tab 切走不再一律销毁 GL，最近 W 个隐藏终端留着；切回暖集内的
+ * 终端只清一次图集（DOM 移动过），不重建上下文。
+ *
+ * 不变式：
+ * 1. 暖集内切回不重建（同一个 addon 实例），且每次切回都清图集重绘 —— 不受 30s 节流，
+ *    因为 suspend/resume 时代「每次切回都是新图集」的保护在暖集路径上不存在；
+ * 2. 暖集外的（被逐出的）切回仍走 resume 重建；
+ * 3. 隐藏期间的上下文丢失不算恢复预算、不立刻重建：挂起，下次可见时 resume；
+ * 4. 销毁的终端离开暖集并显式释放 GL（暖集是强引用，不摘除就是配额泄漏）。
+ */
+describe('hideWebglRenderer / showWebglRenderer（LRU 暖集）', () => {
+  it('暖集内切回：GL 不重建，但强制清图集重绘（不受 30s 节流）', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const mod = await loadModule();
+    const term = await setupWebglTerm(mod);
+    const addon = loadedAddon(term);
+
+    mod.hideWebglRenderer(term);
+    expect(addon.dispose).not.toHaveBeenCalled();
+
+    mod.showWebglRenderer(term);
+    await flushAsync();
+    expect(term.loadAddon).toHaveBeenCalledTimes(1);
+    expect(addon.clearTextureAtlas).toHaveBeenCalledTimes(1);
+    expect(term.refresh).toHaveBeenCalled();
+
+    // 紧接着再切走切回（节流窗口内）：仍不重建，但仍要清一次图集
+    mod.hideWebglRenderer(term);
+    mod.showWebglRenderer(term);
+    await flushAsync();
+    expect(term.loadAddon).toHaveBeenCalledTimes(1);
+    expect(addon.clearTextureAtlas).toHaveBeenCalledTimes(2);
+  });
+
+  it('超出暖集容量：最久未隐藏的那个被挂起（释放配额），其余留着', async () => {
+    const mod = await loadModule();
+    const terms = [];
+    for (let i = 0; i <= WEBGL_WARM_CAPACITY; i += 1) {
+      terms.push(await setupWebglTerm(mod));
+    }
+    for (const term of terms) mod.hideWebglRenderer(term);
+
+    expect(loadedAddon(terms[0]!).dispose).toHaveBeenCalledTimes(1);
+    for (const term of terms.slice(1)) {
+      expect(loadedAddon(term).dispose).not.toHaveBeenCalled();
+    }
+  });
+
+  it('被逐出的终端切回：走 resume 重建', async () => {
+    const mod = await loadModule();
+    const terms = [];
+    for (let i = 0; i <= WEBGL_WARM_CAPACITY; i += 1) {
+      terms.push(await setupWebglTerm(mod));
+    }
+    for (const term of terms) mod.hideWebglRenderer(term);
+    const evicted = terms[0]!;
+
+    mod.showWebglRenderer(evicted);
+    await flushAsync();
+    expect(evicted.loadAddon).toHaveBeenCalledTimes(2);
+  });
+
+  it('隐藏期间的上下文丢失：不消耗恢复预算、不立刻重建；下次可见时 resume', async () => {
+    const mod = await loadModule();
+    const term = await setupWebglTerm(mod);
+    const addon = loadedAddon(term);
+    mod.hideWebglRenderer(term);
+
+    webglContextLossEmitter!.fire();
+    await flushAsync();
+    await flushAsync();
+    // 隐藏中：只是把失效的 GL 收掉，没有新建上下文、没有打点降级
+    expect(addon.dispose).toHaveBeenCalledTimes(1);
+    expect(term.loadAddon).toHaveBeenCalledTimes(1);
+    expect(reportMock).not.toHaveBeenCalled();
+
+    // 下次可见：resume 重建
+    mod.showWebglRenderer(term);
+    await flushAsync();
+    expect(term.loadAddon).toHaveBeenCalledTimes(2);
+    // 那次隐藏中的丢失没有计入预算：可见后的首次丢失仍然走 reload 而不是 degrade
+    webglContextLossEmitter!.fire();
+    await flushAsync();
+    await flushAsync();
+    expect(term.loadAddon).toHaveBeenCalledTimes(3);
+    expect(reportMock).not.toHaveBeenCalled();
+  });
+
+  it('销毁终端：离开暖集并显式释放 GL', async () => {
+    webglMockState.provideGlInternals = true;
+    const mod = await loadModule();
+    const term = await setupWebglTerm(mod);
+    mod.hideWebglRenderer(term);
+    (term as unknown as { dispose: () => void }).dispose = vi.fn();
+
+    mod.safeDisposeTerminal(term);
+
+    expect(loadedAddon(term).dispose).toHaveBeenCalledTimes(1);
+    expect(webglMockState.loseContext).toHaveBeenCalled();
+
+    // 名额不被已销毁的终端占着：之后塞满暖集，新来的都不会被它挤掉
+    const fresh = [];
+    for (let i = 0; i < WEBGL_WARM_CAPACITY; i += 1) {
+      fresh.push(await setupWebglTerm(mod));
+    }
+    for (const t of fresh) mod.hideWebglRenderer(t);
+    for (const t of fresh) {
+      expect(loadedAddon(t).dispose).not.toHaveBeenCalled();
+    }
+  });
+
+  it('GL 还没注册就 hide（渲染器仍在装载）：注册落定时按隐藏处理，进暖集', async () => {
+    const mod = await loadModule();
+    const filler = [];
+    for (let i = 0; i < WEBGL_WARM_CAPACITY; i += 1) {
+      filler.push(await setupWebglTerm(mod));
+    }
+    for (const t of filler) mod.hideWebglRenderer(t);
+
+    const late = makeTerm();
+    mod.hideWebglRenderer(late); // 尚无 GL：只记「它现在是隐藏的」
+    await mod.applyRenderer(late, true);
+
+    // 注册完成即入暖集 ⇒ 最久未隐藏的那个被逐出
+    expect(loadedAddon(filler[0]!).dispose).toHaveBeenCalledTimes(1);
+    expect(loadedAddon(late).dispose).not.toHaveBeenCalled();
+  });
+
+  it('canvas 计划终端 hide / show 均 no-op（无 GL 可暖）', async () => {
+    const mod = await loadModule();
+    stubGetContext(() => null);
+    const term = makeTerm();
+    await mod.applyRenderer(term, false);
+
+    expect(() => mod.hideWebglRenderer(term)).not.toThrow();
+    mod.showWebglRenderer(term);
+    await flushAsync();
+    expect(term.loadAddon).toHaveBeenCalledTimes(1);
   });
 });

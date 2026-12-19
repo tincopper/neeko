@@ -661,6 +661,166 @@ if !data.is_empty() {
 while !drain.push(&data, || drain.notify_one()) { tokio::time::sleep(2ms).await; }
 ```
 
+## Scenario: 终端可见性策略 —— 隐藏终端无损消费（12-19 切 tab 内容重叠事故）
+
+### 1. Scope / Trigger
+
+- Trigger：tab 切走 / 切回（`TerminalViewBase` cleanup / attach）。2026-12-17 T6 把「切走」当作「暂停消费 + 分离态」处理后，agent TUI 切回即内容重叠、局部不更新（`8d100c3e` 回归，任务 `12-19-terminal-hidden-lossless-drain`）。
+- Scope：`common/terminal/drain.rs`（`BACKGROUND_FLUSH_*`、`wait_drain_multi` 的后台批放行）、`terminal/router.rs::drain_wait_multi`、`terminal/commands.rs::terminal_drain_wait_multi`、前端 `terminalDrainMultiplex.ts`（`hide` / `show`、退避重试）、`TerminalViewBase.tsx`（cleanup / attach）。
+- 公理：xterm 的屏幕是对**完整有序字节流**的 fold，TUI 只做差量重绘。字节流有缺口 ⇒ 模拟器与 TUI 的模型永久错位，且没有自愈手段（macOS 同尺寸 `TIOCSWINSZ` 不发 SIGWINCH，2026-12-19 实测）。
+
+### 2. Signatures
+
+```rust
+pub(crate) const BACKGROUND_FLUSH_DELAY: Duration; // 500ms：最旧字节攒够就放行
+pub(crate) const BACKGROUND_FLUSH_BYTES: usize;    // 64KB：体量达标立即放行
+pub(crate) async fn wait_drain_multi(targets: &[(String, Arc<SessionDrain>, bool /* hidden */)], timeout: Duration) -> MultiDrainWait
+```
+
+```typescript
+export interface TerminalDrainControl { onWake(); onWriteDigested(); hide(); show(); dispose(); } // terminalDrainMultiplex.ts
+export function drainTerminalWaitMulti(sessionIds: string[], backgroundIds: string[], timeoutMs: number): Promise<ArrayBuffer>;
+export const DRAIN_RETRY_MIN_MS = 250; export const DRAIN_RETRY_MAX_MS = 5_000; // 全局循环拉取失败的退避重试
+```
+
+### 3. Contracts
+
+1. **可见性只调时延，不动字节完整性**。三种状态：visible（即时拉取 + 绘制）/ hidden（tab 开着未显示：无损，后端按时延预算批量放行，不绘制）/ detached（tab 已关、进程后台运行：没有模拟器，后端只留尾部）。**hidden ≠ detached**。
+2. **分离态唯一写入点**：`detach_terminal_session(id, true)` 只属于 `terminalCache.destroyCache(keepSession)`；视图层不得触碰。
+3. **后台标记随请求走**：`background_ids ⊆ session_ids`，不存成后端状态（请求集合是唯一事实源）。隐藏会话始终留在请求集合里，前端 `isEligible` 不看可见性。
+4. **批放行**：任一隐藏会话「最旧字节龄 ≥ 500ms」或「体量 ≥ 64KB」⇒ 所有有积压的隐藏会话一并取走（放行后同时清空、相位对齐，返回次数 ≤ 约 1/预算，而不是每个会话各自到期各触发一次）。等待上限取 `min(剩余超时, 最早后台到期)`，到期回循环顶自查 —— 没有 push 也按时放行。前台会话行为不变。
+5. **即时回归**：`show()` 让下一轮请求不带后台标记并 wake 挂起请求，积压一次往返内放行。
+6. **循环韧性**：全局多路循环是全部终端的唯一消费通道（T8），拉取失败退避重试（250ms 起翻倍、封顶 5s），不得一次失败即停摆等下一次无关唤醒。
+7. **没有「暂停消费」原语**：通用 `DrainScheduler` 不提供 `pause` / `resume`（2026-12-19 删除）—— 该语义对 TUI 等于丢字节或被背压冻住。要降开销只能调时延。
+8. **降级开关**：`VITE_TERMINAL_DRAIN_POLL=1` 回退轮询时 `hide` / `show` 为空实现（轮询本身定频且无损）。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 预期 | 风险 |
+|---|---|---|
+| 切走 tab | `detach_terminal_session` 零调用；下一轮请求带后台标记；隐藏期间的输出照常写入 xterm | 任何「切走即暂停 / 分离」的回潮都会复现内容重叠 |
+| 隐藏会话持续低频输出（TUI spinner / 状态行） | 约 2 次返回/秒（全部隐藏会话合计），不随帧率与会话数线性增长 | — |
+| 隐藏会话高速输出 | 体量阈值即时放行，不被预算限速；背压仍按 512KB | — |
+| 切回 tab | wake + 前台标记，积压立即放行 | — |
+| 拉取失败 | 退避重试，后端恢复即自愈 | 退避定时器受 webview 节流时只是变慢 |
+
+### 5. Good/Base/Bad Cases
+
+- Good：agent TUI 运行中切走 3 分钟再切回，屏幕与 TUI 一致、无重叠、持续实时更新。
+- Base：空闲的隐藏终端零额外 IPC（常驻请求集合，无数据不返回）。
+- Bad：cleanup 里 `drainControl.pause()` + `detach(id, true)`（T6 原实现）；或前端用定时器做「慢车道」（每轮进出请求集合各一次 wake，且受 webview 定时器节流）。
+
+### 6. Tests Required
+
+- `drain::tests`（`start_paused` 暂停时钟，不真等）：`background_ready_waits_for_delay_or_size` / `hidden_data_is_held_until_the_delay_budget_elapses` / `any_ready_hidden_session_flushes_the_whole_background_batch` / `foreground_output_returns_immediately_without_flushing_hidden_data`。
+- `router::tests::drain_wait_multi_holds_only_the_sessions_marked_background`：后台标记经路由走到多路等待。
+- `terminalDrainMultiplex.test`：hide 留在集合并带标记 / show 清标记并 wake / 幂等 / 拉取失败退避重试。
+- `TerminalViewBase.hiddenDrain.test`：切走零 detach、隐藏期间照常写入、切回恢复前台身份。
+- 测试写法：`MULTIPLEX_EPOCH` 是进程级静态量，并行用例会互相 wake 造成空返回 —— 断言「拿到数据」的用例必须像前端循环一样**空返回就重试**，不能假设一次调用必中。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```typescript
+// 切走 = 暂停 + 分离态：后端开始丢最旧字节，TUI 的差量重绘从此永久错位
+cleanup: staleEntry.drainControl.pause();
+         detachTerminalSession(sessionId, true);
+```
+
+#### Correct
+
+```typescript
+// 切走 = 隐藏：无损继续消费，只让后端按时延预算批量放行
+cleanup: staleEntry.drainControl?.hide();
+attach:  existingCache.drainControl?.show();
+```
+
+## Scenario: 接回既有会话的整屏重绘 knock —— SIGWINCH 双跳（12-19）
+
+### 1. Scope / Trigger
+
+- Trigger：前端带着一个**新模拟器**接上一条在跑的 PTY —— `attachLiveSession`（接回「后台运行」
+  的会话 / 接管团队会话）与 stall 自愈重建模拟器之后（`repaintLiveSession`）。
+- 为什么：分离态的 drain 只留尾部，新 xterm 从流的中段开始解析；TUI 只做差量重绘 ⇒ 屏幕与它
+  的模型错位（同上一场景的公理）。与 TUI 无关的「请整屏重画」信号只有 SIGWINCH，而内核只在
+  尺寸**真的变化**时才投递它（同尺寸 `TIOCSWINSZ` 不发信号，macOS 2026-12-19 实测）⇒ 必须
+  `A → A' → A` 双跳。
+- Scope：`common/terminal/repaint.rs`（序列 + 登记表）、`terminal/router.rs`
+  （`repaint_session` / `resize_session`）、`terminal/commands.rs::repaint_terminal_session`。
+  Local / WSL（ConPTY）/ SSH（`window_change`）同一条序列。
+
+### 2. Signatures
+
+```rust
+pub(crate) const REPAINT_KNOCK_SETTLE: Duration;   // 40ms：真实尺寸 → 临时尺寸
+pub(crate) const REPAINT_KNOCK_GAP: Duration;      // 80ms：临时尺寸 → 还原
+pub(crate) const fn knock_size(cols: u16, rows: u16) -> (u16, u16);          // 多一行
+pub(crate) fn run_repaint_knock<E>(target, apply: impl FnMut(Size) -> Future<Output = Result<(), E>>);
+impl RepaintKnocks {
+    pub(crate) fn begin(&self, session_id: &str, target: Size) -> KnockGuard;          // RAII：Drop 即摘除
+    pub(crate) fn step<R>(&self, guard: &KnockGuard, size, apply) -> Option<R>;         // None = 已被取代
+    pub(crate) fn resize_explicit<R>(&self, session_id: &str, size, apply) -> Option<R>; // None = 被吸收
+}
+pub fn TerminalRouter::repaint_session(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), AppError>;
+```
+
+### 3. Contracts
+
+1. **三跳固定**：真实尺寸（同步，会话已结束在此报 `NotFound`）→ `REPAINT_KNOCK_SETTLE` → 多一行 →
+   `REPAINT_KNOCK_GAP` → 还原（后两跳在后台任务里，命令立即返回）。临时尺寸取**多一行**：全屏 TUI
+   的顶栏 / 正文行号不变，中间帧与终帧几乎一致（少一行则整屏上移）；也不存在 `rows - 1` 的下溢。
+2. **`REPAINT_KNOCK_GAP` 决定 knock 成不成立**：SIGWINCH 是不可排队的标准信号，两跳挤在一起时内核
+   只投递一次、TUI 看到「尺寸没变」而不重画。间隔必须明显长于信号处理函数的调度延迟。
+3. **裁决与下发同临界区**（`RepaintKnocks` 内部一把锁）：显式 resize 撞上进行中的 knock 时 ——
+   目标同尺寸 → **吸收**（不下发：knock 末尾本来就落在它上面，放行会把两跳挤成一次）；目标异尺寸
+   → **取消 knock 并下发**（真改尺寸自带 SIGWINCH）。先裁决、放锁、再下发会让「取消 + 新尺寸」
+   插进序列中间，随后临时尺寸落到 PTY 上且再没人改回去。
+4. **登记随凭证 Drop 摘除**（序列走完 / 出错 / 任务被运行时丢弃），按代数判定：同会话重新接回时
+   旧序列的后续步骤不再下发，旧凭证的 Drop 也不摘新登记。
+5. **PTY ioctl 不在 tokio worker 上做**：后台任务的每一跳是「裁决 + `resize_session`」整步进阻塞池
+   （`common::runtime::run_blocking`，红线 3）；两跳之间的等待用 tokio 定时器（暂停时钟下可测）。
+   这是「常见错误 3」的本意 —— 不是禁用 tokio，而是别让 PTY I/O 压在 worker 上。
+6. 临时尺寸下发失败即停：尺寸没改成功，PTY 还停在真实尺寸上，没有可还原的东西。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 预期 | 风险 |
+|---|---|---|
+| 接回后台会话 / 接管团队会话 | 三跳序列，TUI 整屏重绘，新屏幕与 TUI 模型一致 | TUI 按临时尺寸闪一帧（已知代价，前端可关） |
+| 接回后 fit 发出同尺寸 `resize_terminal` | 被吸收，knock 不受影响 | 放行会让两跳挤成一次 ⇒ knock 失效 |
+| knock 期间用户拖窗口 | 取消 knock，新尺寸照常下发 | 被取消的序列不得再把尺寸改回去 |
+| 会话在 knock 期间结束 | `resize_session` 对不存在的句柄是 no-op，登记随凭证摘除 | — |
+| 同会话 120ms 内再次接回 | 旧序列作废，只有新序列下发 | 两段序列交错会让终态取决于时序 |
+
+### 5. Good/Base/Bad Cases
+
+- Good：`detach_terminal_session(id, false)` 探活 → `repaint_terminal_session(id, cols, rows)` → TUI 重画。
+- Base：临时尺寸为 `(cols, u16::MAX)` 时饱和成同尺寸写入 = 无信号，无害。
+- Bad：接回时只发一次**同尺寸** `resize_terminal`（旧行为）—— 没有信号，屏幕要等用户拖窗口才恢复；
+  或把「先改后改回」拆成两条独立命令由前端定时器驱动（受 webview 定时器节流，且与 fit 的 resize 交错）。
+
+### 6. Tests Required
+
+- `common::terminal::repaint::tests`（`start_paused`，不真等）：序列顺序与两个间隔 / 同尺寸吸收 /
+  异尺寸取消 / 新 knock 取代旧序列 / 凭证 Drop 摘登记（含旧凭证不摘新登记）/ 临时尺寸失败即停。
+- `terminal::router::tests`：未登记会话 `NotFound`；登记后同尺寸 resize 不打断、异尺寸取消。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```typescript
+// 接回后只同步尺寸：与 PTY 当前尺寸相同 ⇒ 内核不发 SIGWINCH ⇒ TUI 不重画
+await resizeTerminal(sessionId, cols, rows);
+```
+
+#### Correct
+
+```typescript
+// 接回 = 新模拟器接旧 PTY：让后端做一次 A → A' → A，逼 TUI 整屏重绘
+await repaintLiveSession(sessionId, cols, rows); // → repaint_terminal_session
+```
 
 ## 常见错误
 

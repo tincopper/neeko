@@ -54,3 +54,44 @@ export function shouldHealWebgl(lastHealAt: number, now: number): boolean {
   if (lastHealAt === 0) return true;
   return now - lastHealAt >= WEBGL_HEAL_THROTTLE_MS;
 }
+
+/**
+ * WebGL 暖集容量：最近这么多个**隐藏**终端的 GL 上下文留着不销毁，切回来不必重建
+ * （上下文创建 + shader 编译 + 图集重栅格化，每次约一帧到几帧的空白）。
+ *
+ * 容量就是配额安全边界：WKWebView 的 WebGL 上下文配额有限（最低报价 8 个），可见终端
+ * 各占一个，暖集只能拿走其中一小部分 —— 超了会静默逐出最旧的上下文（含可见的）。
+ */
+export const WEBGL_WARM_CAPACITY = 3;
+
+/** 最近使用序的集合（LRU）：`touch` = 刚用过，超出容量时逐出最久未用的。 */
+export interface WarmSet<K> {
+  /** 记一次「刚用过」；返回因容量已满而被逐出的键（最久未用的那个）。 */
+  touch(key: K): K[];
+  /** 离开暖集；返回它刚才在不在里面。 */
+  remove(key: K): boolean;
+  has(key: K): boolean;
+  readonly size: number;
+}
+
+/** 建一个容量为 `capacity` 的暖集。靠 `Map` 的插入序记新旧：重新插入 = 变成最新。 */
+export function createWarmSet<K>(capacity: number): WarmSet<K> {
+  const order = new Map<K, true>();
+  const touch = (key: K): K[] => {
+    order.delete(key);
+    order.set(key, true);
+    if (order.size <= capacity) return [];
+    const oldest = order.keys().next();
+    if (oldest.done) return [];
+    order.delete(oldest.value);
+    return [oldest.value];
+  };
+  return {
+    touch,
+    remove: (key) => order.delete(key),
+    has: (key) => order.has(key),
+    get size() {
+      return order.size;
+    },
+  };
+}

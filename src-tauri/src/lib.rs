@@ -140,6 +140,7 @@ macro_rules! neeko_invoke_handler {
             $crate::terminal::commands::close_terminal_session,
             $crate::terminal::commands::detach_terminal_session,
             $crate::terminal::commands::resize_terminal,
+            $crate::terminal::commands::repaint_terminal_session,
             $crate::terminal::commands::terminal_drain,
             $crate::terminal::commands::terminal_drain_wait,
             $crate::terminal::commands::terminal_drain_wait_multi,

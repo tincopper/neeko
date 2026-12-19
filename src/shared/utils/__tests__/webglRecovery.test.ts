@@ -5,6 +5,8 @@ import {
   WEBGL_HEAL_THROTTLE_MS,
   WEBGL_RELOAD_COOLDOWN_MS,
   WEBGL_RELOAD_MAX,
+  WEBGL_WARM_CAPACITY,
+  createWarmSet,
   planWebglRecovery,
   shouldHealWebgl,
   type WebglRecoveryState,
@@ -64,5 +66,48 @@ describe('shouldHealWebgl', () => {
   it('节流窗口过后 → true', () => {
     const lastHealAt = 1_000_000;
     expect(shouldHealWebgl(lastHealAt, lastHealAt + WEBGL_HEAL_THROTTLE_MS)).toBe(true);
+  });
+});
+
+/**
+ * 暖集（LRU）：tab 切走时最近 W 个终端的 GL 不立即销毁，切回来就不用重建上下文
+ * （shader 编译 + 图集重栅格化）。容量是配额安全边界 —— WKWebView 的 WebGL 上下文配额
+ * 有限，超出时静默逐出最旧的。
+ */
+describe('createWarmSet（LRU）', () => {
+  it('容量为正整数，给暖集留足配额余量（可见终端各自还占一个上下文）', () => {
+    expect(Number.isInteger(WEBGL_WARM_CAPACITY)).toBe(true);
+    expect(WEBGL_WARM_CAPACITY).toBeGreaterThanOrEqual(1);
+    // 最低报价的配额是 8：暖集 + 若干可见 pane 必须留得住
+    expect(WEBGL_WARM_CAPACITY).toBeLessThanOrEqual(4);
+  });
+
+  it('容量内不逐出；超出时逐出最久未用的并返回', () => {
+    const set = createWarmSet<string>(2);
+    expect(set.touch('a')).toEqual([]);
+    expect(set.touch('b')).toEqual([]);
+    expect(set.touch('c')).toEqual(['a']);
+    expect(set.has('a')).toBe(false);
+    expect(set.has('b')).toBe(true);
+    expect(set.has('c')).toBe(true);
+    expect(set.touch('d')).toEqual(['b']);
+    expect(set.size).toBe(2);
+  });
+
+  it('再 touch 已在集合里的键 = 刚用过：它变成最新，不会逐出自己', () => {
+    const set = createWarmSet<string>(2);
+    set.touch('a');
+    set.touch('b');
+    expect(set.touch('a')).toEqual([]);
+    expect(set.touch('c')).toEqual(['b']);
+    expect(set.has('a')).toBe(true);
+  });
+
+  it('remove：在集合里返回 true 并移除；不在返回 false', () => {
+    const set = createWarmSet<string>(2);
+    set.touch('a');
+    expect(set.remove('a')).toBe(true);
+    expect(set.remove('a')).toBe(false);
+    expect(set.size).toBe(0);
   });
 });

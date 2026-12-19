@@ -1071,6 +1071,18 @@ app 层（Cmd+W / `AppModals`）必须能直接用到它，塞回门面会把 Co
   **drain 转分离态的唯一写入点在 `terminalCache.destroyCache(keepSession)`** —— 它按每个
   pane 的缓存条目切（一个 tab 可拆多 pane、各自一条 PTY），编排层只看到 `tab.data.ptySessionId`
   一个 id。不要在编排层再 detach 一次（同一事实两个 owner，且会漏掉其它 pane）。
+- **切走 tab ≠ 关 tab**：隐藏（切走但没关）的终端继续**无损**消费 drain —— 视图层只在
+  `TerminalViewBase` 的 cleanup / attach 调 `drainControl.hide()` / `show()` 调拉取时延，不暂停、
+  不分离。T6（`8d100c3e`）曾让切走也走分离态，agent TUI 切回即内容重叠（2026-12-19 修复，
+  任务 `12-19-terminal-hidden-lossless-drain`）。契约全文见
+  `.trellis/spec/backend/concurrency-guidelines.md`「终端可见性策略」。
+- **接回 = 新模拟器接一条旧 PTY ⇒ 必须逼 TUI 整屏重绘**。分离态只留尾部，新 xterm 从流的中段
+  开始解析，而 TUI 只做差量重绘。唯一入口是 `utils/sessionAttach.ts` 的 `repaintLiveSession`
+  （`attachLiveSession` 已内置）：后端做 SIGWINCH 双跳，同尺寸 resize 逼不出重绘。实机验证期可用
+  `VITE_TERMINAL_REPAINT_KNOCK=0` 退回旧行为。契约见 `backend/concurrency-guidelines.md`
+  「接回既有会话的整屏重绘 knock」。
+- **写流水线卡死的自愈只换模拟器，不动会话**。`refreshTerminalEntry`（关 PTY + 重建会话）只属于
+  agent 切换；stall 回调走 `rebuildTerminalEmulator`。契约见 `api-layer.md`「终端模拟器生命周期」。
 - 关闭一律经 `@/features/terminal` 门面 `closeEditorTab`（PTY 回收等清理不绕过）。
 - 保存动作显式注入（如 `useAppShellData` 把 `fileView.saveTabById` 传给 `closeActiveTabCommand` / `useTabManagement`），不设模块级注册器。
 

@@ -67,9 +67,8 @@ vi.mock('@xterm/addon-unicode11', () => ({ Unicode11Addon: xtermMocks.MockUnicod
 vi.mock('@/shared/utils/terminal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/shared/utils/terminal')>()),
   applyRenderer: vi.fn().mockResolvedValue(undefined),
-  resumeWebglRenderer: vi.fn().mockResolvedValue(undefined),
-  suspendWebglRenderer: vi.fn(),
-  healWebglRenderer: vi.fn(),
+  hideWebglRenderer: vi.fn(),
+  showWebglRenderer: vi.fn(),
   safeDisposeTerminal: vi.fn(),
 }));
 
@@ -195,10 +194,11 @@ describe('接回是 attach-only（探针失败不新建）', () => {
       />,
     );
 
-    // drain 挂到**既有**会话 id 上 = 接回成功（ready 之后才会订阅）
+    // drain 挂到**既有**会话 id 上 = 接回成功（ready 之后才会订阅）；接回即前台（无后台标记）
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
         sessionIds: [ATTACH_ID],
+        backgroundIds: [],
         timeoutMs: expect.any(Number),
       }),
     );
@@ -206,6 +206,12 @@ describe('接回是 attach-only（探针失败不新建）', () => {
     expect(createSessionMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('terminal-attach-failed')).not.toBeInTheDocument();
     expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();
+    // 新模拟器接上一条在跑的 PTY ⇒ 逼 TUI 整屏重绘（knock 带当前网格；见 `utils/sessionAttach`）
+    expect(invokeMock).toHaveBeenCalledWith('repaint_terminal_session', {
+      sessionId: ATTACH_ID,
+      cols: 80,
+      rows: 24,
+    });
   });
 
   it('没有 attachSessionId：照常新建（既有行为不变）', async () => {
@@ -220,11 +226,14 @@ describe('接回是 attach-only（探针失败不新建）', () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
         sessionIds: [FRESH_ID],
+        backgroundIds: [],
         timeoutMs: expect.any(Number),
       }),
     );
 
     expect(screen.queryByTestId('terminal-attach-failed')).not.toBeInTheDocument();
     expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();
+    // 全新会话从第一帧开始就是完整的流，不需要 knock
+    expect(invokeMock).not.toHaveBeenCalledWith('repaint_terminal_session', expect.anything());
   });
 });
