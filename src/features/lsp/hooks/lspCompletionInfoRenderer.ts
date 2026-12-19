@@ -1,5 +1,9 @@
 import { autocompletion } from '@codemirror/autocomplete';
-import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
+import type {
+  CompletionContext,
+  CompletionResult,
+  CompletionSource,
+} from '@codemirror/autocomplete';
 import { LSPPlugin, serverCompletionSource } from '@codemirror/lsp-client';
 import type { Extension } from '@codemirror/state';
 import { EditorView, tooltips, type Rect } from '@codemirror/view';
@@ -228,7 +232,14 @@ function runThemedCompletionSource(context: CompletionContext): Promise<any> {
  * Pass `{ override: true }` to replace all completion sources (same semantics
  * as `serverCompletion`).
  */
-export function createThemedServerCompletion(): Extension {
+export interface ThemedServerCompletionOptions {
+  /** 与 LSP source 并列的本地 completion source（用户 snippet / 语言模板）。 */
+  extraSources?: readonly CompletionSource[];
+}
+
+export function createThemedServerCompletion(
+  options: ThemedServerCompletionOptions = {},
+): Extension {
   // The `serverCompletionSource` already handles capability checks, document
   // syncing, and the LSP request lifecycle — we only re-skin the produced DOM
   // and upgrade function snippets. Note: `override` is unconditionally set so
@@ -249,7 +260,7 @@ export function createThemedServerCompletion(): Extension {
     completionTheme(),
     tooltips({ position: 'fixed' }),
     autocompletion({
-      override: [createThemedCompletionSource],
+      override: [createThemedCompletionSource, ...(options.extraSources ?? [])],
       // 自动补全（打字触发）延迟：停顿后才会用**当时**的文档构造 context 并请求，
       // 不在 source 内延迟（见 `COMPLETION_DEBOUNCE_MS` 注释）。
       activateOnTypingDelay: COMPLETION_DEBOUNCE_MS,

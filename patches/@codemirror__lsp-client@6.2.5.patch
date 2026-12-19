@@ -1,11 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e003c0c2e1 100644
+index e53e571e2fdcd1220133c27cf064696213d4d0c5..0000000 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -262,9 +262,14 @@ class DefaultWorkspace extends Workspace {
-     syncFiles() {
-         let result = [];
-         for (let file of this.files) {
+@@ -265,6 +265,11 @@
              let plugin = LSPPlugin.get(file.view);
              if (!plugin)
                  continue;
@@ -17,7 +14,7 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
              let changes = plugin.unsyncedChanges;
              if (!changes.empty) {
                  result.push({ changes, file, prevDoc: file.doc });
-@@ -906,9 +911,13 @@ function resultMapper(changes, extraEdits) {
+@@ -906,9 +911,13 @@
  }
  function applyEdits(edits, text, mapped) {
      return (view, completion, from, to) => {
@@ -32,7 +29,7 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
              if (mapped) {
                  if (mapped.touchesRange(from, to))
                      continue;
-@@ -963,19 +972,87 @@ const serverCompletionSource = context => {
+@@ -963,20 +972,108 @@
                      option.detail = item.detail;
                  if (item.sortText)
                      option.sortText = item.sortText;
@@ -51,7 +48,7 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
                      }
 -                    extraEdits.push({ index: i, text, edits });
 -                    option.apply = applyEdits(edits, text, null);
-+                }
+                 }
 +                // Neeko patch (2026-09-19): keep the raw LSP CompletionItem on the
 +                // option. Servers that defer auto-import edits to
 +                // `completionItem/resolve` (rust-analyzer 1.97.1, jdtls 1.61.0)
@@ -99,22 +96,42 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
 +                // original-coordinate) import edits merge into one transaction:
 +                // single undo step, no position drift.
 +                if (insertTextFormat == 2 /* Snippet */) {
-+                    option.apply = (view, c, from, to) => {
-+                        let snippetTxn = null;
-+                        let capture = {
-+                            get state() { return view.state; },
-+                            dispatch: (tr) => { snippetTxn = tr; },
-+                        };
-+                        snippet(lspToSnippet(text))(capture, c, from, to);
-+                        if (!snippetTxn)
-+                            return;
-+                        let all = collectEdits(view.state.doc);
-+                        if (!all.length) {
-+                            view.dispatch(snippetTxn);
-+                            return;
++                    // Neeko patch (2026-12-19): a snippet without placeholders has no
++                    // explicit selection from `snippet()`; CodeMirror then maps the
++                    // old caret to the start of the replacement (`s.|Next`). Treat
++                    // such snippets as plain insertions so `insertCompletionText`
++                    // places the caret after the inserted text, while still merging
++                    // additional/deferred edits into the same transaction.
++                    let rawHasField = false;
++                    for (let i = 0; i < text.length; i++) {
++                        if (text[i] == "\\") { i++; continue; }
++                        if (text[i] == "$" && (/[0-9]/.test(text[i + 1]) || text[i + 1] == "{")) {
++                            rawHasField = true;
++                            break;
 +                        }
-+                        view.dispatch(snippetTxn, { changes: all.map(e => ({ from: e.from, to: e.to, insert: e.text })) });
-+                    };
++                    }
++                    if (!rawHasField) {
++                        let plainText = text.replace(/\\([$}\\])/g, "$1");
++                        option.apply = applyEdits(collectEdits, plainText, null);
++                    }
++                    else {
++                        option.apply = (view, c, from, to) => {
++                            let snippetTxn = null;
++                            let capture = {
++                                get state() { return view.state; },
++                                dispatch: (tr) => { snippetTxn = tr; },
++                            };
++                            snippet(lspToSnippet(text))(capture, c, from, to);
++                            if (!snippetTxn)
++                                return;
++                            let all = collectEdits(view.state.doc);
++                            if (!all.length) {
++                                view.dispatch(snippetTxn);
++                                return;
++                            }
++                            view.dispatch(snippetTxn, { changes: all.map(e => ({ from: e.from, to: e.to, insert: e.text })) });
++                        };
++                    }
 +                }
 +                // Neeko patch (2026-09-19): install an apply for items whose edits
 +                // are deferred too — such an item has `insertText === label`, so
@@ -124,17 +141,18 @@ index e53e571e2fdcd1220133c27cf064696213d4d0c5..cf5b6806d91a42e0380308ea4eb8a2e0
 +                    if (item.additionalTextEdits)
 +                        extraEdits.push({ index: i, text, edits });
 +                    option.apply = applyEdits(collectEdits, text, null);
-                 }
++                }
                  else if (option.label != text) {
                      option.apply = text;
-@@ -1236,6 +1313,10 @@ function getSignatureHelp(plugin, pos, context) {
+                 }
+@@ -1235,6 +1332,10 @@
+ 
  function getSignatureHelp(plugin, pos, context) {
      if (plugin.client.hasCapability("signatureHelpProvider") === false)
-         return Promise.resolve(null);
++        return Promise.resolve(null);
 +    // Neeko patch (2026-12-12): never sync or request signature help from a view
 +    // that is still mid IME composition — its text is unconfirmed pinyin.
 +    if (plugin.view.compositionStarted || plugin.view.composing)
-+        return Promise.resolve(null);
+         return Promise.resolve(null);
      plugin.client.sync();
      return plugin.client.request("textDocument/signatureHelp", {
-         context,

@@ -90,6 +90,18 @@ export interface LspConfig {
  */
 export type CommentDisplayMode = 'below' | 'inline' | 'hover' | 'off';
 
+/** 用户自定义代码模块（编辑器补全前缀触发；body 使用 CodeMirror snippet 语法）。 */
+export interface CodeSnippet {
+  id: string;
+  name: string;
+  prefix: string;
+  body: string;
+  description?: string;
+  /** 规范 languageId 列表（`languageForPath` 值域）；缺省 / 空数组 = 所有语言。 */
+  languages?: string[];
+  enabled?: boolean;
+}
+
 export interface AppConfig {
   theme: AppTheme;
   appearanceFontSize: number;
@@ -119,6 +131,8 @@ export interface AppConfig {
   autoLocateFileOnTabSwitch: boolean;
   /** 编辑器左侧 Git 行级变更高亮（IDEA 风格变更条 + 行/词背景），默认开启。 */
   editorGitChangeHighlight: boolean;
+  /** 用户自定义代码模块（按语言 / 前缀触发的 snippet 补全）。 */
+  codeSnippets?: CodeSnippet[];
   /** 启动后自动检查应用更新（默认开启；关闭后仍可从 About 页手动检查）。 */
   autoCheckUpdates?: boolean;
   /**

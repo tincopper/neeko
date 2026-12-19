@@ -59,6 +59,7 @@ vi.mock('@/features/lsp', () => ({
   useCmdHeld: () => mocks.cmdHeld,
   // 诊断投影是模块级单例扩展；本用例只验证装配接线，stub 成空数组。
   lspDiagnosticsProjection: () => [],
+  createThemedServerCompletion: () => [],
   // 编辑器内 quickfix 同理：本用例只验证"接线是否发生"，扩展本体由 lspQuickFix.test 覆盖
   lspQuickFix: () => [],
   // 层级 lens 的查询能力：装配冒烟不测其行为（归 hierarchyContribution.test）。

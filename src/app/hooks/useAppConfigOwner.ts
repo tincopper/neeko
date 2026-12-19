@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 
-import { setLspImportStrategy } from '@/features/lsp/api/lspImportStrategy';
 import {
   DEFAULT_CONFIG,
   isBuiltinTheme,
@@ -11,6 +10,7 @@ import {
   persistConfigSave,
   type ConfigSaveInput,
 } from '@/features/settings/api/appConfigSave';
+import { syncCompletionRuntimeConfig } from '@/features/settings/api/completionRuntimeConfig';
 import { resolveCustomThemeVars } from '@/features/settings/api/customThemeResolver';
 import {
   listCustomThemes,
@@ -69,7 +69,7 @@ export function useAppConfigOwner() {
         ? null
         : await resolveCustomThemeVars(normalized.theme);
       // 补全源跑在 CM6 回调里，只能同步读模块缓存 —— 写入方唯一在此
-      setLspImportStrategy(normalized.lsp.importStrategy);
+      syncCompletionRuntimeConfig(normalized);
       // 两行同 tick ⇒ 一次渲染 ⇒ 投影输入成对
       setThemeVars(vars);
       setConfig(normalized);
@@ -114,7 +114,7 @@ export function useAppConfigOwner() {
           const { config: next, theme, needsCustomThemeVars } = normalizeLoadedConfig(loaded);
           // 变量先落 state、再落 config（同 tick）⇒ 首次投影即成对
           setThemeVars(needsCustomThemeVars ? await resolveCustomThemeVars(theme) : null);
-          setLspImportStrategy(next.lsp.importStrategy);
+          syncCompletionRuntimeConfig(next);
           setConfig(next);
         }
       } catch (e) {

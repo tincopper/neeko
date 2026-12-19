@@ -37,6 +37,8 @@ const EditorSettingsPanel: React.FC<EditorSettingsPanelProps> = ({
     }
     watcherExclude={config.watcherExclude ?? []}
     onWatcherExcludeChange={(patterns) => onConfigChange({ ...config, watcherExclude: patterns })}
+    codeSnippets={config.codeSnippets ?? []}
+    onCodeSnippetsChange={(codeSnippets) => onConfigChange({ ...config, codeSnippets })}
     translationAgentId={config.translation?.agentId}
     translationModelId={config.translation?.modelId}
     translationTargetLanguage={config.translation?.targetLanguage}

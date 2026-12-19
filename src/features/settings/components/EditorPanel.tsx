@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
 
 import { useAgentModels } from '@/features/agent';
-import type { AgentConfig, CommentDisplayMode } from '@/shared/types';
+import type { AgentConfig, CodeSnippet, CommentDisplayMode } from '@/shared/types';
 import { isTranslationAgentStale, translatableAgents } from '@/shared/utils/agents';
 import { Separator, Switch } from '@/ui';
 
+import CodeModulesSection from './CodeModulesSection';
 import SettingRow from './SettingRow';
 import WatcherExcludeSection from './WatcherExcludeSection';
 
@@ -21,6 +22,9 @@ interface EditorPanelProps {
   /** 用户级文件监听排除（D2）；空数组 = 只遵循 .gitignore */
   watcherExclude: string[];
   onWatcherExcludeChange: (patterns: string[]) => void;
+  /** 自定义代码模块（按语言 / 补全前缀触发的 snippet）。 */
+  codeSnippets: CodeSnippet[];
+  onCodeSnippetsChange: (snippets: CodeSnippet[]) => void;
   /** AI 翻译默认项 */
   translationAgentId?: string;
   /** 翻译模型（空 = 使用 agent 默认模型）。 */
@@ -83,6 +87,8 @@ const EditorPanel: React.FC<EditorPanelProps> = ({
   onEditorGitChangeHighlightChange,
   watcherExclude,
   onWatcherExcludeChange,
+  codeSnippets,
+  onCodeSnippetsChange,
   translationAgentId,
   translationModelId,
   translationTargetLanguage,
@@ -193,6 +199,7 @@ const EditorPanel: React.FC<EditorPanelProps> = ({
         />
       </SettingRow>
       <WatcherExcludeSection excludes={watcherExclude} onExcludesChange={onWatcherExcludeChange} />
+      <CodeModulesSection modules={codeSnippets} onChange={onCodeSnippetsChange} />
       {/*
         Agent 与模型是**一个选择**，不是一个设置里的两个独立项：模型属于 agent，
         换 agent 后旧模型 id 无意义。所以它们同处一行、上下排列，模型控件的标签

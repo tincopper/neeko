@@ -10,7 +10,7 @@ overrides:
 
 patchedDependencies:
   '@codemirror/lint@6.9.5': 954e33d90a720b2062dd51827a87a2e3477193d0e9b5c2a1d017a6d0162dc3bd
-  '@codemirror/lsp-client@6.2.5': a5882f28ff07342cb7cb1c547304a6d9b87a2a52d61ee03009cdfaf6a1475367
+  '@codemirror/lsp-client@6.2.5': 952f7689f16f3df3de12739962aa91ad8fd22323ae054d4a16dfea1740a1fc5c
   '@xterm/addon-canvas': f39b8eee64b365d9705304af53d2f5733ccb841664e3caf291a18e026a6ecc77
   '@xterm/addon-fit': 0cd119e13f8e42e4a156025bf86d403bb881d3871d8c6086aa90e0fd9d694726
 
@@ -62,7 +62,7 @@ importers:
         version: 6.9.5(patch_hash=954e33d90a720b2062dd51827a87a2e3477193d0e9b5c2a1d017a6d0162dc3bd)
       '@codemirror/lsp-client':
         specifier: ^6.2.5
-        version: 6.2.5(patch_hash=a5882f28ff07342cb7cb1c547304a6d9b87a2a52d61ee03009cdfaf6a1475367)
+        version: 6.2.5(patch_hash=952f7689f16f3df3de12739962aa91ad8fd22323ae054d4a16dfea1740a1fc5c)
       '@codemirror/search':
         specifier: ^6.6.0
         version: 6.6.0
@@ -6261,7 +6261,7 @@ snapshots:
       '@codemirror/view': 6.43.11
       crelt: 1.0.7
 
-  '@codemirror/lsp-client@6.2.5(patch_hash=a5882f28ff07342cb7cb1c547304a6d9b87a2a52d61ee03009cdfaf6a1475367)':
+  '@codemirror/lsp-client@6.2.5(patch_hash=952f7689f16f3df3de12739962aa91ad8fd22323ae054d4a16dfea1740a1fc5c)':
     dependencies:
       '@codemirror/autocomplete': 6.20.1
       '@codemirror/language': 6.12.3

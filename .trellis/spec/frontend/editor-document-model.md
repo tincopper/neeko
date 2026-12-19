@@ -199,12 +199,15 @@ widget/DOM 重建一律延后到 settle：
 
 | 层 | 位置 | 作用 |
 | --- | --- | --- |
+| 语言特例 | `indent/enterLanguageRules.ts` | 块注释 `/*` + Enter 补 `*/`、行注释续行、光标位于 `{}` 等括号对之间时拆行；注释标记来自 `language/commentTokens` 数据表（核心家族复用 `commentSyntax`） |
 | 语法缩进 | Lezer `indentNodeProp`（`getIndentation`） | Java/Go/Rust/TS/JSON/YAML/HTML/CSS 等：按语法层级计算 |
 | 结构兜底 | `indent/enterIndent.ts::insertNewlineWithStructuralIndent` | 语法返回 `null` 时（legacy-modes / 无语法文件）：上一行以 `{ ( [` 结尾 → +1 单位；光标后是 `} ) ]` → 与闭合符对齐；否则保持 |
 | 语言惯例兜底 | `indent/languageIndent.ts` | 检测不出文件风格时给单位：Go/Makefile → Tab；Java/Rust/Python 等 → 4；其余 2 |
 
-**Enter 绑定必须在 `defaultKeymap` 之前注册**（同一 keymap 内先注册者优先），命令内部先问
-`getIndentation`，非 null 即完全委托 `insertNewlineAndIndent`（保留括号内 `{|}` 拆行）。
+**Enter 绑定必须在 `defaultKeymap` 之前注册**（同一 keymap 内先注册者优先）；补全 keymap 是
+`Prec.highest`（`acceptCompletion` 无弹窗时返回 false），其后首个 Enter 绑定为结构化换行。
+命令先处理 `enterLanguageRules`，再问 `getIndentation`，非 null 即完全委托
+`insertNewlineAndIndent`（保留括号内 `{|}` 拆行）。
 
 **缩进单位**由 `detectIndent`（前 1000 行、跳过块注释续行、Tab/空格多数决、相邻缩进差众数归一化到
 2/4/8）+ 语言兜底决定，经 `INDENT_COMPARTMENT` 生效：
@@ -218,8 +221,26 @@ Shift+Tab → `indentLess`。
 
 **禁止**把「复制当前行缩进」当作回车兜底 —— CM 原生如此，正是「函数体内新行与同级代码不对齐」的来源。
 
-**测试锚点**：`indent/__tests__/{detectIndent,languageIndent,indentExtension,enterIndent,indentOnEnter.integration}.test.ts`、
+**测试锚点**：`indent/__tests__/{detectIndent,languageIndent,indentExtension,enterIndent,enterLanguageRules,indentOnEnter.integration}.test.ts`、
 `multiCursor.test.ts`、`useEditorExtensions.test.ts`（Enter/Tab 键位顺序护栏）。
+
+## 本地代码补全与用户代码模块
+
+- `autocompletion` 基础扩展挂在 `useEditorExtensions`（不再挂在 LSP client），override 同时包含
+  LSP source 与本地 `createLocalCompletionSource()`；无 LSP 的文件也能用自定义代码模块。
+- 用户代码模块配置在 `AppConfig.codeSnippets`（按规范 languageId 过滤；空/缺省 = 全语言），
+  body 支持 CM snippet `${1}` / `${1:name}` / `${}`，并兼容 `$1` / `$0`；唯一写点仍是
+  `useAppConfigOwner`，经 `syncCompletionRuntimeConfig` 同步模块级缓存供 CM 回调同步读取。
+- Go 测试模板由 `snippets/languages/goTestSnippets.ts` / `goTestTemplate.ts` 提供：仅在 `_test.go`
+  输入 `Test*` 前缀时，Lezer AST 收集当前文件顶层可测函数（含小写函数，首字母大写生成 `TestCreate`；
+  排除 `Test/Benchmark/Example/Fuzz` 与 `main`/`init`），
+  生成 GoLand 风格表格驱动 `args` / `tests` / `t.Run` 模板（含 `want` / `wantErr` 断言）；
+  无目标函数时退化为只有 `name` 表的通用 `TestXxx` 骨架；语言差异经 provider 注册表分派。
+- LSP snippet 无占位符时走 `insertCompletionText`（光标在插入文本末尾），有占位符仍走
+  `snippet()` 字段 selection；pnpm patch 保证附加/延迟 import 编辑同事务合并。
+
+**测试锚点**：`snippets/__tests__/snippetCompletionSource.test.ts`、
+`lsp/hooks/__tests__/lspCompletionApplyEdits.test.ts`、`settings/.../CodeModulesSection.test.tsx`。
 
 ## Git blame 行尾注释（只在干净基线渲染）
 

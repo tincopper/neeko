@@ -691,6 +691,14 @@ describe('createThemedServerCompletion', () => {
     expect(acExt.config.override.length).toBe(1);
   });
 
+  it('accepts extra local completion sources alongside the LSP source', () => {
+    const extra = () => null;
+    const result = createThemedServerCompletion({ extraSources: [extra] }) as any[];
+    const acExt = result.find((e) => e.type === 'autocompletion');
+    expect(acExt.config.override).toHaveLength(2);
+    expect(acExt.config.override[1]).toBe(extra);
+  });
+
   it('includes tooltips config with fixed positioning (prevents clipping)', () => {
     // Tooltips must use position: 'fixed' so the dropdown can extend
     // past the editor's bottom edge without being clipped.

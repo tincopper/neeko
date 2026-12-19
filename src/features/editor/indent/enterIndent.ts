@@ -3,6 +3,8 @@ import { IndentContext, getIndentation, indentString, indentUnit } from '@codemi
 import { EditorSelection, countColumn } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 
+import { insertLanguageAwareNewline } from './enterLanguageRules';
+
 /**
  * 回车缩进（C4）：**语法优先 + 结构兜底**，对齐 VSCode 的 `indentationRules` /
  * IDEA 的格式化模型。
@@ -19,6 +21,7 @@ import type { EditorView } from '@codemirror/view';
 export function insertNewlineWithStructuralIndent(view: EditorView): boolean {
   const { state } = view;
   if (state.readOnly) return false;
+  if (insertLanguageAwareNewline(view)) return true;
 
   const main = state.selection.main;
   const syntaxCx = new IndentContext(state, { simulateBreak: main.from });

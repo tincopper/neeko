@@ -9,6 +9,7 @@
 
 export { acquireLspPlugin, type LspPluginHandle } from './hooks/lspClientManager';
 export { lspDiagnosticsProjection } from './hooks/lspDiagnosticsProjection';
+export { createThemedServerCompletion } from './hooks/lspCompletionInfoRenderer';
 export { withJdtLinkHandler } from './hooks/lspHoverExtension';
 // 编辑器内 quickfix（hover 提示 / 键位）：由 editor 域的装配处调用
 export { lspQuickFix } from './hooks/lspQuickFix';

@@ -46,6 +46,8 @@ const baseProps = {
   onEditorGitChangeHighlightChange: vi.fn(),
   watcherExclude: [],
   onWatcherExcludeChange: vi.fn(),
+  codeSnippets: [],
+  onCodeSnippetsChange: vi.fn(),
   agents: [agent],
   onTranslationAgentChange: vi.fn(),
   onTranslationModelChange: vi.fn(),

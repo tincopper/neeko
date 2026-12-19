@@ -4,6 +4,7 @@ import {
   DEFAULT_CONFIG,
   isBuiltinTheme,
   mergeLspConfig,
+  normalizeCodeSnippets,
   normalizeLoadedConfig,
 } from '@/features/settings/api/appConfigNormalize';
 import { applyConfigSave, persistConfigSave } from '@/features/settings/api/appConfigSave';
@@ -141,6 +142,49 @@ describe('appConfigNormalize', () => {
         DEFAULT_CONFIG.lsp.deactivateStopMinutes,
       );
       expect(mergeLspConfig({ deactivateStopMinutes: 7.9 }).deactivateStopMinutes).toBe(7);
+    });
+  });
+
+  describe('normalizeCodeSnippets', () => {
+    it('缺省 / 非数组回落为空数组', () => {
+      expect(normalizeCodeSnippets(undefined)).toEqual([]);
+      expect(normalizeCodeSnippets('bad')).toEqual([]);
+    });
+
+    it('过滤畸形项并规范化字段', () => {
+      const got = normalizeCodeSnippets([
+        {
+          id: ' 1 ',
+          name: ' Log ',
+          prefix: ' log ',
+          body: 'console.log(${1})',
+          languages: [' typescript ', ''],
+          enabled: false,
+        },
+        { id: '2', name: 'Missing body', prefix: 'x', body: '  ' },
+        null,
+        'nope',
+      ]);
+      expect(got).toEqual([
+        {
+          id: '1',
+          name: 'Log',
+          prefix: 'log',
+          body: 'console.log(${1})',
+          languages: ['typescript'],
+          enabled: false,
+        },
+      ]);
+    });
+
+    it('normalizeLoadedConfig 保留 codeSnippets 并给 enabled 默认 true', () => {
+      const { config } = normalizeLoadedConfig({
+        codeSnippets: [{ id: '1', name: 'A', prefix: 'a', body: 'x' }],
+      });
+      expect(config.codeSnippets).toEqual([
+        { id: '1', name: 'A', prefix: 'a', body: 'x', enabled: true },
+      ]);
+      expect(DEFAULT_CONFIG.codeSnippets).toEqual([]);
     });
   });
 

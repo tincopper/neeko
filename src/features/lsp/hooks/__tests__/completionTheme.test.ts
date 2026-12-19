@@ -282,6 +282,10 @@ describe('completionTheme', () => {
     ] as Record<string, unknown>;
     expect(variable).toBeDefined();
     expect(variable.content).toBe('"v"');
+
+    const snippet = theme.spec['.cm-completionIcon-snippet::before'] as Record<string, unknown>;
+    expect(snippet).toBeDefined();
+    expect(snippet.content).toBe('"S"');
   });
 
   it('styles section title and returns label/type', () => {

@@ -12,16 +12,7 @@ import { EditorView } from '@codemirror/view';
  * default look even though we had CSS for it.
  *
  * `EditorView.theme()` injects rules with a higher specificity than
- * `baseTheme`, so our colors and spacing win. The tooltip DOM inherits
- * the editor's theme classes (`.cm-editor.cm-s-...`), which is how these
- * rules reach the tooltip even though it's rendered in a separate layer.
- *
- * Visual design goals:
- *   - Match the app's elevated-surface language (bg-secondary + border + shadow)
- *   - Apple-style rounded corners (radius-apple-md ≈ 11px)
- *   - Two-line list items (label + muted module path)
- *   - IDEA-style info panel that follows the selected option
- *   - CSS-drawn completion icons (no codicon font dependency)
+ * `baseTheme`, so our colors and spacing win.
  */
 export function completionTheme() {
   return EditorView.theme({
@@ -127,6 +118,12 @@ export function completionTheme() {
       background: '#79c0ff',
       color: '#1a1a1a',
       content: '"m"',
+    },
+    /* Snippet — amber S (user code modules / Go test templates) */
+    '.cm-completionIcon-snippet::before': {
+      background: 'var(--accent-yellow)',
+      color: '#1a1a1a',
+      content: '"S"',
     },
     '.cm-completionIcon-constructor::before': {
       background: 'var(--accent-purple, #a855f7)',

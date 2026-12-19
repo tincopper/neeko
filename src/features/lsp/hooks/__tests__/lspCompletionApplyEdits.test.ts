@@ -130,9 +130,9 @@ describe('自动导包：延迟编辑（completionItem/resolve）真正跑通 pa
   };
 
   /** `LSPPlugin.get(view)` 只调 `view.plugin(...)` —— 无需 DOM 即可驱动真实库代码。 */
-  function harness() {
+  function harness(items: unknown[] = [ITEM], doc = DOC, resolveEdits: unknown[] = [IMPORT_EDIT]) {
     const calls: { method: string; params: unknown }[] = [];
-    let state = EditorState.create({ doc: DOC });
+    let state = EditorState.create({ doc });
     const dispatches: unknown[][] = [];
     const view = {
       get state() {
@@ -151,8 +151,8 @@ describe('自动导包：延迟编辑（completionItem/resolve）真正跑通 pa
           sync: async () => undefined,
           request: async (method: string, params: unknown) => {
             calls.push({ method, params });
-            if (method === 'textDocument/completion') return { items: [ITEM] };
-            return { additionalTextEdits: [IMPORT_EDIT] };
+            if (method === 'textDocument/completion') return { items };
+            return { additionalTextEdits: resolveEdits };
           },
         },
       }),
@@ -162,7 +162,13 @@ describe('自动导包：延迟编辑（completionItem/resolve）真正跑通 pa
         state = state.update(...(specs as any[])).state;
       },
     };
-    return { calls, view, dispatches, doc: () => state.doc.toString() };
+    return {
+      calls,
+      view,
+      dispatches,
+      doc: () => state.doc.toString(),
+      head: () => state.selection.main.head,
+    };
   }
 
   it('库把原始 item 透出并在构建期标记需要 resolve', async () => {
@@ -212,6 +218,137 @@ describe('自动导包：延迟编辑（completionItem/resolve）真正跑通 pa
     expect(doc).toContain('HashMap');
     expect(doc).toContain('use std::collections::HashMap;');
     // 原子：插入 + import 合并进**一次** dispatch
+    expect(h.dispatches).toHaveLength(1);
+  });
+});
+
+describe('补全接受后的光标落点', () => {
+  function makeCursorHarness(items: unknown[], doc: string, resolveEdits: unknown[] = []) {
+    let state = EditorState.create({ doc });
+    const dispatches: unknown[][] = [];
+    const view = {
+      get state() {
+        return state;
+      },
+      plugin: () => ({
+        uri: 'file:///probe.rs',
+        toPosition: (pos: number) => {
+          const line = state.doc.lineAt(pos);
+          return { line: line.number - 1, character: pos - line.from };
+        },
+        client: {
+          serverCapabilities: {},
+          hasCapability: () => true,
+          sync: async () => undefined,
+          request: async (method: string) => {
+            if (method === 'textDocument/completion') return { items };
+            return { additionalTextEdits: resolveEdits };
+          },
+        },
+      }),
+      dispatch: (...specs: unknown[]) => {
+        dispatches.push(specs);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        state = state.update(...(specs as any[])).state;
+      },
+    };
+    return {
+      view,
+      dispatches,
+      doc: () => state.doc.toString(),
+      head: () => state.selection.main.head,
+    };
+  }
+
+  it('无占位符 snippet：光标落在插入文本末尾（不是 from / 点后）', async () => {
+    const item = {
+      label: 'Next',
+      kind: 10,
+      insertTextFormat: 2,
+      textEdit: {
+        range: { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } },
+        newText: 'Next',
+      },
+    };
+    const h = makeCursorHarness([item], 's.Nex');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result: any = await serverCompletionSource({
+      view: h.view,
+      state: h.view.state,
+      pos: 5,
+      explicit: true,
+      addEventListener: () => undefined,
+    } as unknown as import('@codemirror/autocomplete').CompletionContext);
+    const option = result.options[0];
+    option.apply(h.view, option, result.from, result.to);
+
+    expect(h.doc()).toBe('s.Next');
+    expect(h.head()).toBe(6);
+    expect(h.dispatches).toHaveLength(1);
+  });
+
+  it('带占位符 snippet：光标仍落在 snippet 字段位置', async () => {
+    const item = {
+      label: 'Next',
+      kind: 2,
+      insertTextFormat: 2,
+      textEdit: {
+        range: { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } },
+        newText: 'Next($1)',
+      },
+    };
+    const h = makeCursorHarness([item], 's.Nex');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result: any = await serverCompletionSource({
+      view: h.view,
+      state: h.view.state,
+      pos: 5,
+      explicit: true,
+      addEventListener: () => undefined,
+    } as unknown as import('@codemirror/autocomplete').CompletionContext);
+    const option = result.options[0];
+    option.apply(h.view, option, result.from, result.to);
+
+    expect(h.doc()).toBe('s.Next()');
+    expect(h.head()).toBe(7);
+  });
+
+  it('无占位符 snippet + 延迟 import 编辑：单事务且光标在插入文本后', async () => {
+    const item = {
+      label: 'Next',
+      kind: 10,
+      insertTextFormat: 2,
+      data: { imports: ['Next'] },
+      textEdit: {
+        range: { start: { line: 0, character: 2 }, end: { line: 0, character: 5 } },
+        newText: 'Next',
+      },
+    };
+    const h = makeCursorHarness([item], 's.Nex', [
+      {
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        newText: 'import "x"\n',
+      },
+    ]);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result: any = await serverCompletionSource({
+      view: h.view,
+      state: h.view.state,
+      pos: 5,
+      explicit: true,
+      addEventListener: () => undefined,
+    } as unknown as import('@codemirror/autocomplete').CompletionContext);
+    const option = result.options[0];
+    await resolveCompletionItem(option, {
+      client: {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        request: (h.view as any).plugin().client.request,
+      },
+    });
+    option.apply(h.view, option, result.from, result.to);
+
+    expect(h.doc()).toBe('import "x"\ns.Next');
+    expect(h.head()).toBe('import "x"\ns.Next'.length);
     expect(h.dispatches).toHaveLength(1);
   });
 });

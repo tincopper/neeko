@@ -5,7 +5,6 @@ import { lspRequestTimeoutMs } from '../api/languageMap';
 import { IdleRefCountedCache } from '../idleRefCountedCache';
 import { TauriLspTransport } from '../transport/tauriLspTransport';
 
-import { createThemedServerCompletion } from './lspCompletionInfoRenderer';
 import { lspSyncAfterComposition } from './lspCompositionSync';
 import { createLspHoverTooltips } from './lspHoverExtension';
 import { lspServerDiagnostics } from './lspServerDiagnostics';
@@ -183,12 +182,7 @@ export function acquireLspPlugin(
       // setDiagnostics 会经 maybeEnableLint 自动追加渲染扩展（lintState.provide
       // 自带 wavy decorations + hover tooltip）。在此挂空 source 的 linter 反而
       // 会在 idle 轮询时用空数组清掉服务器推送的诊断（自毁）。
-      extensions: [
-        createThemedServerCompletion(),
-        createLspHoverTooltips(),
-        lspServerDiagnostics(),
-        signatureHelp(),
-      ],
+      extensions: [createLspHoverTooltips(), lspServerDiagnostics(), signatureHelp()],
       timeout: lspClientTimeout(languageId),
     });
     // HMR / 快速切 tab 的重挂竞态容忍：同 uri 旧条目未摘除时 openFile 会 throw，

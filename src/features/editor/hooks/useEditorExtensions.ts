@@ -27,7 +27,7 @@ import {
 import { multiCursorExtension } from '@/features/editor/multiCursor';
 import { navigateCaretExtension } from '@/features/editor/navigateCaret';
 import { neekoSearchExtension } from '@/features/editor/searchPanel';
-import { lspDiagnosticsProjection } from '@/features/lsp';
+import { createThemedServerCompletion, lspDiagnosticsProjection } from '@/features/lsp';
 import { createCmTheme } from '@/shared/utils/codemirror';
 import { imeSpaceGuard } from '@/shared/utils/codemirrorIme';
 import { mouseClickGuard } from '@/shared/utils/codemirrorMouseClickGuard';
@@ -39,6 +39,9 @@ import {
   NO_ASK_SELECTION,
   type AskSelectionHandlerRef,
 } from '../selection-ai/askSelectionKeymap';
+import { createLocalCompletionSource } from '../snippets/snippetCompletionSource';
+
+const LOCAL_COMPLETION_SOURCE = createLocalCompletionSource();
 
 interface UseEditorExtensionsParams {
   fontFamily: string;
@@ -142,6 +145,10 @@ export function useEditorExtensions({
     // Must be registered FIRST so it wins the `tooltipConfig` facet
     // (facet combine picks the first config with `parent`).
     exts.push(tooltips({ position: 'fixed', parent: document.body }));
+    // 编辑器级补全基座：LSP source（有 client 时生效）+ 本地代码模块/语言模板。
+    // 不再挂在 LSP client 上，否则无 LSP 的文件拿不到本地补全，且两份
+    // `autocompletion` 配置的 override 会冲突。
+    exts.push(createThemedServerCompletion({ extraSources: [LOCAL_COMPLETION_SOURCE] }));
 
     // Order: 变更条列（Git）→ unified gutter（断点 + 运行单列）→ line numbers → rest.
     // lineNumbers is ALWAYS registered here so debug sessions never remove it.

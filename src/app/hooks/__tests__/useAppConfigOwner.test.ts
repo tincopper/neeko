@@ -1,6 +1,7 @@
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+import { getCodeSnippets, setCodeSnippets } from '@/features/editor/api/codeSnippets';
 import { getLspImportStrategy, setLspImportStrategy } from '@/features/lsp/api/lspImportStrategy';
 import { clearCustomThemeVarsCache } from '@/features/settings/api/customThemeResolver';
 import { invoke } from '@/testing/tauriCore';
@@ -18,6 +19,7 @@ describe('useAppConfigOwner', () => {
 
   afterEach(() => {
     setLspImportStrategy('auto');
+    setCodeSnippets([]);
   });
 
   it('config 加载完成前 hydrated=false，完成后 true（splash 覆盖加载窗口）', async () => {
@@ -112,6 +114,23 @@ describe('useAppConfigOwner', () => {
     await waitFor(() => {
       expect(result.current.config.editorGitChangeHighlight).toBe(false);
     });
+  });
+
+  it('加载与保存时同步代码模块缓存（补全源同步读取）', async () => {
+    mockInvoke.mockResolvedValue({
+      codeSnippets: [{ id: '1', name: 'Log', prefix: 'log', body: 'console.log(${1})' }],
+    });
+    const { result } = renderHook(() => useAppConfigOwner());
+    await waitFor(() => {
+      expect(getCodeSnippets()).toHaveLength(1);
+    });
+    expect(getCodeSnippets()[0]).toMatchObject({ id: '1', name: 'Log', prefix: 'log' });
+
+    mockInvoke.mockResolvedValue(undefined);
+    await act(async () => {
+      await result.current.saveConfig({ ...result.current.config, codeSnippets: [] });
+    });
+    expect(getCodeSnippets()).toEqual([]);
   });
 
   it('load_config 失败时保持默认值', async () => {

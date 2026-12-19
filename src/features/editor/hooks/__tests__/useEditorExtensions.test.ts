@@ -135,6 +135,7 @@ describe('回车缩进装配（C4）', () => {
   it('Enter 绑定排在 defaultKeymap 之前（语法优先 + 结构兜底）', async () => {
     const { EditorState } = await import('@codemirror/state');
     const { keymap } = await import('@codemirror/view');
+    const { insertNewlineAndIndent } = await import('@codemirror/commands');
     const { insertNewlineWithStructuralIndent } =
       await import('@/features/editor/indent/enterIndent');
 
@@ -143,6 +144,10 @@ describe('回车缩进装配（C4）', () => {
     const bindings = state.facet(keymap).flat().flat() as Array<{ key?: string; run?: unknown }>;
 
     const enterRuns = bindings.filter((b) => b.key === 'Enter').map((b) => b.run);
-    expect(enterRuns[0]).toBe(insertNewlineWithStructuralIndent);
+    // 补全 keymap 是 Prec.highest（acceptCompletion 在无弹窗时返回 false），
+    // 其后的首个非补全 Enter 必须是结构化换行，且排在 defaultKeymap 之前。
+    const customIndex = enterRuns.indexOf(insertNewlineWithStructuralIndent);
+    expect(customIndex).toBeGreaterThanOrEqual(0);
+    expect(customIndex).toBeLessThan(enterRuns.indexOf(insertNewlineAndIndent));
   });
 });

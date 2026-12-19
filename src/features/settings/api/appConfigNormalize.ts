@@ -20,6 +20,7 @@
 import { parseImportStrategy } from '@/features/lsp/api/lspImportStrategy';
 import type {
   AppConfig,
+  CodeSnippet,
   LspAutoStart,
   LspConfig,
   CustomLspServerConfig,
@@ -52,6 +53,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   enableDevTools: false,
   autoLocateFileOnTabSwitch: true,
   editorGitChangeHighlight: true,
+  codeSnippets: [],
   autoCheckUpdates: true,
   watcherExclude: [],
   lsp: {
@@ -114,6 +116,46 @@ export function mergeLspConfig(raw: unknown): LspConfig {
         ? (o.serverSettings as Record<string, unknown>)
         : base.serverSettings,
   };
+}
+
+const MAX_CODE_SNIPPETS = 200;
+const MAX_CODE_SNIPPET_BODY_LENGTH = 20_000;
+
+/** 规范化用户代码模块：过滤畸形项，限制体量，保持配置 IPC 在 2MB 边界内。 */
+export function normalizeCodeSnippets(raw: unknown): CodeSnippet[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CodeSnippet[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_CODE_SNIPPETS) break;
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const id = typeof o.id === 'string' ? o.id.trim() : '';
+    const name = typeof o.name === 'string' ? o.name.trim() : '';
+    const prefix = typeof o.prefix === 'string' ? o.prefix.trim() : '';
+    const body = typeof o.body === 'string' ? o.body : '';
+    if (!id || !name || !prefix || body.trim().length === 0) continue;
+    if (body.length > MAX_CODE_SNIPPET_BODY_LENGTH) continue;
+    const languages = Array.isArray(o.languages)
+      ? o.languages
+          .filter((language): language is string => typeof language === 'string')
+          .map((language) => language.trim())
+          .filter((language) => language.length > 0)
+      : [];
+    const description =
+      typeof o.description === 'string' && o.description.trim().length > 0
+        ? o.description.trim()
+        : undefined;
+    out.push({
+      id,
+      name,
+      prefix,
+      body,
+      ...(description ? { description } : {}),
+      ...(languages.length > 0 ? { languages } : {}),
+      enabled: typeof o.enabled === 'boolean' ? o.enabled : true,
+    });
+  }
+  return out;
 }
 
 /** 从磁盘 JSON 规范化出的 `AppConfig` + 需要副作用编排方处理的主题信息。 */
@@ -219,6 +261,7 @@ export function normalizeLoadedConfig(loaded: unknown): LoadedAppConfig {
       typeof saved.editorGitChangeHighlight === 'boolean'
         ? saved.editorGitChangeHighlight
         : DEFAULT_CONFIG.editorGitChangeHighlight,
+    codeSnippets: normalizeCodeSnippets(saved.codeSnippets),
     autoCheckUpdates:
       typeof saved.autoCheckUpdates === 'boolean'
         ? saved.autoCheckUpdates
