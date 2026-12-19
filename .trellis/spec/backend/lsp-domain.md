@@ -376,7 +376,7 @@ syntax-error（缺分号必须显示），也不让陈旧 E0425 覆盖跟随正�
 | 扩展名 | `LspPlugin::archive_file_extensions`（Java `["jar"]`） | `plugin/types.rs` |
 | 列举 | `split_archive_containers` 在**源码过滤前**摘出归档文件 → DTO `archiveContainers`（与 `files` 互斥） | `external_root_list.rs` |
 | 形态判据 | `looks_like_archive_file`（只看扩展名） | `external_root_list.rs` |
-| 权限判据 | `is_within_registered_root`（必须在 available 注册根**之下**，路径段边界） | `external_root_list.rs` |
+| 权限判据 | `is_within_registered_root`（必须在 available 注册根**之下**，路径段边界；边界字符跟根路径自身语法走 —— POSIX 根只认 `/`，Windows 风格根（盘符 / UNC）`\` 与 `/` 皆是） | `external_root_list.rs` |
 | 合成根 | `archive_file_root()` → `Archive` DTO，复用既有归档浏览 | `external_root_list.rs` |
 | 无源码 | `list_children` 的 `has_sources` → `archiveHasSources`；前端给禁用提示行 | `external_archive.rs` / `externalLibraryTree.ts` |
 | 行渲染 | 可展开归档文件：`is_dir=false` + `external.expandable`；有展开箭头，**点击是展开**（jar 是二进制，不能当文本打开） | `FileTreeRow.tsx` |
@@ -462,13 +462,21 @@ hover 提示 `Download xxx-sources.jar`；无源码时展开**没有任何子行
 | 图标 | `ExternalDownloadButton`（`title` = hover 提示，下载中变 spinner 且禁用） | `FileTreeRow.tsx` |
 | 下载后刷新 | `reload(entry.parentId)` → 行变可展开；再 `toggle(archivePath)` 自动展开 | `useExternalLibrariesTree.ts` |
 
-**两条容易写错的判据**：
+**三条容易写错的判据**：
 
 1. **目录层不知道每个 jar 有没有源码**：`archiveHasSources` 是**归档层**（列出某个 jar 内容时）
    的字段，目录层拿不到。因此目录层必须自己分流（`downloadableArchives` vs `archiveContainers`），
    而不是复用归档层的字段。
 2. **下载后刷新父节点**：行上的下载图标由**父层**列举决定 —— 只 reload 归档节点的话图标不会消失、
    行也不会变可展开（用户会以为下载没生效）。顺序：`reload(parentId)` → `toggle(archivePath)`。
+3. **sibling 按文件列表的原串查找，不得经宿主 `Path` 重拼**：列举结果是**目标环境语义**的字符串
+   （WSL/SSH 的 `find` 输出恒为 `/`），而 `sources_sibling_of(..).to_string_lossy()` 是**宿主**
+   `Path` 语义 —— Windows 上 `with_file_name` 把最后一段换成 `\`
+   （`/m2/x.jar` → `/m2\x-sources.jar`），与原串永不相等 ⇒ 所有 jar 被判成「缺源码」
+   （2026-12-18 Windows CI）。走 `source_download::sources_sibling_str`：文件名仍由
+   `sources_sibling_of` 推（命名规则仍只有一处），目录前缀按输入原样拼回。护栏
+   `partition_looks_up_the_sources_sibling_in_the_listings_own_string_form`
+   （用「连续分隔符被归一」这一任意宿主都可复现的形态钉住，Windows 单分隔符的形态本地跑不出来）。
 
 **hover 提示的文件名由后端给**（`sourcesName` / `archiveSourcesName`）：命名规则
 （`<stem>-sources.jar`）只有 `source_download::sources_sibling_of` 一处，前端不重拼 ——
@@ -1352,8 +1360,9 @@ Rust 的可行路径是把 `definition` 打在 `impl X for Y` 的 trait 名上�
    （依赖条目探针命中，只收存在者，`kind` 恒 `dependencyCache`，label 取路径末段）。
    缺失且无 `missing_hint` 的候选**不注册**；有 hint 的缺失以 `available=false` 注册。
 2. **插件数据（红线 15）**：`LspPlugin::external_root_probes` 与
-   `external_dependency_entry_probes` 是探针声明；操作形态三臂 `Exec` / `Script` /
-   `JavaHome`（JavaHome 复用 `process::resolve_java_home` 的环境分片缓存，不另起缓存）。
+   `external_dependency_entry_probes` 是探针声明；操作形态四臂 `Exec` / `Script` /
+   `EnvOrHome` / `JavaHome`（JavaHome 复用 `process::resolve_java_home` 的环境分片缓存，不另起
+   缓存；`EnvOrHome` 是「环境变量优先，否则主目录下相对路径」的**数据**形态，见契约 7）。
    行解析器是函数指针（默认 `parse_lines`；`cargo metadata` 的解析器在 `rust_lang.rs`，
    通用 runner 只调函数指针）。**探针字段不进前端 extension-map DTO**——前端只消费
    解析后的快照；`extension_map()` 的逐字段锁定测试不得因新增字段改动。
@@ -1361,24 +1370,46 @@ Rust 的可行路径是把 `definition` 打在 `impl X for Y` 的 trait 名上�
    - Go：`go env GOROOT` + `/src`（SdkStdlib，GOROOT）、`go env GOMODCACHE`（DependencyCache，Module Cache）；
      依赖条目 `go list -m -f {{.Dir}} all`（cwd 项目根）。
    - Rust：`rustc --print sysroot` + `/lib/rustlib/src/rust/library`（SdkStdlib，rust stdlib，
-     `missing_hint` 含 `rustup component add rust-src`）；Cargo Registry 为 Script（`CARGO_HOME` 优先，
-     缺省 `$HOME/.cargo/registry/src`）；依赖条目 `cargo metadata --format-version 1` 解析
-     `packages[].manifest_path` 父目录去重。
-   - Java：`JavaHome` 臂 + `/lib/src.zip`（Archive，JDK Sources）、Maven Repository 为 Script
-     （`MAVEN_REPO` 优先，缺省 `$HOME/.m2/repository`）；**无依赖条目探针**（Maven 仓库整体不进 Quick Open）。
-4. **执行**：统一走 `core::exec::collect` / `collect_script`（红线 1）；JavaHome 臂包
-   `spawn_blocking`（红线 3）；目标环境经 `LspManager::require_project_exec_target`（命令层先
-   `bind_project_exec_target`）解析，不另建环境解析。存在性判定：目录根 `test -d`，Archive 文件根
-   `test -e`，经同一 `collect`。单条探针失败（工具缺失 / 非零退出）静默跳过并记 debug 日志，不拖垮整批。
+     `missing_hint` 含 `rustup component add rust-src`）；Cargo Registry 为 `EnvOrHome`
+     （`CARGO_HOME` 优先，否则主目录下 `.cargo`）+ 后缀 `/registry/src`；依赖条目
+     `cargo metadata --format-version 1` 解析 `packages[].manifest_path` 父目录去重。
+   - Java：`JavaHome` 臂 + `/lib/src.zip`（Archive，JDK Sources）、Maven Repository 为 `EnvOrHome`
+     （`MAVEN_REPO` 优先，否则主目录下 `.m2/repository`；常量在 `java_sources.rs`，与下载链路同源）；
+     **无依赖条目探针**（Maven 仓库整体不进 Quick Open）。
+4. **执行**：`Exec` / 远端脚本走 `core::exec::collect` / `collect_script`（红线 1）；JavaHome 臂与
+   `EnvOrHome` 的 Local 求值包 `spawn_blocking`（红线 3）；目标环境经
+   `LspManager::require_project_exec_target`（命令层先 `bind_project_exec_target`）解析，不另建环境
+   解析。存在性判定走 `common::file::external::{probe_directory, probe_regular_file}`（Local 文件系统
+   API，WSL/SSH 远端 `test`）。单条探针失败（工具缺失 / 非零退出）静默跳过并记 debug 日志，不拖垮整批。
 5. **缓存**：`ExternalRootRegistry` 按 `(project_path, language_id)` 分桶、内存缓存、无 TTL、不落盘
    （Q2-A）；`force=true` 才重探并覆盖同桶。未声明探针的语言（含未知 language_id）回空快照并缓存，
    行为与既有语言一致。懒探测：首次调用触发（Q4）。
 6. **命令**：`lsp_external_roots(project_path, language_id, force?)` 薄命令（红线 6），注册在
    `neeko_invoke_handler!`；前端 `lspGetExternalRoots` / 别名 `getExternalRoots`。
+7. **Windows 本地（2026-12-19 修复；此前 Go / Rust / Java 的根在 Windows 本地全部消失）**——路径是
+   **目标环境语义**，而 Windows 本地既没有 `sh` 也没有 `test`，三处默认 POSIX 的写法都改掉了：
+   - **根位置写成数据，不写 shell 脚本**：`EnvOrHome { env, home_fallback }`——Local 直接读宿主环境
+     变量与主目录（`resolve_env_or_home`，不经 shell），WSL/SSH 由 runner 生成 POSIX 脚本在远端求值。
+     解析规则是纯函数，只发生在 Local 的下载链路（`java_sources::maven_repo_root`）复用同一个：
+     树里注册的根与反解坐标用的根逐字节一致。
+   - **`Script` 探针需要 POSIX shell**：Local 在无 POSIX shell 的平台直接跳过（与
+     `git/transport::run_git_script` 同一条方言门禁）——硬跑只会把 `${X:-…}` 交给 `cmd /C` 打印成字面量。
+   - **分隔符跟路径自身的语法走**（`common::file::external::is_windows_style_path`：盘符 / UNC，
+     不看宿主平台）：`is_within_registered_root` 的根边界对 Windows 风格根接受 `\`（POSIX 根仍只认
+     `/`——`\` 是合法文件名字符，不得放行根**旁边**的同前缀文件）；`join_suffix` 对 Windows 风格
+     基路径整体归一到 `\`，Local 列举的子路径（`/` 分隔的相对语法）逐段拼到根上——注册根与
+     列举结果都不留混合分隔符。
 
 ### 护栏
 
-`external_roots::tests`（逐行解析、后缀拼接、路径末段 label、候选转根三态、条目转根、注册表分桶隔离与覆盖）、
+`external_roots::tests`（逐行解析、后缀拼接含 Windows 风格归一、路径末段 label、候选转根三态、条目转根、
+注册表分桶隔离与覆盖、`resolve_env_or_home` 规则、远端脚本在真实 POSIX sh 上的求值与规则一致、
+Local 的 `EnvOrHome` 探针不经 shell、Local 存在性判定按形态、`Script` 只在有 POSIX shell 处执行、
+Local 端到端 `local_snapshot_registers_env_or_home_roots_without_posix_tools`）、
+`is_within_registered_root_accepts_backslash_boundary_under_windows_style_roots` /
+`…_never_treats_backslash_as_a_boundary_for_posix_roots`（根边界的分隔符规则）、
+`local_listing_joins_multi_segment_subpath_with_native_separators`（列举结果不留混合分隔符）、
+`common::file::external::tests`（Windows 风格判定、目录探测）、
 `go_plugin_declares_external_root_probes` / `rust_plugin_declares_external_root_probes` /
 `java_plugin_declares_external_root_probes`（三栈声明逐项断言）、
 `parse_cargo_metadata_paths` 单测（正常多包 / 缺字段 / 畸形 JSON）、

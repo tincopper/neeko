@@ -81,7 +81,7 @@ pub fn plan_for_local_jar(jar: &Path, repo_root: Option<&Path>) -> Option<Source
 pub fn download_sources(request: &SourceDownloadRequest) -> Result<PathBuf, String> {
     crate::lsp::source_download::require_local(&request.target)?;
 
-    let repo_root = maven_repo_root(&request.project_path);
+    let repo_root = maven_repo_root();
     let plan =
         plan_for_local_jar(&request.binary_archive, repo_root.as_deref()).ok_or_else(|| {
             format!(
@@ -111,18 +111,20 @@ pub fn download_sources(request: &SourceDownloadRequest) -> Result<PathBuf, Stri
     Ok(PathBuf::from(outcome.path))
 }
 
-/// 解析 Maven 本地仓库根（`$MAVEN_REPO` / `$HOME/.m2/repository`）。
+/// Maven 本地仓库根的位置知识（**唯一来源**）：`MAVEN_REPO` 优先，否则主目录下的
+/// `.m2/repository`。外部根探针（java.rs）与下载链路（本文件 [`maven_repo_root`]）都从
+/// 这一对常量取 —— 同一条知识不写两遍，改仓库约定只动这里。
+pub const MAVEN_REPO_ENV: &str = "MAVEN_REPO";
+/// 未设置 `MAVEN_REPO` 时主目录下的相对路径（`/` 分隔）。
+pub const MAVEN_REPO_HOME_FALLBACK: &str = ".m2/repository";
+
+/// 解析 Maven 本地仓库根（宿主侧）。
 ///
-/// 与外部根探针同源（java.rs 的 `echo "${MAVEN_REPO:-$HOME/.m2/repository}"`）——
-/// 但这里是宿主侧路径推导，**不做命令执行**：下载只在 Local 发生，宿主 home 即目标 home。
-fn maven_repo_root(_project_path: &str) -> Option<PathBuf> {
-    if let Ok(custom) = std::env::var("MAVEN_REPO") {
-        let trimmed = custom.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-    }
-    dirs::home_dir().map(|home| home.join(".m2").join("repository"))
+/// 下载只在 Local 发生：宿主环境与宿主 home 就是目标环境，因此**不做命令执行**，直接
+/// 复用 `EnvOrHome` 探针的解析规则（`lsp::external_roots::resolve_env_or_home`）——
+/// 树里注册的根与反解坐标用的根因此逐字节一致。
+fn maven_repo_root() -> Option<PathBuf> {
+    crate::lsp::external_roots::local_env_or_home_blocking(MAVEN_REPO_ENV, MAVEN_REPO_HOME_FALLBACK)
 }
 
 #[cfg(test)]

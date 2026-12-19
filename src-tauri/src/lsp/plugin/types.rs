@@ -307,7 +307,7 @@ pub struct SourceDownloadRequest {
 /// 实现必须幂等：目标已存在直接返回成功（重复点击不该重下）。
 pub type SourceDownloader = fn(&SourceDownloadRequest) -> Result<std::path::PathBuf, String>;
 
-/// 一条外部根探针的操作形态（InstallOp 的 Exec/Script 二分 + JavaHome 特殊臂）。
+/// 一条外部根探针的操作形态（`Exec` / `Script` / `EnvOrHome` / `JavaHome`）。
 ///
 /// `JavaHome` 臂不走命令执行：它复用 `process::resolve_java_home` 的既有**环境分片
 /// 缓存**（按 `ExecTarget::cache_key` 键控），同一环境只探测一次，不另起缓存。
@@ -320,11 +320,29 @@ pub enum ExternalRootProbeOp {
         /// 传给 `tool` 的参数。
         args: &'static [&'static str],
     },
-    /// 经目标环境的 shell 执行脚本体（如打印 `$CARGO_HOME/registry/src`）。
-    /// shell 选择由 executor 决定（红线 2：业务层禁止拼 `sh -c`）。
+    /// 经目标环境的 shell 执行 **POSIX sh** 脚本体。
+    ///
+    /// shell 选择由 executor 决定（红线 2：业务层禁止拼 `sh -c`），因此脚本体必须写成
+    /// POSIX 语法：WSL/SSH 跑在远端 `sh`；Local 取宿主平台的 shell，无 POSIX shell 的
+    /// 平台（Windows `cmd /C`）上 runner **直接跳过** —— 硬跑只会把 `${X:-…}` 原样打印成
+    /// 字面量，得到一个垃圾候选路径。「环境变量优先、否则主目录下相对路径」这类根位置
+    /// 用 [`ExternalRootProbeOp::EnvOrHome`]，它不依赖 shell 方言。
     Script {
         /// 脚本体。
         body: &'static str,
+    },
+    /// 「环境变量优先，否则用户主目录下的相对路径」—— 纯数据，不依赖 shell 方言。
+    ///
+    /// 为什么需要它（2026-12-19）：Java / Rust 的仓库根曾各写一条 `echo "${X:-$HOME/x}"`
+    /// 脚本，在 Windows 本地由 `cmd /C` 执行时输出的是字面量 ⇒ 候选是垃圾串、根静默
+    /// 消失。根位置的**知识**只有「变量名 + 主目录下的相对路径」两项，写成数据后
+    /// Local 直接读宿主环境与主目录（不经 shell），WSL/SSH 由 runner 生成 POSIX 脚本在
+    /// 远端求值。
+    EnvOrHome {
+        /// 优先的环境变量名（如 `CARGO_HOME`、`MAVEN_REPO`）；设置且非空白即直接用它的值。
+        env: &'static str,
+        /// 未设置时用户主目录下的相对路径（`/` 分隔，如 `.cargo`）。
+        home_fallback: &'static str,
     },
     /// 解析目标环境 PATH `java` 对应的 JDK home（见类型头注释）。
     JavaHome,
@@ -505,6 +523,27 @@ impl ExternalRootProbe {
     ) -> Self {
         Self {
             op: ExternalRootProbeOp::JavaHome,
+            kind,
+            label,
+            path_suffix,
+            missing_hint,
+            parse: parse_lines,
+            version_probe: None,
+        }
+    }
+
+    /// `EnvOrHome` 形态（默认逐行解析）。
+    #[must_use]
+    pub const fn env_or_home(
+        env: &'static str,
+        home_fallback: &'static str,
+        kind: ExternalRootKind,
+        label: &'static str,
+        path_suffix: &'static str,
+        missing_hint: Option<&'static str>,
+    ) -> Self {
+        Self {
+            op: ExternalRootProbeOp::EnvOrHome { env, home_fallback },
             kind,
             label,
             path_suffix,

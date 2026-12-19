@@ -64,11 +64,14 @@ pub fn plugins() -> Vec<LspPlugin> {
             crate::lsp::plugin::types::VersionProbe::exec("rustc", &["--version"]),
             super::versions::parse_rustc_version,
         ),
-        ExternalRootProbe::script(
-            "echo \"${CARGO_HOME:-$HOME/.cargo}/registry/src\"",
+        // `CARGO_HOME` 优先，否则 `~/.cargo`，再拼 `registry/src`。写成数据而不是 shell
+        // 脚本：Windows 本地的 shell 是 `cmd /C`，`${X:-…}` 只会被原样打印。
+        ExternalRootProbe::env_or_home(
+            "CARGO_HOME",
+            ".cargo",
             ExternalRootKind::DependencyCache,
             "Cargo Registry",
-            "",
+            "/registry/src",
             None,
         ),
     ])
@@ -164,8 +167,8 @@ mod tests {
         );
     }
 
-    /// 外部根探针声明护栏（子任务 1）：sysroot 库根（带 rust-src hint）+ Cargo Registry Script，
-    /// 条目探针走 cargo metadata 且解析器必须是本模块的函数指针。
+    /// 外部根探针声明护栏（子任务 1）：sysroot 库根（带 rust-src hint）+ Cargo Registry
+    /// （`EnvOrHome` 数据形态），条目探针走 cargo metadata 且解析器必须是本模块的函数指针。
     #[test]
     fn rust_plugin_declares_external_root_probes() {
         let all = plugins();
@@ -194,22 +197,18 @@ mod tests {
             "hint 必须给出可操作的修法，实为 {hint}"
         );
 
-        match &rust.external_root_probes[1].op {
-            ExternalRootProbeOp::Script { body } => {
-                assert!(body.contains("CARGO_HOME"), "脚本应优先 CARGO_HOME: {body}");
-                assert!(
-                    body.contains("registry/src"),
-                    "脚本应指向 registry/src: {body}"
-                );
-            }
-            other => panic!("Cargo Registry 探针应为 Script 形态，实为 {other:?}"),
-        }
+        let registry = &rust.external_root_probes[1];
         assert_eq!(
-            rust.external_root_probes[1].kind,
-            ExternalRootKind::DependencyCache
+            registry.op,
+            ExternalRootProbeOp::EnvOrHome {
+                env: "CARGO_HOME",
+                home_fallback: ".cargo",
+            },
+            "Cargo Registry 探针必须是 EnvOrHome 数据形态：POSIX 脚本在 Windows 本地（cmd /C）跑不出结果"
         );
-        assert_eq!(rust.external_root_probes[1].label, "Cargo Registry");
-        assert_eq!(rust.external_root_probes[1].path_suffix, "");
+        assert_eq!(registry.path_suffix, "/registry/src", "指向 registry/src");
+        assert_eq!(registry.kind, ExternalRootKind::DependencyCache);
+        assert_eq!(registry.label, "Cargo Registry");
 
         assert_eq!(rust.external_dependency_entry_probes.len(), 1);
         let entry = &rust.external_dependency_entry_probes[0];

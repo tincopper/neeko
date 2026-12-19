@@ -1,9 +1,13 @@
 //! 外部根注册表（子任务 1）：探针执行 + (project, language) 内存缓存快照。
 //!
 //! 通用模块零语言名（红线 15）：只认探针数据，语言知识留在 builtins。
-//! 执行走 `core::exec` 的 collect（红线 1），JavaHome 臂包 spawn_blocking（红线 3）。
+//! 执行走 `core::exec` 的 collect（红线 1），JavaHome 臂与 `EnvOrHome` 的 Local 求值包
+//! spawn_blocking（红线 3）。存在性判定与 `EnvOrHome` 都按目标环境分发：Local 直接问
+//! 宿主（文件系统 / 环境变量），不依赖 POSIX 工具 —— Windows 本地没有 `sh` / `test`。
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -98,17 +102,31 @@ impl ExternalRootRegistry {
 }
 
 /// 拼后缀：`base` + `suffix`，两侧分隔符去重；后缀为空时原样返回。
+///
+/// 分隔符跟**基路径自身的语法**走：Windows 风格（盘符 / UNC）整体归一到 `\`（基路径或
+/// 后缀里的 `/` 一并换掉），其余用 `/`。注册根是用户会看到、会复制的路径，不留给
+/// `C:\Users\u\.cargo/registry/src` 这种混合形态。
 #[must_use]
 pub fn join_suffix(base: &str, suffix: &str) -> String {
     if suffix.is_empty() {
         return base.to_string();
     }
+    let sep = if crate::common::file::external::is_windows_style_path(base) {
+        '\\'
+    } else {
+        '/'
+    };
     let base_trim = base.trim_end_matches(['/', '\\']);
     let suffix_trim = suffix.trim_start_matches(['/', '\\']);
-    if base_trim.is_empty() {
-        format!("/{suffix_trim}")
+    let joined = if base_trim.is_empty() {
+        format!("{sep}{suffix_trim}")
     } else {
-        format!("{base_trim}/{suffix_trim}")
+        format!("{base_trim}{sep}{suffix_trim}")
+    };
+    if sep == '\\' {
+        joined.replace('/', "\\")
+    } else {
+        joined
     }
 }
 
@@ -212,6 +230,76 @@ async fn root_label_with_version(
     }
 }
 
+/// `EnvOrHome` 探针的解析规则（纯函数）：环境变量优先，否则主目录下的相对路径。
+///
+/// 环境变量设置且去空白后非空才生效 —— 空串（含纯空白）视为未设置，与 shell 的
+/// `${X:-default}` 一致。两者都拿不到回 `None`（无候选，探针整条跳过）。相对路径按
+/// 宿主分隔符逐段拼接：`home_fallback` 用 `/` 写，Windows 上得到的是
+/// `C:\Users\u\.m2\repository` 而不是混合形态。
+#[must_use]
+pub fn resolve_env_or_home(
+    env_value: Option<&OsStr>,
+    home: Option<PathBuf>,
+    home_fallback: &str,
+) -> Option<PathBuf> {
+    if let Some(custom) = env_value
+        .and_then(OsStr::to_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(PathBuf::from(custom));
+    }
+    home.map(|home| {
+        home_fallback
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .fold(home, |path, segment| path.join(segment))
+    })
+}
+
+/// `EnvOrHome` 在 Local（宿主）的求值：读宿主环境变量与主目录，**不做命令执行**。
+///
+/// 同步且可能阻塞（主目录解析）—— 异步调用方须放进 `spawn_blocking`（红线 3）。外部根
+/// 探针（Local 目标）与只发生在 Local 的下载链路（`java_sources::maven_repo_root`）共用：
+/// 「仓库根在哪」这一条知识只有一个实现。
+#[must_use]
+pub fn local_env_or_home_blocking(env: &str, home_fallback: &str) -> Option<PathBuf> {
+    resolve_env_or_home(
+        std::env::var_os(env).as_deref(),
+        dirs::home_dir(),
+        home_fallback,
+    )
+}
+
+/// `EnvOrHome` 在 WSL/SSH 的求值脚本（远端恒为 POSIX sh）：runner 从数据生成，插件数据
+/// 不含方言。
+#[must_use]
+fn env_or_home_script(env: &str, home_fallback: &str) -> String {
+    format!("printf '%s\\n' \"${{{env}:-$HOME/{home_fallback}}}\"")
+}
+
+/// 经目标环境的 shell 执行脚本并取 stdout；非零退出 / 执行失败回 `None`（记 debug 日志）。
+async fn collect_script_output(
+    target: &ExecTarget,
+    script: &str,
+    cwd: Option<&str>,
+) -> Option<String> {
+    match crate::core::exec::collect_script(target, script, cwd, &[]).await {
+        Ok(out) if out.exit_code == 0 => Some(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => {
+            log::debug!(
+                "[external-roots] script probe exited {} - skipped",
+                out.exit_code
+            );
+            None
+        }
+        Err(e) => {
+            log::debug!("[external-roots] script probe failed ({e}) - skipped");
+            None
+        }
+    }
+}
+
 /// 探针文本来源（`root_label_with_version` 内部用，避免重复三份 `match`）。
 enum ProbeTextSource<'a> {
     Exec(&'a str, &'a [&'a str]),
@@ -224,18 +312,14 @@ async fn run_probe_text(
     source: ProbeTextSource<'_>,
     cwd: Option<&str>,
 ) -> Option<String> {
-    let result = match source {
-        ProbeTextSource::Exec(tool, args) => {
-            crate::core::exec::collect(target, tool, args, cwd).await
-        }
-        ProbeTextSource::Script(body) => {
-            crate::core::exec::collect_script(target, body, cwd, &[]).await
-        }
-    };
-    result
-        .ok()
-        .filter(|out| out.exit_code == 0)
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    match source {
+        ProbeTextSource::Exec(tool, args) => crate::core::exec::collect(target, tool, args, cwd)
+            .await
+            .ok()
+            .filter(|out| out.exit_code == 0)
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned()),
+        ProbeTextSource::Script(body) => collect_script_output(target, body, cwd).await,
+    }
 }
 
 /// 读目标环境里一个**绝对路径**的文本文件（版本文件之类的小文件）。
@@ -258,7 +342,7 @@ async fn run_probe_op(
     op: &ExternalRootProbeOp,
     cwd: Option<&str>,
 ) -> Option<String> {
-    match op {
+    match *op {
         ExternalRootProbeOp::Exec { tool, args } => {
             match crate::core::exec::collect(target, tool, args, cwd).await {
                 Ok(out) if out.exit_code == 0 => {
@@ -278,23 +362,42 @@ async fn run_probe_op(
             }
         }
         ExternalRootProbeOp::Script { body } => {
-            match crate::core::exec::collect_script(target, body, cwd, &[]).await {
-                Ok(out) if out.exit_code == 0 => {
-                    Some(String::from_utf8_lossy(&out.stdout).into_owned())
-                }
-                Ok(out) => {
-                    log::debug!(
-                        "[external-roots] script probe exited {} - skipped",
-                        out.exit_code
-                    );
-                    None
-                }
-                Err(e) => {
-                    log::debug!("[external-roots] script probe failed ({e}) - skipped");
-                    None
+            // 方言门禁：脚本体是 POSIX sh 语法；Local 在无 POSIX shell 的平台（Windows
+            // `cmd /C`）上跑不出有效输出 —— 与 `git/transport::run_git_script` 同一条契约。
+            if matches!(target, ExecTarget::Local)
+                && crate::platform::shell_launch::posix_sh().is_none()
+            {
+                log::debug!(
+                    "[external-roots] script probe skipped: no POSIX shell on this platform"
+                );
+                return None;
+            }
+            collect_script_output(target, body, cwd).await
+        }
+        ExternalRootProbeOp::EnvOrHome { env, home_fallback } => match target {
+            // Local：直接读宿主环境变量与主目录，不经 shell（`spawn_blocking`，红线 3）。
+            ExecTarget::Local => {
+                let joined = tokio::task::spawn_blocking(move || {
+                    local_env_or_home_blocking(env, home_fallback)
+                })
+                .await;
+                match joined {
+                    Ok(Some(path)) => Some(path.to_string_lossy().into_owned()),
+                    Ok(None) => None,
+                    Err(e) => {
+                        log::debug!(
+                            "[external-roots] env-or-home probe join failed ({e}) - skipped"
+                        );
+                        None
+                    }
                 }
             }
-        }
+            // WSL/SSH：远端恒为 POSIX sh，脚本由 runner 从数据生成（插件数据不含方言）。
+            ExecTarget::Wsl { .. } | ExecTarget::Remote { .. } => {
+                let script = env_or_home_script(env, home_fallback);
+                collect_script_output(target, &script, cwd).await
+            }
+        },
         ExternalRootProbeOp::JavaHome => {
             let target = target.clone();
             let joined = tokio::task::spawn_blocking(move || {
@@ -313,16 +416,20 @@ async fn run_probe_op(
     }
 }
 
-/// 存在性判定：目录根用 `test -d`，Archive 文件根用 `test -e`（走 collect）。
+/// 存在性判定：目录根须是目录，Archive 根须是普通文件。按目标环境分发，与
+/// `common::file::external` 的两个探测同源。
+///
+/// 为什么不再统一走 `test -d` / `test -e`（2026-12-19）：`test` 是 POSIX 程序，Windows
+/// 本地没有 —— 探针输出对了路径，根仍会被判成不存在（改前 Go / Rust / Java 的根在
+/// Windows 本地全部如此消失）。Local 走宿主文件系统 API，WSL/SSH 才走远端 `test`。
 async fn path_exists(target: &ExecTarget, path: &str, kind: ExternalRootKind) -> bool {
-    let flag = if kind == ExternalRootKind::Archive {
-        "-e"
-    } else {
-        "-d"
-    };
-    match crate::core::exec::collect(target, "test", &[flag, path], None).await {
-        Ok(out) => out.exit_code == 0,
-        Err(_) => false,
+    match kind {
+        ExternalRootKind::Archive => {
+            crate::common::file::external::probe_regular_file(target, path).await
+        }
+        ExternalRootKind::SdkStdlib | ExternalRootKind::DependencyCache => {
+            crate::common::file::external::probe_directory(target, path).await
+        }
     }
 }
 
@@ -383,7 +490,57 @@ pub async fn probe_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lsp::plugin::types::parse_lines;
+    use crate::lsp::plugin::types::{parse_lines, CustomLspServerConfig};
+    use std::ffi::OsString;
+    use std::path::Path;
+
+    /// 进程级 env 的互斥 + 成对还原（照 `agent::hooks::targets::tests` 的 `ENV_LOCK` 先例）：
+    /// `set_var` 改的是整个进程的环境，临界区必须覆盖「设值 → 读值」整个测试体。
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct ScopedEnv {
+        key: &'static str,
+        previous: Option<OsString>,
+        /// 持有到 drop —— 这就是临界区。
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl ScopedEnv {
+        fn set(key: &'static str, value: &Path) -> Self {
+            let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = std::env::var_os(key);
+            std::env::set_var(key, value);
+            Self {
+                key,
+                previous,
+                _guard: guard,
+            }
+        }
+    }
+
+    impl Drop for ScopedEnv {
+        fn drop(&mut self) {
+            match &self.previous {
+                Some(value) => std::env::set_var(self.key, value),
+                None => std::env::remove_var(self.key),
+            }
+        }
+    }
+
+    /// 测试插件：探针由各用例按需声明（`from_custom` 的探针恒空）。
+    fn plugin_with_root_probes(probes: &[ExternalRootProbe]) -> LspPlugin {
+        LspPlugin::from_custom(&CustomLspServerConfig {
+            id: "fixture".into(),
+            language_id: "fixture".into(),
+            display_name: None,
+            command: vec!["fixture-lsp".into()],
+            file_extensions: vec!["fixture".into()],
+            root_markers: vec![],
+            auto_start: None,
+            initialization_options: None,
+        })
+        .with_external_root_probes(probes)
+    }
 
     #[test]
     fn parse_lines_trims_and_skips_blank_lines() {
@@ -402,6 +559,28 @@ mod tests {
         assert_eq!(join_suffix("/usr/local/go", "src"), "/usr/local/go/src");
         assert_eq!(join_suffix("/usr/local/go", ""), "/usr/local/go");
         assert_eq!(join_suffix("/jdk", "/lib/src.zip"), "/jdk/lib/src.zip");
+    }
+
+    /// Windows 风格基路径拼后缀用 `\`：注册根是用户会看到、会复制的路径，不留给
+    /// `C:\Users\u\.cargo/registry/src` 这种混合形态。POSIX 基路径行为不变。
+    #[test]
+    fn join_suffix_follows_the_base_paths_own_separator() {
+        assert_eq!(
+            join_suffix("C:\\Program Files\\Java\\jdk-21", "/lib/src.zip"),
+            "C:\\Program Files\\Java\\jdk-21\\lib\\src.zip"
+        );
+        assert_eq!(
+            join_suffix("C:\\Users\\u\\.cargo", "registry/src"),
+            "C:\\Users\\u\\.cargo\\registry\\src"
+        );
+        assert_eq!(
+            join_suffix("C:/jdk", "/lib/src.zip"),
+            "C:\\jdk\\lib\\src.zip"
+        );
+        assert_eq!(
+            join_suffix("\\\\server\\share\\jdk", "/lib/src.zip"),
+            "\\\\server\\share\\jdk\\lib\\src.zip"
+        );
     }
 
     #[test]
@@ -593,5 +772,208 @@ mod tests {
 
         assert_eq!(registry.get("p", "go").unwrap().roots[0].path, "/new");
         assert_eq!(registry.get("p", "rust").unwrap().roots[0].path, "/rust");
+    }
+
+    /// `EnvOrHome` 解析规则：环境变量（去空白、非空）优先，否则主目录下逐段拼接；
+    /// 两者皆无回 `None`。
+    #[test]
+    fn resolve_env_or_home_prefers_env_then_home_fallback() {
+        let home = PathBuf::from("/home/u");
+
+        assert_eq!(
+            resolve_env_or_home(
+                Some(OsStr::new("  /data/cargo  ")),
+                Some(home.clone()),
+                ".cargo"
+            ),
+            Some(PathBuf::from("/data/cargo"))
+        );
+        // 空串 / 纯空白 = 未设置（与 `${X:-default}` 一致）
+        for blank in ["", "   "] {
+            assert_eq!(
+                resolve_env_or_home(Some(OsStr::new(blank)), Some(home.clone()), ".cargo"),
+                Some(home.join(".cargo"))
+            );
+        }
+        assert_eq!(
+            resolve_env_or_home(None, Some(home.clone()), ".m2/repository"),
+            Some(home.join(".m2").join("repository"))
+        );
+        // 主目录都拿不到 → 无候选
+        assert_eq!(resolve_env_or_home(None, None, ".cargo"), None);
+    }
+
+    /// runner 生成的远端脚本必须是 POSIX sh（远端恒为 POSIX；方言不进插件数据）。
+    #[test]
+    fn env_or_home_script_is_posix_shell() {
+        assert_eq!(
+            env_or_home_script("CARGO_HOME", ".cargo"),
+            "printf '%s\\n' \"${CARGO_HOME:-$HOME/.cargo}\""
+        );
+    }
+
+    /// 远端脚本在真实 POSIX sh 上的求值结果必须与纯函数规则一致（只在本机有 sh 的平台跑）。
+    ///
+    /// 「已设置」一分支用 `collect_script` 的显式 env 注入子进程，不改进程级环境。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn env_or_home_script_evaluates_like_the_pure_rule_on_a_posix_shell() {
+        const KEY: &str = "NEEKO_TEST_ENV_OR_HOME_PROBE_SCRIPT";
+        let script = env_or_home_script(KEY, ".cargo");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let custom = tmp.path().join("custom-cargo");
+        let custom = custom.to_str().unwrap();
+
+        let out =
+            crate::core::exec::collect_script(&ExecTarget::Local, &script, None, &[(KEY, custom)])
+                .await
+                .expect("sh runs the script");
+        assert_eq!(out.exit_code, 0);
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(
+            Some(PathBuf::from(stdout)),
+            resolve_env_or_home(Some(OsStr::new(custom)), dirs::home_dir(), ".cargo")
+        );
+
+        assert!(
+            std::env::var_os(KEY).is_none(),
+            "测试键不得出现在进程环境里"
+        );
+        let out = crate::core::exec::collect_script(&ExecTarget::Local, &script, None, &[])
+            .await
+            .expect("sh runs the script");
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(
+            Some(PathBuf::from(stdout)),
+            resolve_env_or_home(None, dirs::home_dir(), ".cargo")
+        );
+    }
+
+    /// Local 的 `EnvOrHome` 探针不碰 shell：直接读宿主环境变量，未设置回退主目录。
+    #[tokio::test]
+    async fn env_or_home_probe_resolves_locally_without_a_shell() {
+        const KEY: &str = "NEEKO_TEST_ENV_OR_HOME_PROBE_LOCAL";
+        let op = ExternalRootProbeOp::EnvOrHome {
+            env: KEY,
+            home_fallback: ".cargo/registry",
+        };
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let scoped = ScopedEnv::set(KEY, tmp.path());
+        let output = run_probe_op(&ExecTarget::Local, &op, None)
+            .await
+            .expect("env set");
+        assert_eq!(Path::new(&output), tmp.path());
+        drop(scoped);
+
+        let output = run_probe_op(&ExecTarget::Local, &op, None)
+            .await
+            .expect("home fallback");
+        let expected = dirs::home_dir()
+            .map(|home| home.join(".cargo").join("registry"))
+            .expect("home dir");
+        assert_eq!(Path::new(&output), expected);
+    }
+
+    /// 存在性判定不依赖 POSIX `test`：Local 直接问文件系统，目录根 / Archive 根各按形态判定。
+    #[tokio::test]
+    async fn local_path_exists_judges_by_kind_without_posix_test() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let archive = root.join("src.zip");
+        std::fs::write(&archive, b"PK").unwrap();
+        let missing = root.join("missing");
+
+        let local = ExecTarget::Local;
+        assert!(path_exists(&local, root.to_str().unwrap(), ExternalRootKind::SdkStdlib).await);
+        assert!(
+            path_exists(
+                &local,
+                root.to_str().unwrap(),
+                ExternalRootKind::DependencyCache
+            )
+            .await
+        );
+        assert!(
+            !path_exists(&local, root.to_str().unwrap(), ExternalRootKind::Archive).await,
+            "目录不是 Archive 根"
+        );
+        assert!(path_exists(&local, archive.to_str().unwrap(), ExternalRootKind::Archive).await);
+        assert!(
+            !path_exists(
+                &local,
+                archive.to_str().unwrap(),
+                ExternalRootKind::SdkStdlib
+            )
+            .await,
+            "文件不是目录根"
+        );
+        assert!(
+            !path_exists(
+                &local,
+                missing.to_str().unwrap(),
+                ExternalRootKind::SdkStdlib
+            )
+            .await
+        );
+    }
+
+    /// `Script` 探针需要 POSIX shell：Local 在无 POSIX shell 的平台（Windows）直接跳过，
+    /// 不把 `${X:-…}` 交给 `cmd /C` 打印成字面量。
+    #[tokio::test]
+    async fn script_probe_runs_only_where_a_posix_shell_exists() {
+        let op = ExternalRootProbeOp::Script {
+            body: "echo probe-ok",
+        };
+        let ran = run_probe_op(&ExecTarget::Local, &op, None).await;
+        assert_eq!(
+            ran.as_deref(),
+            crate::platform::shell_launch::posix_sh().map(|_| "probe-ok\n"),
+        );
+    }
+
+    /// 端到端（Local）：`EnvOrHome` 探针 + 存在性判定都不依赖 POSIX 工具 —— 目录在就是
+    /// `available`，带 hint 的缺失根以 `available=false` 注册。
+    #[tokio::test]
+    async fn local_snapshot_registers_env_or_home_roots_without_posix_tools() {
+        const KEY: &str = "NEEKO_TEST_ENV_OR_HOME_PROBE_SNAPSHOT";
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        let plugin = plugin_with_root_probes(&[
+            ExternalRootProbe::env_or_home(
+                KEY,
+                "",
+                ExternalRootKind::DependencyCache,
+                "Repo",
+                "",
+                None,
+            ),
+            ExternalRootProbe::env_or_home(
+                "NEEKO_TEST_ENV_OR_HOME_PROBE_SNAPSHOT_UNSET",
+                ".neeko-missing-root-fixture",
+                ExternalRootKind::SdkStdlib,
+                "Std",
+                "",
+                Some("install it"),
+            ),
+        ]);
+        let scoped = ScopedEnv::set(KEY, &repo);
+        let snapshot = probe_snapshot(
+            &ExecTarget::Local,
+            tmp.path().to_str().unwrap(),
+            "fixture",
+            &plugin,
+        )
+        .await;
+        drop(scoped);
+
+        assert_eq!(snapshot.roots.len(), 2);
+        assert_eq!(Path::new(&snapshot.roots[0].path), repo);
+        assert!(snapshot.roots[0].available);
+        assert_eq!(snapshot.roots[1].label, "Std");
+        assert!(!snapshot.roots[1].available);
+        assert_eq!(snapshot.roots[1].hint.as_deref(), Some("install it"));
     }
 }

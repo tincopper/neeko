@@ -20,21 +20,42 @@ pub const MAX_EXTERNAL_READ_BYTES: u64 = 512 * 1024;
 ///
 /// 相对路径不得进入外部通道：调用方必须先把相对路径按 Workspace 根归一到项目内路径。
 #[must_use]
-pub fn is_absolute_external_path(path: &str) -> bool {
+pub const fn is_absolute_external_path(path: &str) -> bool {
     let bytes = path.as_bytes();
-    if bytes.first() == Some(&b'/') {
-        return true;
-    }
+    (!bytes.is_empty() && bytes[0] == b'/') || has_windows_drive_prefix(bytes)
+}
+
+/// Windows 风格路径：盘符（`C:\` / `C:/`）或 UNC（`\\server\share`）。
+///
+/// 只看**路径自身的语法**，不看宿主平台 —— 路径是目标环境语义：WSL/SSH 的路径恒为 POSIX
+/// （`/…`），两种前缀都不可能命中。消费点据此决定「`\` 在这条路径里是不是分隔符」
+/// （`lsp::external_root_list::is_within_registered_root` 的根边界、
+/// `lsp::external_roots::join_suffix` 的后缀拼接）。
+#[must_use]
+pub const fn is_windows_style_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    has_windows_drive_prefix(bytes) || (bytes.len() >= 2 && bytes[0] == b'\\' && bytes[1] == b'\\')
+}
+
+/// Windows 盘符前缀判定：`X:\` / `X:/`。
+const fn has_windows_drive_prefix(bytes: &[u8]) -> bool {
     bytes.len() >= 3
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'/' | b'\\')
 }
 
-/// 探测绝对路径是否是**普通文件**（不存在 / 目录 / 非法路径一律 false，不抛错）。
+/// 探测绝对路径是否是指定形态（`is_kind`：文件 / 目录）；不存在或形态不符一律 false。
 ///
-/// 供前端在渲染可点击链接前做存在性校验：不读内容，仅 stat / 远端 `test -f`。
-pub async fn probe_regular_file(target: &ExecTarget, path: &str) -> bool {
+/// 按目标环境分发：Local 走宿主文件系统 API（`spawn_blocking`，红线 3）—— Windows 没有
+/// POSIX `test`，远端那套在 Local 上跑不了；WSL/SSH 走远端 `test <flag>`（argv 直传经
+/// 统一 exec，绝不拼 shell 串）。
+async fn probe_path_kind(
+    target: &ExecTarget,
+    path: &str,
+    flag: &str,
+    is_kind: fn(&std::fs::Metadata) -> bool,
+) -> bool {
     if !is_absolute_external_path(path) {
         return false;
     }
@@ -45,20 +66,34 @@ pub async fn probe_regular_file(target: &ExecTarget, path: &str) -> bool {
                 // 先 canonicalize（红线 8）再取 metadata；失败视为不存在。
                 std::fs::canonicalize(Path::new(&owned))
                     .and_then(std::fs::metadata)
-                    .map(|meta| meta.is_file())
+                    .map(|meta| is_kind(&meta))
                     .unwrap_or(false)
             })
             .await
             .unwrap_or(false)
         }
         ExecTarget::Wsl { .. } | ExecTarget::Remote { .. } => {
-            // 远端 `test -f`（argv 直传经统一 exec，绝不拼 shell 串）。
-            collect(target, "test", &["-f", path], None)
+            collect(target, "test", &[flag, path], None)
                 .await
                 .map(|out| out.exit_code == 0)
                 .unwrap_or(false)
         }
     }
+}
+
+/// 探测绝对路径是否是**普通文件**（不存在 / 目录 / 非法路径一律 false，不抛错）。
+///
+/// 供前端在渲染可点击链接前做存在性校验：不读内容，仅 stat / 远端 `test -f`。
+pub async fn probe_regular_file(target: &ExecTarget, path: &str) -> bool {
+    probe_path_kind(target, path, "-f", std::fs::Metadata::is_file).await
+}
+
+/// 探测绝对路径是否是**目录**（不存在 / 文件 / 非法路径一律 false，不抛错）。
+///
+/// 外部根注册表用它判定目录根是否存在（`lsp::external_roots::path_exists`）；与
+/// [`probe_regular_file`] 同一分发与同一失败语义。
+pub async fn probe_directory(target: &ExecTarget, path: &str) -> bool {
+    probe_path_kind(target, path, "-d", std::fs::Metadata::is_dir).await
 }
 
 /// 只读读取项目根之外的绝对路径。
@@ -98,6 +133,33 @@ mod tests {
         assert!(!is_absolute_external_path("src/main.rs"));
         assert!(!is_absolute_external_path("C:relative.go"));
         assert!(!is_absolute_external_path(""));
+    }
+
+    /// Windows 风格 = 盘符或 UNC；POSIX 绝对路径（含双斜杠开头）不算。
+    #[test]
+    fn windows_style_paths_cover_drive_and_unc_but_not_posix() {
+        assert!(is_windows_style_path("C:\\repo"));
+        assert!(is_windows_style_path("c:/repo"));
+        assert!(is_windows_style_path("\\\\server\\share\\repo"));
+        assert!(!is_windows_style_path("/repo"));
+        assert!(!is_windows_style_path("//repo"));
+        assert!(!is_windows_style_path("src/main.rs"));
+        assert!(!is_windows_style_path("C:relative.go"));
+    }
+
+    #[tokio::test]
+    async fn local_probe_detects_dir_but_rejects_file_missing_and_relative() {
+        let dir = TempDir::new().unwrap();
+        let nested = dir.path().join("registry");
+        std::fs::create_dir(&nested).unwrap();
+        let file = dir.path().join("external.rs");
+        std::fs::write(&file, "fn main() {}\n").unwrap();
+
+        assert!(probe_directory(&ExecTarget::Local, nested.to_str().unwrap()).await);
+        assert!(!probe_directory(&ExecTarget::Local, file.to_str().unwrap()).await);
+        let missing = dir.path().join("missing");
+        assert!(!probe_directory(&ExecTarget::Local, missing.to_str().unwrap()).await);
+        assert!(!probe_directory(&ExecTarget::Local, "relative/dir").await);
     }
 
     #[tokio::test]

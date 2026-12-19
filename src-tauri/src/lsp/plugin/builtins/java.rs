@@ -95,8 +95,12 @@ pub fn plugins() -> Vec<LspPlugin> {
             crate::lsp::plugin::types::VersionProbe::file_under_root("release"),
             super::versions::parse_java_version,
         ),
-        ExternalRootProbe::script(
-            "echo \"${MAVEN_REPO:-$HOME/.m2/repository}\"",
+        // 位置知识（`MAVEN_REPO` 优先，否则 `~/.m2/repository`）与下载链路同源
+        // （`java_sources::{MAVEN_REPO_ENV, MAVEN_REPO_HOME_FALLBACK}`），写成数据而不是
+        // shell 脚本：Windows 本地的 shell 是 `cmd /C`，`${X:-…}` 只会被原样打印。
+        ExternalRootProbe::env_or_home(
+            super::java_sources::MAVEN_REPO_ENV,
+            super::java_sources::MAVEN_REPO_HOME_FALLBACK,
             ExternalRootKind::DependencyCache,
             "Maven Repository",
             "",
@@ -173,6 +177,7 @@ fn java_initialization_options_for(bundle: &std::path::Path) -> serde_json::Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::plugin::builtins::java_sources::{MAVEN_REPO_ENV, MAVEN_REPO_HOME_FALLBACK};
     use crate::lsp::plugin::types::ExternalRootProbeOp;
 
     /// jdtls 的 `extendedClientCapabilities` 契约：**只声明我们真的实现了的能力**。
@@ -214,8 +219,9 @@ mod tests {
         );
     }
 
-    /// 外部根探针声明护栏（子任务 1）：JDK Sources 走 JavaHome 臂、Maven Repository 走 Script；
-    /// Java **不声明**依赖条目探针（Maven 仓库整体不进 Quick Open）。
+    /// 外部根探针声明护栏（子任务 1）：JDK Sources 走 JavaHome 臂、Maven Repository 走
+    /// `EnvOrHome` 数据形态（与下载链路同一对常量）；Java **不声明**依赖条目探针
+    /// （Maven 仓库整体不进 Quick Open）。
     #[test]
     fn java_plugin_declares_external_root_probes() {
         let plugin = plugins()
@@ -238,22 +244,23 @@ mod tests {
         assert_eq!(jdk.path_suffix, "/lib/src.zip");
         assert_eq!(jdk.missing_hint, None);
 
-        match &plugin.external_root_probes[1].op {
-            ExternalRootProbeOp::Script { body } => {
-                assert!(body.contains("MAVEN_REPO"), "脚本应优先 MAVEN_REPO: {body}");
-                assert!(
-                    body.contains(".m2/repository"),
-                    "脚本应缺省到 ~/.m2/repository: {body}"
-                );
-            }
-            other => panic!("Maven Repository 探针应为 Script 形态，实为 {other:?}"),
-        }
+        let maven = &plugin.external_root_probes[1];
         assert_eq!(
-            plugin.external_root_probes[1].kind,
-            ExternalRootKind::DependencyCache
+            maven.op,
+            ExternalRootProbeOp::EnvOrHome {
+                env: MAVEN_REPO_ENV,
+                home_fallback: MAVEN_REPO_HOME_FALLBACK,
+            },
+            "Maven Repository 探针必须是 EnvOrHome 数据形态：POSIX 脚本在 Windows 本地（cmd /C）跑不出结果"
         );
-        assert_eq!(plugin.external_root_probes[1].label, "Maven Repository");
-        assert_eq!(plugin.external_root_probes[1].path_suffix, "");
+        assert_eq!(MAVEN_REPO_ENV, "MAVEN_REPO");
+        assert_eq!(
+            MAVEN_REPO_HOME_FALLBACK, ".m2/repository",
+            "缺省到 ~/.m2/repository"
+        );
+        assert_eq!(maven.kind, ExternalRootKind::DependencyCache);
+        assert_eq!(maven.label, "Maven Repository");
+        assert_eq!(maven.path_suffix, "");
 
         assert!(
             plugin.external_dependency_entry_probes.is_empty(),

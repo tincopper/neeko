@@ -92,7 +92,8 @@ pub fn authorize_root<'a>(
 /// 为什么需要：Maven 仓库里的 `.jar` **不是注册表条目**（注册表只登记根与依赖目录），
 /// 但它是该根之下的库文件。允许展开它的前提是「仍在该语言已授权的外部根内」——
 /// 否则任意绝对路径的 zip 都能被读（红线 8）。包含判定用路径前缀 + 分隔符边界，
-/// 不做字符串 `starts_with` 裸比较（`/a/bc` 不得被 `/a/b` 命中）。
+/// 不做字符串 `starts_with` 裸比较（`/a/bc` 不得被 `/a/b` 命中）。边界字符跟**根路径
+/// 自身的语法**走（见 [`is_boundary_separator`]）：Windows 本地项目的列举结果是 `\` 分隔。
 #[must_use]
 pub fn is_within_registered_root(snapshot: &ExternalRootSnapshot, archive_path: &str) -> bool {
     let wanted = normalize_root(archive_path);
@@ -106,8 +107,18 @@ pub fn is_within_registered_root(snapshot: &ExternalRootSnapshot, archive_path: 
             !root.is_empty()
                 && wanted.len() > root.len()
                 && wanted.starts_with(root)
-                && wanted.as_bytes()[root.len()] == b'/'
+                && is_boundary_separator(root, wanted.as_bytes()[root.len()])
         })
+}
+
+/// `root` 之后那个字节是否为**分隔符**：规则跟根路径自身的语法走，不看宿主平台。
+///
+/// - POSIX 根：只有 `/`。`\` 是 POSIX 文件名里的合法字符 —— 根**旁边**那个名字恰好以根
+///   开头的文件（`/repo\evil.jar`）不是根之下的文件，不得放行（红线 8）。
+/// - Windows 风格根（盘符 / UNC）：`\` 与 `/` 都是分隔符。写死 `/` 会让 Windows 本地项目
+///   的列举结果（`\` 分隔）整体被这道门拒绝（2026-12-19）。
+const fn is_boundary_separator(root: &str, byte: u8) -> bool {
+    byte == b'/' || (crate::common::file::external::is_windows_style_path(root) && byte == b'\\')
 }
 
 /// 路径是否**形似**插件声明的可浏览归档文件（只看扩展名，大小写不敏感）。
@@ -208,7 +219,9 @@ pub fn is_sources_archive(path: &str) -> bool {
 /// 把二进制 jar 分成「有 sibling 源码 jar（可展开）」与「缺源码（挂下载图标）」。
 ///
 /// 判据只用**文件列表本身**（`all_files` 里是否有 `<stem>-sources.jar`）——不 stat 磁盘，
-/// 因此远程（WSL/SSH）同样成立。
+/// 因此远程（WSL/SSH）同样成立。sibling 按 `all_files` 的**原串**查找（列举结果是目标
+/// 环境语义，不得经宿主 `Path` 重拼）：见
+/// [`sources_sibling_str`](crate::lsp::source_download::sources_sibling_str)。
 #[must_use]
 pub fn partition_archive_containers(
     containers: Vec<String>,
@@ -218,13 +231,12 @@ pub fn partition_archive_containers(
     let mut expandable = Vec::new();
     let mut downloadable = Vec::new();
     for container in containers {
-        match crate::lsp::source_download::sources_sibling_of(std::path::Path::new(&container)) {
-            Some(sibling) => {
-                let sibling_str = sibling.to_string_lossy().into_owned();
+        match crate::lsp::source_download::sources_sibling_str(&container) {
+            Some(sibling_str) => {
                 if present.contains(&sibling_str) {
                     expandable.push(container);
                 } else {
-                    let sources_name = sibling
+                    let sources_name = std::path::Path::new(&sibling_str)
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
@@ -290,7 +302,10 @@ pub async fn list_root_files(
             let base = match subpath {
                 Some(sp) => {
                     validate_subpath(sp)?;
-                    PathBuf::from(root_path).join(sp)
+                    // 子路径是 `/` 分隔的相对语法（与目标环境无关），逐段拼到根上：
+                    // Windows 本地的列举结果才不会是 `…\repository\com/example` 的混合形态。
+                    sp.split('/')
+                        .fold(PathBuf::from(root_path), |base, segment| base.join(segment))
                 }
                 None => PathBuf::from(root_path),
             };
@@ -490,6 +505,7 @@ async fn find_by_type(
 mod tests {
     use super::*;
     use crate::lsp::external_roots::ExternalRootDto;
+    use std::path::Path;
 
     fn dto(kind: ExternalRootKind, path: &str, available: bool) -> ExternalRootDto {
         ExternalRootDto {
@@ -512,6 +528,14 @@ mod tests {
             roots,
             entries,
         }
+    }
+
+    /// 列举结果是宿主分隔符的原串（Windows 上是 `\`），而夹具里 `join("a/b")` 会拼出
+    /// 混合分隔符 —— 两侧一律按**路径对象**比（`Path::components` 归一），不比字符串。
+    fn assert_same_paths(actual: &[String], expected: &[PathBuf], what: &str) {
+        let actual: Vec<&Path> = actual.iter().map(String::as_str).map(Path::new).collect();
+        let expected: Vec<&Path> = expected.iter().map(PathBuf::as_path).collect();
+        assert_eq!(actual, expected, "{what}");
     }
 
     #[test]
@@ -574,6 +598,84 @@ mod tests {
         assert!(!is_within_registered_root(&snap, "/etc/evil.jar"));
     }
 
+    /// Windows 本地项目的列举结果是 `\` 分隔：边界字符写死 `/` 时，注册根之下的 jar
+    /// 整体被这道门拒绝（jar 展开 / 下载源码都走它）。回归（2026-12-19）。
+    ///
+    /// 纯字符串语义（红线 13 不受限）：断言的是门控的分隔符规则，不是本机路径形态。
+    #[test]
+    fn is_within_registered_root_accepts_backslash_boundary_under_windows_style_roots() {
+        let m2 = "C:\\Users\\u\\.m2\\repository";
+        let snap = snapshot(
+            vec![dto(ExternalRootKind::DependencyCache, m2, true)],
+            vec![],
+        );
+        // 列举结果的原生形态
+        assert!(is_within_registered_root(
+            &snap,
+            "C:\\Users\\u\\.m2\\repository\\com\\example\\demo\\1.0\\demo-1.0.jar"
+        ));
+        // 边界：同前缀但不是子路径
+        assert!(!is_within_registered_root(
+            &snap,
+            "C:\\Users\\u\\.m2\\repository2\\evil.jar"
+        ));
+        assert!(!is_within_registered_root(
+            &snap,
+            "C:\\Users\\u\\.m2\\repository-evil.jar"
+        ));
+
+        // 根本身用 `/` 写（盘符 + `/` 也是 Windows 风格）：`\` 分隔的列举结果同样在根之下
+        let slashed = snapshot(
+            vec![dto(
+                ExternalRootKind::DependencyCache,
+                "C:/Users/u/.m2/repository",
+                true,
+            )],
+            vec![],
+        );
+        assert!(is_within_registered_root(
+            &slashed,
+            "C:/Users/u/.m2/repository\\com\\example\\demo-1.0.jar"
+        ));
+
+        // UNC 根同理
+        let unc = snapshot(
+            vec![dto(
+                ExternalRootKind::DependencyCache,
+                "\\\\server\\share\\m2",
+                true,
+            )],
+            vec![],
+        );
+        assert!(is_within_registered_root(
+            &unc,
+            "\\\\server\\share\\m2\\com\\x.jar"
+        ));
+    }
+
+    /// POSIX 根只认 `/`：`\` 是 POSIX 文件名里的合法字符 —— 根**旁边**那个名字恰好以根
+    /// 开头的文件（`/repo\evil.jar`）不得被当成根之下的文件放行（红线 8）。修 Windows
+    /// 边界时若简单写成「`/` 或 `\` 都算」，这条就会红。
+    #[test]
+    fn is_within_registered_root_never_treats_backslash_as_a_boundary_for_posix_roots() {
+        let snap = snapshot(
+            vec![dto(
+                ExternalRootKind::DependencyCache,
+                "/home/u/.m2/repository",
+                true,
+            )],
+            vec![],
+        );
+        assert!(!is_within_registered_root(
+            &snap,
+            "/home/u/.m2/repository\\evil.jar"
+        ));
+        assert!(is_within_registered_root(
+            &snap,
+            "/home/u/.m2/repository/com/x.jar"
+        ));
+    }
+
     #[test]
     fn archive_file_root_is_an_archive_dto() {
         let root = archive_file_root("java", "/m2/com/example/demo-1.0.jar");
@@ -613,7 +715,6 @@ mod tests {
     #[test]
     fn sources_suffix_case_folding_is_consistent_across_both_readers() {
         use crate::lsp::source_download::sources_sibling_of;
-        use std::path::Path;
 
         for name in [
             "demo-1.0-sources.jar",
@@ -663,6 +764,30 @@ mod tests {
         );
     }
 
+    /// sibling 的查找必须用文件列表的**原串**，不能拿宿主 `Path` 重拼过的路径去比。
+    ///
+    /// 回归（2026-12-18 Windows CI）：`sources_sibling_of(..).to_string_lossy()` 是宿主
+    /// `Path` 语义 —— Windows 上 `with_file_name` 把最后一段分隔符换成 `\`
+    /// （`/m2/demo-1.0.jar` → `/m2\demo-1.0-sources.jar`），与 WSL/SSH `find` 输出的原串
+    /// 永不相等 ⇒ 所有 jar 被误判成「缺源码」。同一机制在任意宿主上的可复现形态是
+    /// 连续分隔符被归一（`/m2//` → `/m2/`），用它把这条契约钉在三个平台上。
+    #[test]
+    fn partition_looks_up_the_sources_sibling_in_the_listings_own_string_form() {
+        let listed = ["/m2//demo-1.0.jar", "/m2//demo-1.0-sources.jar"].map(str::to_string);
+        let (expandable, downloadable) =
+            partition_archive_containers(vec![listed[0].clone()], &listed);
+
+        assert_same_paths(
+            &expandable,
+            &[PathBuf::from("/m2//demo-1.0.jar")],
+            "有源码 sibling",
+        );
+        assert!(
+            downloadable.is_empty(),
+            "列表里有同形态的 sibling，不得判成缺源码：{downloadable:?}"
+        );
+    }
+
     /// 目录层列举：缺源码的 jar 进 `downloadable_archives`、**不**进 `archive_containers`。
     #[tokio::test]
     async fn listing_separates_downloadable_jars_from_expandable_ones() {
@@ -692,24 +817,20 @@ mod tests {
         .await
         .expect("listing");
 
-        assert_eq!(
-            listing.archive_containers,
-            vec![version_dir
-                .join("demo-1.0.jar")
-                .to_str()
-                .unwrap()
-                .to_string()]
+        assert_same_paths(
+            &listing.archive_containers,
+            &[version_dir.join("demo-1.0.jar")],
+            "有源码 sibling 的 jar 可展开",
         );
+        let other_jar = version_dir.join("other-1.0.jar");
+        let downloadable: Vec<(&Path, &str)> = listing
+            .downloadable_archives
+            .iter()
+            .map(|d| (Path::new(&d.path), d.sources_name.as_str()))
+            .collect();
         assert_eq!(
-            listing.downloadable_archives,
-            vec![DownloadableArchive {
-                path: version_dir
-                    .join("other-1.0.jar")
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-                sources_name: "other-1.0-sources.jar".to_string(),
-            }]
+            downloadable,
+            vec![(other_jar.as_path(), "other-1.0-sources.jar")]
         );
     }
 
@@ -739,14 +860,10 @@ mod tests {
         .await
         .expect("listing");
 
-        assert_eq!(
-            listing.archive_containers,
-            vec![root
-                .join("com/example/demo/1.0/demo-1.0.jar")
-                .to_str()
-                .unwrap()
-                .to_string()],
-            "只列二进制 jar；-sources.jar 不得作为独立库出现在树里"
+        assert_same_paths(
+            &listing.archive_containers,
+            &[root.join("com/example/demo/1.0/demo-1.0.jar")],
+            "只列二进制 jar；-sources.jar 不得作为独立库出现在树里",
         );
     }
 
@@ -763,7 +880,7 @@ mod tests {
         }
         let root_dto = dto(ExternalRootKind::SdkStdlib, root.to_str().unwrap(), true);
 
-        // 树：全部文件可见（含无扩展名的 LICENSE）
+        // 树：全部文件可见（含无扩展名的 LICENSE）。文件名按路径对象取（Windows 上是 `\`）
         let tree = list_root_files(
             &ExecTarget::Local,
             &root_dto,
@@ -778,7 +895,13 @@ mod tests {
         let names: Vec<&str> = tree
             .files
             .iter()
-            .map(|p| p.rsplit('/').next().unwrap_or(p))
+            .map(String::as_str)
+            .map(|p| {
+                Path::new(p)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(p)
+            })
             .collect();
         assert_eq!(names, vec!["LICENSE", "README.md", "a.go", "data.json"]);
 
@@ -925,7 +1048,12 @@ mod tests {
 
         assert_eq!(listing.files.len(), 2);
         assert!(listing.files.iter().all(|p| p.ends_with(".go")));
-        assert!(listing.files.iter().all(|p| p.starts_with('/')));
+        // 「绝对路径」按路径对象判：Windows 上是 `C:\…`，不以 `/` 开头
+        assert!(
+            listing.files.iter().all(|p| Path::new(p).starts_with(root)),
+            "列举结果必须都是根下的绝对路径：{:?}",
+            listing.files
+        );
         assert!(listing.dirs.iter().any(|p| p.ends_with("pkg")));
         assert!(listing.dirs.iter().any(|p| p.ends_with("sub")));
         assert!(!listing.truncated);
@@ -952,14 +1080,45 @@ mod tests {
         .await
         .expect("listing");
 
-        assert_eq!(
-            listing.files,
-            vec![root.join("src/main.go").to_str().unwrap().to_string()]
+        assert_same_paths(
+            &listing.files,
+            &[root.join("src/main.go")],
+            "深度 1 只收直接子文件",
         );
-        assert_eq!(
-            listing.dirs,
-            vec![root.join("src/fmt").to_str().unwrap().to_string()]
+        assert_same_paths(
+            &listing.dirs,
+            &[root.join("src/fmt")],
+            "深度 1 只收直接子目录",
         );
+    }
+
+    /// 子路径按 `/` 分隔（与目标环境无关的相对语法），拼到根上时**逐段**拼：Windows 本地
+    /// 的列举结果才不会是 `…\repository\com/example\demo.go` 的混合形态。
+    ///
+    /// 本条断言的就是**形态**（分隔符归一），所以比字符串：期望值用逐段 `join` 拼出宿主
+    /// 原生分隔符。
+    #[tokio::test]
+    async fn local_listing_joins_multi_segment_subpath_with_native_separators() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        let file = root.join("com").join("example").join("demo.go");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "package com\n").unwrap();
+
+        let root_dto = dto(ExternalRootKind::SdkStdlib, root.to_str().unwrap(), true);
+        let listing = list_root_files(
+            &ExecTarget::Local,
+            &root_dto,
+            Some("com/example"),
+            1,
+            &["go".to_string()],
+            &[],
+            true,
+        )
+        .await
+        .expect("listing");
+
+        assert_eq!(listing.files, vec![file.to_str().unwrap().to_string()]);
     }
     #[tokio::test]
     async fn archive_root_lists_modules_then_browses_into_module_and_package() {

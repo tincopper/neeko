@@ -679,3 +679,81 @@ Parent task 12-17-external-source-navigation archived per user instruction (no n
 ### Next Steps
 
 - 用户真机验证右侧栏 Agent Chat（侧边）与选区 AI 自动发送只建一条会话并正常显示运行/回复
+
+
+## Session 591: 修复 Windows CI：外部库列举的路径分隔符假设（测试断言 + sibling 查找）
+<!-- trellis-session: v=2 fp=1aa84c107253dd86 -->
+
+**Date**: 2026-12-18
+**Task**: 修复 Windows CI：外部库列举的路径分隔符假设（测试断言 + sibling 查找）
+**Branch**: `main`
+
+### Summary
+
+cc0dc3bd 外部库源码导航在 Windows CI 有 6 个单测失败：5 个是测试写死 POSIX 分隔符；1 个暴露生产缺陷——partition_archive_containers 经宿主 Path 往返，Windows 上把 / 改写成 \，sibling 查找落空。已修复，未提交。
+
+### Main Changes
+
+- source_download.rs：新增 sources_sibling_str（文件名由 sources_sibling_of 推、目录前缀原样保留）；partition_archive_containers 改为按文件列表原串查 sibling
+- external_root_list.rs 测试：新增 assert_same_paths 按路径对象比较（Path::components）；文件名用 Path::file_name；根下绝对路径用 Path::starts_with(root)
+- lsp-domain.md「外部库下载入口」补第 3 条判据：sibling 按文件列表原串查找，不得经宿主 Path 重拼
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 新增回归 partition_looks_up_the_sources_sibling_in_the_listings_own_string_form（macOS 上先红后绿，用连续分隔符归一这一任意宿主可复现的形态）与 sources_sibling_str_preserves_input_separators_verbatim
+- [OK] cargo test --lib lsp:: 448 passed；pnpm check:quick 14 条护栏全部通过
+- [OK] Windows 分支本地无法执行（macOS）：原 6 个失败用例在 Windows 上是否转绿待下一次 CI 确认
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 提交并 push 后确认 Windows CI backend-test 转绿
+- 待拍板（本次未改）：is_within_registered_root 边界字符写死 /，Windows 本地项目的 jar 展开与下载源码会被门控拒绝；当前被 Maven 根探针挡在前面（sh 语法脚本在 cmd /C 下跑不出有效路径），探针修好后会暴露
+
+
+## Session 592: 外部库在 Windows 本地不工作：探针 / 存在性判定 / 授权门三处 POSIX 假设一并修复
+<!-- trellis-session: v=2 fp=69a7852ee32a85d1 -->
+
+**Date**: 2026-12-19
+**Task**: 外部库在 Windows 本地不工作：探针 / 存在性判定 / 授权门三处 POSIX 假设一并修复
+**Branch**: `main`
+
+### Summary
+
+接上一轮（Session 591）。用户要求把授权门与 Maven 探针一起处理后，排查出 Windows 本地外部库整体不工作的三处同源问题：Java 与 Rust 的仓库根探针是 sh 语法脚本（Local 在 Windows 由 cmd /C 执行，输出字面量）；path_exists 对 Local 也调 POSIX 的 test；is_within_registered_root 边界字符写死 /。三处都已修，连同上一轮的 CI 修复一并未提交。
+
+### Main Changes
+
+- 探针：plugin/types.rs 新增 ExternalRootProbeOp::EnvOrHome { env, home_fallback } 数据形态；runner 的 Local 求值直接读宿主环境变量与主目录（resolve_env_or_home，不经 shell），WSL/SSH 由 runner 生成 POSIX 脚本；Script 探针加方言门禁（Local 无 POSIX shell 即跳过，与 git transport 的 run_git_script 同一契约）
+- 插件：Java 的 Maven Repository 与 Rust 的 Cargo Registry 探针迁移到 EnvOrHome；java_sources 的 maven_repo_root 复用同一解析，MAVEN_REPO / .m2/repository 常量成为唯一来源
+- 存在性判定：common/file/external.rs 抽出 probe_path_kind 并新增 probe_directory，external_roots::path_exists 改为 Local 走文件系统 API、远程走 test
+- 授权门与路径拼接：新增 is_windows_style_path（盘符 / UNC，只看路径语法）；is_within_registered_root 的根边界对 Windows 风格根接受反斜杠（POSIX 根仍只认 /）；join_suffix 对 Windows 风格基路径整体归一；Local 列举的子路径逐段拼接
+- 文档：lsp-domain.md 外部根注册表补契约 7（Windows 本地）并更新三栈声明 / 执行 / 护栏；command-guidelines.md 关键规则补第 7 条（脚本体方言随宿主平台）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 授权门与 join_suffix 先写失败测试，在 macOS 上确认红再转绿；POSIX 根不接受反斜杠边界的安全属性有独立用例钉住
+- [OK] 新增 runner 用例：resolve_env_or_home 规则、远端脚本在真实 POSIX sh 上的求值与规则一致（cfg(unix)）、Local 的 EnvOrHome 探针不经 shell、Script 探针只在有 POSIX shell 处执行、Local 端到端 probe_snapshot
+- [OK] cargo test --lib lsp:: 459 passed、common::file 239 passed；pnpm check:quick 16 条护栏全部通过
+- [OK] 用真实内置插件在 Local 端到端核对：Rust / Java / Go 的根与迁移前一致，816 个 Cargo 依赖条目经新存在性判定全部命中，CARGO_HOME 覆盖分支生效
+- [OK] 未验证：Windows 分支本地执行不了。存在性判定与子路径拼接两处的红只在 Windows 上出现，其用例在 macOS 上修复前后都是绿的；是否转绿待下一次 CI
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 提交并 push 后确认 Windows CI backend-test：上一轮的 6 个失败用例与本轮新增用例
+- 在 Windows 上人工验证一次 External Libraries：根是否出现、jar 能否展开、下载源码是否可用

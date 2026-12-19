@@ -57,6 +57,7 @@ pub async fn create_remote_terminal_session(
 4. **Mutex 锁** 使用 `.lock().unwrap()` —— 锁中毒视为致命错误
 5. **异步** 仅在命令需要异步 I/O 时使用（SSH 操作、Skill spawn_blocking）
 6. **显式生命周期** 异步命令中需要 `State<'_, AppStateWrapper>`
+7. **脚本体是 POSIX sh 方言，而 Local 的 shell 随宿主平台（Windows = `cmd /C`）**：插件 / 配置 / 探针这类**数据**里不得默认三端同一种脚本语法 —— 能写成数据（变量名、相对路径）就不写脚本（例：`lsp::external_roots` 的 `EnvOrHome`）；必须 POSIX 时按平台能力门禁（`platform::shell_launch::posix_sh()`）。已有两个域各栽一次：`git-domain.md` §17.1（2026-12-09）、`lsp-domain.md` 外部根注册表契约 7（2026-12-19）。
 
 ---
 

@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 590
-- **Last Active**: 2026-12-18
+- **Total Sessions**: 592
+- **Last Active**: 2026-12-19
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~679 | Active |
+| `journal-11.md` | ~759 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 592 | 2026-12-19 | 外部库在 Windows 本地不工作：探针 / 存在性判定 / 授权门三处 POSIX 假设一并修复 | - | `main` |
+| 591 | 2026-12-18 | 修复 Windows CI：外部库列举的路径分隔符假设（测试断言 + sibling 查找） | - | `main` |
 | 590 | 2026-12-18 | Agent Chat 静默预开与首条发送竞态修复（单飞获取 + 世代 CAS 绑定） | `2ac62eb0` | `main` |
 | 589 | 2026-12-18 | 会话身份 env 默认清洗与边界授权 | - | `main` |
 | 588 | 2026-12-18 | External source navigation parent task archived | `cc0dc3bd` | `main` |

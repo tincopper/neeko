@@ -46,6 +46,26 @@ pub fn sources_sibling_of(binary_archive: &Path) -> Option<PathBuf> {
     Some(binary_archive.with_file_name(format!("{stem}-sources.jar")))
 }
 
+/// [`sources_sibling_of`] 的**字符串形态**：只换文件名，目录前缀逐字节保留。
+///
+/// 为什么不直接 `sources_sibling_of(..).to_string_lossy()`：那是**宿主** `Path` 语义 ——
+/// `with_file_name` 会按宿主规则重拼最后一段。Windows 宿主上 POSIX 路径会被改成
+/// `/m2/demo-1.0.jar` → `/m2\demo-1.0-sources.jar`，与列举结果里的原串永不相等。
+/// 列举结果是**目标环境语义**的字符串（WSL/SSH 的 `find` 输出恒为 `/`），拿它查
+/// 「文件列表里有没有 sibling」必须逐字节相等：sibling 的**文件名**仍由
+/// [`sources_sibling_of`] 推（判据同源），前缀按输入原样拼回。
+#[must_use]
+pub fn sources_sibling_str(binary_archive: &str) -> Option<String> {
+    let path = Path::new(binary_archive);
+    let name_len = path.file_name()?.to_str()?.len();
+    let sibling = sources_sibling_of(path)?;
+    Some(format!(
+        "{}{}",
+        &binary_archive[..binary_archive.len() - name_len],
+        sibling.file_name()?.to_str()?
+    ))
+}
+
 /// 文件名主干是否已带 `-sources` 后缀（大小写不敏感）。
 ///
 /// 这是 `-sources` 这一条知识的**唯一判据**：`sources_sibling_of`（目标路径推导）与
@@ -213,6 +233,26 @@ mod tests {
         // 已经是 sources jar：幂等（不叠加后缀）
         let sources = Path::new("/m2/demo-1.0-sources.jar");
         assert_eq!(sources_sibling_of(sources).unwrap(), sources);
+    }
+
+    /// 字符串形态**逐字节保留输入的分隔符**：列举结果（WSL/SSH 的 `find` 输出恒为 `/`）
+    /// 要拿它去文件列表里做精确匹配。经宿主 `Path` 重拼在 Windows 上会把最后一段换成
+    /// `\`（`/m2/demo-1.0.jar` → `/m2\demo-1.0-sources.jar`），匹配必然落空
+    /// （2026-12-18 Windows CI 实测）。
+    #[test]
+    fn sources_sibling_str_preserves_input_separators_verbatim() {
+        assert_eq!(
+            sources_sibling_str("/m2/com/example/demo-1.0.jar").as_deref(),
+            Some("/m2/com/example/demo-1.0-sources.jar")
+        );
+        // 已是源码 jar：原串返回（与 `sources_sibling_of` 的幂等一致）
+        assert_eq!(
+            sources_sibling_str("/m2/DEMO-1.0-SOURCES.JAR").as_deref(),
+            Some("/m2/DEMO-1.0-SOURCES.JAR")
+        );
+        // 无文件名（根 / 空串）：与 `sources_sibling_of` 同样回 `None`
+        assert_eq!(sources_sibling_str("/"), None);
+        assert_eq!(sources_sibling_str(""), None);
     }
 
     #[test]
