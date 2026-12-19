@@ -757,3 +757,84 @@ cc0dc3bd 外部库源码导航在 Windows CI 有 6 个单测失败：5 个是测
 
 - 提交并 push 后确认 Windows CI backend-test：上一轮的 6 个失败用例与本轮新增用例
 - 在 Windows 上人工验证一次 External Libraries：根是否出现、jar 能否展开、下载源码是否可用
+
+
+## Session 593: 终端可见性策略：隐藏终端无损消费（切 tab 内容重叠回归）
+<!-- trellis-session: v=2 fp=628bed95bf3b481c -->
+
+**Date**: 2026-12-19
+**Task**: 终端可见性策略：隐藏终端无损消费（切 tab 内容重叠回归）
+**Branch**: `main`
+
+### Summary
+
+T6（8d100c3e）把切走 tab 当作暂停消费+分离态，agent TUI 差量重绘丢字节后屏幕永久错位；同尺寸 TIOCSWINSZ 无 SIGWINCH 无法自愈。按第一性原理收敛为「可见性只调时延、不动字节完整性」：hide/show 取代 pause/resume，后端按时延预算批放行，全局循环退避重试。
+
+### Main Changes
+
+- 前端：terminalDrainMultiplex 新增 TerminalDrainControl（hide/show、请求带 backgroundIds、标记变化也 wake、拉取失败退避重试）；TerminalViewBase cleanup/attach 改调 hide/show，删除切 tab 时的 detach；drainLoop 删除通用 pause/resume
+- 后端：drain.rs 新增 BACKGROUND_FLUSH_DELAY/BYTES 与 DrainBuffer.oldest，wait_drain_multi 按后台标记批放行并在到期时自查；router/commands 的 terminal_drain_wait_multi 增 background_ids
+- spec：concurrency-guidelines 新增「终端可见性策略」场景；state-management 分离态契约处加「切走 tab ≠ 关 tab」；Cargo.toml 增 tokio test-util dev-feature（暂停时钟单测，Cargo.lock 未变）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b5cc26aa` | fix(terminal): stop tab visibility from costing output, sessions or WebGL contexts |
+
+### Testing
+
+- [OK] cargo test --lib -- common::terminal::drain terminal::router：38 条，并行 5 轮稳定
+- [OK] vitest terminal + drainLoop + task：31 文件 269 条；TerminalViewBase.hiddenDrain 回归 3 条先红后绿
+- [OK] pnpm check:quick：32/32 护栏通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户实机验证：agent TUI 运行中切走 ≥3 分钟再切回，屏幕一致且实时
+- 后续候选项（design.md §6）已由 12-19-terminal-reattach-repaint-selfheal 落地（会话 594）
+
+
+## Session 594: 终端接回整屏重绘 knock · 单 effect 拆分 · WebGL 暖集 · stall 哨兵非破坏化
+<!-- trellis-session: v=2 fp=cf954d89c4d66b61 -->
+
+**Date**: 2026-12-19
+**Task**: 终端接回整屏重绘 knock · 单 effect 拆分 · WebGL 暖集 · stall 哨兵非破坏化
+**Branch**: `main`
+
+### Summary
+
+12-19-terminal-hidden-lossless-drain 的四项后续整改全部落地（任务 12-19-terminal-reattach-repaint-selfheal）：接回后台会话由后端 SIGWINCH 双跳逼 TUI 整屏重绘；TerminalViewBase 生命周期 effect 只认会话身份；切走的终端 GL 进 LRU 暖集；写流水线 stall 改两窗口判定且只重建模拟器、不杀 PTY。与上一任务的改动合并提交，待用户实机验证。
+
+### Main Changes
+
+- 后端 repaint.rs：RepaintKnocks 登记表（裁决与下发同临界区、RAII 摘登记）+ run_repaint_knock；router.repaint_session / resize_session 吸收同尺寸 resize；新命令 repaint_terminal_session
+- 前端 sessionAttach.ts：repaintLiveSession（VITE_TERMINAL_REPAINT_KNOCK=0 降级），attachLiveSession 接入
+- TerminalViewBase：字体同步独立 effect（依赖含 rebuildCount）、onSessionCreated 读 ref；创建分支抽到 terminalEmulator.ts（createTerminalEmulator / bindEmulator / rebuildTerminalEmulator），505 → 473 行
+- terminalWritePipeline：连续两个 TERMINAL_WRITE_STALL_MS 窗口无回调才上报，上报后按同节奏续报；terminalCache 三条销毁路径停哨兵
+- shared/utils/terminal.ts + webglRecovery.ts：hideWebglRenderer / showWebglRenderer、WEBGL_WARM_CAPACITY=3 的 LRU 暖集、隐藏期上下文丢失只挂起、safeDisposeTerminal 摘除并释放 GL
+- spec：backend/concurrency-guidelines 新增「接回既有会话的整屏重绘 knock」；frontend/api-layer 新增「终端模拟器生命周期」；frontend/state-management 关闭确认契约处加两条指针
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b5cc26aa` | fix(terminal): stop tab visibility from costing output, sessions or WebGL contexts |
+
+### Testing
+
+- [OK] cargo test --lib（common::terminal / terminal:: / app::session_lifecycle / live_sessions / agent::team）874 条通过；cargo fmt --check 与 cargo clippy --all-targets -D warnings 干净
+- [OK] vitest：terminal 套件 + 渲染器/恢复/LRU 共 32 文件 342 条通过（新增 repaint 9、router 2、sessionAttach 7、effectSplit 2、pipeline 5、terminalEmulator 6、stallRebuild 2、terminalCache 3、暖集 7、LRU 4 等）
+- [OK] pnpm check:quick：34/34 护栏通过 + 改动文件单测通过（首轮 lint_fe 报 9 处 import 顺序/未用参数等风格错与 1 处类型错，均已修复）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 实机验证（用户）：① 接回后台运行的 agent TUI，屏幕一致、闪烁可接受（否则用 VITE_TERMINAL_REPAINT_KNOCK=0 对比）；② 来回切 3–4 个 GPU 终端 tab，切回无空白帧/乱码；③ agent 跑任务时合盖睡醒，会话不被重建
+- knock 的 40/80ms 间隔与暖集容量 3 是估算值：实机反馈后如有问题另立任务调整；提交时 pre-commit 34 条护栏通过，全量 cargo test / pnpm test 由 pre-push 与 CI 兜底
