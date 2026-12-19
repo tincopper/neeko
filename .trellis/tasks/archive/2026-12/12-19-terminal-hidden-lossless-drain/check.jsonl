@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量门与 clippy 约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量门禁与 check:quick 分工"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "回归测试需能证伪（先红后绿）"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "核对 drain 语义与锁约定未被破坏"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "核对分离态契约恢复"}

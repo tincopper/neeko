@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "终端 drain 有界队列 / long-poll / 多路复用的现有契约、锁与唤醒约定"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "改 terminal_drain_wait_multi 命令参数：命令层保持 async、薄命令"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "AppError NotFound 口径（drain 缺席/已关闭）"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "分离态唯一写入点 = destroyCache(keepSession) 的既有契约"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 单测约定（不 spawn 真实二进制、tempdir 夹具）"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "vitest/jsdom 测试层级与组件级 mock 策略"}
+{"file": ".trellis/spec/guides/invariant-enforcement.md", "reason": "无损不变式如何结构性落地（测试 + spec）"}
