@@ -137,6 +137,19 @@ describe('registry single column', () => {
     view.destroy();
   });
 
+  it('should_center_annotation_gutter_content_in_each_line', () => {
+    const { view } = makeRegistry(TS_DOC, 'a.test.ts');
+    drawGutter(view);
+
+    const gutter = view.dom.querySelector('.cm-annotations-gutter')!;
+    const cell = gutter.querySelector<HTMLElement>('.cm-gutterElement')!;
+    expect(cell.querySelector('.cm-run-marker')).not.toBeNull();
+    const style = getComputedStyle(cell);
+    expect(style.display).toBe('flex');
+    expect(style.alignItems).toBe('center');
+    view.destroy();
+  });
+
   it('should_keep_registration_order_for_equal_priority', () => {
     const tagged = (id: string): GutterContribution<unknown> => ({
       id,

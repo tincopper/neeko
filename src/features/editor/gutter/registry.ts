@@ -172,6 +172,8 @@ const unifiedGutterTheme = EditorView.theme({
     minWidth: '16px',
   },
   [`.${ANNOTATIONS_GUTTER_CLASS} .cm-gutterElement`]: {
+    display: 'flex',
+    alignItems: 'center',
     padding: '0 2px',
   },
   '.cm-unified-gutter-cell': {
