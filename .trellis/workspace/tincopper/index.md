@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 594
+- **Total Sessions**: 595
 - **Last Active**: 2026-12-19
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~840 | Active |
+| `journal-11.md` | ~876 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 595 | 2026-12-19 | 修复补全坐标越界：去掉源级去抖，改用 autocompletion activateOnTypingDelay | - | `main` |
 | 594 | 2026-12-19 | 终端接回整屏重绘 knock · 单 effect 拆分 · WebGL 暖集 · stall 哨兵非破坏化 | `b5cc26aa` | `main` |
 | 593 | 2026-12-19 | 终端可见性策略：隐藏终端无损消费（切 tab 内容重叠回归） | `b5cc26aa` | `main` |
 | 592 | 2026-12-19 | 外部库在 Windows 本地不工作：探针 / 存在性判定 / 授权门三处 POSIX 假设一并修复 | - | `main` |

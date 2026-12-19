@@ -838,3 +838,39 @@ T6（8d100c3e）把切走 tab 当作暂停消费+分离态，agent TUI 差量重
 
 - 实机验证（用户）：① 接回后台运行的 agent TUI，屏幕一致、闪烁可接受（否则用 VITE_TERMINAL_REPAINT_KNOCK=0 对比）；② 来回切 3–4 个 GPU 终端 tab，切回无空白帧/乱码；③ agent 跑任务时合盖睡醒，会话不被重建
 - knock 的 40/80ms 间隔与暖集容量 3 是估算值：实机反馈后如有问题另立任务调整；提交时 pre-commit 34 条护栏通过，全量 cargo test / pnpm test 由 pre-push 与 CI 兜底
+
+
+## Session 595: 修复补全坐标越界：去掉源级去抖，改用 autocompletion activateOnTypingDelay
+<!-- trellis-session: v=2 fp=38aacda4248deef0 -->
+
+**Date**: 2026-12-19
+**Task**: 修复补全坐标越界：去掉源级去抖，改用 autocompletion activateOnTypingDelay
+**Branch**: `main`
+
+### Summary
+
+新建文件后连续输入时 [Frontend Error] Position N out of range：LSP completion source 内的自持去抖让 CompletionContext 快照滞后于发请求时的文档，服务器按新文档返回 range、completionResultRange 按旧文档换算越界。改由 autocompletion 原生 activateOnTypingDelay=120 承担停顿延迟，并补端到端回归测试。
+
+### Main Changes
+
+- lspCompletionInfoRenderer：删除源级 debounce 包装，COMPLETION_DEBOUNCE_MS 直接传给 autocompletion({ activateOnTypingDelay })
+- 删除 lspCompletionDebounce.ts 并同步 check_editor_perf_contracts TIMER_ALLOWLIST
+- 重写 lspCompletionTypingPath 测试，新增 lspCompletionCoordinateAlignment 真实 CM/LSP 端到端回归（复现 Position 16 out of range）
+- spec：editor-performance §2 与 lsp-domain §7 记录补全坐标基准契约
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] TDD Red→Green：lspCompletionCoordinateAlignment 复现原始 RangeError，修复后通过
+- [OK] pnpm check:quick 全绿：47/47 护栏 + 改动文件单测（4 个 completion 测试文件 53 条通过）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 未提交：等待用户实机验证新建 Go 文件连续输入补全无 [Frontend Error]
