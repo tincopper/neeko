@@ -57,6 +57,25 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         sessionId ?? (intent ? selectedSessionIdForProject(get(), intent.projectId) : null);
       if (id && get().sessionsById[id]) set(patchSessionRecord(get(), id, { lastLaunch: intent }));
     },
+    setRerun: (sessionId, rerun) => {
+      if (get().sessionsById[sessionId]) {
+        set(
+          patchSessionRecord(get(), sessionId, {
+            lastLaunch: {
+              projectId: get().sessionsById[sessionId].info.projectId,
+              label: get().sessionsById[sessionId].info.configName,
+              replay: async () => {
+                const previous = get().sessionsById[sessionId];
+                if (previous && !isTerminalSessionStatus(previous.info.status)) {
+                  await get().stop(sessionId);
+                }
+                await rerun();
+              },
+            },
+          }),
+        );
+      }
+    },
     rerun: async (projectId, sessionId) => {
       const id = targetId(get(), projectId, sessionId);
       const intent = id ? get().sessionsById[id]?.lastLaunch : null;

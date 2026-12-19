@@ -149,6 +149,7 @@ export interface DebugSessionSlice {
   sessionForId: (sessionId: string) => DebugSessionRecord | null;
   lastLaunchFor: (sessionId: string) => DebugLaunchIntent | null;
   setLastLaunch: (intent: DebugLaunchIntent | null, sessionId?: string) => void;
+  setRerun: (sessionId: string, rerun: () => Promise<void>) => void;
   rerun: (projectId: ProjectId, sessionId?: string) => Promise<void>;
   start: (projectId: ProjectId, currentFile?: string | null) => Promise<void>;
   startWithConfig: (

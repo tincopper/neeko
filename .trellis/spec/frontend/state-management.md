@@ -1312,7 +1312,7 @@ rerun: (projectId: string) => Promise<void>;
 2. **effective 过滤单点、双路径（本任务真 bug，勿再犯）**：`effective = enabled && !muted` 抽成后端纯函数，**实时（`set_breakpoints`）与启动/重跑（`adapter_breakpoints` → `launch_session`）两条下发路径都必须走它**。只堵实时路径 ⇒ **mute 后 Rerun 经启动路径把全部断点重新下发命中**。
 3. **mute 是叠加态，不是批量改写**：mute=true 时适配器载荷为空（全部扣留，单个 enabled 位原样保留）；unmute 只恢复此前 enabled 的行。mute 按 projectId 存、持久化进 `breakpoints.json`（`breakpoints.json` 本身是 per-project 文件，文件内 `muted` 是单 bool）。
 4. **断点身份 = `(file, line)`，enabled 是属性位**：拒绝 `lines[] + disabledSet` 双 map（双真相漂移）。持久化全量、下发只取 effective。
-5. **rerun = launch 意图重放，不是协议 restart**：`ControlAction` 无 restart；后端恒停旧起新，前端只记意图。**意图只增不丢**：仅成功启动后记录（快照 config，避免引用漂移），失败 / `reset` / `stop` / `terminated` 不清除（终止后重跑是主场景）；跨项目门控（`projectId !== active` 禁用）。
+5. **rerun = launch 意图重放，不是协议 restart**：`ControlAction` 无 restart；后端恒停旧起新，前端只记意图。**意图只增不丢**：仅成功启动后记录（快照 config，避免引用漂移），失败 / `reset` / `stop` / `terminated` 不清除（终止后重跑是主场景）；跨项目门控（`projectId !== active` 禁用）。对于 Rust/Go native Debug，`program` 是本次构建产物，意图必须登记可重新执行“构建 → 产物解析 → DAP 启动”的动作，禁止仅复用快照 config 中的旧 `program`；Java/JDTLS 也必须重走其语言启动链。
 6. **`isLaunching` 覆盖全部启动入口**（start / startWithConfig / rerun 共用同一互斥位）：start / startWithConfig 在入口 check+set+finally 复位；rerun **只 check**、位由重放的链（startWithConfig / Java 链）自行管理（避免重入被自己的互斥位挡掉）；独立链（JDTLS `startJavaDebug`）经薄 setter `setLaunching` 自行包位。否则 config 区与 toolbar 两个按钮并发启动，各自 `resetSession` + 各自 `set({session})`，前端状态竞争（后端单会话只兜后端）。
 7. **事件堵口**：状态流 `!cur + terminated/ended → 忽略`（死亡通知不许创建会话）。`!cur` 时若照常 `endedSessionPatch(info)` 会用 `info` **凭空创建**一个 terminated 会话对象。**补充（架构审查）：`cur.sessionId !== info.sessionId` 的死亡通知同样忽略**——rerun 停旧起新时旧会话 terminated 晚到会覆盖新会话；镜像 DAP_EVENT 的 identity filter。非死亡状态流（`!cur + starting`）仍照常建会话。
 8. **merge 同行一个 entry、enabled 优先**：adapter remap 把 enabled 行移到相邻行（42→43），若 43 恰有另一条 disabled entry → 按行合并为一个 entry、enabled 优先；disabled 行永不进实时载荷因此不会被 remap 掉。
@@ -1329,6 +1329,7 @@ rerun: (projectId: string) => Promise<void>;
 | 启动失败 / reset / stop / terminated | — | `lastLaunch` 不清除（D6） |
 | 跨项目 rerun | `rerun(otherProjectId)` | 拒绝（projectId 门控） |
 | attach 会话点 Rerun | attach 后点 Rerun | 停 attach、重放上次 launch 意图 |
+| native Debug 改码后 Rerun | Rust/Go 构建产物已更新 | 再构建并使用新产物启动，不得复用旧 `program` |
 
 ### 5. Good/Base/Bad Cases
 

@@ -204,18 +204,25 @@ impl FakeAdapter {
     /// `verify_breakpoints = false` 时 `setBreakpoints` 一律回 `verified:false`
     /// （模拟适配器未解析断点 ⇒ 必须有 Console 诊断）。
     pub async fn start_with(verify_breakpoints: bool) -> Self {
-        Self::start_configured(verify_breakpoints, false).await
+        Self::start_configured(verify_breakpoints, false, false).await
+    }
+
+    /// 在 `configurationDone` 响应前派发 `stopped`（模拟断点事件早于
+    /// 握手收尾）。用于验证 stopped 不会被后续 Running 状态覆盖。
+    pub async fn start_stopped_on_configuration_done() -> Self {
+        Self::start_configured(true, false, true).await
     }
 
     /// 在 `configurationDone` 响应前派发 `exited` + `terminated`（模拟快速跑完的
     /// 测试进程：事件到达早于握手收尾）。用于验证终态不可被后续状态写回覆盖。
     pub async fn start_terminated_on_configuration_done() -> Self {
-        Self::start_configured(true, true).await
+        Self::start_configured(true, true, false).await
     }
 
     async fn start_configured(
         verify_breakpoints: bool,
         terminate_on_configuration_done: bool,
+        stop_on_configuration_done: bool,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -327,13 +334,19 @@ impl FakeAdapter {
                         "body": {},
                     }));
                 }
-                // 终态先于 configurationDone 响应到达：握手收尾还没 set_status(Running)，
-                // finish_terminated 已经写过 Terminated —— 旧实现会把它覆盖回 Running。
-                if command == "configurationDone" && terminate_on_configuration_done {
-                    for (event, body) in [
-                        ("exited", json!({ "exitCode": 0 })),
-                        ("terminated", json!({})),
-                    ] {
+                // 事件先于 configurationDone 响应到达：握手收尾还没更新最终状态。
+                if command == "configurationDone"
+                    && (terminate_on_configuration_done || stop_on_configuration_done)
+                {
+                    let events = if stop_on_configuration_done {
+                        vec![("stopped", json!({ "reason": "breakpoint", "threadId": 1 }))]
+                    } else {
+                        vec![
+                            ("exited", json!({ "exitCode": 0 })),
+                            ("terminated", json!({})),
+                        ]
+                    };
+                    for (event, body) in events {
                         let _ = server_outbox.send(json!({
                             "seq": 9_001,
                             "type": "event",

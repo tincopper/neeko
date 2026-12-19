@@ -401,7 +401,11 @@ impl DapSession {
                 self.set_status(SessionStatus::Running, Some("Debug session running".into()))
                     .await;
             }
-        } else {
+        } else if *self.status.lock().await != SessionStatus::Stopped {
+            // Some adapters (notably Delve in mode:exec) can emit `stopped` while
+            // the launch handshake is still finishing. Do not overwrite that
+            // breakpoint stop with the generic Running status, otherwise the UI
+            // loses the stack/source reveal and appears to hang at a breakpoint.
             self.set_status(SessionStatus::Running, Some("Debug session running".into()))
                 .await;
         }
@@ -992,6 +996,31 @@ mod tests {
     /// 快速退出的测试进程（Go `mode:exec`）：`exited` / `terminated` 事件可能早于握手
     /// 收尾到达。终态必须**粘滞** —— 握手尾部的 `set_status(Running)` 与迟到的
     /// `stopped` / `continued` 都不得把会话写回 live，否则 UI 永远显示 Running。
+    #[tokio::test]
+    async fn stopped_during_handshake_is_sticky_against_running_fallback() {
+        use crate::dap::testing::{go_launch_config, FakeAdapter, RecordingSink};
+
+        let adapter = FakeAdapter::start_stopped_on_configuration_done().await;
+        let sink = RecordingSink::new();
+        let session = DapSession::connect(
+            adapter.addr(),
+            sink.clone(),
+            "p1".to_string(),
+            "/proj".to_string(),
+            ExecTarget::Local,
+            go_launch_config("Go"),
+            Vec::new(),
+        )
+        .await
+        .expect("connect");
+
+        assert_eq!(
+            session.info().await.status,
+            "stopped",
+            "breakpoint stop must not be overwritten by handshake Running fallback"
+        );
+    }
+
     #[tokio::test]
     async fn termination_during_handshake_is_sticky_against_later_status_updates() {
         use crate::dap::testing::{go_launch_config, FakeAdapter, RecordingSink};

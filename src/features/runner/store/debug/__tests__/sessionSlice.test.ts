@@ -85,6 +85,19 @@ describe('sessionSlice.lastLaunch', () => {
     expect(sessionRecord().lastLaunch).toBe(previous);
   });
 
+  it('replays a supplied rerun action instead of the snapshotted launch config', async () => {
+    const rerun = vi.fn(async () => {});
+    await state().startWithConfig('p1', CFG, {
+      starter: async () => sessionFor('s1'),
+    });
+    state().setRerun('s1', rerun);
+
+    await state().rerun('p1', 's1');
+
+    expect(rerun).toHaveBeenCalledTimes(1);
+    expect(dapStartSessionConfig).not.toHaveBeenCalled();
+  });
+
   it('keeps each session launch intent when another session is stopped', async () => {
     await state().start('p1');
     await state().startWithConfig(

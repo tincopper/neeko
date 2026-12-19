@@ -164,7 +164,7 @@ export async function runNativeDebug(
     return;
   }
   try {
-    await useDebugStore.getState().startWithConfig(
+    const session = await useDebugStore.getState().startWithConfig(
       ctx.projectId,
       hooks.launchConfig(target, parsed.path, cwd, build.sessionScope),
       // 会话发起源：切换会话时若还没有停点帧（main 会话 stopOnEntry=false），
@@ -172,6 +172,11 @@ export async function runNativeDebug(
       // reset:false 保留构建期日志，completeLaunch 会把它并入新会话的 console。
       { originSource: ctx.filePath, reset: false, submissionKey },
     );
+    if (session) {
+      useDebugStore
+        .getState()
+        .setRerun(session.sessionId, () => runNativeDebug(hooks, target, ctx, submissionKey));
+    }
   } catch {
     // DAP 启动失败：launchSession 错误路径已处理，此处不重复通知
   }
