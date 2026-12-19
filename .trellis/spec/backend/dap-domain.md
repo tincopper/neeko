@@ -269,6 +269,20 @@ Running（单元测试跑完了，Debug 仍显示运行中）。前端 `eventsSl
 `exited` + `terminated`，并补发迟到的 `continued` / `stopped`）；
 前端 `eventsSlice.test.ts`「eventsSlice terminal status is sticky」/「early terminal tombstones」。
 
+### 2.16 适配器退出与连接断开必须收敛会话
+
+`ProcessGuard` 观测到适配器 child 自然退出时，必须把它作为终态证据交给
+`DapSession::finish_terminated`；不能只等待 Delve 的 `exited`/`terminated` 事件或 DAP
+TCP EOF。DAP reader 收到 EOF / read error 时，必须立即失败并清理所有 pending request，
+避免 `launch` / `configurationDone` 等请求继续等 60–180 秒超时。
+
+用户 Stop 的 `disconnect` 是 best effort，不能成为终止会话的前置条件。断开或无响应时，
+必须在有界时间内走 process guard 清理并广播 `terminated`，同时保持
+`terminated_emitted` 幂等，允许 DAP 终态事件、EOF、child exit 和 Stop 竞争到达。
+
+验证：`common::executor::process_guard::tests::natural_child_exit_is_observable_without_killing`
+以及 DAP session 终态测试；Stop 的 disconnect 不得把 UI 停在 stopping 直到默认请求超时。
+
 ---
 
 ## 3. 常见坑

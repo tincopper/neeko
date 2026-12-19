@@ -204,6 +204,7 @@ impl DapSession {
         let plugin = adapter::plugin_for(&config.type_)?;
         let stderr_buf = Arc::clone(&io.stderr_buf);
         let mut proc_out_rx = io.proc_out_rx;
+        let adapter_exit = guard.as_ref().map(ProcessGuard::exit_handle);
 
         let session_id = format!("dap-{}", NEXT_SESSION.fetch_add(1, Ordering::SeqCst));
         let config_name = config.name.clone();
@@ -229,6 +230,23 @@ impl DapSession {
                 sink: Arc::clone(&sink),
             }
         });
+
+        // A child-process exit is terminal evidence even when Delve closes without
+        // sending an `exited`/`terminated` DAP event.
+        if let Some(adapter_exit) = adapter_exit {
+            let session_exit = Arc::downgrade(&session);
+            tokio::spawn(async move {
+                adapter_exit.notified().await;
+                if let Some(session) = session_exit.upgrade() {
+                    session
+                        .finish_terminated(
+                            Some("Adapter process exited".into()),
+                            json!({ "reason": "adapterProcessExited" }),
+                        )
+                        .await;
+                }
+            });
+        }
 
         // Forward process pipe output into DAP-style output events.
         let session_out = Arc::clone(&session);
@@ -352,7 +370,8 @@ impl DapSession {
                     Some("Building / launching…".into()),
                 )
                 .await;
-                let start_rx = self.client.send_request(start_cmd, launch_args).await?;
+                let (start_seq, start_rx) =
+                    self.client.send_request(start_cmd, launch_args).await?;
                 self.client
                     .wait_for_initialized(Duration::from_secs(30))
                     .await?;
@@ -360,7 +379,7 @@ impl DapSession {
                 let _ = self.client.request("configurationDone", json!({})).await;
                 let resp = self
                     .client
-                    .await_response(start_cmd, start_rx, Duration::from_secs(180))
+                    .await_response(start_seq, start_cmd, start_rx, Duration::from_secs(180))
                     .await
                     .map_err(|e| AppError::Dap(format!("{start_cmd} failed: {e}")))?;
                 self.client.finish_request(start_cmd, resp).await?;
@@ -578,6 +597,10 @@ impl DapSession {
         let waiters = std::mem::take(&mut *self.stopped_waiters.lock().await);
         drop(waiters);
         self.emit_event("terminated", body);
+        let guard = self.kill.lock().await.take();
+        if let Some(guard) = guard {
+            guard.terminate().await;
+        }
         // Drop Delve leftovers (`__debug_bin*` / `debug.test`) under the project tree.
         //
         // 两条约束：
@@ -762,14 +785,14 @@ impl DapSession {
     ///
     /// Stop the debug session and disconnect from the adapter.
     pub async fn stop(&self) {
-        let _ = self
-            .client
-            .request("disconnect", json!({ "terminateDebuggee": true }))
-            .await;
-        let guard = self.kill.lock().await.take();
-        if let Some(guard) = guard {
-            guard.terminate().await;
-        }
+        // A broken adapter must not hold the UI in stopping for the full request timeout.
+        // The process guard is the authoritative cleanup path; disconnect is best effort.
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            self.client
+                .request("disconnect", json!({ "terminateDebuggee": true })),
+        )
+        .await;
         self.finish_terminated(Some("Stopped".into()), json!({ "reason": "stopped" }))
             .await;
     }

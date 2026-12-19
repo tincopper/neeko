@@ -34,7 +34,7 @@ pub trait DapEventHandler: Send + Sync + 'static {
 /// Low-level DAP client bound to adapter I/O.
 pub struct DapClient {
     seq: AtomicI64,
-    pending: Mutex<HashMap<i64, oneshot::Sender<Value>>>,
+    pending: Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>,
     write_tx: mpsc::UnboundedSender<Vec<u8>>,
     got_initialized: AtomicBool,
     initialized_tx: Mutex<Option<oneshot::Sender<()>>>,
@@ -86,6 +86,7 @@ impl DapClient {
                     Err(_) => break,
                 }
             }
+            client_r.fail_pending("DAP adapter connection closed").await;
             handler.on_terminated(json!({ "reason": "connectionClosed" }));
         });
 
@@ -94,6 +95,16 @@ impl DapClient {
 
     fn next_seq(&self) -> i64 {
         self.seq.fetch_add(1, Ordering::SeqCst)
+    }
+
+    async fn fail_pending(&self, message: &str) {
+        let pending = std::mem::take(&mut *self.pending.lock().await);
+        for (_, tx) in pending {
+            let _ = tx.send(Err(message.to_string()));
+        }
+        if let Some(tx) = self.initialized_tx.lock().await.take() {
+            drop(tx);
+        }
     }
 
     async fn dispatch(&self, msg: Value, handler: &Arc<dyn DapEventHandler>) {
@@ -106,7 +117,7 @@ impl DapClient {
                     .unwrap_or(-1);
                 let mut pending = self.pending.lock().await;
                 if let Some(tx) = pending.remove(&req_seq) {
-                    let _ = tx.send(msg);
+                    let _ = tx.send(Ok(msg));
                 }
             }
             "event" => {
@@ -185,11 +196,12 @@ impl DapClient {
             "command": command,
             "arguments": arguments,
         });
-        self.write_tx
-            .send(encode_message(&msg))
-            .map_err(|_| AppError::Dap("adapter connection closed".into()))?;
+        if self.write_tx.send(encode_message(&msg)).is_err() {
+            self.pending.lock().await.remove(&seq);
+            return Err(AppError::Dap("adapter connection closed".into()));
+        }
 
-        let resp = self.await_response(command, rx, timeout).await?;
+        let resp = self.await_response(seq, command, rx, timeout).await?;
 
         self.finish_request(command, resp).await
     }
@@ -200,7 +212,7 @@ impl DapClient {
         &self,
         command: &str,
         arguments: Value,
-    ) -> Result<oneshot::Receiver<Value>, AppError> {
+    ) -> Result<(i64, oneshot::Receiver<Result<Value, String>>), AppError> {
         let seq = self.next_seq();
         let (tx, rx) = oneshot::channel();
         {
@@ -213,23 +225,29 @@ impl DapClient {
             "command": command,
             "arguments": arguments,
         });
-        self.write_tx
-            .send(encode_message(&msg))
-            .map_err(|_| AppError::Dap("adapter connection closed".into()))?;
-        Ok(rx)
+        if self.write_tx.send(encode_message(&msg)).is_err() {
+            self.pending.lock().await.remove(&seq);
+            return Err(AppError::Dap("adapter connection closed".into()));
+        }
+        Ok((seq, rx))
     }
 
     /// Await a request response with timeout（供顺序与 pipelined 两条路径复用）。
     pub async fn await_response(
         &self,
+        seq: i64,
         command: &str,
-        rx: oneshot::Receiver<Value>,
+        rx: oneshot::Receiver<Result<Value, String>>,
         timeout: Duration,
     ) -> Result<Value, AppError> {
-        tokio::time::timeout(timeout, rx)
-            .await
+        let result = tokio::time::timeout(timeout, rx).await;
+        if result.is_err() {
+            self.pending.lock().await.remove(&seq);
+        }
+        let result = result
             .map_err(|_| AppError::Dap(format!("timeout waiting for {command}")))?
-            .map_err(|_| AppError::Dap(format!("canceled waiting for {command}")))
+            .map_err(|_| AppError::Dap(format!("canceled waiting for {command}")))?;
+        result.map_err(AppError::Dap)
     }
 
     /// 解析请求响应：失败时聚合 recent_output 报错（顺序与 pipelined 共用）。

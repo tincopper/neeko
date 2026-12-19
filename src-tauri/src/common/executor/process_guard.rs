@@ -23,6 +23,8 @@ const REAPER_GRACE: Duration = Duration::from_secs(5);
 pub struct ProcessGuard {
     /// kill 触发器；`Arc` 使 transport 等路径能共享同一信号。
     signal: Arc<Notify>,
+    /// Natural child exit notification for owners that need lifecycle convergence.
+    exited: Arc<Notify>,
     /// reaper 任务句柄；`terminate` 取走以等待收敛，`Drop` 则任其 detached 收尾。
     reaper: Option<JoinHandle<()>>,
 }
@@ -33,23 +35,39 @@ impl ProcessGuard {
     #[must_use]
     pub fn new(wait: WaitFuture, kill: KillFn) -> Self {
         let signal = Arc::new(Notify::new());
+        let exited = Arc::new(Notify::new());
         let reaper_signal = Arc::clone(&signal);
+        let reaper_exited = Arc::clone(&exited);
         let reaper = tokio::spawn(async move {
             tokio::select! {
                 _ = reaper_signal.notified() => { let _ = kill().await; }
-                _ = wait => {}
+                _ = wait => { reaper_exited.notify_one(); }
             }
         });
         Self {
             signal,
+            exited,
             reaper: Some(reaper),
         }
+    }
+
+    /// Wait until the child exits naturally. The notification is single-owner and
+    /// does not keep the guard alive by itself.
+    #[must_use]
+    pub async fn wait_for_exit(&self) {
+        self.exited.notified().await;
     }
 
     /// 共享的 kill 触发器（transport 错误路径持有克隆以主动终止进程）。
     #[must_use]
     pub fn kill_handle(&self) -> Arc<Notify> {
         Arc::clone(&self.signal)
+    }
+
+    /// Shared notification for the natural child-exit path.
+    #[must_use]
+    pub fn exit_handle(&self) -> Arc<Notify> {
+        Arc::clone(&self.exited)
     }
 
     /// 请求终止并等待 reaper 收敛。全异步 —— 不阻塞 runtime worker。
@@ -127,5 +145,18 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn natural_child_exit_is_observable_without_killing() {
+        let killed = Arc::new(AtomicBool::new(false));
+        let guard = ProcessGuard::new(
+            Box::pin(async { Ok(0) }),
+            recording_kill(Arc::clone(&killed)),
+        );
+        tokio::time::timeout(Duration::from_secs(2), guard.wait_for_exit())
+            .await
+            .expect("自然退出必须唤醒所有者");
+        assert!(!killed.load(Ordering::SeqCst));
     }
 }
