@@ -10,7 +10,6 @@ import { getLspImportStrategy } from '../api/lspImportStrategy';
 
 import { buildInfoPanel, buildModuleNodeFromCompletion, listItemMeta } from './completionRenderer';
 import { completionTheme } from './completionTheme';
-import { cancelCompletionDebounce, debounceCompletion } from './lspCompletionDebounce';
 import { maybeAttachSnippetFallback } from './lspCompletionSnippetFallback';
 import {
   applyImportStrategyToCompletion,
@@ -115,6 +114,18 @@ export function flipPositionInfo(
 }
 
 /**
+ * 输入停顿后触发自动补全的延迟（ms），传给 CM autocomplete 的 `activateOnTypingDelay`。
+ *
+ * **不能**在补全源内再自持定时器延迟：`CompletionContext` 的 `state`/`pos` 是发起
+ * source 调用那一刻的快照，延迟期间继续输入会让服务器按新文档返回 `textEdit.range`，
+ * 而 `completionResultRange(context, result)` 仍按旧文档换算 → 偏移越界，随后
+ * autocomplete 的 `accept()` 用请求期间的 changeset 映射时抛
+ * `Position N is out of range for changeset of length M`。浏览器/CM 原生延迟会在
+ * 真正发请求前用当前文档重新构造 context，坐标基准始终一致。
+ */
+export const COMPLETION_DEBOUNCE_MS = 120;
+
+/**
  * Wrap `@codemirror/lsp-client`'s `serverCompletionSource` so the selected
  * item's `info` panel shares the hover tooltip's `cm-lsp-hover-tooltip` class,
  * producing a pixel-identical look between code-completion detail and
@@ -125,20 +136,8 @@ export function flipPositionInfo(
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createThemedCompletionSource(context: CompletionContext): Promise<any> {
-  // IME 组字期：拼音临时串先于一切拦截（见 runThemedCompletionSource 同注释）。
-  if (context.view && isEditorCompositionActive(context.view)) return Promise.resolve(null);
-
-  const view = context.view;
-  const run = () => runThemedCompletionSource(context);
-  if (!view || context.explicit) {
-    // 显式触发（Ctrl+Space）不等去抖；顺手取消挂着的自动去抖（避免双请求）。
-    if (view) cancelCompletionDebounce(view);
-    return run();
-  }
-  return debounceCompletion(view, run);
+  return runThemedCompletionSource(context);
 }
-
-export { COMPLETION_DEBOUNCE_MS } from './lspCompletionDebounce';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function runThemedCompletionSource(context: CompletionContext): Promise<any> {
@@ -251,6 +250,9 @@ export function createThemedServerCompletion(): Extension {
     tooltips({ position: 'fixed' }),
     autocompletion({
       override: [createThemedCompletionSource],
+      // 自动补全（打字触发）延迟：停顿后才会用**当时**的文档构造 context 并请求，
+      // 不在 source 内延迟（见 `COMPLETION_DEBOUNCE_MS` 注释）。
+      activateOnTypingDelay: COMPLETION_DEBOUNCE_MS,
       positionInfo: flipPositionInfo,
       closeOnBlur: true,
       // Premium list-item class (spacing + two-line layout via CSS).

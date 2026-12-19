@@ -42,6 +42,12 @@ WKWebView CSS」都会按事务数或按帧被放大成 70%+ CPU，而且**只�
   LSP 基础设施、UI 计时器），新增必须写明原因。
 - **IME 组字**：组字期不触发发布/派生，由 `editorComposition` gate 延后，settle 后补一次；
   不得绕过 `isEditorCompositionActive` / `isEditorCompositionUpdate`。
+- **自动补全去抖位置**：打字触发的补全延迟只走 `autocompletion({ activateOnTypingDelay })`
+  （`COMPLETION_DEBOUNCE_MS = 120`），**禁止在 completion source 内再套自持定时器延迟**——
+  `CompletionContext.state/pos` 是 source 调用那一刻的快照，延迟期间继续输入会让服务器按
+  新文档返回 `textEdit.range`、结果仍按旧文档换算（`completionResultRange`），autocomplete
+  映射时抛 `Position N is out of range for changeset of length M`（2026-12-19 实证，回归
+  `lspCompletionCoordinateAlignment.test.ts`）。
 
 ### 3. 发布合帧 + 等值短路 + 可见性门（视图 → 外部）
 

@@ -30,6 +30,7 @@ import {
   parseSignatureParams,
 } from '../completionRenderer';
 import {
+  COMPLETION_DEBOUNCE_MS,
   createThemedCompletionSource,
   createThemedServerCompletion,
   flipPositionInfo,
@@ -703,5 +704,11 @@ describe('createThemedServerCompletion', () => {
     const result = createThemedServerCompletion() as any[];
     const acExt = result.find((e) => e.type === 'autocompletion');
     expect(acExt.config.closeOnBlur).toBe(true);
+  });
+
+  it('defers typing-triggered requests via activateOnTypingDelay', () => {
+    const result = createThemedServerCompletion() as any[];
+    const acExt = result.find((e) => e.type === 'autocompletion');
+    expect(acExt.config.activateOnTypingDelay).toBe(COMPLETION_DEBOUNCE_MS);
   });
 });

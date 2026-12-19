@@ -335,6 +335,14 @@ syntax-error（缺分号必须显示），也不让陈旧 E0425 覆盖跟随正�
     `null` 匹配不到 → 该请求挂到自身 `timeout`（默认 15s）才抛裸 `Request timed out`，
     而真实原因（spawn 失败 / 插件缺失）全部丢失。合成错误响应必须带**原请求 id**，
     通知（无 id）则不得合成 —— 详见「失败路径必须响应 / 归属 / 记忆」。
+11. **补全结果的坐标基准必须与请求时文档一致**（2026-12-19 实证）：
+    `@codemirror/lsp-client` 的 `completionResultRange(context, result)` 用 `context.state.doc`
+    解释服务器返回的 `textEdit.range`，而服务器按 `didChange` 同步后的最新文本返回；若在
+    completion source 内再套自持定时器延迟，延迟期间继续输入会让 `context` 比发请求时的文档旧
+    → 换算出的 `to` 超出旧文档长度，autocomplete `accept()` 回放请求期间 transactions 时
+    `ChangeSet.mapPos` 抛 `Position N is out of range for changeset of length M`（表现为
+    `[Frontend Error]` toast）。去抖只能用 autocomplete 原生 `activateOnTypingDelay`
+    （停顿后以当前文档重新构造 context）；回归 `lspCompletionCoordinateAlignment.test.ts`。
 
 ## 外部库归档浏览（12-17-external-libraries-tree，2026-12-17）
 

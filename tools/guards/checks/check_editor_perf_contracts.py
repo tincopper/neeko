@@ -53,7 +53,6 @@ TIMER_ALLOWLIST: dict[str, str] = {
     "src/features/editor/navigateCaret.ts": "导航高亮闪烁清理计时器（UI）",
     "src/features/editor/searchPanel.ts": "查找替换二次确认 3s UI 计时器",
     "src/features/editor/translation/tauriTurn.ts": "翻译请求 abort 超时（非编辑派生）",
-    "src/features/lsp/hooks/lspCompletionDebounce.ts": "补全源请求级 latest-wins 去抖（非编辑派生）",
     "src/features/lsp/idleRefCountedCache.ts": "LSP 客户端闲置回收计时器",
     "src/features/lsp/requestTracker.ts": "LSP 请求超时追踪计时器",
 }
