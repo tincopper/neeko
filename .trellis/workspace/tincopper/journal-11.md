@@ -874,3 +874,42 @@ T6（8d100c3e）把切走 tab 当作暂停消费+分离态，agent TUI 差量重
 ### Next Steps
 
 - 未提交：等待用户实机验证新建 Go 文件连续输入补全无 [Frontend Error]
+
+
+## Session 596: 修复 DAP 调试会话在适配器退出/连接断开时卡 running
+<!-- trellis-session: v=2 fp=bb6fd9c69159ff81 -->
+
+**Date**: 2026-12-19
+**Task**: 修复 DAP 调试会话在适配器退出/连接断开时卡 running
+**Branch**: `main`
+
+### Summary
+
+Go 单测 Debug 启动成功后，若适配器/连接未发送 terminated 或 EOF，会话会长期停在 running，Stop 还可能等待 disconnect 30 秒。将适配器子进程自然退出接入会话终态，EOF 立即失败 pending 请求，Stop 对 disconnect 限时，并先广播终态再清理进程。
+
+### Main Changes
+
+- ProcessGuard 增加自然退出通知；DapSession 订阅后走幂等 finish_terminated
+- DapClient EOF/read error 立即失败并清理 pending 请求，超时移除对应请求
+- DapSession::stop 的 disconnect 限时 2 秒，终态事件先广播再清理适配器
+- dap-domain spec 补充 §2.16 适配器退出与连接断开收敛契约
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `764a598e` | fix(dap): converge sessions when adapter exits or disconnects |
+
+### Testing
+
+- [OK] cargo test --lib：4009 passed / 11 ignored
+- [OK] 前端 debug store 测试：41 passed
+- [OK] cargo fmt --check 与 pnpm check:quick 16/16 护栏通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 实机复测 Go 单测 Debug 自然结束与无响应适配器 Stop 场景
