@@ -47,10 +47,6 @@ pub fn transition(
             next.state = AttemptState::ArtifactReady;
             next.artifact = Some(artifact.clone());
         }
-        (AttemptState::Building, AttemptTransition::BuildFailed(error)) => {
-            next.state = AttemptState::Failed;
-            next.error = Some(error.clone());
-        }
         (AttemptState::ArtifactReady, AttemptTransition::SessionStarting { session_id }) => {
             next.state = AttemptState::Starting;
             next.session_id = session_id.clone();
@@ -65,10 +61,6 @@ pub fn transition(
         (AttemptState::Starting, AttemptTransition::RuntimeTerminated) => {
             next.state = AttemptState::Terminated;
         }
-        (AttemptState::Starting, AttemptTransition::StartFailed(error)) => {
-            next.state = AttemptState::Failed;
-            next.error = Some(error.clone());
-        }
         (AttemptState::Running, AttemptTransition::RuntimeStopped) => {
             next.state = AttemptState::Stopped;
         }
@@ -82,6 +74,10 @@ pub fn transition(
         }
         (AttemptState::Stopped, AttemptTransition::RuntimeTerminated) => {
             next.state = AttemptState::Terminated;
+        }
+        (_, AttemptTransition::Failed(error)) => {
+            next.state = AttemptState::Failed;
+            next.error = Some(error.clone());
         }
         (_, AttemptTransition::Cancelled) => {
             next.state = AttemptState::Cancelled;
@@ -218,7 +214,7 @@ mod tests {
         let current = transition(&current, AttemptTransition::BuildStarted).expect("building");
         let current = transition(
             &current,
-            AttemptTransition::BuildFailed(AttemptError {
+            AttemptTransition::Failed(AttemptError {
                 code: "buildFailed".into(),
                 message: "cargo failed".into(),
                 stdout_tail: None,

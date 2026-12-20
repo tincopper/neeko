@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "DAP 域分层、断点/会话/事件不变量"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "统一命令执行与 shell 边界"}

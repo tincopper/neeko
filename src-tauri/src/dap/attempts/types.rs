@@ -122,8 +122,7 @@ pub enum AttemptTransition {
     SessionReady { session_id: String },
     RuntimeStopped,
     RuntimeTerminated,
-    BuildFailed(AttemptError),
-    StartFailed(AttemptError),
+    Failed(AttemptError),
     Cancelled,
 }
 

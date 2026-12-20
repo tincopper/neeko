@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust fixture 与 FakeAdapter 测试规范"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "异步/阻塞 IO 与 spawn_blocking 约定"}

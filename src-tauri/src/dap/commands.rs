@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, State};
 
-use super::attempts::{DebugAttempt, DebugAttemptEvent, DebugAttemptEventKind, DebugRequest};
+use super::attempts::{
+    AcceptedAttempt, DebugAttempt, DebugAttemptEvent, DebugAttemptEventKind, DebugRequest,
+};
 use super::build;
 use super::discover::EntryPoint;
 use super::events::{DapEventSink, TauriEventSink};
@@ -35,26 +37,50 @@ fn emit_attempt_event(app: AppHandle, kind: DebugAttemptEventKind, attempt: Debu
 
 /// Register a new debug operation attempt without starting a provider or DAP session.
 #[tauri::command]
-pub fn debug_start(
+pub async fn debug_start(
     request: DebugRequest,
     state: State<'_, AppStateWrapper>,
     app: AppHandle,
-) -> Result<DebugAttempt, AppError> {
-    let attempt = state.dap_manager.start_attempt(request)?;
-    emit_attempt_event(app, DebugAttemptEventKind::Started, attempt.clone());
-    Ok(attempt)
+) -> Result<AcceptedAttempt, AppError> {
+    let attempt = state.dap_manager.start_attempt(&request)?;
+    let ack = AcceptedAttempt {
+        attempt_id: attempt.attempt_id.clone(),
+        request_id: attempt.request_id.clone(),
+        project_id: attempt.project_id.clone(),
+        seq: attempt.seq,
+    };
+    emit_attempt_event(app.clone(), DebugAttemptEventKind::Started, attempt);
+    let attempt_id = ack.attempt_id.clone();
+    let sink = event_sink(app);
+    let _ = state
+        .dap_manager
+        .drive_attempt(&state, sink, &attempt_id, request)
+        .await;
+    Ok(ack)
 }
 
 /// Register a retry attempt while retaining prior attempt history.
 #[tauri::command]
-pub fn debug_retry(
+pub async fn debug_retry(
     request: DebugRequest,
     state: State<'_, AppStateWrapper>,
     app: AppHandle,
-) -> Result<DebugAttempt, AppError> {
-    let attempt = state.dap_manager.retry_attempt(request)?;
-    emit_attempt_event(app, DebugAttemptEventKind::Retried, attempt.clone());
-    Ok(attempt)
+) -> Result<AcceptedAttempt, AppError> {
+    let attempt = state.dap_manager.retry_attempt(&request.request_id)?;
+    let ack = AcceptedAttempt {
+        attempt_id: attempt.attempt_id.clone(),
+        request_id: attempt.request_id.clone(),
+        project_id: attempt.project_id.clone(),
+        seq: attempt.seq,
+    };
+    emit_attempt_event(app.clone(), DebugAttemptEventKind::Retried, attempt);
+    let attempt_id = ack.attempt_id.clone();
+    let sink = event_sink(app);
+    let _ = state
+        .dap_manager
+        .drive_attempt(&state, sink, &attempt_id, request)
+        .await;
+    Ok(ack)
 }
 
 /// Cancel an operation attempt through the backend state machine.

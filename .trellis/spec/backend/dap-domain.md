@@ -41,7 +41,9 @@ commands ──→ manager（门面：只转调 + 会话级透传）
 - `state_machine::transition` 是 attempt 状态的唯一纯转换点：非法转换返回错误，`Terminated` / `Failed` / `Cancelled` 终态粘滞。
 - `AttemptRegistry` 按 project 保存全部 attempts，retry 创建新 seq 并保留旧历史；资源稀缺只影响调度，不影响可观察集合（红线 16）。
 - IPC 命令 `debug_start` / `debug_retry` / `debug_cancel` / `debug_list_attempts` 直接收发领域类型（`DebugRequest` / `DebugAttempt`），不另设重复 DTO；`dap-attempt` 事件广播 attempt 快照。
-- request 不包含 resolved `program`；artifact 只能由当前 attempt 产生。P3 的 command 仅登记/转换 attempt 快照，尚未驱动 build provider 与 DAP session。
+- request 不包含 resolved `program`；artifact 只能由当前 attempt 产生。`debug_start` / `debug_retry` 登记 attempt 后由 `DebugOrchestrator` 异步驱动 build → artifact → DAP session（native Rust/Go；Java target 暂返回 unsupported 终态）。
+- `attempts::providers` 的 provider 按 `DebugLanguage` 枚举分发（Go/Rust）：构建计划、cargo JSON artifact 解析（sourceHint 消歧）与 `-o` 显式产物都在 Rust；执行仍走 `dap::build::build_test_binary`，不新造进程路径。
+- attempt 状态变化统一经 `AttemptRegistry::transition` 并广播 `dap-attempt`（kind `updated` 表示中间快照）；终态粘滞，retry 不会复用旧 artifact。
 - attempt registry 不得成为第二份 session registry，不得自行读取 adapter 状态或执行构建。
 
 ### `DapContext` 与 `DapManager` 的职责
@@ -367,3 +369,11 @@ TCP EOF。DAP reader 收到 EOF / read error 时，必须立即失败并清理�
   > 后者才是红线 12 禁止的"别名匹配掩盖"（全文见 `src/AGENTS.md`）。
 - `set_breakpoints` 写入项目级用户意图后，对该 project 的每条 live session 独立执行路径翻译与 `setBreakpoints`；`set_breakpoints_muted` 同样 fan-out。实时下发失败按 session/file 记日志并继续，不回滚已经写入的项目意图。
 - `set_breakpoints` IPC 回传**项目意图快照**（包括 disabled 行），不再回传某一适配器的 verified/remap 视图。适配器应用状态属于 session-local；禁止把它合并回项目级用户意图。改变回传口径前同步检查 `src/features/runner/store/debug/breakpointSlice.ts`。
+
+
+### Build provider / orchestrator follow-up
+
+- Native build providers receive the complete `DebugRequest` for artifact resolution; Cargo must use target kind and source hint, and Go must keep explicit `-o` output semantics.
+- One operation resolves `ExecWorkspace` once and uses `build_test_binary_in_workspace`; do not resolve the active workspace a second time inside the async build path.
+- All non-terminal attempt failures use `AttemptTransition::Failed`; error codes must not choose different state-machine edges.
+- Unsupported language/provider combinations fail explicitly; never fall back to another language provider.

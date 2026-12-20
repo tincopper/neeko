@@ -11,6 +11,7 @@ pub enum DebugAttemptEventKind {
     Started,
     Retried,
     Cancelled,
+    Updated,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -18,4 +19,14 @@ pub enum DebugAttemptEventKind {
 pub struct DebugAttemptEvent {
     pub kind: DebugAttemptEventKind,
     pub attempt: DebugAttempt,
+}
+
+/// Immediate acknowledgement returned before the background operation starts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptedAttempt {
+    pub attempt_id: String,
+    pub request_id: String,
+    pub project_id: String,
+    pub seq: u32,
 }

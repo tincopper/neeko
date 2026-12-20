@@ -21,6 +21,7 @@ pub enum AttemptRegistryError {
 #[derive(Debug, Default)]
 struct RegistryState {
     attempts_by_id: HashMap<String, DebugAttempt>,
+    requests_by_id: HashMap<String, DebugRequest>,
     attempt_ids_by_project: HashMap<String, Vec<String>>,
     next_seq_by_request: HashMap<String, u32>,
 }
@@ -66,6 +67,10 @@ impl AttemptRegistry {
         *seq += 1;
         let attempt = DebugAttempt::new(attempt_id.clone(), request, *seq, cause);
         state
+            .requests_by_id
+            .entry(request.request_id.clone())
+            .or_insert_with(|| request.clone());
+        state
             .attempts_by_id
             .insert(attempt_id.clone(), attempt.clone());
         state
@@ -94,37 +99,31 @@ impl AttemptRegistry {
         Ok(next)
     }
 
-    /// Mark the current non-terminal attempts for a request as cancelled, then
-    /// create a fresh retry attempt while retaining history.
+    /// Create a new retry from the immutable request snapshot stored by the registry.
     pub fn retry(
         &self,
-        request: &DebugRequest,
+        request_id: &str,
         attempt_id: impl Into<String>,
     ) -> Result<DebugAttempt, AttemptRegistryError> {
         let mut state = self.lock();
+        let request = state
+            .requests_by_id
+            .get(request_id)
+            .cloned()
+            .ok_or_else(|| AttemptRegistryError::MissingRequest(request_id.to_string()))?;
         let ids = state
             .attempt_ids_by_project
             .get(&request.project_id)
             .cloned()
             .unwrap_or_default();
-        let mut found_request = false;
         for id in ids {
             let Some(current) = state.attempts_by_id.get(&id).cloned() else {
                 continue;
             };
-            if current.request_id != request.request_id {
-                continue;
-            }
-            found_request = true;
-            if !current.state.is_terminal() {
+            if current.request_id == request.request_id && !current.state.is_terminal() {
                 let next = transition(&current, AttemptTransition::Cancelled)?;
                 state.attempts_by_id.insert(id, next);
             }
-        }
-        if !found_request {
-            return Err(AttemptRegistryError::MissingRequest(
-                request.request_id.clone(),
-            ));
         }
 
         let attempt_id = attempt_id.into();
@@ -136,13 +135,13 @@ impl AttemptRegistry {
             .entry(request.request_id.clone())
             .or_insert(0);
         *seq += 1;
-        let attempt = DebugAttempt::new(attempt_id.clone(), request, *seq, AttemptCause::Retry);
+        let attempt = DebugAttempt::new(attempt_id.clone(), &request, *seq, AttemptCause::Retry);
         state
             .attempts_by_id
             .insert(attempt_id.clone(), attempt.clone());
         state
             .attempt_ids_by_project
-            .entry(request.project_id.clone())
+            .entry(request.project_id)
             .or_default()
             .push(attempt_id);
         Ok(attempt)
@@ -200,7 +199,7 @@ mod tests {
         let first = registry
             .insert(&request, "a1", AttemptCause::Initial)
             .expect("first");
-        let second = registry.retry(&request, "a2").expect("retry");
+        let second = registry.retry("r1", "a2").expect("retry");
 
         assert_eq!(first.seq, 1);
         assert_eq!(second.seq, 2);
@@ -236,7 +235,7 @@ mod tests {
     fn retry_rejects_unknown_request_without_creating_history() {
         let registry = AttemptRegistry::new();
         let error = registry
-            .retry(&request("p1", "missing"), "a1")
+            .retry("missing", "a1")
             .expect_err("missing request");
 
         assert_eq!(

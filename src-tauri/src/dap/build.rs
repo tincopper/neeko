@@ -34,6 +34,21 @@ pub async fn build_test_binary(
     command: &str,
     cwd: &str,
 ) -> Result<DebugBuildOutput, AppError> {
+    let exec =
+        super::project_context::resolve_exec_workspace(state, project_id, worktree_path).await?;
+    build_test_binary_in_workspace(&exec, command, cwd).await
+}
+
+/// Execute a build using an already-resolved execution workspace.
+///
+/// Operation orchestration resolves the workspace once and must reuse that fact
+/// through planning and execution; this avoids a workspace switch changing the
+/// build target between two async calls.
+pub async fn build_test_binary_in_workspace(
+    exec: &super::project_context::ExecWorkspace,
+    command: &str,
+    cwd: &str,
+) -> Result<DebugBuildOutput, AppError> {
     if command.trim().is_empty() {
         return Err(AppError::InvalidInput(
             "debug build command must not be empty".into(),
@@ -44,8 +59,6 @@ pub async fn build_test_binary(
             "debug build cwd must not be empty".into(),
         ));
     }
-    let exec =
-        super::project_context::resolve_exec_workspace(state, project_id, worktree_path).await?;
     let dir = resolve_build_dir(&exec.target, &exec.root, cwd).await?;
     // Windows 本地经 `cmd /C` 执行，前端命令的 POSIX 单引号（`cargo test 'name'`）
     // 在 cmd 下是字面字符——转成 cmd 双引号；非 Windows Local 原样透传。

@@ -33,7 +33,9 @@ pub struct DapManager {
     /// 语言编排后端注册表（`AdapterKind → backend`；锁与表同住）。
     backends: BackendRegistry,
     /// Debug operation attempt history; it does not own live DAP sessions.
-    attempts: AttemptRegistry,
+    attempts: Arc<AttemptRegistry>,
+    /// Drives native debug attempts through build → artifact → DAP session.
+    orchestrator: Arc<super::attempts::orchestrator::DebugOrchestrator>,
 }
 
 impl Default for DapManager {
@@ -50,7 +52,8 @@ impl DapManager {
             sessions: SessionRegistry::new(),
             breakpoints: BreakpointStore::new(),
             backends: BackendRegistry::new(),
-            attempts: AttemptRegistry::new(),
+            attempts: Arc::new(AttemptRegistry::new()),
+            orchestrator: Arc::new(super::attempts::orchestrator::DebugOrchestrator::new()),
         }
     }
 
@@ -78,10 +81,10 @@ impl DapManager {
     // ── Debug operation facade ───────────────────────────────────────────────
 
     /// Register the initial operation attempt without starting a build or session.
-    pub fn start_attempt(&self, request: DebugRequest) -> Result<DebugAttempt, AppError> {
+    pub fn start_attempt(&self, request: &DebugRequest) -> Result<DebugAttempt, AppError> {
         self.attempts
             .insert(
-                &request,
+                request,
                 uuid::Uuid::new_v4().to_string(),
                 AttemptCause::Initial,
             )
@@ -89,10 +92,29 @@ impl DapManager {
     }
 
     /// Register a retry while retaining the request's prior attempt history.
-    pub fn retry_attempt(&self, request: DebugRequest) -> Result<DebugAttempt, AppError> {
+    pub fn retry_attempt(&self, request_id: &str) -> Result<DebugAttempt, AppError> {
         self.attempts
-            .retry(&request, uuid::Uuid::new_v4().to_string())
+            .retry(request_id, uuid::Uuid::new_v4().to_string())
             .map_err(|error| AppError::Dap(error.to_string()))
+    }
+
+    /// Drive a native debug attempt through build → artifact → DAP session.
+    pub async fn drive_attempt(
+        &self,
+        state: &AppStateWrapper,
+        sink: Arc<dyn DapEventSink>,
+        attempt_id: &str,
+        request: DebugRequest,
+    ) -> Result<DebugAttempt, AppError> {
+        self.orchestrator
+            .drive(
+                &self.context(state),
+                sink,
+                &self.attempts,
+                attempt_id,
+                &request,
+            )
+            .await
     }
 
     /// Cancel an attempt through the attempt state machine.

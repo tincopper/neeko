@@ -77,7 +77,12 @@ export interface DebugAttemptDto {
   } | null;
 }
 
+/** Mirrors Rust `DebugAttemptEventKind` serde values. */
+export const DEBUG_ATTEMPT_EVENT_KINDS = ['started', 'retried', 'cancelled', 'updated'] as const;
+
+export type DebugAttemptEventKind = (typeof DEBUG_ATTEMPT_EVENT_KINDS)[number];
+
 export interface DebugAttemptEvent {
-  kind: 'started' | 'retried' | 'cancelled';
+  kind: DebugAttemptEventKind;
   attempt: DebugAttemptDto;
 }
