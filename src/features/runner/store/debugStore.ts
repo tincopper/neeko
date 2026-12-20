@@ -1,7 +1,5 @@
 import { create } from 'zustand';
 
-import { registerConfigRecipeReplayer } from '../debug/replay';
-
 import { createBreakpointSlice } from './debug/breakpointSlice';
 import { createConfigSlice } from './debug/configSlice';
 import { createConsoleSlice } from './debug/consoleSlice';
@@ -38,15 +36,6 @@ export const useDebugStore = create<DebugStore>()((...a) => ({
   ...createBreakpointSlice(...a),
   ...createEventsSlice(...a),
 }));
-
-// Config recipes are replayed through this store's own startWithConfig; wiring
-// it at the composition root keeps the slice factory side-effect free.
-registerConfigRecipeReplayer(async (recipe) => {
-  await useDebugStore.getState().startWithConfig(recipe.projectId, recipe.config, {
-    reset: true,
-    originSource: recipe.originSource,
-  });
-});
 
 export {
   EMPTY_BP_ENTRIES,

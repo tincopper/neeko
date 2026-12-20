@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::types::{DebugArtifact, DebugRequest, DebugTarget, TargetKind};
+use super::super::types::{DebugArtifact, NativeDebugRequest, TargetKind};
 use super::provider::{ArtifactResolution, BuildSpec, DebugBuildProvider};
 use crate::dap::project_context::ExecWorkspace;
-use crate::dap::types::DebugBuildOutput;
+use crate::dap::types::{DebugBuildOutput, LaunchConfig};
 use crate::AppError;
 
 pub struct RustBuildProvider;
@@ -35,13 +35,43 @@ fn test_target_flag(source_file: &str, has_lib: bool) -> String {
     String::new()
 }
 
-fn manifest_arg(dir: Option<&str>) -> String {
-    dir.map(|d| format!(" --manifest-path '{d}/Cargo.toml'"))
+fn manifest_args(dir: Option<&str>) -> Vec<String> {
+    dir.map(|d| vec!["--manifest-path".into(), format!("{d}/Cargo.toml")])
         .unwrap_or_default()
 }
 
-fn quote(value: &str) -> String {
-    format!("'{value}'")
+/// Build argv derived from a rust-analyzer `experimental/runnables` overlay.
+fn overlay_build_args(
+    enrichment: &serde_json::Value,
+    target_kind: TargetKind,
+) -> Option<(String, Vec<String>)> {
+    if enrichment.get("kind").and_then(|v| v.as_str()) != Some("cargo") {
+        return None;
+    }
+    let args = enrichment.get("args")?;
+    let cargo = args
+        .get("overrideCargo")
+        .and_then(|v| v.as_str())
+        .unwrap_or("cargo")
+        .to_string();
+    let cargo_args = args.get("cargoArgs")?.as_array()?;
+    let mut argv = Vec::with_capacity(cargo_args.len() + 2);
+    for value in cargo_args {
+        argv.push(value.as_str()?.to_string());
+    }
+    if argv.is_empty() {
+        return None;
+    }
+    match target_kind {
+        TargetKind::Test => argv.push("--no-run".into()),
+        TargetKind::Main => {
+            if argv.first().map(String::as_str) == Some("run") {
+                argv[0] = "build".into();
+            }
+        }
+    }
+    argv.push("--message-format=json".into());
+    Some((cargo, argv))
 }
 
 #[derive(Debug, Clone)]
@@ -152,46 +182,37 @@ impl DebugBuildProvider for RustBuildProvider {
     async fn plan_build(
         &self,
         exec: &ExecWorkspace,
-        request: &DebugRequest,
+        request: &NativeDebugRequest,
     ) -> Result<BuildSpec, AppError> {
-        let DebugTarget::Native {
-            target_kind,
-            selector,
-            source_file,
-            ..
-        } = &request.target
-        else {
-            return Err(AppError::Dap(
-                "Rust provider requires a native target".into(),
-            ));
-        };
-        let manifest_dir = find_manifest_dir(&exec.root, source_file).await;
-        let command = match target_kind {
-            TargetKind::Test => {
-                let flag = test_target_flag(
-                    source_file,
-                    has_lib(&exec.root, manifest_dir.as_deref()).await,
-                );
-                format!(
-                    "cargo test {} --no-run{}{} --message-format=json",
-                    quote(selector),
-                    if flag.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" {flag}")
-                    },
-                    manifest_arg(manifest_dir.as_deref())
-                )
-            }
-            TargetKind::Main => {
-                format!(
-                    "cargo build{} --message-format=json",
-                    manifest_arg(manifest_dir.as_deref())
-                )
-            }
-        };
+        let target_kind = request.target_kind;
+        let selector = &request.selector;
+        let source_file = &request.source_file;
+        let (program, args) =
+            if let Some(argv) = overlay_build_args(&request.enrichment, target_kind) {
+                argv
+            } else {
+                let manifest_dir = find_manifest_dir(&exec.root, source_file).await;
+                let mut args = match target_kind {
+                    TargetKind::Test => {
+                        let flag = test_target_flag(
+                            source_file,
+                            has_lib(&exec.root, manifest_dir.as_deref()).await,
+                        );
+                        let mut args = vec!["test".into(), selector.clone(), "--no-run".into()];
+                        if !flag.is_empty() {
+                            args.extend(flag.split_whitespace().map(str::to_string));
+                        }
+                        args
+                    }
+                    TargetKind::Main => vec!["build".into()],
+                };
+                args.extend(manifest_args(manifest_dir.as_deref()));
+                args.push("--message-format=json".into());
+                ("cargo".into(), args)
+            };
         Ok(BuildSpec {
-            command,
+            program,
+            args,
             cwd: exec.root.clone(),
             artifact_hint: None,
         })
@@ -200,28 +221,40 @@ impl DebugBuildProvider for RustBuildProvider {
     async fn resolve_artifact(
         &self,
         _exec: &ExecWorkspace,
-        request: &DebugRequest,
+        request: &NativeDebugRequest,
         build: &DebugBuildOutput,
         _spec: &BuildSpec,
     ) -> Result<ArtifactResolution, AppError> {
         if build.exit_code != 0 {
             return Ok(ArtifactResolution::Missing);
         }
-        let want_test = matches!(
-            request.target,
-            DebugTarget::Native {
-                target_kind: TargetKind::Test,
-                ..
-            }
-        );
-        let source_hint = match &request.target {
-            DebugTarget::Native { source_file, .. } => source_file.as_str(),
-            _ => "",
-        };
+        let want_test = request.target_kind == TargetKind::Test;
         Ok(pick_binary(
             collect_candidates(&build.stdout, want_test),
-            source_hint,
+            &request.source_file,
         ))
+    }
+
+    fn launch_config(
+        &self,
+        request: &NativeDebugRequest,
+        artifact: &DebugArtifact,
+        workspace_root: &str,
+    ) -> LaunchConfig {
+        let args = if request.target_kind == TargetKind::Test {
+            vec![request.selector.clone()]
+        } else {
+            Vec::new()
+        };
+        LaunchConfig {
+            name: request.label.clone(),
+            type_: "lldb".into(),
+            request: "launch".into(),
+            program: Some(artifact.program.clone()),
+            cwd: Some(workspace_root.into()),
+            args,
+            ..Default::default()
+        }
     }
 }
 

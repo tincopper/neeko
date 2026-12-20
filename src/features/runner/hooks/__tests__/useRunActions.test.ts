@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // ── Hoisted mocks ───────────────────────────────────────────────────────────
 
 const mockStart = vi.hoisted(() => vi.fn());
-const mockStartWithConfig = vi.hoisted(() => vi.fn());
+const mockStartOperation = vi.hoisted(() => vi.fn());
 const mockStartJavaDebug = vi.hoisted(() => vi.fn());
 const mockBeginDebugFlow = vi.hoisted(() => vi.fn());
 const mockPushConsole = vi.hoisted(() => vi.fn());
@@ -39,7 +39,7 @@ vi.mock('@/shared/store/projectStore', () => ({
 vi.mock('@/features/runner/store/debugStore', () => ({
   useDebugStore: {
     getState: () => ({
-      startWithConfig: mockStartWithConfig,
+      startOperation: mockStartOperation,
       resetSession: vi.fn(),
       setPanelError: vi.fn(),
       attachSession: vi.fn(),
@@ -52,6 +52,14 @@ vi.mock('@/features/runner/store/debugStore', () => ({
       completeLaunch: vi.fn(),
       failLaunch: vi.fn(),
       refreshStackAndVars: vi.fn(),
+      setLastLaunch: vi.fn(),
+      pushSessionConsole: vi.fn(),
+      setAttemptSnapshot: vi.fn(),
+      bindAcceptedAttempt: vi.fn(),
+      setLaunchingFor: vi.fn(),
+      registerPendingOperation: vi.fn(),
+      setPendingOperationAttempt: vi.fn(),
+      clearPendingOperation: vi.fn(),
       projectErrors: {},
       projectDiagnostics: {},
       sessionsById: {},
@@ -101,7 +109,7 @@ describe('useRunActions', () => {
   beforeEach(() => {
     mockBeforeStart.mockReset().mockResolvedValue(true);
     mockStart.mockReset();
-    mockStartWithConfig.mockReset();
+    mockStartOperation.mockReset();
     mockBeginDebugFlow.mockReset();
     mockPushConsole.mockReset();
     mockPushLaunchConsole.mockReset();
@@ -109,12 +117,12 @@ describe('useRunActions', () => {
     useNotificationStore.setState({ notifications: [], unreadCount: 0 });
     resetBottomPanels();
     clearCargoManifestCache();
-    mockStartWithConfig.mockResolvedValue({
-      sessionId: 'dap-1',
+    mockStartOperation.mockResolvedValue({
+      attemptId: 'a1',
+      requestId: 'r1',
       projectId: 'proj-1',
-      projectPath: '/tmp/proj',
-      configName: 'test',
-      status: 'starting',
+      seq: 1,
+      revision: 1,
     });
     mockStart.mockResolvedValue({ processId: 'pty-1', dispose: vi.fn() });
     // 默认：文件全部不存在（根清单布局探测），但 ~/.neeko/ 的 JUnit Console Launcher
@@ -1049,16 +1057,24 @@ describe('useRunActions', () => {
   });
 
   describe('main 入口调试（handleDebug）', () => {
-    it('Go：go build 产物 → dlv exec（mode:exec）', async () => {
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
-        if (
-          cmd === 'debug_build_test_binary' &&
-          (args as { command?: string })?.command?.includes('go build')
-        ) {
-          return Promise.resolve({ exit_code: 0, stdout: 'built' });
-        }
-        return Promise.resolve(false);
-      });
+    const nativeRequest = (label: string, sourceFile: string, language: 'go' | 'rust') => ({
+      projectId: 'proj-1',
+      worktreePath: null,
+      originSource: sourceFile,
+      submissionKey: `proj-1|main|${language}|${sourceFile}|${sourceFile === 'src/main.rs' ? 1 : 3}`,
+      label,
+      target: {
+        kind: 'native',
+        language,
+        targetKind: 'main',
+        sourceFile,
+        selector: '',
+        variant: null,
+        enrichment: null,
+      },
+    });
+
+    it('Go：提交 main native operation（不再由前端构建）', async () => {
       const { result } = renderHook(() =>
         useRunActions({
           saveDirtyFiles: mockBeforeStart,
@@ -1070,89 +1086,21 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith(
-        'proj-1',
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      expect(mockStartOperation).toHaveBeenCalledWith(
+        expect.objectContaining(nativeRequest('Debug main: cmd/agent', 'cmd/agent/main.go', 'go')),
         {
-          name: 'Debug main: cmd/agent',
-          type: 'go',
-          request: 'launch',
-          program: '/tmp/proj/.neeko/test-bin/main',
-          cwd: '/tmp/proj',
-          mode: 'exec',
-          args: [],
-          stopOnEntry: false,
-        },
-        {
+          buildLabel: 'Building main binary…',
           originSource: 'cmd/agent/main.go',
-          reset: false,
           submissionKey: 'proj-1|main|go|cmd/agent/main.go|3',
         },
       );
       expect(mockStart).not.toHaveBeenCalled();
     });
 
-    it('Go：canonical 绝对 filePath（生产形态）→ go build 包目录正确', async () => {
-      // 回归：`codeant` 实测 —— 绝对路径未剥根时构建命令为
-      // `go build … './Users/…/cmd/agent'`，go 秒失败（main 构建失败）。
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string; command?: string }) => {
-        if (cmd === 'debug_build_test_binary' && args?.command?.includes('go build')) {
-          return Promise.resolve({ exit_code: 0, stdout: 'built' });
-        }
-        if (cmd === 'file_exists') return Promise.resolve(args?.path === '/tmp/proj/go.mod');
-        return Promise.resolve(false);
-      });
-      const { result } = renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: '/tmp/proj/cmd/agent/main.go',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-      act(() => result.current.handleDebug({ kind: 'main', entry: { line: 3, language: 'go' } }));
-
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith('debug_build_test_binary', {
-          projectId: 'proj-1',
-          worktreePath: null,
-          command: "go build -o '.neeko/test-bin/main' -gcflags 'all=-N -l' './cmd/agent'",
-          cwd: '/tmp/proj',
-        }),
-      );
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith(
-        'proj-1',
-        {
-          name: 'Debug main: cmd/agent',
-          type: 'go',
-          request: 'launch',
-          program: '/tmp/proj/.neeko/test-bin/main',
-          cwd: '/tmp/proj',
-          mode: 'exec',
-          args: [],
-          stopOnEntry: false,
-        },
-        {
-          originSource: '/tmp/proj/cmd/agent/main.go',
-          reset: false,
-          submissionKey: 'proj-1|main|go|/tmp/proj/cmd/agent/main.go|3',
-        },
-      );
-    });
-
-    it('Go：构建报错只在 stderr 时也落 DebugPanel console', async () => {
-      // go 的构建报错全在 stderr（stdout 为空）——只回 stdout 时 console 里只有
-      // "构建失败"、没有任何证据，失败原因完全不可见。
-      mockInvoke.mockImplementation((cmd: string) =>
-        cmd === 'debug_build_test_binary'
-          ? Promise.resolve({
-              exit_code: 1,
-              stdout: '',
-              stderr: 'stat /tmp/proj/tmp/proj/cmd/agent: directory not found\n',
-            })
-          : Promise.resolve(false),
+    it('Go：canonical 绝对 filePath（生产形态）保留原始 sourceFile 与包作用域', async () => {
+      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) =>
+        Promise.resolve(cmd === 'file_exists' && args?.path === '/tmp/proj/go.mod'),
       );
       const { result } = renderHook(() =>
         useRunActions({
@@ -1165,35 +1113,16 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
-      await waitFor(() =>
-        expect(useNotificationStore.getState().notifications.some((n) => n.title === 'Debug')).toBe(
-          true,
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      expect(mockStartOperation).toHaveBeenCalledWith(
+        expect.objectContaining(
+          nativeRequest('Debug main: cmd/agent', '/tmp/proj/cmd/agent/main.go', 'go'),
         ),
+        expect.objectContaining({ buildLabel: 'Building main binary…' }),
       );
-      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
-        'proj-1',
-        'err',
-        expect.stringContaining('directory not found'),
-      );
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
     });
 
-    it('Rust：cargo build artifact 解析 → lldb launch', async () => {
-      const artifact = JSON.stringify({
-        reason: 'compiler-artifact',
-        target: { src_path: '/tmp/proj/src/main.rs' },
-        profile: { test: false },
-        executable: '/tmp/proj/target/debug/app',
-      });
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
-        if (
-          cmd === 'debug_build_test_binary' &&
-          (args as { command?: string })?.command?.includes('cargo build')
-        ) {
-          return Promise.resolve({ exit_code: 0, stdout: artifact });
-        }
-        return Promise.resolve(false);
-      });
+    it('Rust：提交 main native operation 并携带 crate 作用域标签', async () => {
       const { result } = renderHook(() =>
         useRunActions({
           saveDirtyFiles: mockBeforeStart,
@@ -1205,47 +1134,15 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 1, language: 'rust' } }));
 
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith(
-        'proj-1',
-        {
-          name: 'Debug main: proj',
-          type: 'lldb',
-          request: 'launch',
-          program: '/tmp/proj/target/debug/app',
-          cwd: '/tmp/proj',
-          args: [],
-          stopOnEntry: false,
-        },
-        {
-          originSource: 'src/main.rs',
-          reset: false,
-          submissionKey: 'proj-1|main|rust|src/main.rs|1',
-        },
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      expect(mockStartOperation).toHaveBeenCalledWith(
+        expect.objectContaining(nativeRequest('Debug main: proj', 'src/main.rs', 'rust')),
+        expect.objectContaining({ buildLabel: 'Building main binary…' }),
       );
     });
   });
 
-  describe('debug (Rust → headless build → parse binary → lldb session)', () => {
-    const artifactOutput = (srcPath: string, binary: string) =>
-      '   Compiling neeko v0.1.0 (/tmp/proj)\n' +
-      `${JSON.stringify({
-        reason: 'compiler-artifact',
-        target: { kind: ['lib'], name: 'neeko', src_path: srcPath },
-        profile: { test: true },
-        executable: binary,
-      })}\n`;
-
-    const mockHeadlessBuild = (stdout: string, exitCode = 0) => {
-      mockInvoke.mockImplementation((cmd: string, args: { path?: string }) => {
-        if (cmd === 'debug_build_test_binary') {
-          return Promise.resolve({ exit_code: exitCode, stdout });
-        }
-        // 根布局项目：`src/lib.rs` 存在（lib target 探测）→ targetFlag 锁定 `--lib`
-        return Promise.resolve(cmd === 'file_exists' && args.path?.endsWith('/src/lib.rs'));
-      });
-    };
-
+  describe('debug (native → debug_start operation)', () => {
     const renderDebugHook = (filePath = 'src/lib.rs') =>
       renderHook(() =>
         useRunActions({
@@ -1259,10 +1156,7 @@ describe('useRunActions', () => {
     const notifiedWith = (part: string) =>
       useNotificationStore.getState().notifications.some((n) => n.message.includes(part));
 
-    it('should_open_debug_panel_pending_and_build_headless_without_task_session', async () => {
-      mockHeadlessBuild(
-        artifactOutput('/tmp/proj/src/lib.rs', '/tmp/proj/target/debug/deps/neeko-abc123'),
-      );
+    it('should_open_debug_panel_pending_and_submit_rust_operation_without_task_session', async () => {
       const { result } = renderDebugHook();
 
       act(() =>
@@ -1272,63 +1166,39 @@ describe('useRunActions', () => {
         }),
       );
 
-      // pending：点击瞬间 DebugPanel 打开（console tab + 构建中提示），Task Console 永不参与
-      await waitFor(() => expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console'));
-      expect(mockPushConsole).toHaveBeenCalledWith(
-        'proj-1',
-        'sys',
-        expect.stringContaining('Building'),
-      );
-      // 无头构建：一次独立 invoke，无任务会话、无 observer
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith('debug_build_test_binary', {
-          projectId: 'proj-1',
-          worktreePath: null,
-          command: "cargo test 'parse_simple' --no-run --lib --message-format=json",
-          cwd: '/tmp/proj',
-        }),
-      );
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      const [request, opts] = mockStartOperation.mock.calls[0];
+      expect(request).toMatchObject({
+        projectId: 'proj-1',
+        worktreePath: null,
+        originSource: 'src/lib.rs',
+        submissionKey: 'proj-1|test|rust|src/lib.rs|parse_simple',
+        label: 'Debug test: proj::parse_simple',
+        target: {
+          kind: 'native',
+          language: 'rust',
+          targetKind: 'test',
+          sourceFile: 'src/lib.rs',
+          selector: 'parse_simple',
+          variant: null,
+          enrichment: null,
+        },
+      });
+      expect(request).not.toHaveProperty('program');
+      expect(opts).toEqual({
+        buildLabel: 'Building test binary…',
+        originSource: 'src/lib.rs',
+        submissionKey: 'proj-1|test|rust|src/lib.rs|parse_simple',
+      });
       expect(mockStart).not.toHaveBeenCalled();
       expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
       expect(slotOwner('proj-1')).toBeNull();
-
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith(
-        'proj-1',
-        {
-          name: 'Debug test: proj::parse_simple',
-          type: 'lldb',
-          request: 'launch',
-          program: '/tmp/proj/target/debug/deps/neeko-abc123',
-          cwd: '/tmp/proj',
-          args: ['parse_simple'],
-          stopOnEntry: false,
-        },
-        {
-          originSource: 'src/lib.rs',
-          reset: false,
-          submissionKey: 'proj-1|test|rust|src/lib.rs|parse_simple',
-        },
-      );
     });
 
-    it('should_append_manifest_path_for_tauri_layout_projects', async () => {
-      mockInvoke.mockImplementation((cmd: string, args: { path: string }) => {
-        if (cmd === 'debug_build_test_binary') {
-          return Promise.resolve({
-            exit_code: 0,
-            stdout: artifactOutput(
-              '/tmp/proj/src-tauri/src/agent/chat/adapter/serve.rs',
-              '/tmp/proj/src-tauri/target/debug/deps/neeko_lib-abc123',
-            ),
-          });
-        }
-        return Promise.resolve(
-          cmd === 'file_exists' &&
-            (args.path === '/tmp/proj/src-tauri/Cargo.toml' ||
-              args.path === '/tmp/proj/src-tauri/src/lib.rs'),
-        );
-      });
+    it('should_use_tauri_layout_manifest_dir_for_the_session_label', async () => {
+      mockInvoke.mockImplementation((cmd: string, args: { path?: string }) =>
+        Promise.resolve(cmd === 'file_exists' && args.path === '/tmp/proj/src-tauri/Cargo.toml'),
+      );
       const { result } = renderHook(() =>
         useRunActions({
           saveDirtyFiles: mockBeforeStart,
@@ -1345,37 +1215,20 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith(
-          'debug_build_test_binary',
-          expect.objectContaining({
-            command:
-              "cargo test 'parse_simple' --no-run --lib --manifest-path 'src-tauri/Cargo.toml' --message-format=json",
-          }),
-        ),
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      expect(mockStartOperation.mock.calls[0][0].label).toBe('Debug test: src-tauri::parse_simple');
+      expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'debug_build_test_binary')).toEqual(
+        [],
       );
     });
 
-    it('should_probe_manifest_and_lib_under_active_worktree_not_project_root', async () => {
+    it('should_probe_manifest_under_active_worktree_not_project_root', async () => {
       useWorkspaceStore.getState().setActiveWorkspace('proj-1', '/tmp/proj/.worktrees/fix-1');
       const probed: string[] = [];
       mockInvoke.mockImplementation((cmd: string, args: { path?: string }) => {
-        if (cmd === 'debug_build_test_binary') {
-          return Promise.resolve({
-            exit_code: 0,
-            stdout: artifactOutput(
-              '/tmp/proj/.worktrees/fix-1/src-tauri/src/lib.rs',
-              '/tmp/proj/.worktrees/fix-1/src-tauri/target/debug/deps/neeko_lib-abc123',
-            ),
-          });
-        }
         if (cmd === 'file_exists') {
           probed.push(args.path ?? '');
-          // 仅 worktree 下有 Tauri 布局清单 + lib target；主工作树探测全 false
-          return Promise.resolve(
-            args.path === '/tmp/proj/.worktrees/fix-1/src-tauri/Cargo.toml' ||
-              args.path === '/tmp/proj/.worktrees/fix-1/src-tauri/src/lib.rs',
-          );
+          return Promise.resolve(args.path === '/tmp/proj/.worktrees/fix-1/src-tauri/Cargo.toml');
         }
         return Promise.resolve(false);
       });
@@ -1395,30 +1248,15 @@ describe('useRunActions', () => {
         }),
       );
 
-      // member 定位与 lib 探测基准 = 实际执行目录（worktree），构建命令带
-      // `--manifest-path`（探测命中 worktree 清单）；cwd 与 worktreePath（cwd 校验基准）
-      // 都是 worktree —— worktree 可在项目根之外，后端不能用项目根校验。
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith(
-          'debug_build_test_binary',
-          expect.objectContaining({
-            command:
-              "cargo test 'parse_simple' --no-run --lib --manifest-path 'src-tauri/Cargo.toml' --message-format=json",
-            cwd: '/tmp/proj/.worktrees/fix-1',
-            worktreePath: '/tmp/proj/.worktrees/fix-1',
-          }),
-        ),
-      );
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      const request = mockStartOperation.mock.calls[0][0];
+      expect(request.worktreePath).toBe('/tmp/proj/.worktrees/fix-1');
+      expect(request.label).toBe('Debug test: src-tauri::parse_simple');
       expect(probed).toContain('/tmp/proj/.worktrees/fix-1/src-tauri/Cargo.toml');
-      expect(probed).toContain('/tmp/proj/.worktrees/fix-1/src-tauri/src/lib.rs');
       expect(probed).not.toContain('/tmp/proj/src-tauri/Cargo.toml');
-      expect(probed).not.toContain('/tmp/proj/src-tauri/src/lib.rs');
     });
 
-    it('should_build_independently_on_repeated_clicks_without_reuse', async () => {
-      mockHeadlessBuild(
-        artifactOutput('/tmp/proj/src/lib.rs', '/tmp/proj/target/debug/deps/neeko-abc123'),
-      );
+    it('should_submit_independently_on_repeated_clicks_without_reuse', async () => {
       const { result } = renderDebugHook();
 
       act(() =>
@@ -1427,8 +1265,7 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      // 等首条启动链完成后再点第二次：每次点击独立构建、无复用。
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
       act(() =>
         result.current.handleDebug({
           kind: 'test',
@@ -1436,17 +1273,12 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() =>
-        expect(
-          mockInvoke.mock.calls.filter((c) => c[0] === 'debug_build_test_binary'),
-        ).toHaveLength(2),
-      );
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(2));
       expect(mockStart).not.toHaveBeenCalled();
     });
 
-    it('should_not_start_session_when_build_fails', async () => {
-      mockHeadlessBuild('error[E0432]: unresolved import\n', 101);
+    it('should_report_admission_failure_in_the_debug_console', async () => {
+      mockStartOperation.mockRejectedValueOnce(new Error('cargo missing'));
       const { result } = renderDebugHook();
 
       act(() =>
@@ -1456,102 +1288,14 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(notifiedWith('Build failed')).toBe(true));
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
-      expect(mockStart).not.toHaveBeenCalled();
-      // 失败落 DebugPanel console（附构建日志尾部），Task Console 无会话
-      expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console');
+      await waitFor(() => expect(notifiedWith('cargo missing')).toBe(true));
       expect(mockPushLaunchConsole).toHaveBeenCalledWith(
         'proj-1',
         'err',
-        expect.stringContaining('unresolved import'),
+        expect.stringContaining('cargo missing'),
       );
-      expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
-    });
-
-    it('should_not_start_session_when_output_has_no_test_binary', async () => {
-      mockHeadlessBuild('Finished in 1s\n');
-      const { result } = renderDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
-        }),
-      );
-
-      await waitFor(() => expect(notifiedWith('No unique test binary')).toBe(true));
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
-      expect(mockStart).not.toHaveBeenCalled();
       expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console');
       expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
-    });
-
-    it('should_notify_when_multiple_binaries_cannot_be_disambiguated', async () => {
-      mockHeadlessBuild(
-        artifactOutput('/tmp/proj/src/lib.rs', '/tmp/proj/target/debug/deps/neeko-abc123') +
-          artifactOutput('/tmp/proj/src/main.rs', '/tmp/proj/target/debug/deps/neeko-bin-def456'),
-      );
-      const { result } = renderDebugHook('src/other.rs');
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
-        }),
-      );
-
-      await waitFor(() => expect(notifiedWith('Multiple test binaries')).toBe(true));
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
-      expect(mockStart).not.toHaveBeenCalled();
-      expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console');
-    });
-
-    it('should_notify_with_command_and_cwd_when_headless_spawn_fails', async () => {
-      mockInvoke.mockImplementation((cmd: string) =>
-        cmd === 'debug_build_test_binary'
-          ? Promise.reject(new Error('spawn failed'))
-          : Promise.resolve(false),
-      );
-      const { result } = renderDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
-        }),
-      );
-
-      await waitFor(() =>
-        expect(
-          useNotificationStore
-            .getState()
-            .notifications.some(
-              (n) => n.message.includes('cargo test') && n.message.includes('/tmp/proj'),
-            ),
-        ).toBe(true),
-      );
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
-      expect(mockStart).not.toHaveBeenCalled();
-    });
-
-    it('should_not_duplicate_notification_when_dap_start_fails', async () => {
-      mockStartWithConfig.mockRejectedValue(new Error('lldb missing'));
-      mockHeadlessBuild(
-        artifactOutput('/tmp/proj/src/lib.rs', '/tmp/proj/target/debug/deps/neeko-abc123'),
-      );
-      const { result } = renderDebugHook();
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
-        }),
-      );
-
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      // launchSession 错误路径已通知，此处不重复
-      expect(useNotificationStore.getState().notifications).toHaveLength(0);
     });
 
     it('should_ignore_debug_for_ts_cases', async () => {
@@ -1571,16 +1315,13 @@ describe('useRunActions', () => {
         }),
       );
       expect(mockStart).not.toHaveBeenCalled();
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
+      expect(mockStartOperation).not.toHaveBeenCalled();
       expect(mockInvoke).not.toHaveBeenCalled();
     });
 
-    it('should_build_go_test_binary_headless_and_launch_dlv_exec', async () => {
-      mockInvoke.mockImplementation((cmd: string) =>
-        cmd === 'debug_build_test_binary'
-          ? // go test -c 成功时无 stdout（产物落 `-o` 显式路径）
-            Promise.resolve({ exit_code: 0, stdout: '' })
-          : Promise.resolve(false),
+    it('should_submit_go_test_operation_with_package_scoped_label', async () => {
+      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) =>
+        Promise.resolve(cmd === 'file_exists' && args?.path === '/tmp/proj/go.mod'),
       );
       const { result } = renderHook(() =>
         useRunActions({
@@ -1598,53 +1339,78 @@ describe('useRunActions', () => {
         }),
       );
 
-      // pending：DebugPanel 打开，Task Console 永不参与
-      await waitFor(() => expect(mockBeginDebugFlow).toHaveBeenCalledWith('proj-1', 'console'));
-      expect(mockPushConsole).toHaveBeenCalledWith(
-        'proj-1',
-        'sys',
-        expect.stringContaining('Building'),
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      const [request, opts] = mockStartOperation.mock.calls[0];
+      expect(request).toMatchObject({
+        label: 'Debug test: pkg/math.TestAdd',
+        target: {
+          kind: 'native',
+          language: 'go',
+          targetKind: 'test',
+          sourceFile: 'pkg/math/add_test.go',
+          selector: 'TestAdd',
+          variant: null,
+        },
+      });
+      expect(opts.buildLabel).toBe('Building test binary…');
+      expect(mockStart).not.toHaveBeenCalled();
+    });
+
+    it('should_submit_go_test_operation_from_canonical_absolute_file_path', async () => {
+      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) =>
+        Promise.resolve(cmd === 'file_exists' && args?.path === '/tmp/proj/go.mod'),
       );
-      // 无头构建：go test -c + 显式 `-o`（gitignored .neeko/）+ 无优化 -gcflags
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith('debug_build_test_binary', {
+      const { result } = renderHook(() =>
+        useRunActions({
+          saveDirtyFiles: mockBeforeStart,
           projectId: 'proj-1',
-          worktreePath: null,
-          command: "go test -c -o '.neeko/test-bin/TestAdd' -gcflags 'all=-N -l' './pkg/math'",
-          cwd: '/tmp/proj',
+          filePath: '/tmp/proj/pkg/math/add_test.go',
+          projectPath: '/tmp/proj',
         }),
       );
-      expect(mockStart).not.toHaveBeenCalled();
-      expect(useTaskStore.getState().consoleSessions).toHaveLength(0);
 
-      // dlv exec launch：program = `-o` 显式产物绝对路径；type go + mode exec
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      expect(mockStartWithConfig).toHaveBeenCalledWith(
-        'proj-1',
-        {
-          name: 'Debug test: pkg/math.TestAdd',
-          type: 'go',
-          request: 'launch',
-          program: '/tmp/proj/.neeko/test-bin/TestAdd',
-          cwd: '/tmp/proj',
-          mode: 'exec',
-          args: ['^TestAdd$'],
-          stopOnEntry: false,
-        },
-        {
-          originSource: 'pkg/math/add_test.go',
-          reset: false,
-          submissionKey: 'proj-1|test|go|pkg/math/add_test.go|TestAdd',
-        },
+      act(() =>
+        result.current.handleDebug({
+          kind: 'test',
+          testCase: { name: 'TestAdd', line: 3, lang: 'go' },
+        }),
       );
+
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      const request = mockStartOperation.mock.calls[0][0];
+      expect(request.label).toBe('Debug test: pkg/math.TestAdd');
+      expect(request.target.sourceFile).toBe('/tmp/proj/pkg/math/add_test.go');
+    });
+
+    it('should_carry_benchmark_variant_and_overlay_enrichment', async () => {
+      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) =>
+        Promise.resolve(cmd === 'file_exists' && args?.path === '/tmp/proj/go.mod'),
+      );
+      const overlay = { label: 'cargo test', kind: 'cargo', args: { cwd: '/tmp/proj' } };
+      const { result } = renderHook(() =>
+        useRunActions({
+          saveDirtyFiles: mockBeforeStart,
+          projectId: 'proj-1',
+          filePath: 'pkg/math/add_test.go',
+          projectPath: '/tmp/proj',
+        }),
+      );
+
+      act(() =>
+        result.current.handleDebug({
+          kind: 'test',
+          testCase: { name: 'BenchmarkAdd', line: 4, lang: 'go', variant: 'benchmark' },
+          overlay,
+        }),
+      );
+
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      const request = mockStartOperation.mock.calls[0][0];
+      expect(request.label).toBe('Debug benchmark: pkg/math.BenchmarkAdd');
+      expect(request.target).toMatchObject({ variant: 'benchmark', enrichment: overlay });
     });
 
     it('ignores a duplicate Debug click while a launch chain is already in flight', async () => {
-      mockInvoke.mockImplementation((cmd: string) =>
-        cmd === 'debug_build_test_binary'
-          ? Promise.resolve({ exit_code: 0, stdout: '' })
-          : Promise.resolve(false),
-      );
       let release!: (value: boolean) => void;
       const savePromise = new Promise<boolean>((resolve) => {
         release = resolve;
@@ -1672,78 +1438,8 @@ describe('useRunActions', () => {
 
       expect(mockBeforeStart).toHaveBeenCalledTimes(1);
       release(true);
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      await waitFor(() =>
-        expect(
-          mockInvoke.mock.calls.filter(([cmd]) => cmd === 'debug_build_test_binary'),
-        ).toHaveLength(1),
-      );
-      expect(mockStartWithConfig).toHaveBeenCalledTimes(1);
-    });
-
-    it('should_not_start_go_session_when_go_build_fails', async () => {
-      mockInvoke.mockImplementation((cmd: string) =>
-        cmd === 'debug_build_test_binary'
-          ? Promise.resolve({ exit_code: 1, stdout: 'add_test.go:1: undefined: add\n' })
-          : Promise.resolve(false),
-      );
-      const { result } = renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: 'pkg/math/add_test.go',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'TestAdd', line: 3, lang: 'go' },
-        }),
-      );
-
-      await waitFor(() => expect(notifiedWith('Build failed')).toBe(true));
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
-      expect(mockStart).not.toHaveBeenCalled();
-      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
-        'proj-1',
-        'err',
-        expect.stringContaining('undefined'),
-      );
-    });
-
-    it('should_build_go_test_binary_from_canonical_absolute_file_path', async () => {
-      // 生产形态：tab.filePath 为 canonical 绝对 → 包目录仍须是 `./pkg/math`。
-      mockInvoke.mockImplementation((cmd: string, args?: { path?: string }) => {
-        if (cmd === 'debug_build_test_binary') return Promise.resolve({ exit_code: 0, stdout: '' });
-        if (cmd === 'file_exists') return Promise.resolve(args?.path === '/tmp/proj/go.mod');
-        return Promise.resolve(false);
-      });
-      const { result } = renderHook(() =>
-        useRunActions({
-          saveDirtyFiles: mockBeforeStart,
-          projectId: 'proj-1',
-          filePath: '/tmp/proj/pkg/math/add_test.go',
-          projectPath: '/tmp/proj',
-        }),
-      );
-
-      act(() =>
-        result.current.handleDebug({
-          kind: 'test',
-          testCase: { name: 'TestAdd', line: 3, lang: 'go' },
-        }),
-      );
-
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith('debug_build_test_binary', {
-          projectId: 'proj-1',
-          worktreePath: null,
-          command: "go test -c -o '.neeko/test-bin/TestAdd' -gcflags 'all=-N -l' './pkg/math'",
-          cwd: '/tmp/proj',
-        }),
-      );
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1863,11 +1559,9 @@ describe('useRunActions', () => {
       expect(items[1]).toMatchObject({ label: "Debug 'Test other_case'" });
     });
 
-    it('run_item_launches_run_command_and_debug_item_builds_headless', async () => {
+    it('run_item_launches_run_command_and_debug_item_submits_operation', async () => {
       mockInvoke.mockImplementation((cmd: string, args: { path?: string }) =>
-        cmd === 'debug_build_test_binary'
-          ? Promise.resolve({ exit_code: 0, stdout: '' })
-          : Promise.resolve(cmd === 'file_exists' && args.path?.endsWith('/src/lib.rs')),
+        Promise.resolve(cmd === 'file_exists' && args.path?.endsWith('/src/lib.rs')),
       );
       const { result } = renderHook(() =>
         useRunActions({
@@ -1892,14 +1586,13 @@ describe('useRunActions', () => {
       );
 
       act(() => result.current.menuItems[1].action());
-      await waitFor(() =>
-        expect(mockInvoke).toHaveBeenCalledWith(
-          'debug_build_test_binary',
-          expect.objectContaining({
-            command: "cargo test 'parse_simple' --no-run --lib --message-format=json",
-          }),
-        ),
-      );
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      expect(mockStartOperation.mock.calls[0][0].target).toMatchObject({
+        kind: 'native',
+        language: 'rust',
+        targetKind: 'test',
+        selector: 'parse_simple',
+      });
       // Debug 不再经任务会话：run 的一次 mockStart 之外无新增
       expect(mockStart).toHaveBeenCalledTimes(1);
     });
@@ -1969,20 +1662,12 @@ describe('useRunActions', () => {
       expect(items[6]).toMatchObject({ label: "Debug 'Test TestTable/zero'" });
     });
 
-    it('subtest_debug_builds_and_launches_delve_against_the_sanitized_binary', async () => {
+    it('subtest_debug_submits_operation_for_the_subtest_selector', async () => {
       useTestResultsStore.setState({ files: {}, versions: {} });
       useTestResultsStore
         .getState()
         .recordSubtests('proj-1', 'pkg/math/add_test.go', 'TestTable', ['TestTable/zero']);
-
-      const buildCommands: string[] = [];
-      mockInvoke.mockImplementation((cmd: string, invArgs: { command?: string }) => {
-        if (cmd === 'debug_build_test_binary') {
-          buildCommands.push(invArgs.command ?? '');
-          return Promise.resolve({ exit_code: 0, stdout: '', stderr: '' });
-        }
-        return Promise.resolve(false); // go.mod 探测未命中 → 回退文件所在目录包路径
-      });
+      mockInvoke.mockImplementation(() => Promise.resolve(false));
 
       const { result } = renderHook(() =>
         useRunActions({
@@ -2005,28 +1690,25 @@ describe('useRunActions', () => {
       expect(debugItem.label).toBe("Debug 'Test TestTable/zero'");
       act(() => debugItem.action());
 
-      await waitFor(() => expect(mockStartWithConfig).toHaveBeenCalledTimes(1));
-      const config = mockStartWithConfig.mock.calls[0][1];
-      // 层级锚定 -test.run：dlv exec 只跑该子测试（真机 dlv 1.27 + marker 文件实证）
-      expect(config.args).toEqual(['^TestTable$/^zero$']);
-      expect(config).toMatchObject({ type: 'go', mode: 'exec', cwd: '/tmp/proj' });
-      // program 指向 `-o` 产物；原始名含 `/` → 文件名已消毒，不再落嵌套目录
-      expect(config.program).toMatch(/\/tmp\/proj\/\.neeko\/test-bin\/TestTable_zero-[0-9a-f]{8}$/);
-      expect(buildCommands[0]).toContain("-o '.neeko/test-bin/TestTable_zero-");
+      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      const [request, opts] = mockStartOperation.mock.calls[0];
+      expect(request.target).toMatchObject({
+        kind: 'native',
+        language: 'go',
+        targetKind: 'test',
+        selector: 'TestTable/zero',
+      });
+      expect(request.label).toBe('Debug test: pkg/math.TestTable/zero');
+      expect(opts.buildLabel).toBe('Building test binary…');
     });
 
-    it('subtest_debug_reports_build_failure_without_starting_a_session', async () => {
+    it('subtest_debug_reports_admission_failure_without_starting_a_session', async () => {
       useTestResultsStore.setState({ files: {}, versions: {} });
       useTestResultsStore
         .getState()
         .recordSubtests('proj-1', 'pkg/math/add_test.go', 'TestTable', ['TestTable/zero']);
-      mockInvoke.mockImplementation((cmd: string) =>
-        Promise.resolve(
-          cmd === 'debug_build_test_binary'
-            ? { exit_code: 1, stdout: '', stderr: 'cannot find package' }
-            : false,
-        ),
-      );
+      mockInvoke.mockImplementation(() => Promise.resolve(false));
+      mockStartOperation.mockRejectedValueOnce(new Error('cannot find package'));
 
       const { result } = renderHook(() =>
         useRunActions({
@@ -2048,9 +1730,13 @@ describe('useRunActions', () => {
       act(() => debugItem.action());
 
       await waitFor(() =>
-        expect(mockPushLaunchConsole).toHaveBeenCalledWith('proj-1', 'err', expect.anything()),
+        expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+          'proj-1',
+          'err',
+          expect.stringContaining('cannot find package'),
+        ),
       );
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
+      expect(mockStart).not.toHaveBeenCalled();
     });
 
     it('subtest_item_runs_the_single_subtest_with_a_hierarchically_anchored_filter', async () => {
@@ -2428,7 +2114,7 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
 
       await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
       expect(mockInvoke.mock.calls.filter((c) => c[0] === 'debug_build_test_binary')).toEqual([]);
-      expect(mockStartWithConfig).not.toHaveBeenCalled();
+      expect(mockStartOperation).not.toHaveBeenCalled();
     });
   });
 });

@@ -40,10 +40,11 @@ commands ──→ manager（门面：只转调 + 会话级透传）
 
 - `state_machine::transition` 是 attempt 状态的唯一纯转换点：非法转换返回错误，`Terminated` / `Failed` / `Cancelled` 终态粘滞。
 - `AttemptRegistry` 按 project 保存全部 attempts，retry 创建新 seq 并保留旧历史；资源稀缺只影响调度，不影响可观察集合（红线 16）。
-- IPC 命令 `debug_start` / `debug_retry` / `debug_cancel` / `debug_list_attempts` 直接收发领域类型（`DebugRequest` / `DebugAttempt`），不另设重复 DTO；`dap-attempt` 事件广播 attempt 快照。
-- request 不包含 resolved `program`；artifact 只能由当前 attempt 产生。`debug_start` / `debug_retry` 登记 attempt 后由 `DebugOrchestrator` 异步驱动 build → artifact → DAP session（native Rust/Go；Java target 暂返回 unsupported 终态）。
-- `attempts::providers` 的 provider 按 `DebugLanguage` 枚举分发（Go/Rust）：构建计划、cargo JSON artifact 解析（sourceHint 消歧）与 `-o` 显式产物都在 Rust；执行仍走 `dap::build::build_test_binary`，不新造进程路径。
-- attempt 状态变化统一经 `AttemptRegistry::transition` 并广播 `dap-attempt`（kind `updated` 表示中间快照）；终态粘滞，retry 不会复用旧 artifact。
+- IPC 命令 `debug_start` / `debug_retry` / `debug_cancel` / `debug_list_attempts` 直接收发领域类型（`DebugRequest` / `DebugAttempt`），不另设重复 DTO；`dap-attempt` 事件广播 attempt 快照。旧的直接启动命令 `dap_start_session` / `dap_start_session_config` 已删除，前端 native/config 入口统一走 `debug_start`。
+- request 不包含 resolved `program`；artifact 只能由当前 attempt 产生。`DebugTarget` 支持 `Native`（Rust/Go 构建）、`Java`（JDTLS 三态映射）与 `Config`（launch config 直接启动）；`debug_start` / `debug_retry` 经 `dap::operations` 登记 attempt 后由后台 task 驱动 `DebugOrchestrator`。
+- `attempts::providers` 的 provider 按 `DebugLanguage` 枚举分发（Go/Rust）：构建计划、launch config、cargo JSON artifact 解析（sourceHint 消歧）与 `-o` 显式产物都在 Rust；执行仍走 `dap::build::build_test_binary`，不新造进程路径。
+- attempt 状态变化统一经 `AttemptRegistry::transition` 并广播 `dap-attempt`（kind `updated` 表示中间快照）；终态粘滞，retry 不会复用旧 artifact，并广播被取消的旧 attempt 快照。
+- 多窗口收敛：`TauriEventSink` 广播同一事件流；晚加入的窗口通过 `debug_list_attempts` / `dap_list_sessions` 快照重放当前状态（见 `dap::operations` 测试）。
 - attempt registry 不得成为第二份 session registry，不得自行读取 adapter 状态或执行构建。
 
 ### `DapContext` 与 `DapManager` 的职责
@@ -373,12 +374,12 @@ TCP EOF。DAP reader 收到 EOF / read error 时，必须立即失败并清理�
 
 ### Build provider / orchestrator follow-up
 
-- Native build providers receive the complete `DebugRequest` for artifact resolution; Cargo must use target kind and source hint, and Go must keep explicit `-o` output semantics.
-- One operation resolves `ExecWorkspace` once and uses `build_test_binary_in_workspace`; do not resolve the active workspace a second time inside the async build path.
+- `DebugRequest` remains the IPC tagged union; dispatcher converts it once to `NativeDebugRequest`, `JavaDebugRequest`, or `ConfigDebugRequest`. Native providers only receive `NativeDebugRequest`, so Cargo target/source inputs and Go explicit `-o` output semantics stay within the native boundary.
+- `DebugOperationService` owns attempt admission/history, operation cancellation runtimes, provider composition and background driving. `DapManager` retains live session and breakpoint ownership and offers only compatibility facade calls. Each driver resolves `ExecWorkspace` once and uses argv-based cancellable build execution where applicable.
 - All non-terminal attempt failures use `AttemptTransition::Failed`; error codes must not choose different state-machine edges.
 - Unsupported language/provider combinations fail explicitly; never fall back to another language provider.
 
 
 ### Operation lifecycle
 
-`debug_start` / `debug_retry` admit an attempt and return `AcceptedAttempt`; build and DAP launch run in a detached operation task. The task reacquires the managed `AppStateWrapper` through the Tauri app handle and must not clone or mirror the application state. Every accepted attempt transition emits a `dap-attempt` snapshot, including terminal success/failure. Cancellation is sticky: a detached task must not advance a cancelled attempt into artifact/session states.
+`debug_start` / `debug_retry` admit an attempt and return `AcceptedAttempt`; build and DAP launch run in a detached operation task. The task reacquires the managed `AppStateWrapper` through the Tauri app handle and must not clone or mirror the application state. Every accepted attempt transition emits a `dap-attempt` snapshot, including terminal success/failure. Cancellation is sticky: a detached task must not advance a cancelled attempt into artifact/session states. `orchestrator.rs` only dispatches the wire target to native, config or Java drivers; shared transition/event/failure handling lives in `driver_support`, and each driver accepts its internal narrow request type.

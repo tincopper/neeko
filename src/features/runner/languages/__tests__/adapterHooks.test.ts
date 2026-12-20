@@ -10,7 +10,7 @@ import { adapterHookFor } from '../registry';
  * 这些判定原先硬编码在通用 `debugStore` 里（`config.type === 'go' | 'java'` 三语言文案分支 +
  * 后端标签零命中终止），**当时无任何测试覆盖**。迁到语言模块前先钉住
  * 行为，避免搬迁时静默改变：
- * 1. adapter 文案/门控按 DAP `type` 取（未登记 type → `null`，调用方走通用兜底文案）；
+ * 1. DAP `type` → 语言模块按表解析（未登记 type → `null`，调用方走通用兜底）；
  * 2. 「0 用例」不变式对 JDTLS 会话成立、且同一会话只报一次。
  */
 describe('adapterHookFor — DAP type → 语言模块', () => {
@@ -24,24 +24,6 @@ describe('adapterHookFor — DAP type → 语言模块', () => {
   it('未登记的 type → null（调用方走通用兜底，不误报语言指引）', () => {
     expect(adapterHookFor('custom-adapter')).toBeNull();
     expect(adapterHookFor('')).toBeNull();
-  });
-
-  it('每门语言都提供 adapter 安装指引（文案非空且各不相同）', () => {
-    const hints = (['java', 'go', 'lldb'] as const).map((t) =>
-      adapterHookFor(t)?.debugHooks?.adapterHint(),
-    );
-    expect(hints.every((h) => typeof h === 'string' && h.length > 0)).toBe(true);
-    expect(new Set(hints).size).toBe(3);
-  });
-
-  it('仅 Java 恒跳过 adapter 门控（JDTLS 提供调试，无独立适配器进程）', async () => {
-    const skip = adapterHookFor('java')?.debugHooks?.skipAdapterGate;
-    expect(skip).toBeTypeOf('function');
-    // 恒 true：通用层不再对 Java 发起 adapter 存在性探测。
-    await expect(skip?.('java')).resolves.toBe(true);
-    await expect(skip?.('junit')).resolves.toBe(true);
-    expect(adapterHookFor('go')?.debugHooks?.skipAdapterGate).toBeUndefined();
-    expect(adapterHookFor('lldb')?.debugHooks?.skipAdapterGate).toBeUndefined();
   });
 });
 

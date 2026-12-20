@@ -1298,13 +1298,16 @@ export interface BreakpointEntry { line: number; enabled: boolean }
 export interface DebugLaunchIntent {
   projectId: string;
   label: string;                 // toolbar title `Rerun <label>`
-  replay: () => Promise<void>;   // 不透明重放（自带 reset + 回显；语言侧登记，通用层零语言字面量）
+  kind: DebugOperationKind;      // native-test | native-main | config | jdtls（仅展示/重跑选择用）
 }
 lastLaunch: DebugLaunchIntent | null;
-isLaunching: boolean;            // start / startWithConfig / rerun 共用互斥位
-setLastLaunch: (intent: DebugLaunchIntent | null) => void;
-rerun: (projectId: string) => Promise<void>;
+pendingOperationsByRequest: Record<string, PendingDebugOperation>;  // 本窗口已准入、未终态的 operation
+startOperation: (request: DebugRequest, opts?) => Promise<AcceptedAttempt | null>;
+rerun: (projectId: string, sessionId?: string) => Promise<void>;
 ```
+
+> 迁移后（2026-12-20）：`DebugLaunchIntent` **不再携带重放闭包或 recipe**。重跑 = `debug_retry(requestId)`，
+> 由后端按 registry 里的不可变 request 快照重建 build/artifact/session；`program` 永不进前端意图。
 
 ### 3. Contracts
 
@@ -1312,8 +1315,8 @@ rerun: (projectId: string) => Promise<void>;
 2. **effective 过滤单点、双路径（本任务真 bug，勿再犯）**：`effective = enabled && !muted` 抽成后端纯函数，**实时（`set_breakpoints`）与启动/重跑（`adapter_breakpoints` → `launch_session`）两条下发路径都必须走它**。只堵实时路径 ⇒ **mute 后 Rerun 经启动路径把全部断点重新下发命中**。
 3. **mute 是叠加态，不是批量改写**：mute=true 时适配器载荷为空（全部扣留，单个 enabled 位原样保留）；unmute 只恢复此前 enabled 的行。mute 按 projectId 存、持久化进 `breakpoints.json`（`breakpoints.json` 本身是 per-project 文件，文件内 `muted` 是单 bool）。
 4. **断点身份 = `(file, line)`，enabled 是属性位**：拒绝 `lines[] + disabledSet` 双 map（双真相漂移）。持久化全量、下发只取 effective。
-5. **rerun = launch 意图重放，不是协议 restart**：`ControlAction` 无 restart；后端恒停旧起新，前端只记意图。**意图只增不丢**：仅成功启动后记录（快照 config，避免引用漂移），失败 / `reset` / `stop` / `terminated` 不清除（终止后重跑是主场景）；跨项目门控（`projectId !== active` 禁用）。对于 Rust/Go native Debug，`program` 是本次构建产物，意图必须登记可重新执行“构建 → 产物解析 → DAP 启动”的动作，禁止仅复用快照 config 中的旧 `program`；Java/JDTLS 也必须重走其语言启动链。
-6. **`isLaunching` 覆盖全部启动入口**（start / startWithConfig / rerun 共用同一互斥位）：start / startWithConfig 在入口 check+set+finally 复位；rerun **只 check**、位由重放的链（startWithConfig / Java 链）自行管理（避免重入被自己的互斥位挡掉）；独立链（JDTLS `startJavaDebug`）经薄 setter `setLaunching` 自行包位。否则 config 区与 toolbar 两个按钮并发启动，各自 `resetSession` + 各自 `set({session})`，前端状态竞争（后端单会话只兜后端）。
+5. **rerun = request retry，不是协议 restart**：`ControlAction` 无 restart；后端恒停旧起新，前端只保存 `requestId + operation kind + label`，通过 `debug_retry(requestId)` 由 registry 的 immutable request snapshot 重建。失败 / reset / stop / terminated 不清除 intent；跨项目门控仍然生效。Native 构建产物只能由当前 attempt 产生，Java/JDTLS 也走公共 operation coordinator；revision reducer 缓存 attempt 快照，只有当前 pending attempt 的快照能驱动启动/失败 effects，retry ack 后回放已缓存的新 attempt 快照。
+6. **operation admission 是唯一启动互斥点**：native/config/Java 都经过同一个 coordinator，统一 busy check、live submission 排队、pending seed、accepted ack 和失败清理；禁止语言 store 自己复制 wait + setLaunching。
 7. **事件堵口**：状态流 `!cur + terminated/ended → 忽略`（死亡通知不许创建会话）。`!cur` 时若照常 `endedSessionPatch(info)` 会用 `info` **凭空创建**一个 terminated 会话对象。**补充（架构审查）：`cur.sessionId !== info.sessionId` 的死亡通知同样忽略**——rerun 停旧起新时旧会话 terminated 晚到会覆盖新会话；镜像 DAP_EVENT 的 identity filter。非死亡状态流（`!cur + starting`）仍照常建会话。
 8. **merge 同行一个 entry、enabled 优先**：adapter remap 把 enabled 行移到相邻行（42→43），若 43 恰有另一条 disabled entry → 按行合并为一个 entry、enabled 优先；disabled 行永不进实时载荷因此不会被 remap 掉。
 
@@ -1370,12 +1373,12 @@ fn effective_breakpoints(bps: &[BreakpointSpec], muted: bool) -> Vec<BreakpointS
 ```
 
 ```ts
-// rerun = 重放意图（thunk 自带 reset + 回显）；isLaunching 全入口互斥
-rerun: async (projectId) => {
-  const { lastLaunch, isLaunching } = get();
-  if (!lastLaunch || lastLaunch.projectId !== projectId || isLaunching) return;
-  set({ isLaunching: true });
-  try { await lastLaunch.replay(); } finally { set({ isLaunching: false }); }
+// rerun = 先停旧会话，再经 debug_retry(requestId) 重建 attempt（意图只有身份，没有 program）
+rerun: async (projectId, sessionId) => {
+  const id = targetId(get(), projectId, sessionId);
+  const record = id ? get().sessionsById[id] : null;
+  if (!record?.lastLaunch || isProjectLaunchBusy(get(), projectId)) return;
+  await retryDebugOperation(get, api, projectId, id);
 },
 ```
 
@@ -3212,9 +3215,10 @@ pushConsoleFor(projectId: ProjectId, kind: ConsoleLine['kind'], text: string): v
       `AbortSignal` 取消；超时/取消由入口翻译为各自失败出口（`failDebugSession` / 项目 console
       + 通知），不得静默挂起也不能把快速拒绝换回无界等待。Java 入口按 `submissionKey` 与
       会话名（= 发给后端的 `testName`，同一 label 函数生成）双维度判定，兼容无提交键的旧记录。
-    - `rerun`（setIntent replay）先停旧 live 会话再重新提交（立即重跑，不必等自然结束）；
-      Java replay 经 `startJavaDebug` 同样排队等待。旧同名终态记录在新会话注册时剪除
-      （见第 8 条），异名终态记录保留。
+    - `rerun` 先停旧 live 会话，再经 `debug_retry(requestId)` 由后端按 request 快照重建
+      build/artifact/session（立即重跑，不必等自然结束）；前端不再持有重放闭包或 recipe。
+      Java（JDTLS）同样走 `debug_retry`，warming/unavailable 的交互式修复入口仍在 Java 语言链上。
+      旧同名终态记录在新会话注册时剪除（见第 8 条），异名终态记录保留。
     - 会话建立前到达的终态事件（`session_status` terminated / `debug_event` terminated）记入
       `earlyTerminalSessionIds` 墓碑；`registerSession` 消费墓碑落成 `terminated`，避免快速退出
       的测试进程 UI 永远 Running（事件早于 invoke 响应到达时不再被丢弃）。

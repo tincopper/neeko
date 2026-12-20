@@ -1,7 +1,7 @@
 //! 项目上下文：把 `AppStateWrapper` 的项目事实翻译成 DAP 需要的环境输入。
 //!
 //! 职责边界（单一职责）：本模块只回答"这个项目在 DAP 眼里是什么"——
-//! 项目根路径、执行环境上的适配器可用性、用户级适配器二进制覆盖。
+//! 项目根路径、执行单元解析、用户级适配器二进制覆盖。
 //! 不持有会话、不读写断点、不做 launch.json IO（那些在 `manager` / `launch_config`）。
 //!
 //! 这些函数此前是 `DapManager` 上**不使用 `self`** 的关联函数：命名空间吸附在
@@ -9,7 +9,6 @@
 
 use std::path::PathBuf;
 
-use super::adapter;
 use crate::common::executor::factory::ExecTarget;
 use crate::dap::types::AdapterKind;
 use crate::AppError;
@@ -94,26 +93,6 @@ pub fn project_path(state: &AppStateWrapper, project_id: &str) -> Result<PathBuf
     Ok(project.path.clone())
 }
 
-/// 项目的执行环境（Local / WSL / Remote）。
-///
-/// 环境解析是编排层职责；仅模块内 `check_adapter` 消费，不对外暴露。
-fn exec_target(state: &AppStateWrapper, project_id: &str) -> Result<ExecTarget, AppError> {
-    Ok(state.project_environment(project_id)?.to_exec_target())
-}
-
-/// 适配器在**项目环境**（Local / WSL / SSH）内是否可用。
-///
-/// 未知 adapter 类型 → `false`（`adapter_available` 的既有语义），未知项目 → `NotFound`
-/// 原样上抛（不静默降级为"不可用"）。
-pub async fn check_adapter(
-    state: &AppStateWrapper,
-    project_id: &str,
-    adapter_type: &str,
-) -> Result<bool, AppError> {
-    let target = exec_target(state, project_id)?;
-    Ok(adapter::adapter_available(adapter_type, &target).await)
-}
-
 /// 读取 config `dap.adapterBinaries.<kind>`（对齐 Zed `dap.$ADAPTER.binary`）：
 /// 用户显式指定的 adapter 二进制（如自定义 codelldb / lldb-dap / dlv），
 /// 存在则覆盖默认探测。配置缺省 / 空串 / 读取失败 → `None`（走默认探测）。
@@ -171,32 +150,7 @@ mod tests {
     use super::*;
     use crate::dap::testing::{isolated_state, plain_project_state};
 
-    /// 环境解析在编排层：未知项目 → `project_environment` 的 `NotFound` 原样上抛，
-    /// 不静默降级为「不可用」。
-    #[tokio::test]
-    async fn check_adapter_propagates_unknown_project_as_not_found() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let state = isolated_state(&tmp);
-
-        assert!(matches!(
-            check_adapter(&state, "no-such-project", "go").await,
-            Err(AppError::NotFound(_))
-        ));
-    }
-
-    /// 已注册项目 + 未知 adapter 类型 → 走完 `project_environment` → `to_exec_target` →
-    /// `adapter_available` 全链路，确定性得 `false`（未知 kind 不触碰文件系统/环境，
-    /// 因此不受本机是否装了 dlv / lldb 影响）。
-    #[tokio::test]
-    async fn check_adapter_resolves_project_env_then_reports_unavailable() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let (state, project_id) = plain_project_state(&tmp);
-
-        let result = check_adapter(&state, &project_id, "no-such-adapter").await;
-        assert!(matches!(result, Ok(false)), "got {result:?}");
-    }
-
-    /// 未知项目取项目根 → `NotFound`（与 `check_adapter` 同一错误口径）。
+    /// 未知项目取项目根 → `NotFound`。
     #[test]
     fn project_path_maps_unknown_project_to_not_found() {
         let tmp = tempfile::tempdir().expect("tempdir");

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::dap::adapter::DebugStartOutcome;
+
 use super::types::DebugAttempt;
 
 /// Event emitted when the operation facade changes an attempt snapshot.
@@ -29,4 +31,13 @@ pub struct AcceptedAttempt {
     pub request_id: String,
     pub project_id: String,
     pub seq: u32,
+}
+
+/// Java JDTLS start response: the existing three-state outcome plus the
+/// attempt snapshot that makes the operation observable.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaDebugStartResponse {
+    pub outcome: DebugStartOutcome,
+    pub attempt: DebugAttempt,
 }

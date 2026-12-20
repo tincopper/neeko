@@ -113,6 +113,7 @@ mod tests {
                 target_kind: TargetKind::Test,
                 source_file: "src/lib.rs".into(),
                 selector: "case".into(),
+                variant: None,
                 enrichment: Value::Null,
             },
             origin_source: "src/lib.rs".into(),
@@ -122,7 +123,7 @@ mod tests {
     }
 
     fn attempt() -> DebugAttempt {
-        DebugAttempt::new("attempt-1", &request(), 1, AttemptCause::Initial)
+        DebugAttempt::new("attempt-1", &request(), 1, 1, AttemptCause::Initial)
     }
 
     #[test]

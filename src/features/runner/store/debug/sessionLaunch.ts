@@ -1,21 +1,13 @@
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import { dapCheckAdapter } from '../../api/debugApi';
-import type { DebugRunRecipe } from '../../debug/contracts';
 import { ensureStopSourceTab } from '../../navigate';
-import type { DapSessionInfo, LaunchConfig, StackFrameDto } from '../../types';
-import { languageHooks } from '../languageHooks';
+import type { DapSessionInfo, StackFrameDto } from '../../types';
 
 import { createSessionRecord } from './sessionRecord';
 import { selectedSessionIdForProject } from './sessionSelectors';
-import {
-  isTerminalSessionStatus,
-  notifyError,
-  patchSessionRecord,
-  withSessionRecord,
-} from './shared';
-import type { DebugLaunchIntent, DebugSessionRecord, DebugStore } from './types';
+import { isTerminalSessionStatus, withSessionRecord } from './shared';
+import type { DebugSessionRecord, DebugStore } from './types';
 
 /** 目标 session：显式传入且存在则用它，否则回退到该项目当前选择。 */
 export function targetId(
@@ -31,7 +23,7 @@ export function targetId(
  * **无参**动作（title bar 的 Stop/Continue、面板清错误）的目标解析 —— 唯一实现。
  *
  * 三个动作此前各写一套回退，结果两套是错的：
- * - `stop(sessionId?)` 先由 sessionId 反查 projectId，缺参时 projectId 恒 null ⇒ 恒不动作
+ * - `stop(sessionId?)` 先由 sessionId 反查 projectId ⇒ 缺参时 projectId 恒 null ⇒ 恒不动作
  *   （title bar 的 Stop 点了没反应）；
  * - `control(action, sessionId?)` 取 `selectedSessionIdByProject` 里**任意项目**的第一个值
  *   ⇒ 本项目无选择时会把 continue/pause 发给别的项目的会话；
@@ -79,9 +71,9 @@ function revealFrameOf(record: DebugSessionRecord): StackFrameDto | null {
 }
 
 /**
- * 会话注册 / 选择与启动编排。
+ * 会话注册 / 选择与源码揭示。
  *
- * 从 `sessionSlice` 抽出：这些动作只服务「启动一条新会话」这一件事，且都不持有
+ * 从 `sessionSlice` 抽出：这些动作只服务「会话注册/切换」这一件事，且都不持有
  * slice 自己的 state —— 让 session 生命周期 slice 专注 stop/control/rerun 与终态。
  */
 export function createSessionLaunch(
@@ -165,12 +157,6 @@ export function createSessionLaunch(
    * 只切 store 投影会让编辑器停在旧 session 的文件上（用户看到「session 变了、代码没变」）。
    * 这里复用停点链的 tab 生命周期（`ensureStopSourceTab`），落地许可 = 选择仍是该 session；
    * 光标与黄线仍由 `useStopLocation` / `useDebugStopReveal` 派生，本函数不写跳转目标。
-   *
-   * 目标文件两级：
-   * 1. **有帧**（已停在断点）→ 当前帧的源码 —— 用户要看的就是停住的那一行；
-   * 2. **无帧**（main 会话 `stopOnEntry: false`，运行中永远没有帧）→ 会话的
-   *    `originSource`（发起调试的那个文件）。缺这一级时切到 main 会话「什么都不发生」，
-   *    正是「main 的 debug 会话切换不了代码文件」的成因。
    */
   const revealSessionSource = (sessionId: string) => {
     const record = get().sessionsById[sessionId];
@@ -202,67 +188,5 @@ export function createSessionLaunch(
     revealSessionSource(sessionId);
   };
 
-  /** Adapter 门控 + 会话建立 + 面板/console 接线；失败时落项目诊断并 rethrow。 */
-  const launchSession = async (
-    projectId: ProjectId,
-    config: LaunchConfig,
-    starter: () => Promise<DapSessionInfo>,
-    originSource?: string | null,
-    submissionKey?: string | null,
-    operation?: { requestId: string; attemptId: string } | null,
-  ): Promise<DapSessionInfo> => {
-    const languageHook = languageHooks()?.adapterHookFor(config.type) ?? null;
-    const skipAdapterGate =
-      (await languageHook?.debugHooks?.skipAdapterGate?.(config.type)) ?? false;
-    const available = skipAdapterGate || (await dapCheckAdapter(projectId, config.type));
-    if (!available) {
-      const hint =
-        languageHook?.debugHooks?.adapterHint() ??
-        'Install a supported debug adapter and ensure it is on PATH';
-      const message = `Debug adapter for type "${config.type}" not found. ${hint}`;
-      get().pushLaunchConsole(projectId, 'err', message);
-      set({ projectErrors: { ...get().projectErrors, [projectId]: message } });
-      get().beginFlow(projectId, 'console');
-      notifyError(message);
-      throw new Error(message);
-    }
-    if (config.preLaunchTask?.trim())
-      get().pushLaunchConsole(projectId, 'sys', `preLaunchTask: ${config.preLaunchTask}`);
-    get().pushLaunchConsole(projectId, 'sys', `Starting: ${config.name}…`);
-    const info = await starter();
-    registerSession(info, true, originSource, 'beginFlow', submissionKey, operation);
-    get().completeLaunch(projectId, info.sessionId);
-    get().pushSessionConsole(info.sessionId, 'sys', `Started: ${info.configName} (${info.status})`);
-    if (info.status === 'stopped' || info.status === 'starting')
-      void get().refreshStackAndVars(info.sessionId);
-    return info;
-  };
-
-  /** 成功启动后记录 Rerun 意图（唯一写入点）：快照 config 避引用漂移。 */
-  const setIntent = (sessionId: string, config: LaunchConfig) => {
-    const record = get().sessionsById[sessionId];
-    if (!record) return;
-    const operationAttemptId = record.requestId
-      ? (get().pendingAttemptByRequest[record.requestId] ?? null)
-      : null;
-    const recipe: DebugRunRecipe = {
-      kind: 'config',
-      projectId: record.info.projectId,
-      config: { ...config },
-      originSource: record.originSource,
-    };
-    const intent: DebugLaunchIntent = {
-      projectId: record.info.projectId,
-      label: config.name,
-      recipe,
-    };
-    set(
-      patchSessionRecord(get(), sessionId, {
-        lastLaunch: intent,
-        ...(record.requestId && operationAttemptId ? { attemptId: operationAttemptId } : {}),
-      }),
-    );
-  };
-
-  return { registerSession, selectSession, launchSession, setIntent };
+  return { registerSession, selectSession };
 }

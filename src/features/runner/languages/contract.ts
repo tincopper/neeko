@@ -210,13 +210,10 @@ export interface UiHooks {
 /**
  * 会话生命周期中语言专属的判定（把 Java/Go 特例从通用 store 清出去）。
  *
- * `adapterHint` 是**必须**的：每种语言的 adapter 安装方式都不同，通用层给不出正确指引。
+ * adapter 可用性由后端 `launch_session` 在真实执行环境里判定（失败即 attempt 终态），
+ * 前端不再持有第二份「安装指引 / 跳过门控」知识。
  */
 export interface DebugHooks {
-  /** adapter 不可用时的安装指引（面向用户）。 */
-  adapterHint(): string;
-  /** 是否跳过 adapter 存在性门控（Java：调试由 JDTLS 提供，无独立适配器进程）。 */
-  skipAdapterGate?(configType: string): Promise<boolean>;
   /**
    * 会话输出逐行不变式检查（Java：Console Launcher 汇总「0 用例」→ 必须终止会话，
    * 否则留下「running 但断点永不命中」的静默会话）。返回非空即由通用层终止会话。

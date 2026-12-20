@@ -1,13 +1,15 @@
-use super::super::types::{DebugArtifact, DebugRequest};
+use super::super::types::{DebugArtifact, NativeDebugRequest};
 use crate::dap::project_context::ExecWorkspace;
-use crate::dap::types::DebugBuildOutput;
+use crate::dap::types::{DebugBuildOutput, LaunchConfig};
 use crate::AppError;
 
 /// One native build plan produced by a language provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSpec {
-    /// Shell command to execute via `dap::build::build_test_binary`.
-    pub command: String,
+    /// Executable resolved by the target environment executor.
+    pub program: String,
+    /// Argument vector. Values are never shell-quoted or concatenated.
+    pub args: Vec<String>,
     /// Build working directory (must stay inside the execution unit root).
     pub cwd: String,
     /// Explicit artifact path when the build fixes it (Go `-o`); otherwise `None`.
@@ -29,15 +31,23 @@ pub trait DebugBuildProvider: Send + Sync {
     async fn plan_build(
         &self,
         exec: &ExecWorkspace,
-        request: &DebugRequest,
+        request: &NativeDebugRequest,
     ) -> Result<BuildSpec, AppError>;
 
     /// Resolve the artifact from finished build output.
     async fn resolve_artifact(
         &self,
         exec: &ExecWorkspace,
-        request: &DebugRequest,
+        request: &NativeDebugRequest,
         build: &DebugBuildOutput,
         spec: &BuildSpec,
     ) -> Result<ArtifactResolution, AppError>;
+
+    /// Build the adapter launch configuration from this attempt's artifact.
+    fn launch_config(
+        &self,
+        request: &NativeDebugRequest,
+        artifact: &DebugArtifact,
+        workspace_root: &str,
+    ) -> LaunchConfig;
 }

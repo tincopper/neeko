@@ -15,6 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
+use super::attempts::DebugAttemptEvent;
 use super::backends::BackendRegistry;
 use super::breakpoints::BreakpointStore;
 use super::context::DapContext;
@@ -107,6 +108,7 @@ impl DapFixture {
 pub struct RecordingSink {
     debug_events: Mutex<Vec<DapEventPayload>>,
     statuses: Mutex<Vec<DapSessionInfo>>,
+    attempt_events: Mutex<Vec<DebugAttemptEvent>>,
 }
 
 impl RecordingSink {
@@ -162,6 +164,15 @@ impl RecordingSink {
     pub fn has_kind(&self, kind: &str) -> bool {
         self.kinds().iter().any(|k| k == kind)
     }
+
+    /// 已记录的 operation attempt 快照事件。
+    #[must_use]
+    pub fn attempt_events(&self) -> Vec<DebugAttemptEvent> {
+        self.attempt_events
+            .lock()
+            .expect("infallible: recording sink")
+            .clone()
+    }
 }
 
 impl DapEventSink for RecordingSink {
@@ -177,6 +188,13 @@ impl DapEventSink for RecordingSink {
             .lock()
             .expect("infallible: recording sink")
             .push(info);
+    }
+
+    fn attempt_event(&self, event: DebugAttemptEvent) {
+        self.attempt_events
+            .lock()
+            .expect("infallible: recording sink")
+            .push(event);
     }
 }
 

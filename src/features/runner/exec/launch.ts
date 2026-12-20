@@ -4,7 +4,7 @@
  * - Run：语言模块算完**计划**（探测 / 预检 / 环境 / 命令 → `RunPlan`）→
  *   `taskStore.runTask` 进 Task Console；onExit 后按结果通道解析回填 gutter。
  * - Debug：能力声明放行（`capabilities.debug`）→ 语言模块的 `planDebug`
- *   （native：无头构建 → 产物解析 → lldb/dlv；attach：Java jdwp）。
+ *   （native：提交 debug_start operation；Java：JDTLS 三态入口）。
  *
  * 本模块**不含任何语言的**前置与命令细节，也不持有语言专属的中间产物（旧 `RunPreparation` /
  * `RunContext` 已随方案 B 消失）：语言差异全在 `languages/<lang>/`。
@@ -14,11 +14,7 @@
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useTaskStore } from '@/shared/store/taskStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
-import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import type { DebugRunRecipe } from '../debug/contracts';
-import { targetOfRef } from '../debug/mapping';
-import { registerNativeRecipeReplayer } from '../debug/replay';
 import { capabilitiesFor, runnerFor } from '../languages';
 import type { LanguageOverlay } from '../languages/contract';
 import { langIo } from '../languages/io';
@@ -30,28 +26,6 @@ import type { MainEntry, TestCaseInfo } from '../syntax/contract';
 import { MAX_CAPTURED_OUTPUT_CHARS, runCwdOf, type TestActionContext } from './context';
 import { failDebugSession } from './debugConsole';
 import { finalizeRunResults } from './results';
-
-// Native recipe replay re-enters this module's debug chain (rebuilt artifact).
-// Registered here because `languages/` transitively imports this module.
-registerNativeRecipeReplayer('rust', replayNativeRecipe);
-registerNativeRecipeReplayer('go', replayNativeRecipe);
-
-function replayNativeRecipe(recipe: Extract<DebugRunRecipe, { kind: 'native' }>): Promise<void> {
-  const target = targetOfRef(recipe.request.target);
-  const runner = runnerFor(targetLang(target));
-  if (!runner.planDebug) return Promise.resolve();
-  return runner.planDebug({
-    ctx: {
-      projectId: recipe.request.projectId,
-      filePath: recipe.request.filePath,
-      projectPath: recipe.request.projectPath,
-      workspace: WorkspaceSession.of(recipe.request.projectId, recipe.request.worktreePath),
-    },
-    target,
-    io: langIo,
-    submissionKey: recipe.request.submissionKey,
-  });
-}
 
 /**
  * 直跑用例命令，输出进 Task Console；结果流回填 gutter 状态。
@@ -226,8 +200,6 @@ export function debugTarget(
         return;
       }
       if (isProjectLaunchBusy(useDebugStore.getState(), ctx.projectId)) return;
-      // The compatibility executor remains the active native path until the
-      // operation backend is switched behind the same contract tests.
       store.beginFlow(ctx.projectId, 'console');
       await planDebug({ ctx, target, io: langIo, submissionKey });
     } finally {

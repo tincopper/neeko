@@ -5,8 +5,10 @@
 
 mod go;
 mod provider;
+mod registry;
 mod rust;
 
 pub(crate) use go::GoBuildProvider;
-pub(crate) use provider::{ArtifactResolution, DebugBuildProvider};
+pub(crate) use provider::ArtifactResolution;
+pub(crate) use registry::BuildProviderRegistry;
 pub(crate) use rust::RustBuildProvider;

@@ -8,13 +8,12 @@
  *   优先于启发式（`overlay` 即该载荷，由本模块解释）；
  * - **native Debug**：无头构建 → compiler-artifact 解析 → lldb。
  */
-import { runNativeDebug } from '../../exec/nativeDebug';
 import { buildTestConfigId } from '../../exec/shell';
 import type { LanguageModule } from '../contract';
 import { defaultLabels } from '../labels';
 
 import { buildRustMainRunCommand, buildRustRunCommand } from './commands';
-import { RUST_DEBUG_HOOKS } from './debug';
+import { runRustDebug } from './debug';
 import { discoverRustMains, discoverRustTests } from './discover';
 import { resolveCargoManifestDir, resolveCargoManifestDirForFile } from './manifest';
 import { pathSegment, rustMainSessionLabel, rustTestSessionLabel } from './names';
@@ -79,10 +78,5 @@ export const RUST: LanguageModule = {
     };
   },
 
-  planDebug: (input) =>
-    runNativeDebug(RUST_DEBUG_HOOKS, input.target, input.ctx, input.submissionKey),
-  // Rust 走 lldb 系适配器（`lldb` / `codelldb`）：安装指引由本模块给出。
-  debugHooks: {
-    adapterHint: () => 'Install lldb-dap (LLVM) or codelldb and ensure it is on PATH',
-  },
+  planDebug: (input) => runRustDebug(input.target, input.ctx, input.submissionKey),
 };

@@ -25,6 +25,11 @@
 
 ## Implementation notes
 
-- `debug_start`/`debug_retry` now return `AcceptedAttempt` after admission and drive the operation in a detached Tauri task using the existing app state handle.
-- Attempt transitions emit `dap-attempt` snapshots for intermediate, success, and failure states.
-- Java remains on the existing JDTLS path; native operation provider explicitly rejects Java targets until a dedicated provider is added.
+- `debug_start` / `debug_retry` return `AcceptedAttempt` after admission. `DebugOperationService` owns attempt state, runtime cancellation, provider composition and background driving; `DapManager` retains session/breakpoint ownership and forwards compatibility calls.
+- Attempt transitions emit `dap-attempt` snapshots for intermediate and terminal states. Retry broadcasts the superseded attempt's `Cancelled` snapshot before the new retry acknowledgement.
+- `DebugRequest` remains the wire tagged union. The dispatcher narrows it to `NativeDebugRequest`, `JavaDebugRequest`, or `ConfigDebugRequest`; native providers only consume the native request type.
+- Native, config and Java drivers live in separate modules and share transition/event/failure helpers. Java's dedicated command continues to return `JavaDebugStartResponse { outcome, attempt }`.
+- Frontend attempt projection is split into reducer, session binding and UI effects. Live events, hydration and Java responses enter through the same revision-aware projection.
+- Legacy direct launch APIs were removed. The command-driven script build remains active for language preflight flows; background native operations use provider-generated argv builds.
+- Multi-window: `TauriEventSink` broadcasts one event stream; late windows converge from `debug_list_attempts` / `dap_list_sessions` snapshots.
+- Verification: the original implementation passed its previous checks. The current structural follow-up is pending the unified verification run.

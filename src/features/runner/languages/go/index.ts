@@ -5,14 +5,13 @@
  * 测试文件必须 `_test.go`（main 仍可 `match`）。包目录需向上探测 `go.mod`（嵌套 module 取
  * 相对 module 根的包目录）。
  */
-import { runNativeDebug } from '../../exec/nativeDebug';
 import { buildTestConfigId } from '../../exec/shell';
 import type { RunTarget } from '../../runTarget';
 import type { MenuAction, LanguageModule } from '../contract';
 import { testDebugLabel, testRunLabel } from '../labels';
 
 import { buildGoMainRunCommand, buildGoRunCommand } from './commands';
-import { GO_DEBUG_HOOKS } from './debug';
+import { runGoDebug } from './debug';
 import { discoverGoMains, discoverGoTests } from './discover';
 import { goLabels } from './labels';
 import { goMainSessionLabel, goSessionScope, goTestSessionLabel } from './names';
@@ -56,11 +55,7 @@ export const GO: LanguageModule = {
     };
   },
 
-  planDebug: (input) =>
-    runNativeDebug(GO_DEBUG_HOOKS, input.target, input.ctx, input.submissionKey),
-  debugHooks: {
-    adapterHint: () => 'Install Delve: go install github.com/go-delve/delve/cmd/dlv@latest',
-  },
+  planDebug: (input) => runGoDebug(input.target, input.ctx, input.submissionKey),
 };
 
 /**

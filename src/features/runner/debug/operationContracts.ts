@@ -5,6 +5,10 @@
  * These mirror `src-tauri/src/dap/attempts` serde shapes exactly (camelCase
  * fields, internally tagged `kind` unions).
  */
+import type { ProjectId } from '@/shared/utils/workspaceRef';
+
+import type { JavaDebugStartResult, LaunchConfig } from '../types';
+
 import type { DebugRunLanguage } from './contracts';
 
 export type DebugTargetKind = 'test' | 'main';
@@ -12,21 +16,27 @@ export type DebugTargetKind = 'test' | 'main';
 export type DebugTargetRequest =
   | {
       kind: 'native';
-      language: Exclude<DebugRunLanguage, 'ts'>;
+      language: Exclude<DebugRunLanguage, 'ts' | 'java'>;
       targetKind: DebugTargetKind;
       sourceFile: string;
       selector: string;
+      variant?: string | null;
       enrichment?: unknown;
     }
   | {
       kind: 'java';
-      targetKind: DebugTargetKind;
-      sourceFile: string;
       probeClass: string;
+      cwd: string;
+      testName: string;
       mainClass: string;
-      selectors?: string[];
+      args?: string[];
       launcherJar?: string | null;
       projectName?: string | null;
+    }
+  | {
+      kind: 'config';
+      config: LaunchConfig;
+      currentFile?: string | null;
     };
 
 /** Matches Rust `dap::attempts::DebugRequest` (no resolved `program`). */
@@ -39,7 +49,7 @@ export interface AcceptedAttempt {
 
 export interface DebugRequest {
   requestId: string;
-  projectId: string;
+  projectId: ProjectId;
   worktreePath: string | null;
   target: DebugTargetRequest;
   originSource: string;
@@ -69,8 +79,13 @@ export interface DebugArtifactDto {
 export interface DebugAttemptDto {
   attemptId: string;
   requestId: string;
-  projectId: string;
+  projectId: ProjectId;
   seq: number;
+  revision: number;
+  operationKind?: 'native-test' | 'native-main' | 'config' | 'jdtls' | null;
+  label?: string | null;
+  originSource?: string | null;
+  submissionKey?: string | null;
   cause: 'initial' | 'retry' | 'reattach';
   state: DebugAttemptState;
   artifact: DebugArtifactDto | null;
@@ -91,5 +106,11 @@ export type DebugAttemptEventKind = (typeof DEBUG_ATTEMPT_EVENT_KINDS)[number];
 
 export interface DebugAttemptEvent {
   kind: DebugAttemptEventKind;
+  attempt: DebugAttemptDto;
+}
+
+/** Mirrors Rust `JavaDebugStartResponse`: JDTLS three-state outcome + attempt snapshot. */
+export interface JavaDebugStartResponse {
+  outcome: JavaDebugStartResult;
   attempt: DebugAttemptDto;
 }

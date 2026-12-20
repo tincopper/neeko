@@ -12,6 +12,8 @@ pub enum AttemptRegistryError {
     DuplicateAttempt(String),
     #[error("request `{0}` has no attempt")]
     MissingRequest(String),
+    #[error("request `{0}` already exists with different content")]
+    ConflictingRequest(String),
     #[error("attempt `{0}` not found")]
     MissingAttempt(String),
     #[error(transparent)]
@@ -24,6 +26,7 @@ struct RegistryState {
     requests_by_id: HashMap<String, DebugRequest>,
     attempt_ids_by_project: HashMap<String, Vec<String>>,
     next_seq_by_request: HashMap<String, u32>,
+    next_revision: u64,
 }
 
 /// In-memory ownership of Debug pipeline attempts.
@@ -60,12 +63,24 @@ impl AttemptRegistry {
         if state.attempts_by_id.contains_key(&attempt_id) {
             return Err(AttemptRegistryError::DuplicateAttempt(attempt_id));
         }
-        let seq = state
-            .next_seq_by_request
-            .entry(request.request_id.clone())
-            .or_insert(0);
-        *seq += 1;
-        let attempt = DebugAttempt::new(attempt_id.clone(), request, *seq, cause);
+        if let Some(previous) = state.requests_by_id.get(&request.request_id) {
+            if previous != request {
+                return Err(AttemptRegistryError::ConflictingRequest(
+                    request.request_id.clone(),
+                ));
+            }
+        }
+        let seq = {
+            let next_seq = state
+                .next_seq_by_request
+                .entry(request.request_id.clone())
+                .or_insert(0);
+            *next_seq += 1;
+            *next_seq
+        };
+        state.next_revision += 1;
+        let attempt =
+            DebugAttempt::new(attempt_id.clone(), request, seq, state.next_revision, cause);
         state
             .requests_by_id
             .entry(request.request_id.clone())
@@ -92,7 +107,9 @@ impl AttemptRegistry {
             .attempts_by_id
             .get(attempt_id)
             .ok_or_else(|| AttemptRegistryError::MissingAttempt(attempt_id.to_string()))?;
-        let next = transition(current, event)?;
+        let mut next = transition(current, event)?;
+        state.next_revision += 1;
+        next.revision = state.next_revision;
         state
             .attempts_by_id
             .insert(attempt_id.to_string(), next.clone());
@@ -100,11 +117,14 @@ impl AttemptRegistry {
     }
 
     /// Create a new retry from the immutable request snapshot stored by the registry.
+    ///
+    /// Any non-terminal attempt for the same request is transitioned to Cancelled
+    /// atomically and returned so callers can broadcast the superseded snapshots.
     pub fn retry(
         &self,
         request_id: &str,
         attempt_id: impl Into<String>,
-    ) -> Result<DebugAttempt, AttemptRegistryError> {
+    ) -> Result<(DebugAttempt, Vec<DebugAttempt>), AttemptRegistryError> {
         let mut state = self.lock();
         let request = state
             .requests_by_id
@@ -116,13 +136,17 @@ impl AttemptRegistry {
             .get(&request.project_id)
             .cloned()
             .unwrap_or_default();
+        let mut superseded = Vec::new();
         for id in ids {
             let Some(current) = state.attempts_by_id.get(&id).cloned() else {
                 continue;
             };
             if current.request_id == request.request_id && !current.state.is_terminal() {
-                let next = transition(&current, AttemptTransition::Cancelled)?;
-                state.attempts_by_id.insert(id, next);
+                let mut next = transition(&current, AttemptTransition::Cancelled)?;
+                state.next_revision += 1;
+                next.revision = state.next_revision;
+                state.attempts_by_id.insert(id, next.clone());
+                superseded.push(next);
             }
         }
 
@@ -130,12 +154,23 @@ impl AttemptRegistry {
         if state.attempts_by_id.contains_key(&attempt_id) {
             return Err(AttemptRegistryError::DuplicateAttempt(attempt_id));
         }
-        let seq = state
-            .next_seq_by_request
-            .entry(request.request_id.clone())
-            .or_insert(0);
-        *seq += 1;
-        let attempt = DebugAttempt::new(attempt_id.clone(), &request, *seq, AttemptCause::Retry);
+        state.next_revision += 1;
+        let seq = {
+            let next_seq = state
+                .next_seq_by_request
+                .entry(request.request_id.clone())
+                .or_insert(0);
+            *next_seq += 1;
+            *next_seq
+        };
+        state.next_revision += 1;
+        let attempt = DebugAttempt::new(
+            attempt_id.clone(),
+            &request,
+            seq,
+            state.next_revision,
+            AttemptCause::Retry,
+        );
         state
             .attempts_by_id
             .insert(attempt_id.clone(), attempt.clone());
@@ -144,7 +179,7 @@ impl AttemptRegistry {
             .entry(request.project_id)
             .or_default()
             .push(attempt_id);
-        Ok(attempt)
+        Ok((attempt, superseded))
     }
 
     #[must_use]
@@ -194,6 +229,7 @@ mod tests {
                 target_kind: TargetKind::Test,
                 source_file: "pkg/example_test.go".into(),
                 selector: "TestExample".into(),
+                variant: None,
                 enrichment: Value::Null,
             },
             origin_source: "pkg/example_test.go".into(),
@@ -209,10 +245,15 @@ mod tests {
         let first = registry
             .insert(&request, "a1", AttemptCause::Initial)
             .expect("first");
-        let second = registry.retry("r1", "a2").expect("retry");
+        let (second, superseded) = registry.retry("r1", "a2").expect("retry");
 
         assert_eq!(first.seq, 1);
         assert_eq!(second.seq, 2);
+        assert!(second.revision > first.revision);
+        assert!(superseded[0].revision > first.revision);
+        assert_eq!(superseded.len(), 1);
+        assert_eq!(superseded[0].attempt_id, "a1");
+        assert_eq!(superseded[0].state, AttemptState::Cancelled);
         let history = registry.list_project("p1");
         assert_eq!(history.len(), 2);
         assert_eq!(history.iter().filter(|a| a.request_id == "r1").count(), 2);
@@ -224,6 +265,25 @@ mod tests {
                 .state,
             AttemptState::Cancelled
         );
+    }
+
+    #[test]
+    fn conflicting_request_id_is_rejected_fail_closed() {
+        let registry = AttemptRegistry::new();
+        let first = request("p1", "same");
+        registry
+            .insert(&first, "a1", AttemptCause::Initial)
+            .expect("first");
+        let mut conflicting = first.clone();
+        conflicting.label = "different".into();
+        let error = registry
+            .insert(&conflicting, "a2", AttemptCause::Initial)
+            .expect_err("conflicting request id must be rejected");
+        assert_eq!(
+            error,
+            AttemptRegistryError::ConflictingRequest("same".into())
+        );
+        assert_eq!(registry.list_project("p1").len(), 1);
     }
 
     #[test]

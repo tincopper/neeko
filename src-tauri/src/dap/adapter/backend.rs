@@ -22,7 +22,7 @@ use crate::AppStateWrapper;
 /// 一次调试动作的统一请求面（带 kind 的擦除容器）。
 ///
 /// 目前仅 Java 有编排后端（B'）。Go / Lldb 不经过本类型 —— 它们走
-/// 既有 `DapManager::start_session` 通用 spawn 路径。新增语言的请求在需要编排时加入变体。
+/// `dap::attempts` 的 native provider 流水线。新增语言的请求在需要编排时加入变体。
 ///
 /// `project_id` 随请求携带：编排需要它解析执行环境（`AppStateWrapper::resolve_project`）
 /// 与项目根，与 target 同源于一次编辑器 Debug 动作。

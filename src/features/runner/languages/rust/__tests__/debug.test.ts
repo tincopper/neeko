@@ -1,51 +1,29 @@
 // @vitest-environment node
 /**
- * rust 调试 launch 配置
+ * Rust Debug 会话名（crate 作用域）。
  */
 import { describe, expect, it } from 'vitest';
 
-import { TestCaseInfo } from '../../../syntax/contract';
-import { rustMainDebugLaunchConfig, rustTestDebugLaunchConfig } from '../debug';
+import type { RunTarget } from '../../../runTarget';
+import { rustDebugLabelFor } from '../debug';
 
-const rustCase: TestCaseInfo = { name: 'parse_simple', line: 1, lang: 'rust' };
+const rustCase: RunTarget = {
+  kind: 'test',
+  testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
+};
 
-describe('rustTestDebugLaunchConfig', () => {
-  it('should_build_lldb_config_for_rust_cases', () => {
-    expect(
-      rustTestDebugLaunchConfig(rustCase, '/proj/target/debug/deps/neeko-abc', '/proj'),
-    ).toEqual({
-      name: 'Debug test: parse_simple',
-      type: 'lldb',
-      request: 'launch',
-      program: '/proj/target/debug/deps/neeko-abc',
-      cwd: '/proj',
-      args: ['parse_simple'],
-      stopOnEntry: false,
-    });
+describe('rustDebugLabelFor', () => {
+  it('builds the session label with the crate scope', () => {
+    expect(rustDebugLabelFor(rustCase, 'neeko')).toBe('Debug test: neeko::parse_simple');
   });
-});
 
-describe('rust debug 会话作用域', () => {
-  it('crate 名进会话名：不同 crate 里的同名用例可区分', () => {
-    expect(
-      rustTestDebugLaunchConfig(rustCase, '/proj/target/debug/deps/x', '/proj', 'neeko').name,
-    ).toBe('Debug test: neeko::parse_simple');
-    expect(rustMainDebugLaunchConfig('/proj/target/debug/app', '/proj', 'neeko').name).toBe(
+  it('omits the scope when it is unknown', () => {
+    expect(rustDebugLabelFor(rustCase)).toBe('Debug test: parse_simple');
+  });
+
+  it('uses the main label with the crate scope', () => {
+    expect(rustDebugLabelFor({ kind: 'main', entry: { line: 1, language: 'rust' } }, 'neeko')).toBe(
       'Debug main: neeko',
     );
-  });
-});
-
-describe('rustMainDebugLaunchConfig', () => {
-  it('Rust：type lldb + 无参数', () => {
-    expect(rustMainDebugLaunchConfig('/tmp/proj/target/debug/app', '/tmp/proj')).toEqual({
-      name: 'Debug main',
-      type: 'lldb',
-      request: 'launch',
-      program: '/tmp/proj/target/debug/app',
-      cwd: '/tmp/proj',
-      args: [],
-      stopOnEntry: false,
-    });
   });
 });

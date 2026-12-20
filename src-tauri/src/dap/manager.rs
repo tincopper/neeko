@@ -4,21 +4,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::adapter::LanguageBackend;
-use super::attempts::{
-    AttemptCause, AttemptRegistry, AttemptTransition, DebugAttempt, DebugRequest,
-};
+use super::attempts::{DebugAttempt, DebugRequest};
 use super::backends::BackendRegistry;
 use super::breakpoints::service as breakpoint_service;
 use super::breakpoints::{BreakpointPathMigration, BreakpointStore};
 use super::context::DapContext;
+use super::debug_operation_service::DebugOperationService;
 use super::events::DapEventSink;
-use super::launch;
 use super::session::DapSession;
 use super::sessions::SessionRegistry;
 use super::source_translation;
 use super::types::{
-    AdapterKind, BreakpointLine, BreakpointSpec, DapSessionInfo, LaunchConfig, StackFrameDto,
-    VariableDto,
+    AdapterKind, BreakpointLine, BreakpointSpec, DapSessionInfo, StackFrameDto, VariableDto,
 };
 use crate::common::executor::factory::ExecTarget;
 use crate::AppError;
@@ -32,10 +29,8 @@ pub struct DapManager {
     breakpoints: BreakpointStore,
     /// 语言编排后端注册表（`AdapterKind → backend`；锁与表同住）。
     backends: BackendRegistry,
-    /// Debug operation attempt history; it does not own live DAP sessions.
-    attempts: Arc<AttemptRegistry>,
-    /// Drives native debug attempts through build → artifact → DAP session.
-    orchestrator: Arc<super::attempts::orchestrator::DebugOrchestrator>,
+    /// Debug operations are owned by a dedicated service; live sessions remain here.
+    operation_service: Arc<DebugOperationService>,
 }
 
 impl Default for DapManager {
@@ -52,8 +47,7 @@ impl DapManager {
             sessions: SessionRegistry::new(),
             breakpoints: BreakpointStore::new(),
             backends: BackendRegistry::new(),
-            attempts: Arc::new(AttemptRegistry::new()),
-            orchestrator: Arc::new(super::attempts::orchestrator::DebugOrchestrator::new()),
+            operation_service: Arc::new(DebugOperationService::new()),
         }
     }
 
@@ -82,32 +76,19 @@ impl DapManager {
 
     /// Register the initial operation attempt without starting a build or session.
     pub fn start_attempt(&self, request: &DebugRequest) -> Result<DebugAttempt, AppError> {
-        self.attempts
-            .insert(
-                request,
-                uuid::Uuid::new_v4().to_string(),
-                AttemptCause::Initial,
-            )
-            .map_err(|error| AppError::Dap(error.to_string()))
+        self.operation_service.start_attempt(request)
     }
 
     /// Register a retry while retaining the request's prior attempt history.
     pub fn retry_attempt(
         &self,
         request_id: &str,
-    ) -> Result<(DebugAttempt, DebugRequest), AppError> {
-        let request = self
-            .attempts
-            .request(request_id)
-            .ok_or_else(|| AppError::NotFound(format!("Debug request not found: {request_id}")))?;
-        let attempt = self
-            .attempts
-            .retry(request_id, uuid::Uuid::new_v4().to_string())
-            .map_err(|error| AppError::Dap(error.to_string()))?;
-        Ok((attempt, request))
+        sink: Arc<dyn DapEventSink>,
+    ) -> Result<(DebugAttempt, DebugRequest, Vec<DebugAttempt>), AppError> {
+        self.operation_service.retry_attempt(request_id, sink)
     }
 
-    /// Drive a native debug attempt through build → artifact → DAP session.
+    /// Drive one admitted operation through the dedicated operation service.
     pub async fn drive_attempt(
         &self,
         state: &AppStateWrapper,
@@ -115,28 +96,37 @@ impl DapManager {
         attempt_id: &str,
         request: DebugRequest,
     ) -> Result<DebugAttempt, AppError> {
-        self.orchestrator
-            .drive(
-                &self.context(state),
-                sink,
-                &self.attempts,
-                attempt_id,
-                &request,
-            )
+        self.operation_service
+            .drive_attempt(&self.context(state), sink, attempt_id, request)
             .await
     }
 
-    /// Cancel an attempt through the attempt state machine.
-    pub fn cancel_attempt(&self, attempt_id: &str) -> Result<DebugAttempt, AppError> {
-        self.attempts
-            .transition(attempt_id, AttemptTransition::Cancelled)
-            .map_err(|error| AppError::Dap(error.to_string()))
+    /// Cancel an operation through the dedicated operation service.
+    pub fn cancel_operation(
+        &self,
+        attempt_id: &str,
+        sink: Arc<dyn DapEventSink>,
+    ) -> Result<DebugAttempt, AppError> {
+        self.operation_service.cancel_operation(attempt_id, sink)
     }
 
-    /// List all operation attempts retained for a project.
+    /// Drive Java through the dedicated operation service.
+    pub async fn drive_java_attempt(
+        &self,
+        state: &AppStateWrapper,
+        sink: Arc<dyn DapEventSink>,
+        attempt_id: &str,
+        request: &DebugRequest,
+    ) -> Result<(crate::dap::adapter::DebugStartOutcome, DebugAttempt), AppError> {
+        self.operation_service
+            .drive_java_attempt(&self.context(state), sink, attempt_id, request)
+            .await
+    }
+
+    /// List operation snapshots retained for a project.
     #[must_use]
     pub fn list_attempts(&self, project_id: &str) -> Vec<DebugAttempt> {
-        self.attempts.list_project(project_id)
+        self.operation_service.list_attempts(project_id)
     }
 
     // ── 断点门面（编排在 `breakpoints::service`）─────────────────────────────
@@ -243,56 +233,6 @@ impl DapManager {
     }
 
     // ── 启动门面（编排在 `launch`）───────────────────────────────────────────
-
-    /// Start a new DAP debug session for a project with the given config.
-    pub async fn start_session(
-        &self,
-        state: &AppStateWrapper,
-        sink: Arc<dyn DapEventSink>,
-        project_id: &str,
-        worktree_path: Option<&str>,
-        config_name: Option<String>,
-        current_file: Option<String>,
-    ) -> Result<DapSessionInfo, AppError> {
-        launch::start_session(
-            &self.context(state),
-            sink,
-            project_id,
-            worktree_path,
-            config_name,
-            current_file,
-        )
-        .await
-    }
-
-    /// Start a DAP debug session from a fully-specified config（编辑器内联测试调试）。
-    pub async fn start_session_config(
-        &self,
-        state: &AppStateWrapper,
-        sink: Arc<dyn DapEventSink>,
-        project_id: &str,
-        worktree_path: Option<&str>,
-        raw_config: LaunchConfig,
-    ) -> Result<DapSessionInfo, AppError> {
-        launch::start_session_config(
-            &self.context(state),
-            sink,
-            project_id,
-            worktree_path,
-            raw_config,
-        )
-        .await
-    }
-
-    /// 语言编排调试入口（`plan` 三态 → 会话 / Warming / Unavailable）。
-    pub async fn start_language_debug(
-        &self,
-        state: &AppStateWrapper,
-        sink: Arc<dyn DapEventSink>,
-        request: crate::dap::adapter::DebugRequest,
-    ) -> Result<crate::dap::adapter::DebugStartOutcome, AppError> {
-        launch::start_language_debug(&self.context(state), sink, request).await
-    }
 
     // ── 会话级操作（统一走 require_session；命令层只透传 id）─────────────────
 
@@ -424,25 +364,25 @@ impl DapManager {
 impl DapManager {
     /// 测试专用 seam：走**外部端点**形态起会话（不 spawn 进程，握手对着假适配器完成）。
     ///
-    /// 生产路径的 `SessionRoute` 由 `launch::start_session(_config)` / `start_language_debug`
-    /// 构造；这里让测试也能用同一个内核，避免测试各自复刻编排。
+    /// 生产路径的 `SessionRoute` 由 `launch::launch_session` 构造；这里让测试也能用
+    /// 同一个内核，避免测试各自复刻编排。
     pub(crate) async fn launch_via_endpoint(
         &self,
         state: &AppStateWrapper,
         sink: Arc<dyn DapEventSink>,
         project_id: &str,
-        config: LaunchConfig,
+        config: super::types::LaunchConfig,
         endpoint: &str,
     ) -> Result<DapSessionInfo, AppError> {
         let exec = super::project_context::resolve_exec_workspace(state, project_id, None).await?;
-        launch::launch_session(
+        super::launch::launch_session(
             &self.context(state),
             sink,
             project_id,
             &exec,
             config,
             None,
-            launch::SessionRoute {
+            super::launch::SessionRoute {
                 endpoint: Some(endpoint),
             },
         )
@@ -459,6 +399,7 @@ mod tests {
     };
     // 断点夹具与翻译模块的单测共享（见 `dap::testing` / `dap::source_translation`）。
     use crate::dap::config::load_breakpoints_file;
+    use crate::dap::types::LaunchConfig;
 
     /// 所有会话级操作共用 `require_session` → 缺失 id 必须统一映射为 `NotFound`。
     ///

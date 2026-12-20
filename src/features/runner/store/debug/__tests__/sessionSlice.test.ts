@@ -5,21 +5,22 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 
 import type * as DebugApi from '../../../api/debugApi';
+import type { DebugRequest } from '../../../debug/operationContracts';
 import type { DapSessionInfo, LaunchConfig } from '../../../types';
 import { useDebugStore } from '../../debugStore';
 
-const dapCheckAdapter = vi.hoisted(() => vi.fn());
-const dapStartSession = vi.hoisted(() => vi.fn());
-const dapStartSessionConfig = vi.hoisted(() => vi.fn());
+const debugStart = vi.hoisted(() => vi.fn());
+const debugRetry = vi.hoisted(() => vi.fn());
+const debugListAttempts = vi.hoisted(() => vi.fn());
 const dapStopSession = vi.hoisted(() => vi.fn());
 const dapControl = vi.hoisted(() => vi.fn());
 const dapStackTrace = vi.hoisted(() => vi.fn());
 
 vi.mock('../../../api/debugApi', async (importOriginal) => ({
   ...(await importOriginal<typeof DebugApi>()),
-  dapCheckAdapter,
-  dapStartSession,
-  dapStartSessionConfig,
+  debugStart,
+  debugRetry,
+  debugListAttempts,
   dapStopSession,
   dapControl,
   dapStackTrace,
@@ -41,12 +42,33 @@ const CFG: LaunchConfig = {
   stopOnEntry: false,
 };
 
+let attemptSeq = 0;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  attemptSeq = 0;
   useWorkspaceStore.setState({ byProject: {} });
-  dapCheckAdapter.mockResolvedValue(true);
-  dapStartSession.mockResolvedValue(sessionFor('s1'));
-  dapStartSessionConfig.mockResolvedValue(sessionFor('s2'));
+  debugStart.mockImplementation(async (request: DebugRequest) => {
+    attemptSeq += 1;
+    return {
+      attemptId: `a${attemptSeq}`,
+      requestId: request.requestId,
+      projectId: request.projectId,
+      seq: attemptSeq,
+      revision: attemptSeq,
+    };
+  });
+  debugRetry.mockImplementation(async (requestId: string) => {
+    attemptSeq += 1;
+    return {
+      attemptId: `a${attemptSeq}`,
+      requestId,
+      projectId: 'p1',
+      seq: attemptSeq,
+      revision: attemptSeq,
+    };
+  });
+  debugListAttempts.mockResolvedValue([]);
   dapStopSession.mockResolvedValue(undefined);
   dapControl.mockResolvedValue(undefined);
   dapStackTrace.mockResolvedValue([]);
@@ -55,6 +77,9 @@ beforeEach(() => {
     selectedSessionIdByProject: {},
     launchingProjects: {},
     buildProgressByProject: {},
+    attemptsById: {},
+    pendingAttemptByRequest: {},
+    pendingOperationsByRequest: {},
     configs: [CFG],
     selectedConfigName: 'cfg',
     projectDiagnostics: {},
@@ -67,39 +92,69 @@ beforeEach(() => {
 const state = () => useDebugStore.getState();
 const sessionRecord = (id = 's1') => state().sessionsById[id];
 
-describe('sessionSlice.lastLaunch', () => {
-  it('records a launch intent on the new session', async () => {
+function lastRequest(): DebugRequest {
+  return debugStart.mock.calls.at(-1)?.[0] as DebugRequest;
+}
+
+function simulateRunning(request: DebugRequest, sessionId = 's1'): void {
+  const attemptId = state().pendingOperationsByRequest[request.requestId]?.attemptId ?? 'a1';
+  state().applyAttemptEvent({
+    attemptId,
+    requestId: request.requestId,
+    projectId: request.projectId,
+    seq: 1,
+    revision: 1,
+    cause: 'initial',
+    state: 'running',
+    artifact: null,
+    sessionId,
+    error: null,
+  });
+}
+
+describe('sessionSlice config operation launch', () => {
+  it('submits a config request and records the launch intent on the session', async () => {
     await state().start('p1');
-    expect(sessionRecord().lastLaunch?.projectId).toBe('p1');
-    expect(sessionRecord().lastLaunch?.label).toBe('cfg');
-    expect(sessionRecord().lastLaunch?.recipe.kind).toBe('config');
+    const request = lastRequest();
+    expect(request.target).toMatchObject({ kind: 'config', config: CFG });
+    expect(request.label).toBe('cfg');
+
+    simulateRunning(request);
+    expect(sessionRecord().lastLaunch).toEqual({ projectId: 'p1', label: 'cfg', kind: 'config' });
+    expect(sessionRecord().requestId).toBe(request.requestId);
+    expect(sessionRecord().attemptId).toBe('a1');
+
     await state().rerun('p1', 's1');
-    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
+    expect(debugRetry).toHaveBeenCalledWith(request.requestId);
   });
 
   it('does not overwrite the previous session intent when a new launch fails', async () => {
     await state().start('p1');
+    simulateRunning(lastRequest());
     const previous = sessionRecord().lastLaunch;
     await state().stop('s1');
-    dapStartSession.mockRejectedValueOnce(new Error('boom'));
+    debugStart.mockRejectedValueOnce(new Error('boom'));
     await expect(state().start('p1')).rejects.toThrow();
     expect(sessionRecord().lastLaunch).toBe(previous);
   });
 
-  it('stores a data recipe and replays it through the recipe dispatcher', async () => {
-    dapStartSessionConfig.mockResolvedValueOnce(sessionFor('s1'));
-    await state().startWithConfig('p1', CFG);
-    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
+  it('retries startWithConfig launches through debug_retry', async () => {
+    const accepted = await state().startWithConfig('p1', CFG);
+    expect(accepted?.attemptId).toBe('a1');
+    const request = lastRequest();
+    simulateRunning(request);
 
     await state().rerun('p1', 's1');
 
-    expect(sessionRecord().lastLaunch?.recipe.kind).toBe('config');
-    expect(dapStartSessionConfig).toHaveBeenCalledTimes(2);
+    expect(sessionRecord().lastLaunch).toEqual({ projectId: 'p1', label: 'cfg', kind: 'config' });
+    expect(debugRetry).toHaveBeenCalledWith(request.requestId);
   });
 
   it('keeps each session launch intent when another session is stopped', async () => {
     await state().start('p1');
+    simulateRunning(lastRequest(), 's1');
     await state().startWithConfig('p1', { ...CFG, name: 'cfg2' });
+    simulateRunning(lastRequest(), 's2');
     const s1Intent = sessionRecord('s1').lastLaunch;
     const s2Intent = sessionRecord('s2').lastLaunch;
 
@@ -113,44 +168,34 @@ describe('sessionSlice.lastLaunch', () => {
 describe('sessionSlice multi-session launch and rerun', () => {
   it('keeps multiple sessions live and selects the newest launch', async () => {
     await state().start('p1');
+    simulateRunning(lastRequest(), 's1');
     await state().startWithConfig('p1', { ...CFG, name: 'cfg2' });
+    simulateRunning(lastRequest(), 's2');
 
     expect(Object.keys(state().sessionsById)).toEqual(['s1', 's2']);
     expect(state().sessionsById.s1.info.status).toBe('running');
     expect(state().selectedSessionIdByProject.p1).toBe('s2');
   });
 
-  it('reruns only the explicitly targeted session recipe', async () => {
+  it('reruns only the explicitly targeted session', async () => {
     await state().start('p1');
-    state().setLastLaunch(
-      {
-        projectId: 'p1',
-        label: 'target',
-        recipe: {
-          kind: 'config',
-          projectId: 'p1',
-          config: CFG,
-          originSource: null,
-        },
-      },
-      's1',
-    );
+    simulateRunning(lastRequest(), 's1');
+    state().setLastLaunch({ projectId: 'p1', label: 'target', kind: 'config' }, 's1');
 
     await state().rerun('p1', 's1');
-    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
+    expect(debugRetry).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing when no session has a rerun intent', async () => {
     await state().rerun('p1');
-    expect(dapStartSessionConfig).not.toHaveBeenCalled();
+    expect(debugRetry).not.toHaveBeenCalled();
   });
 
   it('does not launch twice while the project launch guard is active', async () => {
     state().setLaunchingFor('p1', true);
     await state().start('p1');
     await state().startWithConfig('p1', CFG);
-    expect(dapStartSession).not.toHaveBeenCalled();
-    expect(dapStartSessionConfig).not.toHaveBeenCalled();
+    expect(debugStart).not.toHaveBeenCalled();
   });
 
   it('captures the execution root before async config loading', async () => {
@@ -164,7 +209,7 @@ describe('sessionSlice multi-session launch and rerun', () => {
       }) as never,
     });
     await state().start('p1');
-    expect(dapStartSession).toHaveBeenCalledWith('p1', null, 'cfg', undefined);
+    expect(lastRequest().worktreePath).toBeNull();
   });
 
   it('stops the requested session without affecting its sibling', async () => {
@@ -191,10 +236,6 @@ describe('sessionSlice multi-session launch and rerun', () => {
 /**
  * 无参动作的目标解析（title bar 的 Stop/Continue、面板清错误）—— 唯一实现
  * `activeTargetId`：缺参时目标 = **当前激活项目**的选中 session。
- *
- * 三个动作此前各写一套回退，其中两套是错的：
- * - `stop()` 先由 sessionId 反查 projectId ⇒ 缺参时恒不动作（Stop 点了没反应）；
- * - `control()` 取 `selectedSessionIdByProject` 里任意项目的第一个值 ⇒ 跨项目泄漏。
  */
 describe('无参动作的目标解析（activeTargetId）', () => {
   beforeEach(() => {
@@ -216,7 +257,6 @@ describe('无参动作的目标解析（activeTargetId）', () => {
   });
 
   it('当前项目没有选择时，control() 不得发往其他项目的会话', async () => {
-    // 只有 p2 的会话（p2 有历史选择，但当前激活的是 p1）。
     state().registerSession(sessionFor('s2', 'p2'));
     await state().control('continue');
     expect(dapControl).not.toHaveBeenCalled();

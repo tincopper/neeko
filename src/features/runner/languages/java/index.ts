@@ -116,14 +116,9 @@ export const JAVA: LanguageModule = {
   planDebug: (input) => debugJava(input.target, input.ctx, input.submissionKey),
   /**
    * 会话生命周期的 Java 专属判定（原先散落在通用 store 里）：
-   * - adapter 指引与门控：Java 调试由 JDTLS 提供，没有独立适配器进程 —— 恒跳过门控；
-   * - 「0 用例」不变式：Console Launcher 汇总 0 用例 → 终止会话（闩锁在 store 上）。
+   * 「0 用例」不变式：Console Launcher 汇总 0 用例 → 终止会话（闩锁在 store 上）。
    */
   debugHooks: {
-    adapterHint: () =>
-      'Java debugging runs through the Java language server (JDTLS) with the java-debug bundle. ' +
-      'Install JDTLS from Settings → LSP and retry once it finishes importing the project.',
-    skipAdapterGate: async () => true,
     // 判定 + **闩锁**都在本语言自己的 store 上（通用层不再持有该状态）。
     inspectConsoleLine: (line, context) => {
       const java = useJavaDebugStore.getState();

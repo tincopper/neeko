@@ -8,7 +8,7 @@ use crate::AppError;
 // ── Launch / breakpoint persistence (IPC + disk) ───────────────────────────
 
 /// One entry in `.neeko/launch.json` `configurations` array.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchConfig {
     /// Display name for this launch configuration.

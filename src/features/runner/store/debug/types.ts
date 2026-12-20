@@ -3,8 +3,11 @@ import type { StateCreator } from 'zustand';
 
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import type { DebugRunRecipe } from '../../debug/contracts';
-import type { DebugAttemptDto } from '../../debug/operationContracts';
+import type {
+  AcceptedAttempt,
+  DebugAttemptDto,
+  DebugRequest,
+} from '../../debug/operationContracts';
 import type { StopLocation } from '../../stopLocation';
 import type {
   BreakpointEntry,
@@ -45,10 +48,33 @@ export interface DebugPanelSlice {
   togglePanel: (projectId: ProjectId) => void;
 }
 
+export type DebugOperationKind = 'native-test' | 'native-main' | 'config' | 'jdtls';
+
+/** Frontend metadata retained for one admitted backend debug operation. */
+export interface PendingDebugOperation {
+  requestId: string;
+  attemptId: string | null;
+  projectId: ProjectId;
+  label: string;
+  originSource: string | null;
+  submissionKey: string | null;
+  kind: DebugOperationKind;
+  startLogged: boolean;
+  buildStarted: boolean;
+  retrying?: boolean;
+}
+
+export interface StartOperationOptions {
+  buildLabel?: string;
+  originSource?: string | null;
+  submissionKey?: string | null;
+  reset?: boolean;
+}
+
 export interface DebugLaunchIntent {
   projectId: ProjectId;
   label: string;
-  recipe: DebugRunRecipe;
+  kind: DebugOperationKind;
 }
 
 /** All state that follows a DAP session lives in this record. */
@@ -140,13 +166,31 @@ export interface DebugSessionSlice {
   launchingProjects: Record<string, boolean>;
   /** Backend debug operation attempt snapshots (from `dap-attempt` events). */
   attemptsById: Record<string, DebugAttemptDto>;
+  latestAttemptByRequest: Record<string, string>;
+  attemptOrderByRequest: Record<string, number>;
   pendingAttemptByRequest: Record<string, string>;
+  /** Operations admitted by this window that have not reached a session/terminal state. */
+  pendingOperationsByRequest: Record<string, PendingDebugOperation>;
   setAttemptSnapshot: (attempt: DebugAttemptDto) => void;
   bindAcceptedAttempt: (requestId: string, attemptId: string) => void;
+  registerPendingOperation: (operation: PendingDebugOperation) => void;
+  setPendingOperationAttempt: (requestId: string, attemptId: string) => void;
+  updatePendingOperation: (requestId: string, patch: Partial<PendingDebugOperation>) => void;
+  clearPendingOperation: (requestId: string) => void;
+  /** Project one backend attempt snapshot into sessions/console/pending state. */
+  applyAttemptEvent: (attempt: DebugAttemptDto, source?: 'event' | 'hydrate' | 'response') => void;
   hydrateAttempts: (projectId: ProjectId) => Promise<void>;
+  startOperation: (
+    request: DebugRequest,
+    opts?: StartOperationOptions,
+  ) => Promise<AcceptedAttempt | null>;
+  startJavaOperation: (
+    request: DebugRequest,
+    opts?: StartOperationOptions,
+  ) => Promise<import('../../debug/operationContracts').JavaDebugStartResponse | null>;
   /**
    * 会话建立前到达的终态事件（`sessionId → true`）。
-   * 快速退出的测试进程可能在 `dap_start_session_config` 响应回来前就发完 `exited`/`terminated`；
+   * 快速退出的测试进程可能在 attempt 事件/会话注册前就发完 `exited`/`terminated`；
    * 先记墓碑，`registerSession` 消费后把会话落成终态，避免 UI 永远 Running。
    */
   earlyTerminalSessionIds: Record<string, true>;
@@ -175,15 +219,17 @@ export interface DebugSessionSlice {
       reset?: boolean;
       /** 会话发起源文件（语言模块给出）；切换会话时用作无帧回退的跳转目标。 */
       originSource?: string | null;
+      /** 当前编辑器文件（用于配置里的 `${file}` 变量展开）。 */
+      currentFile?: string | null;
       /** 调试提交身份（目标 key）；同 key 已有 live 会话或存在同 configName live 会话时排队等待其结束再启动。 */
       submissionKey?: string | null;
-      operation?: { requestId: string; attemptId: string } | null;
     },
-  ) => Promise<DapSessionInfo | null>;
+  ) => Promise<AcceptedAttempt | null>;
   attachSession: (
-    session: DapSessionInfo,
+    info: DapSessionInfo,
     originSource?: string | null,
     submissionKey?: string | null,
+    operation?: { requestId: string; attemptId: string } | null,
   ) => void;
   setPanelError: (projectId: ProjectId | null, message: string | null) => void;
   stopSilent: (projectId?: ProjectId) => Promise<void>;

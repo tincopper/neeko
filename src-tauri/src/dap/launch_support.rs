@@ -49,13 +49,9 @@ pub(crate) async fn resolve_build_dir(
     }
 }
 
-/// Rewrite POSIX single-quoted args (`'arg'`) into cmd double quotes (`"arg"`)
-/// for a command string destined for Windows `cmd /C` — cmd treats single
-/// quotes as literal characters, so the frontend's `cargo test 'name'` shape
-/// would otherwise pass `'name'` as part of the test filter. Only the safe
-/// identifier shape is rewritten: quoted args with no embedded `"` / `\`
-/// (Rust test-name identifiers / relative manifest paths). Args containing
-/// `"` / `\` and unterminated quotes are left verbatim.
+/// Legacy command-string quoting helper kept for existing script callers.
+/// Provider build plans use argv and never call this function.
+#[allow(dead_code)]
 pub(crate) fn windows_cmd_quote(cmd: &str) -> String {
     let mut out = String::with_capacity(cmd.len());
     let mut rest = cmd;

@@ -1,14 +1,22 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { selectBottomPanelOwner, useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import type * as DebugApi from '../../api/debugApi';
+import type { DebugAttemptDto } from '../../debug/operationContracts';
 import type { RunTarget } from '../../runTarget';
 import { useDebugStore } from '../../store/debugStore';
 import type { TestActionContext } from '../context';
-import { runNativeDebug, type NativeDebugHooks } from '../nativeDebug';
+import { runNativeDebug } from '../nativeDebug';
+
+const debugStart = vi.hoisted(() => vi.fn());
+
+vi.mock('../../api/debugApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof DebugApi>()),
+  debugStart,
+}));
 
 const P1 = 'p1' as ProjectId;
 
@@ -23,268 +31,202 @@ const target: RunTarget = {
   testCase: { name: 'Test1', line: 10, lang: 'go' },
 };
 
-/** 只实现编排会用到的三个 hook；构建结果由用例注入。 */
-function hooks(build: NativeDebugHooks['build']): NativeDebugHooks {
-  return {
-    build,
-    parse: () => ({ ok: true, path: '/tmp/bin' }),
-    launchConfig: () => ({
-      name: 'Debug test',
-      type: 'go',
-      request: 'launch',
-      program: '/tmp/bin',
-      cwd: '/repo',
-      mode: 'exec',
-      args: [],
-      stopOnEntry: false,
-    }),
-  };
-}
-
-const slotOwner = (projectId: ProjectId) =>
-  selectBottomPanelOwner(useBottomPanelStore.getState(), projectId);
-
 const diagnostics = () => useDebugStore.getState().projectDiagnostics.p1 ?? [];
 const errorLines = () =>
   diagnostics()
     .filter((line) => line.kind === 'err')
     .map((line) => line.text);
 
+function attemptOf(
+  request: { requestId: string; projectId: string },
+  patch: Partial<DebugAttemptDto> = {},
+): DebugAttemptDto {
+  return {
+    attemptId: 'a1',
+    requestId: request.requestId,
+    projectId: request.projectId,
+    seq: 1,
+    revision: 1,
+    cause: 'initial',
+    state: 'requested',
+    artifact: null,
+    sessionId: null,
+    error: null,
+    ...patch,
+  };
+}
+
 beforeEach(() => {
+  vi.clearAllMocks();
+  debugStart.mockImplementation(async (request: { requestId: string; projectId: string }) => ({
+    attemptId: 'a1',
+    requestId: request.requestId,
+    projectId: request.projectId,
+    seq: 1,
+    revision: 1,
+  }));
   useDebugStore.setState({
+    sessionsById: {},
+    selectedSessionIdByProject: {},
+    launchingProjects: {},
+    attemptsById: {},
+    pendingAttemptByRequest: {},
+    pendingOperationsByRequest: {},
     projectDiagnostics: {},
     projectErrors: {},
     pendingLaunchLinesByProject: {},
     buildProgressByProject: {},
-    launchingProjects: {},
-    sessionsById: {},
-    selectedSessionIdByProject: {},
     earlyTerminalSessionIds: {},
     panelTab: 'session',
   });
-  useBottomPanelStore.setState({ ownerByProject: {} });
   useNotificationStore.setState({ notifications: [], unreadCount: 0 });
 });
 
-describe('runNativeDebug — 构建失败的证据必须落进面板', () => {
-  it('构建 exit≠0：stderr 原文进 console，面板横幅与通知同源', async () => {
-    await runNativeDebug(
-      hooks(async () => ({
-        exitCode: 1,
-        stdout: '',
-        stderr:
-          '# go-demo/interview\ninterview/interview_test.go:131:14: conversion from int to string yields a string of one rune, not a string of digits',
-      })),
-      target,
-      ctx,
-    );
+describe('runNativeDebug — submits a backend debug operation', () => {
+  it('submits the semantic native request without a resolved program', async () => {
+    await runNativeDebug('Debug test: interview.Test1', target, ctx, 'p1|test|go|file|Test1');
 
-    const s = useDebugStore.getState();
-    // 构建开始时的 sys 行保留在缓冲里；失败证据是随后的 err 行（尾部 = stderr 原文）。
-    expect(errorLines()).toEqual([
-      '# go-demo/interview',
-      'interview/interview_test.go:131:14: conversion from int to string yields a string of one rune, not a string of digits',
-    ]);
-    expect(diagnostics().every((line) => line.projectId === P1)).toBe(true);
-    expect(s.projectErrors.p1).toContain('Build failed; debug not started');
-    expect(slotOwner(P1)).toBe('debug');
-    expect(s.panelTab).toBe('console');
-    expect(useNotificationStore.getState().notifications[0].message).toContain('Build failed');
-  });
-
-  it('产物缺失：报错且不启动 DAP', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
-    await runNativeDebug(
-      {
-        ...hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
-        parse: () => ({ ok: false, error: 'binary_not_found' }),
+    expect(debugStart).toHaveBeenCalledTimes(1);
+    const request = debugStart.mock.calls[0][0];
+    expect(request).toMatchObject({
+      projectId: P1,
+      worktreePath: null,
+      originSource: ctx.filePath,
+      submissionKey: 'p1|test|go|file|Test1',
+      label: 'Debug test: interview.Test1',
+      target: {
+        kind: 'native',
+        language: 'go',
+        targetKind: 'test',
+        sourceFile: ctx.filePath,
+        selector: 'Test1',
+        variant: null,
       },
-      target,
-      ctx,
-    );
+    });
+    expect(request).not.toHaveProperty('program');
 
-    expect(useDebugStore.getState().projectErrors.p1).toContain('No unique test binary');
-    expect(useDebugStore.getState().panelTab).toBe('console');
-    expect(start).not.toHaveBeenCalled();
-    start.mockRestore();
+    const state = useDebugStore.getState();
+    expect(state.buildProgressByProject.p1?.label).toBe('Building test binary…');
+    expect(state.launchingProjects.p1).toBe(true);
+    expect(state.pendingOperationsByRequest[request.requestId]).toMatchObject({
+      attemptId: 'a1',
+      kind: 'native-test',
+      label: 'Debug test: interview.Test1',
+    });
+    expect(diagnostics().map((line) => line.text)).toContain('Building test binary…');
   });
 
-  it('产物歧义：报错且不启动 DAP', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
+  it('uses the main build label and main target kind', async () => {
     await runNativeDebug(
+      'Debug main: cmd/agent',
+      { kind: 'main', entry: { line: 3, language: 'go' } },
       {
-        ...hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
-        parse: () => ({ ok: false, error: 'binary_ambiguous' }),
+        ...ctx,
+        filePath: '/repo/cmd/agent/main.go',
       },
-      target,
-      ctx,
     );
 
-    expect(useDebugStore.getState().projectErrors.p1).toContain('Multiple test binaries');
-    expect(start).not.toHaveBeenCalled();
-    start.mockRestore();
+    const request = debugStart.mock.calls[0][0];
+    expect(request.target).toMatchObject({
+      kind: 'native',
+      targetKind: 'main',
+      sourceFile: '/repo/cmd/agent/main.go',
+      selector: '',
+    });
+    expect(useDebugStore.getState().buildProgressByProject.p1?.label).toBe('Building main binary…');
   });
 
-  it('构建成功且产物唯一：只启动一次 DAP', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
-    await runNativeDebug(
-      hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
-      target,
-      ctx,
-    );
+  it('cleans up launch state and reports admission failures', async () => {
+    debugStart.mockRejectedValueOnce(new Error('ipc down'));
 
-    expect(start).toHaveBeenCalledTimes(1);
-    start.mockRestore();
+    await runNativeDebug('Debug test', target, ctx);
+
+    const state = useDebugStore.getState();
+    expect(state.buildProgressByProject.p1).toBeUndefined();
+    expect(state.launchingProjects.p1).toBe(false);
+    expect(state.pendingOperationsByRequest).toEqual({});
+    expect(state.projectErrors.p1).toContain('ipc down');
+    expect(errorLines()).toEqual(['ipc down']);
+    expect(useNotificationStore.getState().notifications[0]?.message).toContain('ipc down');
   });
 
-  it('构建无法启动（抛错）：错误进 console，不只弹通知', async () => {
-    await runNativeDebug(
-      hooks(async () => {
-        throw new Error('Headless build failed: go not found');
-      }),
-      target,
-      ctx,
-    );
-
-    expect(errorLines()).toEqual(['Headless build failed: go not found']);
-    expect(useDebugStore.getState().projectErrors.p1).toContain('Headless build failed');
-    expect(useDebugStore.getState().panelTab).toBe('console');
+  it('ignores a second submission while the project launch guard is active', async () => {
+    useDebugStore.getState().setLaunchingFor(P1, true);
+    await runNativeDebug('Debug test', target, ctx);
+    expect(debugStart).not.toHaveBeenCalled();
   });
 });
 
-describe('runNativeDebug — 构建进度与互斥', () => {
-  it('exposes build progress while building and blocks re-entry for the same project', async () => {
-    let release!: (value: { exitCode: number; stdout: string; stderr: string }) => void;
-    const pending = new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
-      release = resolve;
-    });
-    const build = vi.fn(() => pending);
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
-
-    const first = runNativeDebug(hooks(build), target, ctx);
+describe('runNativeDebug — backend attempt projection', () => {
+  it('binds a running attempt to its session record and launch intent', async () => {
+    await runNativeDebug('Debug test: interview.Test1', target, ctx, 'target-key');
+    const request = debugStart.mock.calls[0][0];
     const state = useDebugStore.getState();
-    expect(state.buildProgressByProject[P1]?.label).toContain('Building test binary');
-    expect(slotOwner(P1)).toBe('debug');
-    expect(state.panelTab).toBe('console');
 
-    const second = runNativeDebug(hooks(build), target, ctx);
-    await Promise.resolve();
-    expect(build).toHaveBeenCalledTimes(1);
+    state.applyAttemptEvent(attemptOf(request, { state: 'building' }));
+    expect(useDebugStore.getState().buildProgressByProject.p1).toBeDefined();
+    state.applyAttemptEvent(attemptOf(request, { state: 'starting' }));
+    expect(useDebugStore.getState().buildProgressByProject.p1).toBeUndefined();
+    state.applyAttemptEvent(attemptOf(request, { state: 'running', sessionId: 's1' }));
 
-    release({ exitCode: 1, stdout: '', stderr: 'compile error' });
-    await Promise.all([first, second]);
-
-    expect(useDebugStore.getState().buildProgressByProject[P1]).toBeUndefined();
-    expect(start).not.toHaveBeenCalled();
-    start.mockRestore();
-  });
-
-  it('keeps build log and passes reset:false when launching the DAP session', async () => {
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue(null);
-
-    await runNativeDebug(
-      hooks(async () => ({ exitCode: 0, stdout: '', stderr: '' })),
-      target,
-      ctx,
-    );
-
-    expect(start).toHaveBeenCalledWith(
-      P1,
-      expect.objectContaining({ name: 'Debug test' }),
-      expect.objectContaining({ reset: false, originSource: ctx.filePath }),
-    );
-    expect(diagnostics().map((line) => line.text)).toContain('Building test binary…');
-    start.mockRestore();
-  });
-
-  it('rebuilds and relaunches with the latest artifact on rerun', async () => {
-    let artifact = '/tmp/bin-1';
-    const build = vi.fn(async () => {
-      const current = artifact;
-      artifact = '/tmp/bin-2';
-      return { exitCode: 0, stdout: '', stderr: '', programPath: current };
-    });
-    const start = vi.spyOn(useDebugStore.getState(), 'startWithConfig').mockResolvedValue({
-      sessionId: 's1',
+    const next = useDebugStore.getState();
+    const record = next.sessionsById.s1;
+    expect(record.requestId).toBe(request.requestId);
+    expect(record.attemptId).toBe('a1');
+    expect(record.lastLaunch).toEqual({
       projectId: P1,
-      projectPath: '/repo',
-      configName: 'Debug test',
-      status: 'running',
+      label: 'Debug test: interview.Test1',
+      kind: 'native-test',
     });
-    const setLastLaunch = vi.spyOn(useDebugStore.getState(), 'setLastLaunch');
-    const nativeHooks: NativeDebugHooks = {
-      build,
-      parse: (_target, buildResult) => ({ ok: true, path: buildResult.programPath! }),
-      launchConfig: (_target, program) => ({
-        name: 'Debug test',
-        type: 'go',
-        request: 'launch',
-        program,
-        cwd: '/repo',
-        mode: 'exec',
-        args: [],
-        stopOnEntry: false,
-      }),
-    };
-
-    useDebugStore.getState().registerSession({
-      sessionId: 's1',
-      projectId: P1,
-      projectPath: '/repo',
-      configName: 'Debug test',
-      status: 'running',
-    });
-    await runNativeDebug(nativeHooks, target, ctx);
-    const intent = setLastLaunch.mock.calls.at(-1)?.[0];
-    expect(intent?.recipe.kind).toBe('native');
-    expect(build).toHaveBeenCalledTimes(1);
-
-    expect(intent?.recipe).toMatchObject({
-      kind: 'native',
-      request: expect.objectContaining({ projectId: P1, filePath: ctx.filePath }),
-    });
-    start.mockRestore();
-    setLastLaunch.mockRestore();
+    expect(next.selectedSessionIdByProject.p1).toBe('s1');
+    expect(next.pendingOperationsByRequest[request.requestId]).toBeUndefined();
+    expect(record.consoleLines.map((line) => line.text)).toEqual(
+      expect.arrayContaining(['Building test binary…', 'Starting: Debug test: interview.Test1…']),
+    );
   });
 
-  it('waits for the live same-target session to end before building', async () => {
-    useDebugStore.getState().registerSession(
-      {
-        sessionId: 'live-1',
-        projectId: P1,
-        projectPath: '/repo',
-        configName: 'Debug test: Test1',
-        status: 'running',
-      },
-      true,
-      null,
-      'beginFlow',
-      'target-key',
+  it('reports build failure evidence from the failed attempt snapshot', async () => {
+    await runNativeDebug('Debug test: interview.Test1', target, ctx);
+    const request = debugStart.mock.calls[0][0];
+    const state = useDebugStore.getState();
+    state.applyAttemptEvent(attemptOf(request, { state: 'building' }));
+    state.applyAttemptEvent(
+      attemptOf(request, {
+        state: 'failed',
+        error: {
+          code: 'build_failed',
+          message: 'debug build failed',
+          stdoutTail: 'stdout tail',
+          stderrTail: 'interview_test.go:131:14: conversion from int to string',
+        },
+      }),
     );
-    const build = vi.fn(async () => ({ exitCode: 1, stdout: '', stderr: 'compile error' }));
 
-    const pending = runNativeDebug(hooks(build), target, ctx, 'target-key');
-    await Promise.resolve();
-    await Promise.resolve();
-    // 同目标会话仍在运行：先等待，不构建、不落诊断。
-    expect(build).not.toHaveBeenCalled();
-    expect(diagnostics()).toEqual([]);
-
-    await useDebugStore.getState().stop('live-1');
-    await pending;
-
-    expect(build).toHaveBeenCalledTimes(1);
+    const next = useDebugStore.getState();
+    expect(next.buildProgressByProject.p1).toBeUndefined();
+    expect(next.launchingProjects.p1).toBe(false);
+    expect(next.projectErrors.p1).toContain('Build failed; debug not started');
+    expect(errorLines()).toEqual([
+      'stdout tail',
+      'interview_test.go:131:14: conversion from int to string',
+    ]);
+    expect(useNotificationStore.getState().notifications[0]?.message).toContain('Build failed');
+    expect(next.pendingOperationsByRequest[request.requestId]).toBeUndefined();
   });
 
-  it('clears progress even when build cannot start', async () => {
-    await runNativeDebug(
-      hooks(async () => {
-        throw new Error('Headless build failed: go not found');
+  it('maps Java warming retries to an info notification without failing the project', async () => {
+    await runNativeDebug('Debug test: interview.Test1', target, ctx);
+    const request = debugStart.mock.calls[0][0];
+    useDebugStore.getState().applyAttemptEvent(
+      attemptOf(request, {
+        state: 'failed',
+        error: { code: 'java_backend_warming', message: 'indexing' },
       }),
-      target,
-      ctx,
     );
 
-    expect(useDebugStore.getState().buildProgressByProject[P1]).toBeUndefined();
+    expect(useDebugStore.getState().projectErrors.p1).toBeUndefined();
+    const notice = useNotificationStore.getState().notifications[0];
+    expect(notice?.type).toBe('info');
+    expect(notice?.message).toContain('warming up');
   });
 });

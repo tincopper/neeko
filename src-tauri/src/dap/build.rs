@@ -4,11 +4,13 @@
 //! 校验、Windows 命令转引、shell argv 组装、执行与双流截断全部内聚在本模块，命令
 //! 层不再平铺进程控制细节。产物语义解析仍留前端纯函数（本服务只回原文）。
 
-use super::launch_support::{resolve_build_dir, windows_cmd_quote};
+use super::launch_support::resolve_build_dir;
 use super::types::DebugBuildOutput;
-use crate::common::executor::factory::ExecTarget;
+use crate::common::executor::collect_child_output_streaming_cancellable;
 use crate::AppError;
 use crate::AppStateWrapper;
+use std::sync::Arc;
+use tokio::sync::Notify;
 
 /// §4 IPC 红线：单次命令返回的 JSON ≤ 2MB —— **双流共享**此总预算（cap 单流，
 /// 保证 stdout + stderr 相加不越界）。PTY 合流输出永不进入解析器。
@@ -36,15 +38,14 @@ pub async fn build_test_binary(
 ) -> Result<DebugBuildOutput, AppError> {
     let exec =
         super::project_context::resolve_exec_workspace(state, project_id, worktree_path).await?;
-    build_test_binary_in_workspace(&exec, command, cwd).await
+    build_test_binary_script_in_workspace(&exec, command, cwd).await
 }
 
-/// Execute a build using an already-resolved execution workspace.
+/// Execute a user-provided build script using an already-resolved workspace.
 ///
-/// Operation orchestration resolves the workspace once and must reuse that fact
-/// through planning and execution; this avoids a workspace switch changing the
-/// build target between two async calls.
-pub async fn build_test_binary_in_workspace(
+/// This compatibility path remains for Java artifact preparation and explicit
+/// preflight commands. Debug providers use the argv variant below.
+async fn build_test_binary_script_in_workspace(
     exec: &super::project_context::ExecWorkspace,
     command: &str,
     cwd: &str,
@@ -60,18 +61,58 @@ pub async fn build_test_binary_in_workspace(
         ));
     }
     let dir = resolve_build_dir(&exec.target, &exec.root, cwd).await?;
-    // Windows 本地经 `cmd /C` 执行，前端命令的 POSIX 单引号（`cargo test 'name'`）
-    // 在 cmd 下是字面字符——转成 cmd 双引号；非 Windows Local 原样透传。
-    let command = if matches!(exec.target, ExecTarget::Local) && cfg!(windows) {
-        windows_cmd_quote(command)
-    } else {
-        command.to_string()
-    };
-    // 统一 script 形态：shell 选择（Windows `cmd /C` / Unix `sh -c`）由
-    // `core::exec::collect_script` → `platform::shell_launch::shell_argv` 决定。
-    let output = crate::core::exec::collect_script(&exec.target, &command, Some(dir.as_str()), &[])
+    let output = crate::core::exec::collect_script(&exec.target, command, Some(dir.as_str()), &[])
         .await
         .map_err(|e| AppError::Dap(format!("debug build spawn failed: {e}")))?;
+    Ok(DebugBuildOutput {
+        exit_code: output.exit_code,
+        stdout: truncate_build_stream(&output.stdout, DEBUG_BUILD_STREAM_LIMIT),
+        stderr: truncate_build_stream(&output.stderr, DEBUG_BUILD_STREAM_LIMIT),
+    })
+}
+
+/// Cancellable argv build used by background debug operations.
+///
+/// Operation orchestration resolves the workspace once and reuses that fact
+/// through planning and execution.
+pub async fn build_test_binary_in_workspace_cancellable(
+    exec: &super::project_context::ExecWorkspace,
+    program: &str,
+    args: &[String],
+    cwd: &str,
+    cancel: Option<Arc<Notify>>,
+) -> Result<DebugBuildOutput, AppError> {
+    if program.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "debug build program must not be empty".into(),
+        ));
+    }
+    if cwd.trim().is_empty() {
+        return Err(AppError::InvalidInput(
+            "debug build cwd must not be empty".into(),
+        ));
+    }
+    let dir = resolve_build_dir(&exec.target, &exec.root, cwd).await?;
+    let args_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = if let Some(cancel) = cancel {
+        let child = crate::core::exec::spawn(
+            &exec.target,
+            program,
+            &args_refs,
+            crate::core::exec::SpawnSpec::new()
+                .with_cwd(Some(dir.as_str()))
+                .kill_tree(),
+        )
+        .await
+        .map_err(|e| AppError::Dap(format!("debug build spawn failed: {e}")))?;
+        collect_child_output_streaming_cancellable(child, None, cancel.notified())
+            .await
+            .map_err(|e| AppError::Dap(format!("debug build cancelled or failed: {e}")))?
+    } else {
+        crate::core::exec::collect(&exec.target, program, &args_refs, Some(dir.as_str()))
+            .await
+            .map_err(|e| AppError::Dap(format!("debug build spawn failed: {e}")))?
+    };
     Ok(DebugBuildOutput {
         exit_code: output.exit_code,
         stdout: truncate_build_stream(&output.stdout, DEBUG_BUILD_STREAM_LIMIT),

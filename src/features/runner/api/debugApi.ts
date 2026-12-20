@@ -3,14 +3,17 @@ import { invoke } from '@tauri-apps/api/core';
 import type { FileContent } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import type { AcceptedAttempt, DebugAttemptDto, DebugRequest } from '../debug/operationContracts';
+import type {
+  AcceptedAttempt,
+  DebugAttemptDto,
+  DebugRequest,
+  JavaDebugStartResponse,
+} from '../debug/operationContracts';
 import type {
   BreakpointEntry,
   BreakpointSpec,
   DapSessionInfo,
   EntryPoint,
-  JavaDebugStartResult,
-  JavaJdtlsTarget,
   LaunchConfig,
   StackFrameDto,
   VariableDto,
@@ -54,30 +57,7 @@ export function dapDiscoverEntries(
   return invoke<EntryPoint[]>('dap_discover_entries', { projectId, worktreePath });
 }
 
-/** `worktreePath` = 执行单元根（激活 worktree / 项目根；无 worktree 传 null）。
- *  后端据此派生 cwd 校验基准、适配器 workspace、`${workspaceFolder}` 与 launch.json 读取根。 */
-export function dapStartSession(
-  projectId: ProjectId,
-  worktreePath: string | null,
-  configName?: string | null,
-  currentFile?: string | null,
-): Promise<DapSessionInfo> {
-  return invoke<DapSessionInfo>('dap_start_session', {
-    projectId,
-    worktreePath,
-    configName: configName ?? null,
-    currentFile: currentFile ?? null,
-  });
-}
-
-export function dapStartSessionConfig(
-  projectId: ProjectId,
-  worktreePath: string | null,
-  config: LaunchConfig,
-): Promise<DapSessionInfo> {
-  return invoke<DapSessionInfo>('dap_start_session_config', { projectId, worktreePath, config });
-}
-
+/** `worktreePath` = 执行单元根（激活 worktree / 项目根；无 worktree 传 null）。 */
 export function dapStopSession(sessionId: string): Promise<void> {
   return invoke('dap_stop_session', { sessionId });
 }
@@ -167,18 +147,10 @@ export function dapEvaluate(
   });
 }
 
-export function dapCheckAdapter(projectId: ProjectId, adapterType: string): Promise<boolean> {
-  return invoke<boolean>('dap_check_adapter', { projectId, adapterType });
-}
-
 /** B'（JDTLS 后端）：能力探测 → 直连 JDTLS 内 DAP 端口 → launch。
  *
  *  结果三态（session / warming / unavailable）**不含自动换引擎**：不可用时由调用方
  *  按 `staticallyDetectable` 决定"一次性询问改用 Host"还是"报错 + 显式入口"。 */
-export function debugJavaStart(
-  projectId: ProjectId,
-  worktreePath: string | null,
-  target: JavaJdtlsTarget,
-): Promise<JavaDebugStartResult> {
-  return invoke<JavaDebugStartResult>('debug_java_start', { projectId, worktreePath, target });
+export function debugJavaStart(request: DebugRequest): Promise<JavaDebugStartResponse> {
+  return invoke<JavaDebugStartResponse>('debug_java_start', { request });
 }

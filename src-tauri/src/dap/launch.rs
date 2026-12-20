@@ -24,68 +24,11 @@ use super::breakpoints::service as breakpoint_service;
 use super::config::expand_config;
 use super::context::DapContext;
 use super::events::DapEventSink;
-use super::launch_config;
 use super::project_context::{adapter_binary_override, resolve_exec_workspace, ExecWorkspace};
 use super::session::DapSession;
 use super::source_translation;
 use super::types::{BreakpointSpec, DapSessionInfo, LaunchConfig};
 use crate::AppError;
-
-/// Start a new DAP debug session for a project with the given config.
-///
-/// 所有路径事实（launch.json 读取根、`${workspaceFolder}` 展开、适配器 workspace、
-/// 构建 cwd 校验）一律由 `worktree_path` 指定的**执行单元根**派生
-/// （linked worktree 可在项目根之外）。
-pub(crate) async fn start_session(
-    ctx: &DapContext<'_>,
-    sink: Arc<dyn DapEventSink>,
-    project_id: &str,
-    worktree_path: Option<&str>,
-    config_name: Option<String>,
-    current_file: Option<String>,
-) -> Result<DapSessionInfo, AppError> {
-    let exec = resolve_exec_workspace(ctx.state, project_id, worktree_path).await?;
-    let workspace = std::path::PathBuf::from(&exec.root);
-
-    // Prefer existing launch.json; if empty, discover and materialize
-    // （与 `list_or_discover_configs` 同一实现，不再各写一份）。
-    // 读盘 + 入口点扫描是阻塞 IO，搬进阻塞线程池（Gate #3）。
-    // 读取根是**单元根**：worktree 有自己的一份 `.vscode/launch.json`。
-    let configs = crate::common::runtime::run_blocking_result({
-        let path = workspace.clone();
-        move || launch_config::load_or_discover(&path)
-    })
-    .await?;
-
-    let raw = if let Some(name) = config_name {
-        configs
-            .into_iter()
-            .find(|c| c.name == name)
-            .ok_or_else(|| AppError::NotFound(format!("Launch config not found: {name}")))?
-    } else {
-        // Prefer config matching current file's package if possible.
-        pick_config_for_file(&configs, current_file.as_deref(), &workspace)
-            .or_else(|| configs.into_iter().next())
-            .ok_or_else(|| {
-                AppError::Dap(
-                    "No launch configurations and no entry points found \
-                         (expected Go cmd/*/main.go or Rust src/main.rs)."
-                        .into(),
-                )
-            })?
-    };
-
-    launch_session(
-        ctx,
-        sink,
-        project_id,
-        &exec,
-        raw,
-        current_file.as_deref(),
-        SessionRoute::spawn(),
-    )
-    .await
-}
 
 /// Shared launch tail: expand the config, attach breakpoints, start the session
 /// and register it without affecting other sessions in the project.
@@ -181,29 +124,6 @@ pub(crate) async fn launch_session(
     Ok(info)
 }
 
-/// Start a DAP debug session from a fully-specified config, bypassing
-/// launch.json entirely (editor inline test debug: synthetic lldb launch
-/// with program = test binary parsed from `cargo test --no-run` output).
-pub(crate) async fn start_session_config(
-    ctx: &DapContext<'_>,
-    sink: Arc<dyn DapEventSink>,
-    project_id: &str,
-    worktree_path: Option<&str>,
-    raw_config: LaunchConfig,
-) -> Result<DapSessionInfo, AppError> {
-    let exec = resolve_exec_workspace(ctx.state, project_id, worktree_path).await?;
-    launch_session(
-        ctx,
-        sink,
-        project_id,
-        &exec,
-        raw_config,
-        None,
-        SessionRoute::spawn(),
-    )
-    .await
-}
-
 /// 语言编排调试入口：按 `request` 的语言 kind 查编排后端（§9.4 方案 C），
 /// `backend.plan` 决策（Launch / Warming / Unavailable）→ `launch_session` 起会话。
 ///
@@ -273,42 +193,6 @@ async fn emit_console_notes(ctx: &DapContext<'_>, session_id: &str, notes: &[Str
     }
 }
 
-/// 优先挑 program 目录**包含当前文件**的 launch 配置。
-///
-/// 这是**选择派生**（为了给"按当前文件调试"挑一个合理默认），不是文件身份判定：
-/// 用 `Path::starts_with`（按路径组件比较，`/a/main` 不会误配 `/a/main2`），
-/// 打分用**组件深度**而非字符串长度 —— 后者在 Windows 反斜杠 / UNC 路径下排序不稳定。
-///
-/// 没有匹配时的回落（取第一个配置）由调用方决定；前端可从会话信息的 `configName`
-/// 看到实际使用的配置。
-fn pick_config_for_file(
-    configs: &[LaunchConfig],
-    current_file: Option<&str>,
-    workspace: &std::path::Path,
-) -> Option<LaunchConfig> {
-    let file = current_file?;
-    let file_path = std::path::Path::new(file);
-    let mut best: Option<(usize, LaunchConfig)> = None;
-    for cfg in configs {
-        let Some(prog) = cfg.program.as_ref() else {
-            continue;
-        };
-        let expanded = super::config::expand_variables(prog, workspace, current_file);
-        let prog_path = std::path::Path::new(&expanded);
-        if !file_path.starts_with(prog_path) {
-            continue;
-        }
-        let depth = prog_path.components().count();
-        if best
-            .as_ref()
-            .is_none_or(|(best_depth, _)| depth > *best_depth)
-        {
-            best = Some((depth, cfg.clone()));
-        }
-    }
-    best.map(|(_, c)| c)
-}
-
 /// 会话形态：`spawn`（子进程：go / lldb）或 `connect`（外部 DAP 端点：Java → JDTLS）。
 ///
 /// 收进单一结构体，避免 `launch_session` 的参数继续膨胀（clippy `too_many_arguments`），
@@ -320,7 +204,7 @@ pub(crate) struct SessionRoute<'a> {
 
 impl SessionRoute<'_> {
     /// 传统 spawn 形态（go / lldb）。
-    const fn spawn() -> Self {
+    pub(crate) const fn spawn() -> Self {
         Self { endpoint: None }
     }
 }
@@ -726,37 +610,5 @@ mod tests {
             1,
             "就绪时必须建会话"
         );
-    }
-
-    /// `pick_config_for_file`：**组件深度最深**的匹配胜出（不是字符串最长）。
-    #[test]
-    fn pick_config_prefers_deepest_program_match_and_falls_back_to_none() {
-        let workspace = std::path::Path::new("/proj");
-        let shallow = LaunchConfig {
-            name: "shallow".into(),
-            program: Some("${workspaceFolder}".into()),
-            ..go_launch_config("x")
-        };
-        let deep = LaunchConfig {
-            name: "deep".into(),
-            program: Some("${workspaceFolder}/cmd/app".into()),
-            ..go_launch_config("y")
-        };
-        let configs = vec![shallow, deep];
-
-        assert_eq!(
-            pick_config_for_file(&configs, Some("/proj/cmd/app/main.go"), workspace)
-                .expect("deepest match")
-                .name,
-            "deep"
-        );
-        assert_eq!(
-            pick_config_for_file(&configs, Some("/proj/other/x.go"), workspace)
-                .expect("shallow match")
-                .name,
-            "shallow"
-        );
-        assert!(pick_config_for_file(&configs, Some("/elsewhere/x.go"), workspace).is_none());
-        assert!(pick_config_for_file(&configs, None, workspace).is_none());
     }
 }

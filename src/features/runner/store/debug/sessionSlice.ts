@@ -1,27 +1,21 @@
 import { useTaskStore } from '@/shared/store/taskStore';
 
-import {
-  dapControl,
-  debugListAttempts,
-  dapStartSession,
-  dapStartSessionConfig,
-  dapStopSession,
-  debugRetry,
-} from '../../api/debugApi';
-import type { DebugAttemptDto } from '../../debug/operationContracts';
-import { replayDebugRecipe } from '../../debug/replay';
+import { dapControl, dapStopSession } from '../../api/debugApi';
+import { configRequestOf } from '../../debug/mapping';
 import { activeWorkspaceRoot } from '../../exec/context';
 import { mainSessionLabel } from '../../languages/sessionName';
 
+import { reportOperationFailure } from './operationFailure';
+import {
+  hydrateDebugAttempts,
+  retryDebugOperation,
+  startDebugOperation,
+  startJavaOperation,
+} from './operationLaunch';
+import { applyAttemptProjection } from './operationProjection';
 import { activeTargetId, createSessionLaunch, targetId } from './sessionLaunch';
 import { resetSessionRecord } from './sessionRecord';
-import {
-  hasLiveSessionForConfig,
-  hasLiveSubmission,
-  isProjectLaunchBusy,
-  selectedSessionIdForProject,
-  waitForNoLiveSubmission,
-} from './sessionSelectors';
+import { isProjectLaunchBusy, selectedSessionIdForProject } from './sessionSelectors';
 import {
   endedSessionRecord,
   isLiveSession,
@@ -33,48 +27,62 @@ import {
 import type { DebugSessionSlice, DebugSliceCreator } from './types';
 
 export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, get, api) => {
-  const { registerSession, selectSession, launchSession, setIntent } = createSessionLaunch(
-    (patch) => set(patch),
-    get,
-  );
+  const { registerSession, selectSession } = createSessionLaunch((patch) => set(patch), get);
   return {
     sessionsById: {},
     selectedSessionIdByProject: {},
     launchingProjects: {},
     attemptsById: {},
+    latestAttemptByRequest: {},
+    attemptOrderByRequest: {},
     pendingAttemptByRequest: {},
+    pendingOperationsByRequest: {},
     setAttemptSnapshot: (attempt) =>
       set({ attemptsById: { ...get().attemptsById, [attempt.attemptId]: attempt } }),
     bindAcceptedAttempt: (requestId, attemptId) =>
       set({
         pendingAttemptByRequest: { ...get().pendingAttemptByRequest, [requestId]: attemptId },
       }),
-    hydrateAttempts: async (projectId) => {
-      try {
-        const attempts = await debugListAttempts(projectId);
-        set((state) => ({
-          attemptsById: attempts.reduce<Record<string, DebugAttemptDto>>(
-            (next, attempt) => ({ ...next, [attempt.attemptId]: attempt }),
-            state.attemptsById,
-          ),
-        }));
-        for (const attempt of attempts) {
-          if (!attempt.sessionId || !get().sessionsById[attempt.sessionId]) continue;
-          set(
-            patchSessionRecord(get(), attempt.sessionId, {
-              requestId: attempt.requestId,
-              attemptId: attempt.attemptId,
-            }),
-          );
-        }
-      } catch (error) {
-        get().pushLaunchConsole(
-          projectId,
-          'err',
-          `Failed to hydrate debug attempts: ${String(error)}`,
-        );
-      }
+    registerPendingOperation: (operation) =>
+      set({
+        pendingOperationsByRequest: {
+          ...get().pendingOperationsByRequest,
+          [operation.requestId]: operation,
+        },
+      }),
+    setPendingOperationAttempt: (requestId, attemptId) => {
+      const current = get().pendingOperationsByRequest[requestId];
+      if (!current) return;
+      set({
+        pendingAttemptByRequest: {
+          ...get().pendingAttemptByRequest,
+          [requestId]: attemptId,
+        },
+        pendingOperationsByRequest: {
+          ...get().pendingOperationsByRequest,
+          [requestId]: { ...current, attemptId },
+        },
+      });
     },
+    updatePendingOperation: (requestId, patch) => {
+      const current = get().pendingOperationsByRequest[requestId];
+      if (!current) return;
+      set({
+        pendingOperationsByRequest: {
+          ...get().pendingOperationsByRequest,
+          [requestId]: { ...current, ...patch },
+        },
+      });
+    },
+    clearPendingOperation: (requestId) => {
+      if (!get().pendingOperationsByRequest[requestId]) return;
+      const pendingOperationsByRequest = { ...get().pendingOperationsByRequest };
+      delete pendingOperationsByRequest[requestId];
+      set({ pendingOperationsByRequest });
+    },
+    applyAttemptEvent: (attempt, source) =>
+      applyAttemptProjection(get, (patch) => set(patch), attempt, source),
+    hydrateAttempts: (projectId) => hydrateDebugAttempts(get, (patch) => set(patch), projectId),
     earlyTerminalSessionIds: {},
     markSessionTerminatedEarly: (sessionId) => {
       if (!sessionId || get().earlyTerminalSessionIds[sessionId]) return;
@@ -95,18 +103,18 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         sessionId ?? (intent ? selectedSessionIdForProject(get(), intent.projectId) : null);
       if (id && get().sessionsById[id]) set(patchSessionRecord(get(), id, { lastLaunch: intent }));
     },
+    startOperation: (request, opts) => startDebugOperation(get, api, request, opts),
+    startJavaOperation: (request, opts) => startJavaOperation(get, api, request, opts),
     rerun: async (projectId, sessionId) => {
       const id = targetId(get(), projectId, sessionId);
       if (!id) return;
       const intent = get().sessionsById[id]?.lastLaunch;
       if (!intent || intent.projectId !== projectId || isProjectLaunchBusy(get(), projectId))
         return;
-      const previous = get().sessionsById[id];
-      if (previous && !isTerminalSessionStatus(previous.info.status)) await get().stop(id);
-      if (previous?.requestId) {
-        await debugRetry(previous.requestId);
-      } else {
-        await replayDebugRecipe(intent.recipe);
+      try {
+        await retryDebugOperation(get, api, projectId, id);
+      } catch (error) {
+        reportOperationFailure(get, projectId, String(error).replace(/^Error:\s*/, ''));
       }
     },
     resetSession: (sessionId) => {
@@ -118,7 +126,6 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     start: async (projectId, currentFile, capturedWorkspace) => {
       if (isProjectLaunchBusy(get(), projectId)) return;
       const workspaceRoot = capturedWorkspace?.worktreePath ?? activeWorkspaceRoot(projectId);
-      let prepared = false;
       try {
         const name = get().selectedConfigName;
         let config = get().configs.find((entry) => entry.name === name);
@@ -127,72 +134,37 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           config = get().configs.find((entry) => entry.name === get().selectedConfigName);
         }
         if (!config) throw new Error('No launch configuration or entry point found.');
-        // 同 configName 已有 live 会话 → 排队等它结束再启动（不覆盖、不丢弃本次提交）。
-        // 未被阻塞时不进 await：保持 beginLaunch 同步直达。
-        if (hasLiveSessionForConfig(get(), projectId, config.name)) {
-          await waitForNoLiveSubmission(api, projectId, { configName: config.name });
-          // 等待期间别的入口可能已起启动链：busy 则放弃本次（不并发启动）。
-          if (isProjectLaunchBusy(get(), projectId)) return;
-        }
-        get().beginLaunch(projectId);
-        prepared = true;
-        get().setLaunchingFor(projectId, true);
-        try {
-          const info = await launchSession(projectId, config, () =>
-            dapStartSession(projectId, workspaceRoot, config!.name, currentFile),
-          );
-          setIntent(info.sessionId, config);
-        } finally {
-          get().setLaunchingFor(projectId, false);
-        }
+        const request = configRequestOf(projectId, workspaceRoot, config, {
+          originSource: currentFile ?? null,
+          currentFile: currentFile ?? null,
+        });
+        await get().startOperation(request, {
+          originSource: currentFile ?? null,
+          submissionKey: request.submissionKey,
+        });
       } catch (error) {
-        if (!prepared) get().beginLaunch(projectId);
         const message = String(error).replace(/^Error:\s*/, '');
-        get().pushLaunchConsole(projectId, 'err', message);
-        get().failLaunch(projectId);
-        set({ projectErrors: { ...get().projectErrors, [projectId]: message } });
-        get().beginFlow(projectId, 'console');
+        reportOperationFailure(get, projectId, message);
         throw error;
       }
     },
     startWithConfig: async (projectId, config, opts) => {
       if (isProjectLaunchBusy(get(), projectId)) return null;
-      // 重复提交排队（启动前、任何状态变更之前）：同 configName 或同提交目标已有 live
-      // 会话 → 等它进入终态再继续本次启动，不覆盖上一轮会话与日志（一次运行只跑一次，
-      // 但排队的这一次不会被丢弃）。
-      if (
-        hasLiveSessionForConfig(get(), projectId, config.name) ||
-        hasLiveSubmission(get(), projectId, opts?.submissionKey)
-      ) {
-        try {
-          await waitForNoLiveSubmission(api, projectId, {
-            submissionKey: opts?.submissionKey,
-            configName: config.name,
-          });
-        } catch (error) {
-          // 等待超时/取消：落项目 console + 通知后放弃本次（不静默挂起）。
-          get().pushLaunchConsole(projectId, 'err', String(error));
-          notifyError(String(error));
-          return null;
-        }
-        if (isProjectLaunchBusy(get(), projectId)) return null;
-      }
       const workspaceRoot = activeWorkspaceRoot(projectId);
-      if (opts?.reset !== false) get().beginLaunch(projectId);
-      get().setLaunchingFor(projectId, true);
+      const request = configRequestOf(projectId, workspaceRoot, config, {
+        originSource: opts?.originSource ?? null,
+        currentFile: opts?.currentFile ?? null,
+        submissionKey: opts?.submissionKey ?? null,
+      });
       try {
-        const info = await launchSession(
-          projectId,
-          config,
-          () => dapStartSessionConfig(projectId, workspaceRoot, config),
-          opts?.originSource,
-          opts?.submissionKey,
-          opts?.operation,
-        );
-        setIntent(info.sessionId, config);
-        return info;
-      } finally {
-        get().setLaunchingFor(projectId, false);
+        return await get().startOperation(request, {
+          originSource: opts?.originSource ?? null,
+          submissionKey: opts?.submissionKey ?? request.submissionKey,
+          reset: opts?.reset,
+        });
+      } catch (error) {
+        reportOperationFailure(get, projectId, String(error).replace(/^Error:\s*/, ''));
+        return null;
       }
     },
     deleteSession: (sessionId) => {
@@ -207,8 +179,8 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       }
       set({ sessionsById, selectedSessionIdByProject });
     },
-    attachSession: (info, originSource, submissionKey) => {
-      registerSession(info, true, originSource, 'beginFlow', submissionKey);
+    attachSession: (info, originSource, submissionKey, operation) => {
+      registerSession(info, true, originSource, 'beginFlow', submissionKey, operation ?? null);
       if (info.status === 'stopped' || info.status === 'starting')
         void get().refreshStackAndVars(info.sessionId);
     },

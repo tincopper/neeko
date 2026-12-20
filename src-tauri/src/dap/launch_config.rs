@@ -4,8 +4,8 @@
 //! 入口点扫描在 `discover`，磁盘格式在 `config`。
 //!
 //! 这些函数此前是 `DapManager` 上**不使用 `self`** 的关联函数（且"读 → 空则发现 →
-//! 尽力落盘"这段逻辑在 `list_or_discover_configs` 与 `DapSession::start_session` 里
-//! **各写了一遍、错误处理还不一样**）。现在收敛到 [`load_or_discover`] 一处。
+//! 尽力落盘"这段逻辑原先在多处各写了一遍、错误处理还不一样）。现在收敛到
+//! [`load_or_discover`] 一处。
 
 use std::path::Path;
 

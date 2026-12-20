@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::types::{DebugArtifact, DebugRequest, DebugTarget, TargetKind};
+use super::super::types::{DebugArtifact, NativeDebugRequest, TargetKind};
 use super::provider::{ArtifactResolution, BuildSpec, DebugBuildProvider};
 use crate::dap::project_context::ExecWorkspace;
-use crate::dap::types::DebugBuildOutput;
+use crate::dap::types::{DebugBuildOutput, LaunchConfig};
 use crate::AppError;
 
 pub struct GoBuildProvider;
@@ -41,7 +41,11 @@ async fn package_dir(exec_root: &str, source_file: &str) -> String {
     let root = Path::new(exec_root);
     let source = Path::new(source_file);
     let relative = source.strip_prefix(root).unwrap_or(source);
-    let parent = relative.parent().and_then(|p| p.to_str()).unwrap_or("");
+    let parent = relative
+        .parent()
+        .and_then(|p| p.to_str())
+        .unwrap_or("")
+        .replace('\\', "/");
     let parts: Vec<&str> = parent.split('/').filter(|p| !p.is_empty()).collect();
     for i in (0..=parts.len()).rev() {
         let candidate_dir = parts[..i].join("/");
@@ -67,8 +71,23 @@ async fn package_dir(exec_root: &str, source_file: &str) -> String {
     }
 }
 
-fn quote(value: &str) -> String {
-    format!("'{value}'")
+fn go_anchor_segment(segment: &str) -> String {
+    const META: &[char] = &[
+        '\\', '^', '$', '.', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}',
+    ];
+    if segment.chars().any(|c| META.contains(&c)) {
+        format!("^\\Q{segment}\\E$")
+    } else {
+        format!("^{segment}$")
+    }
+}
+
+/// Hierarchical `-run` / `-test.run` pattern (parity with `goTestRunPattern`).
+fn go_test_run_pattern(name: &str) -> String {
+    name.split('/')
+        .map(go_anchor_segment)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[async_trait::async_trait]
@@ -76,46 +95,48 @@ impl DebugBuildProvider for GoBuildProvider {
     async fn plan_build(
         &self,
         exec: &ExecWorkspace,
-        request: &DebugRequest,
+        request: &NativeDebugRequest,
     ) -> Result<BuildSpec, AppError> {
-        let DebugTarget::Native {
-            target_kind,
-            selector,
-            source_file,
-            ..
-        } = &request.target
-        else {
-            return Err(AppError::Dap("Go provider requires a native target".into()));
-        };
+        let target_kind = request.target_kind;
+        let selector = &request.selector;
+        let source_file = &request.source_file;
         let pkg = package_dir(&exec.root, source_file).await;
-        let (command, artifact_hint) = match target_kind {
+        let (program, args, artifact_hint) = match target_kind {
             TargetKind::Test => {
                 let out = safe_binary_name(selector);
                 (
-                    format!(
-                        "go test -c -o {} -gcflags {} {}",
-                        quote(&out),
-                        quote("all=-N -l"),
-                        quote(&pkg)
-                    ),
+                    "go".into(),
+                    vec![
+                        "test".into(),
+                        "-c".into(),
+                        "-o".into(),
+                        out.clone(),
+                        "-gcflags".into(),
+                        "all=-N -l".into(),
+                        pkg,
+                    ],
                     Some(out),
                 )
             }
             TargetKind::Main => {
                 let out = safe_binary_name("main");
                 (
-                    format!(
-                        "go build -o {} -gcflags {} {}",
-                        quote(&out),
-                        quote("all=-N -l"),
-                        quote(&pkg)
-                    ),
+                    "go".into(),
+                    vec![
+                        "build".into(),
+                        "-o".into(),
+                        out.clone(),
+                        "-gcflags".into(),
+                        "all=-N -l".into(),
+                        pkg,
+                    ],
                     Some(out),
                 )
             }
         };
         Ok(BuildSpec {
-            command,
+            program,
+            args,
             cwd: exec.root.clone(),
             artifact_hint,
         })
@@ -124,7 +145,7 @@ impl DebugBuildProvider for GoBuildProvider {
     async fn resolve_artifact(
         &self,
         exec: &ExecWorkspace,
-        _request: &DebugRequest,
+        _request: &NativeDebugRequest,
         build: &DebugBuildOutput,
         spec: &BuildSpec,
     ) -> Result<ArtifactResolution, AppError> {
@@ -150,25 +171,50 @@ impl DebugBuildProvider for GoBuildProvider {
             adapter: "go".into(),
         }))
     }
+
+    fn launch_config(
+        &self,
+        request: &NativeDebugRequest,
+        artifact: &DebugArtifact,
+        workspace_root: &str,
+    ) -> LaunchConfig {
+        let args = match request.target_kind {
+            TargetKind::Test if request.variant.as_deref() == Some("benchmark") => vec![
+                "-test.run".into(),
+                "^$".into(),
+                "-test.bench".into(),
+                go_test_run_pattern(&request.selector),
+            ],
+            TargetKind::Test => vec![go_test_run_pattern(&request.selector)],
+            TargetKind::Main => Vec::new(),
+        };
+        LaunchConfig {
+            name: request.label.clone(),
+            type_: "go".into(),
+            request: "launch".into(),
+            program: Some(artifact.program.clone()),
+            cwd: Some(workspace_root.into()),
+            args,
+            mode: Some("exec".into()),
+            ..Default::default()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dap::attempts::types::DebugLanguage;
-
-    fn request(kind: TargetKind, selector: &str) -> DebugRequest {
-        DebugRequest {
+    fn request(kind: TargetKind, selector: &str) -> NativeDebugRequest {
+        NativeDebugRequest {
             request_id: "req".into(),
             project_id: "p1".into(),
             worktree_path: None,
-            target: DebugTarget::Native {
-                language: DebugLanguage::Go,
-                target_kind: kind,
-                source_file: "/repo/06_list/LC25ReverseKGroup_test.go".to_string(),
-                selector: selector.into(),
-                enrichment: serde_json::Value::Null,
-            },
+            language: crate::dap::attempts::types::DebugLanguage::Go,
+            target_kind: kind,
+            source_file: "/repo/06_list/LC25ReverseKGroup_test.go".into(),
+            selector: selector.into(),
+            variant: None,
+            enrichment: serde_json::Value::Null,
             origin_source: "06_list/LC25ReverseKGroup_test.go".into(),
             submission_key: "sub".into(),
             label: "Debug test".into(),
@@ -187,10 +233,17 @@ mod tests {
         let provider = GoBuildProvider;
         let request = request(TargetKind::Test, "TestReverseKGroup/case01");
         let spec = provider.plan_build(&exec(), &request).await.expect("plan");
+        assert_eq!(spec.program, "go");
+        assert_eq!(spec.args.first().map(String::as_str), Some("test"));
+        assert_eq!(spec.args.get(1).map(String::as_str), Some("-c"));
+        assert_eq!(spec.args.get(2).map(String::as_str), Some("-o"));
         assert!(spec
-            .command
-            .starts_with("go test -c -o '.neeko/test-bin/TestReverseKGroup_case01-"));
-        assert!(spec.command.ends_with("-gcflags 'all=-N -l' './06_list'"));
+            .args
+            .get(3)
+            .is_some_and(|value| value.starts_with(".neeko/test-bin/TestReverseKGroup_case01-")));
+        assert!(spec
+            .args
+            .ends_with(&["all=-N -l".into(), "./06_list".into()]));
         let output = DebugBuildOutput {
             exit_code: 0,
             stdout: String::new(),

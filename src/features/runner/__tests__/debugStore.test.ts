@@ -20,7 +20,6 @@ const dapStackTrace = vi.hoisted(() => vi.fn());
 const dapControl = vi.hoisted(() => vi.fn());
 const dapStopSession = vi.hoisted(() => vi.fn());
 const dapEvaluate = vi.hoisted(() => vi.fn());
-const dapCheckAdapter = vi.hoisted(() => vi.fn());
 const debugJavaStart = vi.hoisted(() => vi.fn());
 const ensureStopSourceTab = vi.hoisted(() => vi.fn());
 
@@ -32,7 +31,6 @@ vi.mock('../api/debugApi', async (importOriginal) => ({
   dapControl,
   dapStopSession,
   dapEvaluate,
-  dapCheckAdapter,
   debugJavaStart,
 }));
 
@@ -124,6 +122,12 @@ beforeEach(() => {
   useDebugStore.setState({
     sessionsById: {},
     selectedSessionIdByProject: {},
+    launchingProjects: {},
+    buildProgressByProject: {},
+    pendingOperationsByRequest: {},
+    attemptsById: {},
+    latestAttemptByRequest: {},
+    pendingAttemptByRequest: {},
     projectDiagnostics: {},
     pendingLaunchLinesByProject: {},
     error: null,
@@ -292,32 +296,86 @@ describe('debugStore.pushConsoleFor — 会话建立前的输出', () => {
 // Java 会话入口已迁到 `store/javaDebugStore.ts`（方案 B 阶段 4）；本用例依赖本文件既有的
 // DAP api mock 设置，故留在此处，仅把调用目标改为语言 store。
 describe('javaDebugStore.startJavaDebug', () => {
-  it('无激活 worktree → debugJavaStart 携带 null（主仓单元）', async () => {
+  const failedAttempt = {
+    attemptId: 'a1',
+    requestId: 'unused',
+    projectId: 'p1',
+    seq: 1,
+    revision: 1,
+    cause: 'initial' as const,
+    state: 'failed' as const,
+    artifact: null,
+    sessionId: null,
+    error: { code: 'java_backend_unavailable', message: 'no bundle' },
+  };
+
+  it('无激活 worktree → request.worktreePath 为 null（主仓单元）', async () => {
     const target = { probeClass: 'A', cwd: '/proj', testName: 't', mainClass: 'A', args: [] };
-    debugJavaStart.mockResolvedValue({
-      kind: 'unavailable',
-      message: 'no bundle',
-      staticallyDetectable: false,
-    });
+    debugJavaStart.mockImplementation(async (request) => ({
+      outcome: { kind: 'unavailable', message: 'no bundle', staticallyDetectable: false },
+      attempt: { ...failedAttempt, requestId: request.requestId },
+    }));
 
     await useJavaDebugStore.getState().startJavaDebug('p1', target);
 
-    expect(debugJavaStart).toHaveBeenCalledWith('p1', null, target);
+    expect(debugJavaStart).toHaveBeenCalledTimes(1);
+    const request = debugJavaStart.mock.calls[0][0];
+    expect(request.worktreePath).toBeNull();
+    expect(request.target).toEqual({
+      kind: 'java',
+      probeClass: 'A',
+      cwd: '/proj',
+      testName: 't',
+      mainClass: 'A',
+      args: [],
+      launcherJar: null,
+      projectName: null,
+    });
+    expect(request).not.toHaveProperty('program');
   });
 
-  it('激活 worktree → debugJavaStart 携带该单元根', async () => {
+  it('激活 worktree → request.worktreePath 携带该单元根', async () => {
     const wt = '/home/u/.neeko/worktrees/fix-1';
     useWorkspaceStore.getState().setActiveWorkspace('p1', wt);
     const target = { probeClass: 'A', cwd: `${wt}/mod`, testName: 't', mainClass: 'A', args: [] };
-    debugJavaStart.mockResolvedValue({
-      kind: 'unavailable',
-      message: 'no bundle',
-      staticallyDetectable: false,
-    });
+    debugJavaStart.mockImplementation(async (request) => ({
+      outcome: { kind: 'unavailable', message: 'no bundle', staticallyDetectable: false },
+      attempt: { ...failedAttempt, requestId: request.requestId },
+    }));
 
     await useJavaDebugStore.getState().startJavaDebug('p1', target);
 
-    expect(debugJavaStart).toHaveBeenCalledWith('p1', wt, target);
+    expect(debugJavaStart).toHaveBeenCalledTimes(1);
+    expect(debugJavaStart.mock.calls[0][0].worktreePath).toBe(wt);
+  });
+
+  it('session 结果把 requestId / attemptId 绑定到会话记录', async () => {
+    const target = { probeClass: 'A', cwd: '/proj', testName: 't', mainClass: 'A', args: [] };
+    const session = {
+      sessionId: 'js1',
+      projectId: 'p1',
+      projectPath: '/proj',
+      configName: 't',
+      status: 'running',
+    } as const;
+    debugJavaStart.mockImplementation(async (request) => ({
+      outcome: { kind: 'session', session },
+      attempt: {
+        ...failedAttempt,
+        requestId: request.requestId,
+        state: 'running',
+        sessionId: 'js1',
+        error: null,
+      },
+    }));
+
+    await useJavaDebugStore.getState().startJavaDebug('p1', target);
+
+    const request = debugJavaStart.mock.calls[0][0];
+    const record = useDebugStore.getState().sessionsById['js1'];
+    expect(record.requestId).toBe(request.requestId);
+    expect(record.attemptId).toBe('a1');
+    expect(useDebugStore.getState().attemptsById.a1.state).toBe('running');
   });
 });
 

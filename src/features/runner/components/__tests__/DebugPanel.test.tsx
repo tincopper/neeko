@@ -167,22 +167,7 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
           lastLaunch: {
             projectId: 'p1' as never,
             label: 'cfg',
-            recipe: {
-              kind: 'config',
-              projectId: 'p1' as never,
-              config: {
-                name: 'cfg',
-                type: 'lldb',
-                request: 'launch',
-                program: '/proj/main',
-                cwd: '${workspaceFolder}',
-                args: [],
-                mode: null,
-                preLaunchTask: null,
-                stopOnEntry: false,
-              },
-              originSource: null,
-            },
+            kind: 'config',
           },
         },
       },
