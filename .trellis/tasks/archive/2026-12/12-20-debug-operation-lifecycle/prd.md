@@ -32,4 +32,4 @@
 - Frontend attempt projection is split into reducer, session binding and UI effects. Live events, hydration and Java responses enter through the same revision-aware projection.
 - Legacy direct launch APIs were removed. The command-driven script build remains active for language preflight flows; background native operations use provider-generated argv builds.
 - Multi-window: `TauriEventSink` broadcasts one event stream; late windows converge from `debug_list_attempts` / `dap_list_sessions` snapshots.
-- Verification: the original implementation passed its previous checks. The current structural follow-up is pending the unified verification run.
+- Verification (2026-12-20): after the structural follow-up, targeted frontend operation tests passed (83 tests), `cargo test dap::` passed (198 passed, 1 ignored), and `pnpm check:quick` passed.
