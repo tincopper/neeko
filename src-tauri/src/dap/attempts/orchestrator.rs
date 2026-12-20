@@ -61,6 +61,14 @@ impl DebugOrchestrator {
         request: &DebugRequest,
     ) -> Result<DebugAttempt, AppError> {
         let advance = |event| {
+            if attempts
+                .get(attempt_id)
+                .is_some_and(|attempt| attempt.state.is_terminal())
+            {
+                return attempts
+                    .get(attempt_id)
+                    .ok_or_else(|| AppError::Dap("attempt disappeared".into()));
+            }
             let next = attempts.transition(attempt_id, event).map_err(app_error)?;
             sink.attempt_event(DebugAttemptEvent {
                 kind: DebugAttemptEventKind::Updated,

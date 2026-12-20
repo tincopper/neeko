@@ -153,6 +153,11 @@ impl AttemptRegistry {
     }
 
     #[must_use]
+    pub fn get(&self, attempt_id: &str) -> Option<DebugAttempt> {
+        self.lock().attempts_by_id.get(attempt_id).cloned()
+    }
+
+    #[must_use]
     pub fn list_project(&self, project_id: &str) -> Vec<DebugAttempt> {
         let state = self.lock();
         state

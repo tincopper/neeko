@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use super::attempts::{
     AcceptedAttempt, DebugAttempt, DebugAttemptEvent, DebugAttemptEventKind, DebugRequest,
@@ -51,11 +51,18 @@ pub async fn debug_start(
     };
     emit_attempt_event(app.clone(), DebugAttemptEventKind::Started, attempt);
     let attempt_id = ack.attempt_id.clone();
-    let sink = event_sink(app);
-    let _ = state
-        .dap_manager
-        .drive_attempt(&state, sink, &attempt_id, request)
-        .await;
+    let app_for_task = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app_for_task.state::<AppStateWrapper>();
+        let sink = event_sink(app_for_task.clone());
+        if let Err(error) = state
+            .dap_manager
+            .drive_attempt(&state, sink, &attempt_id, request)
+            .await
+        {
+            log::warn!("[DAP] debug operation failed: {error}");
+        }
+    });
     Ok(ack)
 }
 
@@ -75,11 +82,18 @@ pub async fn debug_retry(
     };
     emit_attempt_event(app.clone(), DebugAttemptEventKind::Retried, attempt);
     let attempt_id = ack.attempt_id.clone();
-    let sink = event_sink(app);
-    let _ = state
-        .dap_manager
-        .drive_attempt(&state, sink, &attempt_id, request)
-        .await;
+    let app_for_task = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app_for_task.state::<AppStateWrapper>();
+        let sink = event_sink(app_for_task.clone());
+        if let Err(error) = state
+            .dap_manager
+            .drive_attempt(&state, sink, &attempt_id, request)
+            .await
+        {
+            log::warn!("[DAP] debug operation failed: {error}");
+        }
+    });
     Ok(ack)
 }
 

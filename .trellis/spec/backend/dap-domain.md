@@ -377,3 +377,8 @@ TCP EOF。DAP reader 收到 EOF / read error 时，必须立即失败并清理�
 - One operation resolves `ExecWorkspace` once and uses `build_test_binary_in_workspace`; do not resolve the active workspace a second time inside the async build path.
 - All non-terminal attempt failures use `AttemptTransition::Failed`; error codes must not choose different state-machine edges.
 - Unsupported language/provider combinations fail explicitly; never fall back to another language provider.
+
+
+### Operation lifecycle
+
+`debug_start` / `debug_retry` admit an attempt and return `AcceptedAttempt`; build and DAP launch run in a detached operation task. The task reacquires the managed `AppStateWrapper` through the Tauri app handle and must not clone or mirror the application state. Every accepted attempt transition emits a `dap-attempt` snapshot, including terminal success/failure. Cancellation is sticky: a detached task must not advance a cancelled attempt into artifact/session states.

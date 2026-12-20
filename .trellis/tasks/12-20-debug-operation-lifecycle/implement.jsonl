@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/dap-domain.md", "reason": "DAP attempt/session/event invariants"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "后台 task、锁、取消和异步执行边界"}

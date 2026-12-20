@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust fake adapter 和 lifecycle 测试"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端 operation projection 测试"}
