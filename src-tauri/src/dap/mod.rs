@@ -32,6 +32,7 @@
 //! 不变量与踩坑清单见 `.trellis/spec/backend/dap-domain.md`。
 
 pub mod adapter;
+pub(crate) mod attempts;
 mod backends;
 mod breakpoints;
 mod build;

@@ -34,6 +34,16 @@ commands ──→ manager（门面：只转调 + 会话级透传）
 - **Tauri 只允许出现在两处**：`commands`（IPC 翻译官）与 `events::TauriEventSink`
   （`AppHandle` → `DapEventSink` 适配器）。其余模块在 `#[cfg(test)]` 下不依赖 Tauri 运行时。
 
+### Debug attempt domain（P1/P3）
+
+`dap::attempts` 建模一次 Debug pipeline 的生命周期：`DebugRequest` 是用户意图，`DebugAttempt` 是一次执行快照，`DebugArtifact` 是本次构建产生的产物事实。它不拥有 `DapSession`，只保存 `session_id` 关联；live adapter 资源仍只归 `sessions::registry`。
+
+- `state_machine::transition` 是 attempt 状态的唯一纯转换点：非法转换返回错误，`Terminated` / `Failed` / `Cancelled` 终态粘滞。
+- `AttemptRegistry` 按 project 保存全部 attempts，retry 创建新 seq 并保留旧历史；资源稀缺只影响调度，不影响可观察集合（红线 16）。
+- IPC 命令 `debug_start` / `debug_retry` / `debug_cancel` / `debug_list_attempts` 直接收发领域类型（`DebugRequest` / `DebugAttempt`），不另设重复 DTO；`dap-attempt` 事件广播 attempt 快照。
+- request 不包含 resolved `program`；artifact 只能由当前 attempt 产生。P3 的 command 仅登记/转换 attempt 快照，尚未驱动 build provider 与 DAP session。
+- attempt registry 不得成为第二份 session registry，不得自行读取 adapter 状态或执行构建。
+
 ### `DapContext` 与 `DapManager` 的职责
 
 - **`DapContext<'a>`**（`context.rs`）：四个协作者的借用打包（state / sessions /

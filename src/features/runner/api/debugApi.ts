@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { FileContent } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import type { DebugAttemptDto, DebugRequest } from '../debug/operationContracts';
 import type {
   BreakpointEntry,
   BreakpointSpec,
@@ -14,6 +15,22 @@ import type {
   StackFrameDto,
   VariableDto,
 } from '../types';
+
+export function debugStart(request: DebugRequest): Promise<DebugAttemptDto> {
+  return invoke<DebugAttemptDto>('debug_start', { request });
+}
+
+export function debugRetry(request: DebugRequest): Promise<DebugAttemptDto> {
+  return invoke<DebugAttemptDto>('debug_retry', { request });
+}
+
+export function debugCancel(attemptId: string): Promise<DebugAttemptDto> {
+  return invoke<DebugAttemptDto>('debug_cancel', { attemptId });
+}
+
+export function debugListAttempts(projectId: string): Promise<DebugAttemptDto[]> {
+  return invoke<DebugAttemptDto[]>('debug_list_attempts', { projectId });
+}
 
 export function dapListConfigs(
   projectId: ProjectId,

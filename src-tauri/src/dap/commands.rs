@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, State};
 
+use super::attempts::{DebugAttempt, DebugAttemptEvent, DebugAttemptEventKind, DebugRequest};
 use super::build;
 use super::discover::EntryPoint;
 use super::events::{DapEventSink, TauriEventSink};
@@ -26,6 +27,55 @@ use crate::AppStateWrapper;
 /// `tauri` 类型到此为止，`manager` 只认 [`DapEventSink`]。
 fn event_sink(app: AppHandle) -> Arc<dyn DapEventSink> {
     Arc::new(TauriEventSink::new(app))
+}
+
+fn emit_attempt_event(app: AppHandle, kind: DebugAttemptEventKind, attempt: DebugAttempt) {
+    event_sink(app).attempt_event(DebugAttemptEvent { kind, attempt });
+}
+
+/// Register a new debug operation attempt without starting a provider or DAP session.
+#[tauri::command]
+pub fn debug_start(
+    request: DebugRequest,
+    state: State<'_, AppStateWrapper>,
+    app: AppHandle,
+) -> Result<DebugAttempt, AppError> {
+    let attempt = state.dap_manager.start_attempt(request)?;
+    emit_attempt_event(app, DebugAttemptEventKind::Started, attempt.clone());
+    Ok(attempt)
+}
+
+/// Register a retry attempt while retaining prior attempt history.
+#[tauri::command]
+pub fn debug_retry(
+    request: DebugRequest,
+    state: State<'_, AppStateWrapper>,
+    app: AppHandle,
+) -> Result<DebugAttempt, AppError> {
+    let attempt = state.dap_manager.retry_attempt(request)?;
+    emit_attempt_event(app, DebugAttemptEventKind::Retried, attempt.clone());
+    Ok(attempt)
+}
+
+/// Cancel an operation attempt through the backend state machine.
+#[tauri::command]
+pub fn debug_cancel(
+    attempt_id: String,
+    state: State<'_, AppStateWrapper>,
+    app: AppHandle,
+) -> Result<DebugAttempt, AppError> {
+    let attempt = state.dap_manager.cancel_attempt(&attempt_id)?;
+    emit_attempt_event(app, DebugAttemptEventKind::Cancelled, attempt.clone());
+    Ok(attempt)
+}
+
+/// List retained debug operation attempts for a project.
+#[tauri::command]
+pub fn debug_list_attempts(
+    project_id: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<Vec<DebugAttempt>, AppError> {
+    Ok(state.dap_manager.list_attempts(&project_id))
 }
 
 /// List launch configs for a project.

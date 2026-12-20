@@ -71,6 +71,8 @@ export const LSP_PROFILE_EVENT = 'lsp-project-profile';
 export const DAP_EVENT = 'dap-event';
 /** 调试会话状态变更事件：`dap-session-status` */
 export const DAP_SESSION_STATUS_EVENT = 'dap-session-status';
+/** Debug operation attempt snapshot changes: `dap-attempt` */
+export const DAP_ATTEMPT_EVENT = 'dap-attempt';
 
 // ── Browser 事件（与 src-tauri/src/browser/events.rs 常量保持同步）──
 

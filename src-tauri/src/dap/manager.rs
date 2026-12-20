@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::adapter::LanguageBackend;
+use super::attempts::{
+    AttemptCause, AttemptRegistry, AttemptTransition, DebugAttempt, DebugRequest,
+};
 use super::backends::BackendRegistry;
 use super::breakpoints::service as breakpoint_service;
 use super::breakpoints::{BreakpointPathMigration, BreakpointStore};
@@ -29,6 +32,8 @@ pub struct DapManager {
     breakpoints: BreakpointStore,
     /// 语言编排后端注册表（`AdapterKind → backend`；锁与表同住）。
     backends: BackendRegistry,
+    /// Debug operation attempt history; it does not own live DAP sessions.
+    attempts: AttemptRegistry,
 }
 
 impl Default for DapManager {
@@ -45,6 +50,7 @@ impl DapManager {
             sessions: SessionRegistry::new(),
             breakpoints: BreakpointStore::new(),
             backends: BackendRegistry::new(),
+            attempts: AttemptRegistry::new(),
         }
     }
 
@@ -67,6 +73,39 @@ impl DapManager {
     #[must_use]
     pub fn backend_for(&self, kind: AdapterKind) -> Option<Arc<dyn LanguageBackend>> {
         self.backends.get(kind)
+    }
+
+    // ── Debug operation facade ───────────────────────────────────────────────
+
+    /// Register the initial operation attempt without starting a build or session.
+    pub fn start_attempt(&self, request: DebugRequest) -> Result<DebugAttempt, AppError> {
+        self.attempts
+            .insert(
+                &request,
+                uuid::Uuid::new_v4().to_string(),
+                AttemptCause::Initial,
+            )
+            .map_err(|error| AppError::Dap(error.to_string()))
+    }
+
+    /// Register a retry while retaining the request's prior attempt history.
+    pub fn retry_attempt(&self, request: DebugRequest) -> Result<DebugAttempt, AppError> {
+        self.attempts
+            .retry(&request, uuid::Uuid::new_v4().to_string())
+            .map_err(|error| AppError::Dap(error.to_string()))
+    }
+
+    /// Cancel an attempt through the attempt state machine.
+    pub fn cancel_attempt(&self, attempt_id: &str) -> Result<DebugAttempt, AppError> {
+        self.attempts
+            .transition(attempt_id, AttemptTransition::Cancelled)
+            .map_err(|error| AppError::Dap(error.to_string()))
+    }
+
+    /// List all operation attempts retained for a project.
+    #[must_use]
+    pub fn list_attempts(&self, project_id: &str) -> Vec<DebugAttempt> {
+        self.attempts.list_project(project_id)
     }
 
     // ── 断点门面（编排在 `breakpoints::service`）─────────────────────────────

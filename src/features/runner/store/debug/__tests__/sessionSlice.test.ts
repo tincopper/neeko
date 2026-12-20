@@ -72,7 +72,8 @@ describe('sessionSlice.lastLaunch', () => {
     await state().start('p1');
     expect(sessionRecord().lastLaunch?.projectId).toBe('p1');
     expect(sessionRecord().lastLaunch?.label).toBe('cfg');
-    await sessionRecord().lastLaunch!.replay();
+    expect(sessionRecord().lastLaunch?.recipe.kind).toBe('config');
+    await state().rerun('p1', 's1');
     expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
   });
 
@@ -85,28 +86,20 @@ describe('sessionSlice.lastLaunch', () => {
     expect(sessionRecord().lastLaunch).toBe(previous);
   });
 
-  it('replays a supplied rerun action instead of the snapshotted launch config', async () => {
-    const rerun = vi.fn(async () => {});
-    await state().startWithConfig('p1', CFG, {
-      starter: async () => sessionFor('s1'),
-    });
-    state().setRerun('s1', rerun);
+  it('stores a data recipe and replays it through the recipe dispatcher', async () => {
+    dapStartSessionConfig.mockResolvedValueOnce(sessionFor('s1'));
+    await state().startWithConfig('p1', CFG);
+    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
 
     await state().rerun('p1', 's1');
 
-    expect(rerun).toHaveBeenCalledTimes(1);
-    expect(dapStartSessionConfig).not.toHaveBeenCalled();
+    expect(sessionRecord().lastLaunch?.recipe.kind).toBe('config');
+    expect(dapStartSessionConfig).toHaveBeenCalledTimes(2);
   });
 
   it('keeps each session launch intent when another session is stopped', async () => {
     await state().start('p1');
-    await state().startWithConfig(
-      'p1',
-      { ...CFG, name: 'cfg2' },
-      {
-        starter: async () => sessionFor('s2'),
-      },
-    );
+    await state().startWithConfig('p1', { ...CFG, name: 'cfg2' });
     const s1Intent = sessionRecord('s1').lastLaunch;
     const s2Intent = sessionRecord('s2').lastLaunch;
 
@@ -120,26 +113,31 @@ describe('sessionSlice.lastLaunch', () => {
 describe('sessionSlice multi-session launch and rerun', () => {
   it('keeps multiple sessions live and selects the newest launch', async () => {
     await state().start('p1');
-    await state().startWithConfig(
-      'p1',
-      { ...CFG, name: 'cfg2' },
-      {
-        starter: async () => sessionFor('s2'),
-      },
-    );
+    await state().startWithConfig('p1', { ...CFG, name: 'cfg2' });
 
     expect(Object.keys(state().sessionsById)).toEqual(['s1', 's2']);
     expect(state().sessionsById.s1.info.status).toBe('running');
     expect(state().selectedSessionIdByProject.p1).toBe('s2');
   });
 
-  it('reruns only the explicitly targeted session intent', async () => {
+  it('reruns only the explicitly targeted session recipe', async () => {
     await state().start('p1');
-    const replay = vi.fn(async () => {});
-    state().setLastLaunch({ projectId: 'p1', label: 'target', replay }, 's1');
+    state().setLastLaunch(
+      {
+        projectId: 'p1',
+        label: 'target',
+        recipe: {
+          kind: 'config',
+          projectId: 'p1',
+          config: CFG,
+          originSource: null,
+        },
+      },
+      's1',
+    );
 
     await state().rerun('p1', 's1');
-    expect(replay).toHaveBeenCalledTimes(1);
+    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
   });
 
   it('does nothing when no session has a rerun intent', async () => {

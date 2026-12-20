@@ -536,6 +536,10 @@ macro_rules! neeko_invoke_handler {
             $crate::dap::commands::dap_check_adapter,
             $crate::dap::commands::debug_build_test_binary,
             $crate::dap::commands::debug_java_start,
+            $crate::dap::commands::debug_start,
+            $crate::dap::commands::debug_retry,
+            $crate::dap::commands::debug_cancel,
+            $crate::dap::commands::debug_list_attempts,
             // ── common (cross-domain) ────────────────────────────────────────
             $crate::common::commands::log_frontend_error,
             $crate::settings::commands::get_system_fonts,

@@ -14,7 +14,11 @@
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { useTaskStore } from '@/shared/store/taskStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
+import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 
+import type { DebugRunRecipe } from '../debug/contracts';
+import { targetOfRef } from '../debug/mapping';
+import { registerNativeRecipeReplayer } from '../debug/replay';
 import { capabilitiesFor, runnerFor } from '../languages';
 import type { LanguageOverlay } from '../languages/contract';
 import { langIo } from '../languages/io';
@@ -26,6 +30,28 @@ import type { MainEntry, TestCaseInfo } from '../syntax/contract';
 import { MAX_CAPTURED_OUTPUT_CHARS, runCwdOf, type TestActionContext } from './context';
 import { failDebugSession } from './debugConsole';
 import { finalizeRunResults } from './results';
+
+// Native recipe replay re-enters this module's debug chain (rebuilt artifact).
+// Registered here because `languages/` transitively imports this module.
+registerNativeRecipeReplayer('rust', replayNativeRecipe);
+registerNativeRecipeReplayer('go', replayNativeRecipe);
+
+function replayNativeRecipe(recipe: Extract<DebugRunRecipe, { kind: 'native' }>): Promise<void> {
+  const target = targetOfRef(recipe.request.target);
+  const runner = runnerFor(targetLang(target));
+  if (!runner.planDebug) return Promise.resolve();
+  return runner.planDebug({
+    ctx: {
+      projectId: recipe.request.projectId,
+      filePath: recipe.request.filePath,
+      projectPath: recipe.request.projectPath,
+      workspace: WorkspaceSession.of(recipe.request.projectId, recipe.request.worktreePath),
+    },
+    target,
+    io: langIo,
+    submissionKey: recipe.request.submissionKey,
+  });
+}
 
 /**
  * 直跑用例命令，输出进 Task Console；结果流回填 gutter 状态。

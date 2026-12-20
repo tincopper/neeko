@@ -11,6 +11,8 @@
 import { useDebugStore } from '@/features/runner/store/debugStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 
+import type { DebugRunRecipe } from '../debug/contracts';
+import { requestOf } from '../debug/mapping';
 import { langIo } from '../languages/io';
 import type { RunTarget } from '../runTarget';
 import {
@@ -164,18 +166,29 @@ export async function runNativeDebug(
     return;
   }
   try {
+    const launchConfig = hooks.launchConfig(target, parsed.path, cwd, build.sessionScope);
     const session = await useDebugStore.getState().startWithConfig(
       ctx.projectId,
-      hooks.launchConfig(target, parsed.path, cwd, build.sessionScope),
+      launchConfig,
       // 会话发起源：切换会话时若还没有停点帧（main 会话 stopOnEntry=false），
       // 就用它把编辑器带回「这次调试是从哪个文件发起的」。
       // reset:false 保留构建期日志，completeLaunch 会把它并入新会话的 console。
       { originSource: ctx.filePath, reset: false, submissionKey },
     );
     if (session) {
+      const request = requestOf(
+        target,
+        ctx,
+        submissionKey ?? `${ctx.projectId}|native|${ctx.filePath}`,
+        launchConfig.name,
+      );
+      const recipe: DebugRunRecipe = { kind: 'native', request };
       useDebugStore
         .getState()
-        .setRerun(session.sessionId, () => runNativeDebug(hooks, target, ctx, submissionKey));
+        .setLastLaunch(
+          { projectId: ctx.projectId, label: request.label, recipe },
+          session.sessionId,
+        );
     }
   } catch {
     // DAP 启动失败：launchSession 错误路径已处理，此处不重复通知

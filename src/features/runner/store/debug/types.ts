@@ -3,6 +3,8 @@ import type { StateCreator } from 'zustand';
 
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import type { DebugRunRecipe } from '../../debug/contracts';
+import type { DebugAttemptDto } from '../../debug/operationContracts';
 import type { StopLocation } from '../../stopLocation';
 import type {
   BreakpointEntry,
@@ -46,7 +48,7 @@ export interface DebugPanelSlice {
 export interface DebugLaunchIntent {
   projectId: ProjectId;
   label: string;
-  replay: () => Promise<void>;
+  recipe: DebugRunRecipe;
 }
 
 /** All state that follows a DAP session lives in this record. */
@@ -133,6 +135,9 @@ export interface DebugSessionSlice {
   sessionsById: Record<string, DebugSessionRecord>;
   selectedSessionIdByProject: Record<string, string | null>;
   launchingProjects: Record<string, boolean>;
+  /** Backend debug operation attempt snapshots (from `dap-attempt` events). */
+  attemptsById: Record<string, DebugAttemptDto>;
+  setAttemptSnapshot: (attempt: DebugAttemptDto) => void;
   /**
    * 会话建立前到达的终态事件（`sessionId → true`）。
    * 快速退出的测试进程可能在 `dap_start_session_config` 响应回来前就发完 `exited`/`terminated`；
@@ -149,14 +154,12 @@ export interface DebugSessionSlice {
   sessionForId: (sessionId: string) => DebugSessionRecord | null;
   lastLaunchFor: (sessionId: string) => DebugLaunchIntent | null;
   setLastLaunch: (intent: DebugLaunchIntent | null, sessionId?: string) => void;
-  setRerun: (sessionId: string, rerun: () => Promise<void>) => void;
   rerun: (projectId: ProjectId, sessionId?: string) => Promise<void>;
   start: (projectId: ProjectId, currentFile?: string | null) => Promise<void>;
   startWithConfig: (
     projectId: ProjectId,
     config: LaunchConfig,
     opts?: {
-      starter?: () => Promise<DapSessionInfo>;
       reset?: boolean;
       /** 会话发起源文件（语言模块给出）；切换会话时用作无帧回退的跳转目标。 */
       originSource?: string | null;

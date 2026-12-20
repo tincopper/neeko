@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端质量检查与异步竞态测试规范"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Vitest 测试与变异验证规范"}

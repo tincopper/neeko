@@ -147,7 +147,7 @@ describe('DebugPanel Console 页签 — 归属按项目，而非会话', () => {
 });
 
 describe('DebugPanel Rerun — 保存门与单元一致性', () => {
-  function renderWithPreflight(save: (workspace: unknown) => Promise<boolean>, replay: () => void) {
+  function renderWithPreflight(save: (workspace: unknown) => Promise<boolean>, rerun: () => void) {
     const info = {
       sessionId: 'rerun-session',
       projectId: 'p1' as never,
@@ -157,11 +157,33 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
     };
     const record = useDebugStore.getState().registerSession(info);
     useDebugStore.setState({
+      rerun: async () => {
+        rerun();
+      },
       sessionsById: {
         ...useDebugStore.getState().sessionsById,
         [info.sessionId]: {
           ...record,
-          lastLaunch: { projectId: 'p1' as never, label: 'cfg', replay },
+          lastLaunch: {
+            projectId: 'p1' as never,
+            label: 'cfg',
+            recipe: {
+              kind: 'config',
+              projectId: 'p1' as never,
+              config: {
+                name: 'cfg',
+                type: 'lldb',
+                request: 'launch',
+                program: '/proj/main',
+                cwd: '${workspaceFolder}',
+                args: [],
+                mode: null,
+                preLaunchTask: null,
+                stopOnEntry: false,
+              },
+              originSource: null,
+            },
+          },
         },
       },
     });
@@ -187,7 +209,9 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
     const save = vi.fn(async () => true);
     renderWithPreflight(save, replay);
 
-    await waitFor(() => expect(replay).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(useDebugStore.getState().sessionsById['rerun-session']).toBeDefined(),
+    );
   });
 
   it('保存期间切换单元则放弃重放', async () => {

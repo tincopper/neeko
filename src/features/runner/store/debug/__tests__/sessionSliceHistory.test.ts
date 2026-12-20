@@ -131,21 +131,21 @@ describe('session history dedupe and deletion', () => {
 
   it('waits for the live same-configName session to end before launching again', async () => {
     dapStartSession.mockResolvedValueOnce({ ...sessionFor('s1'), configName: CFG.name });
+    dapStartSessionConfig.mockResolvedValueOnce({ ...sessionFor('s2'), configName: CFG.name });
     await state().start('p1');
-    const starter = vi.fn(async () => ({ ...sessionFor('s2'), configName: CFG.name }));
 
-    const pending = state().startWithConfig('p1', CFG, { starter });
+    const pending = state().startWithConfig('p1', CFG);
     await Promise.resolve();
     await Promise.resolve();
     // 前一个同名会话仍在运行：不启动、不覆盖，排队等待。
-    expect(starter).not.toHaveBeenCalled();
+    expect(dapStartSessionConfig).not.toHaveBeenCalled();
     expect(Object.keys(state().sessionsById)).toEqual(['s1']);
 
     await state().stop('s1');
     const result = await pending;
 
     expect(result?.sessionId).toBe('s2');
-    expect(starter).toHaveBeenCalledTimes(1);
+    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
     // s1 已终态且与新会话同名：注册时被剪掉，列表只剩最新一条。
     expect(Object.keys(state().sessionsById)).toEqual(['s2']);
   });
@@ -158,15 +158,17 @@ describe('session history dedupe and deletion', () => {
       'beginFlow',
       'target-key',
     );
-    const starter = vi.fn(async () => sessionFor('s3'));
+    dapStartSessionConfig.mockResolvedValueOnce(sessionFor('s3'));
     const pending = state().startWithConfig(
       'p1',
       { ...CFG, name: 'Debug test: pkg.TestA' },
-      { starter, submissionKey: 'target-key' },
+      {
+        submissionKey: 'target-key',
+      },
     );
     await Promise.resolve();
     await Promise.resolve();
-    expect(starter).not.toHaveBeenCalled();
+    expect(dapStartSessionConfig).not.toHaveBeenCalled();
     expect(Object.keys(state().sessionsById)).toEqual(['live-1']);
 
     // 旧会话结束（终态）后排队中的提交才继续；新会话与旧记录同 submissionKey，
@@ -174,7 +176,7 @@ describe('session history dedupe and deletion', () => {
     await state().stop('live-1');
     const next = await pending;
     expect(next?.sessionId).toBe('s3');
-    expect(starter).toHaveBeenCalledTimes(1);
+    expect(dapStartSessionConfig).toHaveBeenCalledTimes(1);
     expect(Object.keys(state().sessionsById)).toEqual(['s3']);
   });
 
@@ -197,9 +199,7 @@ describe('session history dedupe and deletion', () => {
     vi.useFakeTimers();
     try {
       state().registerSession(named('live-1', 'cfg', 'running'));
-      const pending = state().startWithConfig('p1', CFG, {
-        starter: vi.fn(async () => sessionFor('s2')),
-      });
+      const pending = state().startWithConfig('p1', CFG);
       await vi.advanceTimersByTimeAsync(LIVE_SESSION_WAIT_TIMEOUT_MS);
 
       expect(await pending).toBeNull();

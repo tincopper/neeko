@@ -10,6 +10,7 @@
 
 use tauri::{AppHandle, Emitter};
 
+use super::attempts::DebugAttemptEvent;
 use super::types::{DapEventPayload, DapSessionInfo};
 
 /// 调试会话状态变更事件：`dap-session-status`
@@ -17,6 +18,9 @@ pub const DAP_SESSION_STATUS_EVENT: &str = "dap-session-status";
 
 /// 调试事件载荷（断点命中 / 输出 / terminated 等）：`dap-event`
 pub const DAP_EVENT: &str = "dap-event";
+
+/// Debug operation attempt snapshot changes: `dap-attempt`.
+pub const DAP_ATTEMPT_EVENT: &str = "dap-attempt";
 
 /// DAP 事件投递端口（依赖倒置：domain 定义端口，Tauri 实现留在本模块）。
 ///
@@ -29,6 +33,11 @@ pub trait DapEventSink: Send + Sync {
 
     /// 投递会话状态快照 —— 走 `DAP_SESSION_STATUS_EVENT`。
     fn session_status(&self, info: DapSessionInfo);
+
+    /// 投递一次 operation attempt 快照变更 —— 走 `DAP_ATTEMPT_EVENT`。
+    fn attempt_event(&self, event: DebugAttemptEvent) {
+        let _ = event;
+    }
 }
 
 /// 生产实现：把事件投到 Tauri 前端（`AppHandle::emit`）。
@@ -57,6 +66,12 @@ impl DapEventSink for TauriEventSink {
     fn session_status(&self, info: DapSessionInfo) {
         if let Err(e) = self.app.emit(DAP_SESSION_STATUS_EVENT, info) {
             log::warn!("[DAP] emit status failed: {e}");
+        }
+    }
+
+    fn attempt_event(&self, event: DebugAttemptEvent) {
+        if let Err(e) = self.app.emit(DAP_ATTEMPT_EVENT, event) {
+            log::warn!("[DAP] emit attempt failed: {e}");
         }
     }
 }

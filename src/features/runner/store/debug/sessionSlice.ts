@@ -6,6 +6,7 @@ import {
   dapStartSessionConfig,
   dapStopSession,
 } from '../../api/debugApi';
+import { replayDebugRecipe } from '../../debug/replay';
 import { activeWorkspaceRoot } from '../../exec/context';
 import { mainSessionLabel } from '../../languages/sessionName';
 
@@ -37,6 +38,9 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     sessionsById: {},
     selectedSessionIdByProject: {},
     launchingProjects: {},
+    attemptsById: {},
+    setAttemptSnapshot: (attempt) =>
+      set({ attemptsById: { ...get().attemptsById, [attempt.attemptId]: attempt } }),
     earlyTerminalSessionIds: {},
     markSessionTerminatedEarly: (sessionId) => {
       if (!sessionId || get().earlyTerminalSessionIds[sessionId]) return;
@@ -57,31 +61,15 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         sessionId ?? (intent ? selectedSessionIdForProject(get(), intent.projectId) : null);
       if (id && get().sessionsById[id]) set(patchSessionRecord(get(), id, { lastLaunch: intent }));
     },
-    setRerun: (sessionId, rerun) => {
-      if (get().sessionsById[sessionId]) {
-        set(
-          patchSessionRecord(get(), sessionId, {
-            lastLaunch: {
-              projectId: get().sessionsById[sessionId].info.projectId,
-              label: get().sessionsById[sessionId].info.configName,
-              replay: async () => {
-                const previous = get().sessionsById[sessionId];
-                if (previous && !isTerminalSessionStatus(previous.info.status)) {
-                  await get().stop(sessionId);
-                }
-                await rerun();
-              },
-            },
-          }),
-        );
-      }
-    },
     rerun: async (projectId, sessionId) => {
       const id = targetId(get(), projectId, sessionId);
-      const intent = id ? get().sessionsById[id]?.lastLaunch : null;
+      if (!id) return;
+      const intent = get().sessionsById[id]?.lastLaunch;
       if (!intent || intent.projectId !== projectId || isProjectLaunchBusy(get(), projectId))
         return;
-      await intent.replay();
+      const previous = get().sessionsById[id];
+      if (previous && !isTerminalSessionStatus(previous.info.status)) await get().stop(id);
+      await replayDebugRecipe(intent.recipe);
     },
     resetSession: (sessionId) => {
       const id = activeTargetId(get(), sessionId);
@@ -158,11 +146,11 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         const info = await launchSession(
           projectId,
           config,
-          opts?.starter ?? (() => dapStartSessionConfig(projectId, workspaceRoot, config)),
+          () => dapStartSessionConfig(projectId, workspaceRoot, config),
           opts?.originSource,
           opts?.submissionKey,
         );
-        setIntent(info.sessionId, config, opts?.starter);
+        setIntent(info.sessionId, config);
         return info;
       } finally {
         get().setLaunchingFor(projectId, false);

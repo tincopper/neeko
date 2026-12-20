@@ -2,6 +2,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { dapCheckAdapter } from '../../api/debugApi';
+import type { DebugRunRecipe } from '../../debug/contracts';
 import { ensureStopSourceTab } from '../../navigate';
 import type { DapSessionInfo, LaunchConfig, StackFrameDto } from '../../types';
 import { languageHooks } from '../languageHooks';
@@ -231,31 +232,21 @@ export function createSessionLaunch(
   };
 
   /** 成功启动后记录 Rerun 意图（唯一写入点）：快照 config 避引用漂移。 */
-  const setIntent = (
-    sessionId: string,
-    config: LaunchConfig,
-    starter?: () => Promise<DapSessionInfo>,
-  ) => {
-    const snapshot = { ...config };
-    const intent: DebugLaunchIntent = {
-      projectId: get().sessionsById[sessionId]?.info.projectId ?? ('' as ProjectId),
-      label: config.name,
-      replay: async () => {
-        // 重跑 = 先停掉旧 live 会话，再重新提交（立即重跑，不必排队等它自然结束）。
-        const previous = get().sessionsById[sessionId];
-        if (previous && !isTerminalSessionStatus(previous.info.status)) {
-          await get().stop(sessionId);
-        }
-        await get().startWithConfig(
-          get().sessionsById[sessionId]?.info.projectId ?? ('' as ProjectId),
-          snapshot,
-          starter ? { starter, reset: true } : { reset: true },
-        );
-      },
+  const setIntent = (sessionId: string, config: LaunchConfig) => {
+    const record = get().sessionsById[sessionId];
+    if (!record) return;
+    const recipe: DebugRunRecipe = {
+      kind: 'config',
+      projectId: record.info.projectId,
+      config: { ...config },
+      originSource: record.originSource,
     };
-    if (get().sessionsById[sessionId]) {
-      set(patchSessionRecord(get(), sessionId, { lastLaunch: intent }));
-    }
+    const intent: DebugLaunchIntent = {
+      projectId: record.info.projectId,
+      label: config.name,
+      recipe,
+    };
+    set(patchSessionRecord(get(), sessionId, { lastLaunch: intent }));
   };
 
   return { registerSession, selectSession, launchSession, setIntent };

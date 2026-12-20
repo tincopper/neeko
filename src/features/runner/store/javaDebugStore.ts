@@ -14,6 +14,8 @@ import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { debugJavaStart } from '../api/debugApi';
+import type { DebugRunRecipe } from '../debug/contracts';
+import { registerJavaRecipeReplayer } from '../debug/replay';
 import { activeWorkspaceRoot } from '../exec/context';
 import { failDebugSession } from '../exec/debugConsole';
 import type { DapSessionInfo, JavaDebugStartResult, JavaJdtlsTarget } from '../types';
@@ -106,16 +108,15 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
           `Started: ${session.configName} (${session.status})`,
         );
         // 登记 Rerun 意图（重放 = 重新走 JDTLS 链；仅成功启动后登记，失败不覆盖）。
-        useDebugStore.getState().setLastLaunch(
-          {
-            projectId,
-            label: target.testName,
-            replay: async () => {
-              await get().startJavaDebug(projectId, target, submissionKey);
-            },
-          },
-          session.sessionId,
-        );
+        const recipe: DebugRunRecipe = {
+          kind: 'java',
+          projectId,
+          target,
+          submissionKey: submissionKey ?? null,
+        };
+        useDebugStore
+          .getState()
+          .setLastLaunch({ projectId, label: target.testName, recipe }, session.sessionId);
         return result;
       }
       if (result.kind === 'warming') {
@@ -137,3 +138,11 @@ export const useJavaDebugStore = create<JavaDebugState>((set, get) => ({
     }
   },
 }));
+
+// Java owns its replay semantics: the generic recipe dispatcher must not import
+// this store (that would create a store -> replay -> store cycle).
+registerJavaRecipeReplayer(async (recipe) => {
+  await useJavaDebugStore
+    .getState()
+    .startJavaDebug(recipe.projectId, recipe.target, recipe.submissionKey ?? undefined);
+});

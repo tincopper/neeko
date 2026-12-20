@@ -211,13 +211,7 @@ describe('runNativeDebug — 构建进度与互斥', () => {
       configName: 'Debug test',
       status: 'running',
     });
-    let rerun!: () => Promise<void>;
-    const setRerun = vi
-      .spyOn(useDebugStore.getState(), 'setRerun')
-      .mockImplementation((_id, action) => {
-        rerun = action;
-      });
-    useDebugStore.setState({ selectedSessionIdByProject: { [P1]: 's1' } });
+    const setLastLaunch = vi.spyOn(useDebugStore.getState(), 'setLastLaunch');
     const nativeHooks: NativeDebugHooks = {
       build,
       parse: (_target, buildResult) => ({ ok: true, path: buildResult.programPath! }),
@@ -233,17 +227,24 @@ describe('runNativeDebug — 构建进度与互斥', () => {
       }),
     };
 
+    useDebugStore.getState().registerSession({
+      sessionId: 's1',
+      projectId: P1,
+      projectPath: '/repo',
+      configName: 'Debug test',
+      status: 'running',
+    });
     await runNativeDebug(nativeHooks, target, ctx);
-    await rerun();
+    const intent = setLastLaunch.mock.calls.at(-1)?.[0];
+    expect(intent?.recipe.kind).toBe('native');
+    expect(build).toHaveBeenCalledTimes(1);
 
-    expect(setRerun).toHaveBeenCalledWith('s1', expect.any(Function));
-    expect(build).toHaveBeenCalledTimes(2);
-    expect(start.mock.calls.map(([, config]) => config.program)).toEqual([
-      '/tmp/bin-1',
-      '/tmp/bin-2',
-    ]);
+    expect(intent?.recipe).toMatchObject({
+      kind: 'native',
+      request: expect.objectContaining({ projectId: P1, filePath: ctx.filePath }),
+    });
     start.mockRestore();
-    setRerun.mockRestore();
+    setLastLaunch.mockRestore();
   });
 
   it('waits for the live same-target session to end before building', async () => {

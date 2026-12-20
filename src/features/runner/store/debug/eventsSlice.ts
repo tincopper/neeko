@@ -1,9 +1,10 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 
-import { DAP_EVENT, DAP_SESSION_STATUS_EVENT } from '@/shared/events';
+import { DAP_ATTEMPT_EVENT, DAP_EVENT, DAP_SESSION_STATUS_EVENT } from '@/shared/events';
 import { safeUnlisten } from '@/shared/utils/safeUnlisten';
 import { stripAnsi } from '@/shared/utils/stripAnsi';
 
+import type { DebugAttemptEvent } from '../../debug/operationContracts';
 import type { ConsoleLine, DapEventPayload, DapSessionInfo } from '../../types';
 import { isCodelldbNoise } from '../../utils/consoleFilter';
 import { languageHooks } from '../languageHooks';
@@ -62,6 +63,11 @@ export const createEventsSlice: DebugSliceCreator<DebugEventsSlice> = (set, get)
   return {
     subscribeEvents: async () => {
       const unsubs: UnlistenFn[] = [];
+      unsubs.push(
+        await listen<DebugAttemptEvent>(DAP_ATTEMPT_EVENT, (event) => {
+          get().setAttemptSnapshot(event.payload.attempt);
+        }),
+      );
       unsubs.push(
         await listen<DapEventPayload>(DAP_EVENT, (event) => {
           const payload = event.payload;
