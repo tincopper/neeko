@@ -117,7 +117,7 @@ function DebugRunButton() {
       if (!(await saveDirtyFiles(workspace))) return;
       if (activeWorkspaceSession(projectId).key !== workspace.key) return;
       const currentFile = getActiveEditorFile(projectId);
-      await start(projectId, currentFile);
+      await start(projectId, currentFile, workspace);
     } catch {
       // error in store + console
     }
@@ -140,7 +140,7 @@ function DebugRunButton() {
         const workspace = activeWorkspaceSession(projectId);
         if (!(await saveDirtyFiles(workspace))) return;
         if (activeWorkspaceSession(projectId).key !== workspace.key) return;
-        await debugEntry(projectId, entry, getActiveEditorFile(projectId));
+        await debugEntry(projectId, entry, getActiveEditorFile(projectId), workspace);
       } catch {
         // stored
       }

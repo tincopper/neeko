@@ -55,6 +55,9 @@ export interface DebugLaunchIntent {
 export interface DebugSessionRecord {
   info: DapSessionInfo;
   createdSeq: number;
+  /** Backend operation identity; null for legacy/hydrated sessions. */
+  requestId: string | null;
+  attemptId: string | null;
   /**
    * 会话的**发起源文件**（项目相对 / 绝对路径，语言模块给出）。
    *
@@ -137,7 +140,10 @@ export interface DebugSessionSlice {
   launchingProjects: Record<string, boolean>;
   /** Backend debug operation attempt snapshots (from `dap-attempt` events). */
   attemptsById: Record<string, DebugAttemptDto>;
+  pendingAttemptByRequest: Record<string, string>;
   setAttemptSnapshot: (attempt: DebugAttemptDto) => void;
+  bindAcceptedAttempt: (requestId: string, attemptId: string) => void;
+  hydrateAttempts: (projectId: ProjectId) => Promise<void>;
   /**
    * 会话建立前到达的终态事件（`sessionId → true`）。
    * 快速退出的测试进程可能在 `dap_start_session_config` 响应回来前就发完 `exited`/`terminated`；
@@ -150,12 +156,18 @@ export interface DebugSessionSlice {
     select?: boolean,
     originSource?: string | null,
     panelFlow?: 'beginFlow' | 'openPanel',
+    submissionKey?: string | null,
+    operation?: { requestId: string; attemptId: string } | null,
   ) => DebugSessionRecord;
   sessionForId: (sessionId: string) => DebugSessionRecord | null;
   lastLaunchFor: (sessionId: string) => DebugLaunchIntent | null;
   setLastLaunch: (intent: DebugLaunchIntent | null, sessionId?: string) => void;
   rerun: (projectId: ProjectId, sessionId?: string) => Promise<void>;
-  start: (projectId: ProjectId, currentFile?: string | null) => Promise<void>;
+  start: (
+    projectId: ProjectId,
+    currentFile?: string | null,
+    workspace?: import('@/shared/utils/workspaceRef').WorkspaceSession,
+  ) => Promise<void>;
   startWithConfig: (
     projectId: ProjectId,
     config: LaunchConfig,
@@ -165,6 +177,7 @@ export interface DebugSessionSlice {
       originSource?: string | null;
       /** 调试提交身份（目标 key）；同 key 已有 live 会话或存在同 configName live 会话时排队等待其结束再启动。 */
       submissionKey?: string | null;
+      operation?: { requestId: string; attemptId: string } | null;
     },
   ) => Promise<DapSessionInfo | null>;
   attachSession: (
@@ -183,6 +196,7 @@ export interface DebugSessionSlice {
     projectId: ProjectId,
     entry: EntryPoint,
     currentFile?: string | null,
+    workspace?: import('@/shared/utils/workspaceRef').WorkspaceSession,
   ) => Promise<void>;
   runEntry: (projectId: ProjectId, entry: EntryPoint) => void;
   stop: (sessionId?: string) => Promise<void>;

@@ -123,7 +123,13 @@ describe('DebugRunButton preflight gate', () => {
 
     fireEvent.click(screen.getByTitle(/^Debug:/));
 
-    await waitFor(() => expect(mockStart).toHaveBeenCalledWith('p1', null));
+    await waitFor(() =>
+      expect(mockStart).toHaveBeenCalledWith(
+        'p1',
+        null,
+        expect.objectContaining({ projectId: 'p1', worktreePath: null }),
+      ),
+    );
   });
 
   it('blocks start when the workspace changes while saving', async () => {

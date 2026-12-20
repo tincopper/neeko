@@ -2,10 +2,13 @@ import { useTaskStore } from '@/shared/store/taskStore';
 
 import {
   dapControl,
+  debugListAttempts,
   dapStartSession,
   dapStartSessionConfig,
   dapStopSession,
+  debugRetry,
 } from '../../api/debugApi';
+import type { DebugAttemptDto } from '../../debug/operationContracts';
 import { replayDebugRecipe } from '../../debug/replay';
 import { activeWorkspaceRoot } from '../../exec/context';
 import { mainSessionLabel } from '../../languages/sessionName';
@@ -39,8 +42,39 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
     selectedSessionIdByProject: {},
     launchingProjects: {},
     attemptsById: {},
+    pendingAttemptByRequest: {},
     setAttemptSnapshot: (attempt) =>
       set({ attemptsById: { ...get().attemptsById, [attempt.attemptId]: attempt } }),
+    bindAcceptedAttempt: (requestId, attemptId) =>
+      set({
+        pendingAttemptByRequest: { ...get().pendingAttemptByRequest, [requestId]: attemptId },
+      }),
+    hydrateAttempts: async (projectId) => {
+      try {
+        const attempts = await debugListAttempts(projectId);
+        set((state) => ({
+          attemptsById: attempts.reduce<Record<string, DebugAttemptDto>>(
+            (next, attempt) => ({ ...next, [attempt.attemptId]: attempt }),
+            state.attemptsById,
+          ),
+        }));
+        for (const attempt of attempts) {
+          if (!attempt.sessionId || !get().sessionsById[attempt.sessionId]) continue;
+          set(
+            patchSessionRecord(get(), attempt.sessionId, {
+              requestId: attempt.requestId,
+              attemptId: attempt.attemptId,
+            }),
+          );
+        }
+      } catch (error) {
+        get().pushLaunchConsole(
+          projectId,
+          'err',
+          `Failed to hydrate debug attempts: ${String(error)}`,
+        );
+      }
+    },
     earlyTerminalSessionIds: {},
     markSessionTerminatedEarly: (sessionId) => {
       if (!sessionId || get().earlyTerminalSessionIds[sessionId]) return;
@@ -69,7 +103,11 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         return;
       const previous = get().sessionsById[id];
       if (previous && !isTerminalSessionStatus(previous.info.status)) await get().stop(id);
-      await replayDebugRecipe(intent.recipe);
+      if (previous?.requestId) {
+        await debugRetry(previous.requestId);
+      } else {
+        await replayDebugRecipe(intent.recipe);
+      }
     },
     resetSession: (sessionId) => {
       const id = activeTargetId(get(), sessionId);
@@ -77,9 +115,9 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
       if (!id || !record) return;
       set(withSessionRecord(get(), resetSessionRecord(record)));
     },
-    start: async (projectId, currentFile) => {
+    start: async (projectId, currentFile, capturedWorkspace) => {
       if (isProjectLaunchBusy(get(), projectId)) return;
-      const workspaceRoot = activeWorkspaceRoot(projectId);
+      const workspaceRoot = capturedWorkspace?.worktreePath ?? activeWorkspaceRoot(projectId);
       let prepared = false;
       try {
         const name = get().selectedConfigName;
@@ -149,6 +187,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           () => dapStartSessionConfig(projectId, workspaceRoot, config),
           opts?.originSource,
           opts?.submissionKey,
+          opts?.operation,
         );
         setIntent(info.sessionId, config);
         return info;
@@ -200,7 +239,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
         }),
       );
     },
-    debugEntry: async (projectId, entry, currentFile) => {
+    debugEntry: async (projectId, entry, currentFile, capturedWorkspace) => {
       if (!get().configs.some((config) => config.name === entry.configName)) {
         await get().addConfig(projectId, {
           name: entry.configName,
@@ -214,7 +253,7 @@ export const createSessionSlice: DebugSliceCreator<DebugSessionSlice> = (set, ge
           stopOnEntry: false,
         });
       } else set({ selectedConfigName: entry.configName });
-      await get().start(projectId, currentFile);
+      await get().start(projectId, currentFile, capturedWorkspace);
     },
     runEntry: (projectId, entry) => {
       get().pushConsoleFor(projectId, 'sys', `Run: ${entry.runCommand}`);

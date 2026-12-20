@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { FileContent } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
-import type { DebugAttemptDto, DebugRequest } from '../debug/operationContracts';
+import type { AcceptedAttempt, DebugAttemptDto, DebugRequest } from '../debug/operationContracts';
 import type {
   BreakpointEntry,
   BreakpointSpec,
@@ -16,12 +16,12 @@ import type {
   VariableDto,
 } from '../types';
 
-export function debugStart(request: DebugRequest): Promise<DebugAttemptDto> {
-  return invoke<DebugAttemptDto>('debug_start', { request });
+export function debugStart(request: DebugRequest): Promise<AcceptedAttempt> {
+  return invoke<AcceptedAttempt>('debug_start', { request });
 }
 
-export function debugRetry(request: DebugRequest): Promise<DebugAttemptDto> {
-  return invoke<DebugAttemptDto>('debug_retry', { request });
+export function debugRetry(requestId: string): Promise<AcceptedAttempt> {
+  return invoke<AcceptedAttempt>('debug_retry', { requestId });
 }
 
 export function debugCancel(attemptId: string): Promise<DebugAttemptDto> {

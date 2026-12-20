@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "前端 Debug store、runner、状态管理规范"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "workspace/session/source reveal 单一事实源与影子副本约束"}

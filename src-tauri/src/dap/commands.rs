@@ -62,11 +62,11 @@ pub async fn debug_start(
 /// Register a retry attempt while retaining prior attempt history.
 #[tauri::command]
 pub async fn debug_retry(
-    request: DebugRequest,
+    request_id: String,
     state: State<'_, AppStateWrapper>,
     app: AppHandle,
 ) -> Result<AcceptedAttempt, AppError> {
-    let attempt = state.dap_manager.retry_attempt(&request.request_id)?;
+    let (attempt, request) = state.dap_manager.retry_attempt(&request_id)?;
     let ack = AcceptedAttempt {
         attempt_id: attempt.attempt_id.clone(),
         request_id: attempt.request_id.clone(),

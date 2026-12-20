@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "前端 import firewall、测试和质量门禁"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "Vitest 相关测试与变异验证"}

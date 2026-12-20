@@ -65,7 +65,19 @@ export const createEventsSlice: DebugSliceCreator<DebugEventsSlice> = (set, get)
       const unsubs: UnlistenFn[] = [];
       unsubs.push(
         await listen<DebugAttemptEvent>(DAP_ATTEMPT_EVENT, (event) => {
-          get().setAttemptSnapshot(event.payload.attempt);
+          const attempt = event.payload.attempt;
+          get().setAttemptSnapshot(attempt);
+          get().bindAcceptedAttempt(attempt.requestId, attempt.attemptId);
+          if (!attempt.sessionId) return;
+          const record = get().sessionsById[attempt.sessionId];
+          if (record) {
+            set(
+              patchSessionRecord(get(), attempt.sessionId, {
+                requestId: attempt.requestId,
+                attemptId: attempt.attemptId,
+              }),
+            );
+          }
         }),
       );
       unsubs.push(

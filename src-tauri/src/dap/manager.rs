@@ -92,10 +92,19 @@ impl DapManager {
     }
 
     /// Register a retry while retaining the request's prior attempt history.
-    pub fn retry_attempt(&self, request_id: &str) -> Result<DebugAttempt, AppError> {
-        self.attempts
+    pub fn retry_attempt(
+        &self,
+        request_id: &str,
+    ) -> Result<(DebugAttempt, DebugRequest), AppError> {
+        let request = self
+            .attempts
+            .request(request_id)
+            .ok_or_else(|| AppError::NotFound(format!("Debug request not found: {request_id}")))?;
+        let attempt = self
+            .attempts
             .retry(request_id, uuid::Uuid::new_v4().to_string())
-            .map_err(|error| AppError::Dap(error.to_string()))
+            .map_err(|error| AppError::Dap(error.to_string()))?;
+        Ok((attempt, request))
     }
 
     /// Drive a native debug attempt through build → artifact → DAP session.

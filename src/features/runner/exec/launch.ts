@@ -226,7 +226,8 @@ export function debugTarget(
         return;
       }
       if (isProjectLaunchBusy(useDebugStore.getState(), ctx.projectId)) return;
-      // Debug 面板前置：各语言入口（native / java）自己负责 beginLaunch 与构建日志。
+      // The compatibility executor remains the active native path until the
+      // operation backend is switched behind the same contract tests.
       store.beginFlow(ctx.projectId, 'console');
       await planDebug({ ctx, target, io: langIo, submissionKey });
     } finally {

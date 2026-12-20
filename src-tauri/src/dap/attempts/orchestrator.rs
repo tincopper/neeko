@@ -161,7 +161,7 @@ impl DebugOrchestrator {
         let config = launch_config_from(request, &artifact, &exec.root);
         let info = match launch::start_session_config(
             ctx,
-            sink,
+            Arc::clone(&sink),
             &request.project_id,
             request.worktree_path.as_deref(),
             config,
@@ -174,14 +174,19 @@ impl DebugOrchestrator {
             }
         };
 
-        attempts
+        let final_attempt = attempts
             .transition(
                 attempt_id,
                 AttemptTransition::SessionReady {
                     session_id: info.session_id,
                 },
             )
-            .map_err(app_error)
+            .map_err(app_error)?;
+        sink.attempt_event(DebugAttemptEvent {
+            kind: DebugAttemptEventKind::Updated,
+            attempt: final_attempt.clone(),
+        });
+        Ok(final_attempt)
     }
 
     fn fail(
@@ -224,7 +229,8 @@ impl DebugOrchestrator {
             remediation: None,
         };
         let event = AttemptTransition::Failed(error);
-        attempts.transition(attempt_id, event).map_err(app_error)
+        let final_attempt = attempts.transition(attempt_id, event).map_err(app_error)?;
+        Ok(final_attempt)
     }
 }
 

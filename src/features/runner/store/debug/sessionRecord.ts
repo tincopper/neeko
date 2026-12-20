@@ -29,6 +29,8 @@ export function createSessionRecord(info: DapSessionInfo): DebugSessionRecord {
   return {
     info,
     createdSeq: ++createdSeq,
+    requestId: null,
+    attemptId: null,
     originSource: null,
     submissionKey: null,
     frames: [],

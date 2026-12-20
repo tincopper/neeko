@@ -95,6 +95,7 @@ export function createSessionLaunch(
     /** 面板语义：新会话（启动 / attach）= `beginFlow`；回放既有会话（`loadConfigs` 回填）= `openPanel`（尊重否决位）。 */
     panelFlow: 'beginFlow' | 'openPanel' = 'beginFlow',
     submissionKey?: string | null,
+    operation?: { requestId: string; attemptId: string } | null,
   ) => {
     const state = get();
     // 会话建立前已收到终态事件（快速退出的测试进程）：以墓碑为准落成终态，避免 UI 停在 Running。
@@ -119,11 +120,16 @@ export function createSessionLaunch(
             ...existing,
             info: { ...existing.info, ...effectiveInfo },
             submissionKey: submissionKey ?? existing.submissionKey,
+            ...(operation
+              ? { requestId: operation.requestId, attemptId: operation.attemptId }
+              : {}),
             ...(originSource ? { originSource } : {}),
           }
         : {
             ...createSessionRecord(effectiveInfo),
             submissionKey: submissionKey ?? null,
+            requestId: operation?.requestId ?? null,
+            attemptId: operation?.attemptId ?? null,
             ...(originSource ? { originSource } : {}),
           };
     // 注册经 withSessionRecord 同步剪同名终态：新建与事件占位合并都算记录诞生
@@ -203,6 +209,7 @@ export function createSessionLaunch(
     starter: () => Promise<DapSessionInfo>,
     originSource?: string | null,
     submissionKey?: string | null,
+    operation?: { requestId: string; attemptId: string } | null,
   ): Promise<DapSessionInfo> => {
     const languageHook = languageHooks()?.adapterHookFor(config.type) ?? null;
     const skipAdapterGate =
@@ -223,7 +230,7 @@ export function createSessionLaunch(
       get().pushLaunchConsole(projectId, 'sys', `preLaunchTask: ${config.preLaunchTask}`);
     get().pushLaunchConsole(projectId, 'sys', `Starting: ${config.name}…`);
     const info = await starter();
-    registerSession(info, true, originSource, 'beginFlow', submissionKey);
+    registerSession(info, true, originSource, 'beginFlow', submissionKey, operation);
     get().completeLaunch(projectId, info.sessionId);
     get().pushSessionConsole(info.sessionId, 'sys', `Started: ${info.configName} (${info.status})`);
     if (info.status === 'stopped' || info.status === 'starting')
@@ -235,6 +242,9 @@ export function createSessionLaunch(
   const setIntent = (sessionId: string, config: LaunchConfig) => {
     const record = get().sessionsById[sessionId];
     if (!record) return;
+    const operationAttemptId = record.requestId
+      ? (get().pendingAttemptByRequest[record.requestId] ?? null)
+      : null;
     const recipe: DebugRunRecipe = {
       kind: 'config',
       projectId: record.info.projectId,
@@ -246,7 +256,12 @@ export function createSessionLaunch(
       label: config.name,
       recipe,
     };
-    set(patchSessionRecord(get(), sessionId, { lastLaunch: intent }));
+    set(
+      patchSessionRecord(get(), sessionId, {
+        lastLaunch: intent,
+        ...(record.requestId && operationAttemptId ? { attemptId: operationAttemptId } : {}),
+      }),
+    );
   };
 
   return { registerSession, selectSession, launchSession, setIntent };

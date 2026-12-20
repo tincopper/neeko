@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
 
 import { cn } from '@/lib/utils';
 import { X } from '@/shared/components/icons';
@@ -61,6 +61,7 @@ function DebugPanel() {
   const saveDirtyFiles = useRunPreflight();
   const lastLaunch = record?.lastLaunch ?? null;
   const { isLaunching, progress } = useDebugPanelProgress(projectId);
+  const hydrateAttempts = useDebugStore((s) => s.hydrateAttempts);
   const setBreakpointsMuted = useDebugStore((s) => s.setBreakpointsMuted);
 
   const listAllBreakpoints = useDebugStore((s) => s.listAllBreakpoints);
@@ -89,6 +90,10 @@ function DebugPanel() {
     [projectId, breakpointsMap, listAllBreakpoints],
   );
   const muted = useDebugStore((s) => (projectId ? !!s.breakpointsMuted[projectId] : false));
+
+  useEffect(() => {
+    if (projectId) void hydrateAttempts(projectId);
+  }, [hydrateAttempts, projectId]);
   /** Rerun 门控：intent 附属于选中 session，且该项目没有另一条启动链。 */
   const canRerun = !!session && !!lastLaunch && !isLaunching;
   const rerunLabel = lastLaunch?.label;

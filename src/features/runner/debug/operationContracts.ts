@@ -30,6 +30,13 @@ export type DebugTargetRequest =
     };
 
 /** Matches Rust `dap::attempts::DebugRequest` (no resolved `program`). */
+export interface AcceptedAttempt {
+  attemptId: string;
+  requestId: string;
+  projectId: string;
+  seq: number;
+}
+
 export interface DebugRequest {
   requestId: string;
   projectId: string;
