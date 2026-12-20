@@ -16,10 +16,10 @@
 
 ## Acceptance Criteria
 
-- [ ] gutter/native Debug 入口构造 request 并调用 `debug_start`。
-- [ ] DebugPanel Rerun 调用 `debug_retry`，不再调用 closure replay。
-- [ ] config launch request 可通过 operation API 登记并收到 attempt event。
-- [ ] Java launch 至少绑定 request/attempt identity，现有 JDTLS 行为不变。
-- [ ] attempt event 更新 store projection，reload/hydrate 可通过 `debug_list_attempts` 恢复。
-- [ ] 旧 rerun closure API 和兼容字段在所有调用迁移后删除。
-- [ ] 相关前端测试、Rust tests、`pnpm check:quick` 通过。
+- [x] gutter/native Debug 入口构造 request 并调用 `debug_start`。
+- [x] DebugPanel Rerun 调用 `debug_retry`，不再调用 closure replay。
+- [x] config launch request 可通过 operation API 登记并收到 attempt event。
+- [x] Java launch 至少绑定 request/attempt identity，现有 JDTLS 行为不变。
+- [x] attempt event 更新 store projection，reload/hydrate 可通过 `debug_list_attempts` 恢复。
+- [x] 旧 rerun closure API 和兼容字段在所有调用迁移后删除。
+- [x] 相关前端测试、Rust tests、`pnpm check:quick` 通过。
