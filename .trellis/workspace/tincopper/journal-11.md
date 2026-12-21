@@ -1017,3 +1017,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 600: Agent-Chat 气泡长词换行 + 流式自动跟随滚动
+<!-- trellis-session: v=2 fp=31fff6d6f92103cb -->
+
+**Date**: 2026-12-21
+**Task**: Agent-Chat 气泡长词换行 + 流式自动跟随滚动
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6632076f` | chore: release v1.0.18 |
+
+### Status
+
+[OK] **Completed**
