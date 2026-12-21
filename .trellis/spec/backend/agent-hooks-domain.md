@@ -1240,3 +1240,144 @@ Settings → Agents（`AgentHooksSettingsSection`），数据面仍是同一个�
 是各自独立的字面量；现均 re-export 自 `common::identity_env`，路径不变、字面量只剩一处。
 `NEEKO_PROJECT_ID` 当前无生产者（模板仍读取）—— 本任务只把它纳入清洗清单，是否注入或
 从模板删除另立任务决策。
+
+## 场景：opencode 2.x 多 tab 语义事件与 `--standalone` 归属（2026-12，任务 `12-21-opencode-multi-tab-live-sessions`）
+
+### 1. Scope / Trigger
+
+- **Trigger**：opencode 2.x TUI 支持同进程多 session tab；默认 TUI 连接后台共享 service
+  （`opencode serve --service`），插件跑在 service 进程里读不到 PTY 注入的 `NEEKO_SESSION_ID`
+  ⇒ 上报缺 hint 被 `wiring::hooks::attributed_session` 丢弃（侧栏无标题、不出行、不聚合）。
+  同时需要新语义事件驱动 tab 聚合（当前 tab / 重命名 / 删除）。
+- **Scope**：`agent/hooks/ingest/event.rs`（语义键常量）、
+  `agent/hooks/templates/neeko-opencode-status-v2.js`（模板）、
+  `agent/probing.rs`（help 门控探测）、`agent/manager.rs`（探测缓存 + 注入）、
+  `agent/commands.rs` 与 `app/boot.rs`（预热/读取前确保探测）、
+  `live_sessions/wiring/hooks.rs`（tab 路由与目标 tab 标题判据）、
+  `live_sessions/registry.rs`（`report_tab_event` / `report_authoritative_tab`）。
+- **已知限制**：手敲不带 `--standalone` 的 `opencode` 仍连共享 service、无 PTY env，不会误绑
+  （`hints.neeko_session_id=null` 被丢弃），但也不会出现在侧栏；用户可手敲 `opencode --standalone`
+  自行获得归属。
+
+### 2. Signatures
+
+```rust
+// ingest/event.rs —— 语义键唯一来源（模板与之同名）
+pub const EVENT_TURN_STARTED: &str = "turn_started";
+pub const EVENT_SESSION_VIEWED: &str = "session_viewed";
+pub const EVENT_SESSION_RENAMED: &str = "session_renamed";
+pub const EVENT_SESSION_DELETED: &str = "session_deleted";
+
+// agent/probing.rs —— help 门控数据表（通用逻辑不认 agent id）
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+pub const HELP_GATED_FLAGS: &[HelpGatedFlags] = &[HelpGatedFlags {
+    agent_id: "opencode",
+    probe_args: &["--help"],
+    flags: &["--standalone"],
+}];
+pub fn probe_requests(agents: &[AgentConfig]) -> Vec<ProbeRequest>;
+pub async fn probe_with<F, Fut>(requests: Vec<ProbeRequest>, probe: F) -> ProbeResults;
+pub async fn run_help_probe(request: ProbeRequest) -> Option<String>;
+pub fn apply_probe_results(config: &mut AgentConfig, results: &ProbeResults);
+pub fn spec_for(agent_id: &str) -> Option<&'static HelpGatedFlags>;  // 唯一查表点
+
+// agent/probing.rs —— 进程级缓存（探测主题自己的生命周期；manager 只持有 Arc）
+pub struct FlagProbeCache { /* OnceCell<ProbeResults> */ }
+impl FlagProbeCache {
+    pub async fn ensure<F, Fut>(&self, requests: Vec<ProbeRequest>, probe: F) -> &ProbeResults;
+    pub fn get(&self) -> Option<&ProbeResults>;
+}
+
+// agent/manager.rs —— 一次探测、缓存、注入 args + interactive_prompt_args 首位（幂等）
+impl AgentManager {
+    pub async fn ensure_probed_flags(manager: &std::sync::Mutex<Self>) -> Result<(), AppError>;
+    pub async fn ensure_probed_flags_with<F, Fut>(&mut self, probe: F);
+}
+```
+
+### 3. Contracts
+
+**模板契约（`neeko-opencode-status-v2.js`，V2 loader `{ id, setup }` + `ctx.event.subscribe`）**：
+
+| opencode 事件 | 上报 `event` | 关键字段与处理 |
+| --- | --- | --- |
+| `session.execution.started` | `turn_started` | `data` 可能只有 `{sessionID}`；经 `resolveSessionMeta` 回查目录/标题 |
+| `session.execution.succeeded` | `turn_completed` | 保持既有完成语义；失败/中断不上报 |
+| `session.viewed` | `session_viewed` | `data` 仅 `{sessionID, idle}` **无 title**；`resolveSessionMeta` 回查 `sessionTitles` / `sessionField(ctx,id,"title")`，缺省为 `null` |
+| `session.renamed` | `session_renamed` | `data` `{sessionID, title}`；先 `trackSession` 再 `post` |
+| `session.deleted` | `session_deleted` | `data` `{sessionID}`；先本地清理 `sessionDirs` / `sessionTitles` 再 `post`（`sessionDirs.delete` 保留） |
+| `session.created` | （不上报） | 兼容 2.1.4 `sessionID` + `location.directory`，写入 `sessionDirs` / `sessionTitles` |
+| `permission.asked` | `approval_requested` | 保持既有权限门上报 |
+
+- 语义键**不进通知词表**（`agent::chat::notify::event_keys` 不收录 `turn_started` / `session_*`）：只驱动
+  行状态与标题，不弹系统通知（`notify::classify` 对未知键返回 `None`）。
+- fail-open 三件套不变：`REPORT_TIMEOUT_MS = 800` + `AbortSignal.timeout`、`Promise.allSettled`
+  fan-out 逐坐标 `try/catch`、订阅处理器 `try/catch` 吞掉全部异常；未知事件忽略；Neeko 未运行
+  （坐标缺失）静默；关闭 tab（`Ctrl+X W`）无事件不主动清理。
+- 坐标读取保持 §1–§3 多实例契约（目录扫描 + 单文件覆盖 `NEEKO_AGENT_HOOK_ENDPOINT`）。
+
+**`--standalone` 归属（路径 A）**：
+
+- `HELP_GATED_FLAGS` 是唯一数据表：探测 `opencode --help` 输出含完整 flag token `--standalone`
+  （两侧为空白/括号/逗号/引号等分隔符）时才把 `--standalone` 插入该 agent 的 `args` 与
+  `interactive_prompt_args` 首位（幂等，不重复插入、不改其他 agent）。
+- 探测走 `agent::probing::run_help_probe` → `core::exec::collect`（红线 1；不拼 shell、不阻塞）；
+  spawn 失败 / 非零退出 / 空输出 / 2s 超时一律视为「不支持」，不报错、不注入
+  （R8 旧版 opencode 退化）。
+- 探测结果用 `probing::FlagProbeCache`（`Arc<OnceCell<ProbeResults>>`）缓存（进程级一次）；
+  不落盘（升级 opencode 后重启即重新探测）。`FlagProbeCache` 从 `AgentManager` 分出来：
+  manager 的职责是**配置注册表**，探测缓存是探测主题自己的生命周期。
+  多个请求**并发**执行、各自计时（`futures::future::join_all`）—— N 个 agent 的总耗时是
+  max(单次预算) 而不是 N 倍；新增 agent 不改变启动预算（`probes_run_concurrently_not_sequentially`）。
+  `app/boot.rs` 后台 `spawn` 预热，`list_agents` / `get_agent` 首次读快照前 `await`
+  `ensure_probed_flags`（失败只记日志，不阻塞命令返回）。
+- 事实依据（真机，2.1.4）：`opencode --standalone` 的 TUI 拉起私有
+  `opencode serve --stdio --port 0` 子进程并继承 PTY env ⇒ 插件读到 `NEEKO_SESSION_ID` /
+  `NEEKO_PROJECT_ID` ⇒ 模板上报 `hints.neeko_session_id` 有值 ⇒ `attributed_session` 精确归属。
+
+### 4. Validation & Error Matrix
+
+| 场景 | 预期 |
+| --- | --- |
+| opencode `--help` 含 `--standalone` | 探测结果含该 flag；args / interactive_prompt_args 首位注入一次（重复应用幂等） |
+| 旧版 opencode help 无 `--standalone` | 不注入、不报错；原参数不变 |
+| 探测 spawn 失败 / 非零退出 / 空输出 / 超时 | 视作不支持；不注入、不阻塞（后续读取用同一缓存） |
+| `list_agents` / `get_agent` 首次调用 | 先确保探测完成再返回快照 |
+| 模板坐标缺失 / 死端口 / 超时 | 静默 / 跳过 / 800ms 中止；CLI 与会话不受影响 |
+| 上报缺 `hints.neeko_session_id` | `attributed_session` 返回 `None` 丢弃（不按 cwd 猜） |
+| `session.viewed` 无 title | 上报 `title: null`；服务端不覆盖已有标题、不查缓存 |
+| `session.renamed` 后台 tab | 只更新目标 tab 标题，不抢 active / 行标题 |
+
+### 5. Good / Base / Bad Cases
+
+- **Good**：真实 opencode 2.1.4 `--standalone` + 实际模板：收到 `turn_started` / `session_viewed` /
+  `session_renamed`（手动改名 `ManualTitle`）/ 两条 `session_deleted`，全部带
+  `hints.neeko_session_id` 且 token 校验通过（任务 `acceptance.md` + `research/acceptance-assets/posts.jsonl`）。
+- **Base**：旧版 opencode 不支持 `--standalone` → 不注入；无新事件时保持既有单会话 hook 行为。
+- **Bad**：对手敲 `opencode` 用 cwd 反查归属（同 cwd 多终端串台）；把新语义键加入通知词表；
+  在 help 文本里做子串匹配（`--standalone-x` 误判）；每次读配置都 spawn `--help`。
+
+### 6. Tests Required
+
+- `agent::hooks::templates`（17 passed）：`opencode_v2_template_keep_contract_anchors`（V2 形状与
+  fail-open/坐标锚点）、`opencode_v2_template_reports_tab_lifecycle_events`（分支体内的
+  `turn_started` / `session_viewed` / `session_renamed` / `session_deleted` 上报、`sessionDirs.delete`、
+  800ms 超时 + `AbortSignal.timeout` + `Promise.allSettled` + try/catch）、`opencode_v1_template_stays_frozen`。
+- `agent::builtin`（16 passed）与 `agent::probing`：`help_gated_flags_reference_builtin_agents_and_non_empty_probe`
+  等（数据表契约：内置 agent id、长参数形态、探测参数非空）。
+- `agent::manager`（46 passed）：`probed_flags_inject_standalone_into_opencode_args_and_interactive_prompt_args`、
+  `probed_flags_are_not_injected_for_legacy_opencode`、`failed_or_empty_probe_output_degrades_without_injection`、
+  `ensure_probed_flags_with_probes_only_once_per_manager`、
+  `applying_probed_flags_is_idempotent_and_preserves_existing_args` 等。
+- `live_sessions::wiring::hooks`（36 passed）与 `live_sessions::registry`（全量 `live_sessions` 266 passed）：
+  见 `live-sessions-state.md` §15 / `session-title-domain.md` §8 的测试锚点。
+- 真机验收：`acceptance.md`（隔离环境、7 条采集 POST、fail-open 死端点验证）。
+
+### 7. 发布 / 回滚注意
+
+- **模板（T2）与后端 tab 路由（T4）必须同版本合入/回滚**：旧后端 + 新模板时，未知键
+  `session_viewed` / `session_renamed` / `session_deleted` 会被旧后端按信息事件处理，可能把
+  `session_renamed` 直接升格行级标题导致串台；已安装到用户机的新模板需经 hook writers / 设置页
+  重装恢复旧模板。
+- **T3（`--standalone` 探测注入）可独立回滚**：回退探测/注入只恢复原启动命令；不影响多 tab
+  聚合（无归属时新事件仍被丢弃，退化为既有行为）。

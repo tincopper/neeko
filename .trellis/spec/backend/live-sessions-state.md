@@ -624,3 +624,140 @@ tooltip 已经给出路（装 hooks 后可改善）。
   摘 `kind != Terminal` 或 `revoke_activity` 的守卫 ⇒ 各自的用例红；摘升级里的
   `survives_agent_promotion` 回落 ⇒ `promotion_drops_the_shell_command_title` 红；
   摘 `report_terminal_input` 的 `!session_has_agent` 短路 ⇒ `a_settled_row_never_asks_the_resolver_again` 红。
+
+### 15. 多 tab 分区：行内 tab 集合与唯一行级投影（2026-12，任务 `12-21-opencode-multi-tab-live-sessions`）
+
+**场景**：opencode 2.x 一个 TUI 进程可承载多个 session tab（`Ctrl+X N` 新建、`Ctrl+Tab` / `M-Up`/`M-Down`
+切换、`Ctrl+X W` 关闭、`Ctrl+X L` 列表删除）。每个 tab 是一个原生 session（`agent_session_id`），
+但 Neeko 侧的行身份仍是 PTY 的 `session_id` —— 第一阶段**不把 tab 拆成多行**，tab 是行内集合。
+
+**数据模型**（`live_sessions/entry.rs`）：
+
+```rust
+pub struct TabState {
+    pub native_session_id: String,
+    pub state: SessionState,
+    pub title: String,                    // 空串 = Placeholder（同既有标题不变量）
+    pub title_source: TitleSource,
+    pub turn: u32,
+    pub observations: Vec<evidence::Observation>,
+    pub last_activity_at: DateTime<Utc>,  // 删除 active 后挑继任者；权力/状态事件刷新
+}
+// SessionEntry 新增：
+pub tabs: BTreeMap<String, TabState>, // 空 = 未进入 tab 模式（既有单会话路径逐字不变）
+pub active_tab: Option<String>,       // 当前查看的 tab；tabs 为空时恒 None
+pub line_ended: bool,                 // PTY 终止后置位；吸收迟到 tab 族/权力事件，防复活
+```
+
+**不变量**（`registry/tests.rs::assert_tab_invariants` 每步校验）：
+
+1. `entry.has_tabs() ⟺ active_tab.is_some()`；`has_tabs()` 时 `active_tab ∈ tabs.keys()`。
+2. `has_tabs()` 时：`entry.state == aggregate_states(tabs.values().map(|t| t.state)).unwrap_or(Unverified)`；
+   每个 tab `state == arbitrate(&tab.observations, tab.turn).unwrap_or(Unverified)`。
+3. `!has_tabs()` 时：既有行级 `state == arbitrate(&entry.observations, entry.turn)` 不变量原样保留。
+4. 标题空串与 `TitleSource::Placeholder` 等价（行级与 tab 级都成立）。
+5. `tabs` / `active_tab` / `line_ended` **不持久化**：`session_cursors` 仍单行，存 active tab 的
+   `native_session_id` 与行级展示；`ResumeCursor` 恢复时 tabs 恒空、`active_tab = None`、
+   `line_ended = false`（`persistence_projects_active_tab_and_restore_never_creates_tabs`）。
+
+**状态聚合**（`evidence::aggregate_states`，纯函数）：优先级
+`AwaitingApproval(5) > Running(4) > Failed(3) > Ready(2) > Unverified(1) > Stopped(0)`。
+空输入 → `None`（行按 `Unverified`）；「全部终态才 `Stopped`」= 只有所有 tab 均 `Stopped` 才
+`Stopped`，存在 `Failed` 时 `Failed` 胜出，混有非终态时非终态胜出。纯 shell / chat 不进入该分区，
+行级状态行为逐字不变。
+
+**判定核心的入参是 `evidence::EvidenceCursor`**：`SessionEntry`（单会话行）与 `TabState`（tab）
+都持 `state` / `observations` / `turn` 三项，合成一个 `EvidenceCursor` 传给 `advance_evidence`
+—— 两个形态共用一份规则，不各写一份策略。`end_line_with_tabs` 也按 `apply_signal` 算出的
+同一 `declared` source 记账（`Stopped` 的来源由它决定，不再硬编码）。
+
+**写入与路由**：
+
+- **仅 tab 族事件惰性进入 tab 模式**：`session_viewed` / `session_renamed` / `session_deleted`
+  （`wiring/hooks.rs::tab_event_of` 唯一映射 → `Registry::report_tab_event`）。未收到 tab 族事件时
+  单会话路径逐字不变（`single_session_path_never_enters_tab_mode_without_tab_events`）。
+- **进入瞬间迁移**：`enter_tab_mode` 把既有行级 `native_session_id` seed 成首个 tab（行级观察、
+  轮次与行级真标题迁入；`TitleSource::User` 不迁入、留在行级）。
+- **`session_viewed`（`TabEventKind::Viewed`）**：创建/更新目标 tab、刷新 `last_activity_at`、
+  置为目标 `active_tab` 并重投影行级展示。缺省标题不覆盖已有标题、不查 conversation 缓存。
+- **`session_renamed`（`Renamed`）**：只更新目标 tab 标题（`upgrade_tab_title`），**不改 active**
+  （后台改名不抢行标题）；tabs 为空且无 active 时首条 renamed 顺带设 active。
+- **`session_deleted`（`Deleted`）**：仅从 `tabs` 移除目标 tab；不解析/不消费载荷标题、不查缓存；
+  active 失效时按 `next_active_tab` 挑 `last_activity_at` 最大者（同刻按 native id 升序取首）；
+  tabs 清空即退出 tab 模式（非 User 行回 Placeholder；User 行标题保留）。
+- **权威信号统一入口**（`Registry::report_authoritative_signal`）：`turn_started` / `turn_completed` /
+  `approval_requested` / `input_requested` / `session_failed` 由**注册表自己**按 `has_tabs` 分派
+  （`wiring/hooks.rs::project` 不再读 `has_tabs`，路由判据不外泄）：tab 模式 ⇒
+  `report_authoritative_tab`（不再调用 `record_native_session_id`）；单会话 ⇒ 先写 native id
+  再解析标题（换会话会清旧标题）后走 `report_authoritative`。标题解析以闭包延后传入，
+  调用方不需要知道两条腿的时序差异。仅 `TurnStarted` 把 `active_tab` 切到目标 tab（用户交互信号）；
+  `TurnFinished` / 审批 / 失败永不改 active；状态与轮次只写目标 tab；`TurnFinished` 使目标 tab
+  状态变化时行级 `turn_count += 1`（同结论重复事件幂等）。
+- **标题解析的窄接口** `Registry::title_target(session_id, native_id)`：回 `(目标是否已有真标题,
+  agent_id)`，让 `resolve_title` 不必克隆整个 `SessionEntry`（含 tabs / observations），
+  tab 形状也不必泄漏到接线层。
+- **唯一行级投影写点** `refresh_line_projection(entry)`（每次 tab 变化后调用）：tabs 模式下行级
+  `title` / `title_source` / `state` / `native_session_id` 全部由它重算（active tab 决定 native id）；
+  `updated_at` 仅在这四项变化时刷新。任何旁路写入都视为违规：
+  - `Registry::report` 在 tabs 模式拒绝非 `User` 标题（`User` 与 `set_title` 一致允许写行级）；
+  - `record_native_session_id` 在 tabs 模式返回 `Rejected`（行级 native id 只镜像 active tab）；
+  - `apply` / `apply_activity` 在 tabs 模式下只有 PTY 终态信号生效，非终态行级信号忽略（不覆盖
+    tab 聚合）；
+  - `report_authoritative`（单会话权威入口）在 tabs 模式返回 `false` ——
+    `report_authoritative_signal` 的路由读与写入不在同一把锁里，这是**并发窗口的兜底**
+    （`report_authoritative_cannot_bypass_tab_aggregation`）；
+  - 未知信息事件只经既有路径且不得绕过 `refresh_line_projection` 改写 tabs 模式行级标题。
+- **`updated_at` 口径（两条腿一致）**：只跟**行级持久化 / 展示事实**走（投影四项、
+  `has_user_input`、`turn_count`）。tab-only 的标题变化（如 User 标题遮蔽下重命名 active tab）
+  只 bump 版本号、**不**刷新 `updated_at`（`user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at`）。
+- **行终态守卫**：`line_ended` 由 PTY 终态信号（`Exited` / `Failed` / `Stopped` / `Closed`）触发；
+  tabs 模式下调 `end_line_with_tabs` 清空 tabs/active、落行级终态并置 `line_ended`，随后迟到的
+  tab 族/权威事件全部被吸收（`report_tab_event` / `report_authoritative_tab` 见 `line_has_ended`
+  直接返回 `false`）。单会话行 PTY 退出后同样置 `line_ended`，吸收迟到 tab 族事件。
+- **锁与写穿**：`report_tab_event` / `report_authoritative_tab` 都经 `route_tab` 走 `mutate`
+  （单次加锁完成读改写）→ `finish`（锁外 bump 一次版本 + `persist_entry` 写穿侧栏行）；
+  `report_authoritative_signal` 是路由入口（内部再调上述两者或单会话路径）；`adopt` 不继承源行的 tabs
+  （`adopt_does_not_inherit_tabs`）。
+
+**测试锚点**（`live_sessions/registry/tests.rs`、`live_sessions/wiring/hooks.rs`；全量 `live_sessions` 268 passed）：
+
+- 聚合纯函数：`aggregate_states_priority_matrix_is_total_and_order_independent`、
+  `aggregate_states_preserves_single_and_uniform_terminal_sets`、`aggregate_states_representative_triples`。
+- 路由/投影：`lazy_entry_migrates_row_evidence_and_keeps_previous_title`、
+  `lazy_entry_does_not_migrate_user_title_into_seeded_tab`、
+  `viewed_creates_unknown_tab_switches_active_and_updates_projection`、
+  `viewed_is_idempotent_and_refreshes_existing_tab_projection`、
+  `renamed_updates_target_tab_without_changing_active`、
+  `renamed_prompt_names_only_once_and_weak_source_does_not_overwrite`、
+  `authoritative_tab_updates_target_tab_and_aggregates_line_state`、
+  `background_tab_completion_does_not_steal_title_or_active`、
+  `authoritative_tab_turn_count_and_updated_at_follow_row_projection`、
+  `user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at`、
+  `repeated_tab_turn_finished_does_not_double_count`、
+  `deleted_non_active_keeps_active_and_title`、
+  `deleted_active_picks_most_recent_tab_with_native_id_tiebreak`、
+  `deleted_last_tab_resets_placeholder_projection_but_keeps_user_title`、
+  `deleted_on_the_rows_own_native_id_seeds_then_clears_without_ending_the_line`、
+  `user_title_survives_tab_switch_rename_and_delete`、
+  `report_in_tabs_mode_cannot_bypass_line_projection`、
+  `report_authoritative_cannot_bypass_tab_aggregation`。
+- 守卫/终态/持久化：`terminal_signal_in_tabs_mode_clears_tabs_and_ends_line`、
+  `pt_exit_guard_ignores_late_tab_events_for_single_session_rows`、
+  `non_terminal_row_signals_are_ignored_in_tabs_mode`、
+  `report_user_input_in_tabs_mode_only_sets_user_input`、
+  `record_native_session_id_is_rejected_in_tab_mode`、
+  `single_session_path_never_enters_tab_mode_without_tab_events`、
+  `persistence_projects_active_tab_and_restore_never_creates_tabs`、
+  `adopt_does_not_inherit_tabs`、`tab_invariants_hold_across_all_tab_operations`。
+- hooks 分派（`wiring/hooks.rs`，36 passed）：`tab_event_of_maps_only_the_three_tab_keys`、
+  `tab_event_keys_route_viewed_renamed_and_deleted`、
+  `session_viewed_without_title_keeps_existing_title_and_skips_cache`、
+  `session_deleted_ignores_payload_title_and_cache`、
+  `tabs_mode_authoritative_signals_route_to_target_tab`、
+  `tabs_prompt_names_only_once_per_target_tab`、
+  `tabs_cache_fallback_is_scoped_per_target_tab_and_trimmed`、
+  `tabs_informational_event_cannot_bypass_line_projection`、
+  `unattributed_tab_event_is_dropped_without_entering_tab_mode`、
+  `single_session_to_tab_mode_switch_migrates_then_routes_authoritatively`。
+- 真机验收记录（真事件载荷 + 进程树 + fail-open）：任务目录 `acceptance.md` 与
+  `research/acceptance-assets/posts.jsonl`。

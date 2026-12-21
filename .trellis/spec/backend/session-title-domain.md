@@ -142,3 +142,62 @@ AgentDescriptor {
 - 不做标题「生成」（模型摘要）：它会把「丢观测」伪装成「有标题」，与可见性冲突。
   将来要做，它是阶梯上新增一级 + 独立的采样预算，不是替换判据。
 - 不恢复 OSC 标题通道（第 35/37 轮已证伪）。
+
+## 8. 多 tab 行标题投影（2026-12，任务 `12-21-opencode-multi-tab-live-sessions`）
+
+opencode 2.x 一个 TUI 进程（一个 Neeko PTY）可同时运行多个 session tab，每个 tab 是一份独立
+会话且各有自己的标题（AI 自动命名或用户手动改名）。行级 `title` / `title_source` 的语义仍是
+**这一行当前展示的标题**，tabs 模式下它是 active tab 的投影，而不是单个原生会话的别名。
+
+### 8.1 行标题优先级（R3）
+
+1. **`TitleSource::User`**：用户给行改的名，永不被他源覆盖（`refresh_line_projection` 见到
+   `User` 原样保留行级 title/title_source）。
+2. **active tab 的真标题**（`Native` / `Prompt`）：active tab 有真标题时逐字投影到行级。
+3. **active tab 无真标题时保留该行上一个真标题**（不闪、不消失；不改成占位）。
+4. **从未有真标题**（或 tab 集合清空且非 User）：`Placeholder`（空标题；侧栏不列出由
+   `isListedSession` 判据决定，未放宽）。
+
+行级展示的唯一写点是 `registry.rs::refresh_line_projection`；tab 标题写点是
+`upgrade_tab_title`（复用 `title::admit` + `title::should_upgrade` + 同值不写，不复制策略）。
+测试锚点：`user_title_survives_tab_switch_rename_and_delete`、
+`deleted_last_tab_resets_placeholder_projection_but_keeps_user_title`。
+
+### 8.2 目标 tab 判据与 `Prompt` 只命名一次
+
+`wiring/hooks.rs::resolve_title` 在单次 `registry.entry(session_id)` 快照上判断
+`target_has_real_title`：
+
+- 行已进入 tab 模式（`has_tabs()`）⇒ 看目标 tab `tabs.get(native_id.trim())` 是否已有真标题；
+- 单会话（含首次进入前的行）⇒ 看行级 `has_real_title()`（旧行为逐字不变）。
+
+`Prompt`（模板 `prompt` 字段）只命名一次：目标已有真标题则丢弃该 `Prompt`。因此：
+- tab A 已有真标题后，tab A 的后续 `Prompt` 不再改名；
+- tab B 无真标题时，tab A 的标题不阻碍 tab B 首次 `Prompt` 命名。
+测试：`tabs_prompt_names_only_once_per_target_tab`、
+`renamed_prompt_names_only_once_and_weak_source_does_not_overwrite`。
+
+### 8.3 conversation 缓存回落
+
+仅当事件无自带 topic 且**目标没有真标题**时才查 `cached_title_for(&agent_id, native_id.trim())`
+（仍只读内存缓存，红线 3）；缓存键 `(agent_id, trim 后 native_id)` 天然按 tab 分区，返回
+`TitleSource::Native`。「先到者胜」对已有真标题的目标同样成立。真机 `session.viewed` 载荷
+无 title（缺省）时不得覆盖已有标题、不得触发缓存回落。测试：
+`tabs_cache_fallback_is_scoped_per_target_tab_and_trimmed`、
+`session_viewed_without_title_keeps_existing_title_and_skips_cache`。
+
+### 8.4 事件驱动（`session.renamed` 等）
+
+| 事件 | 标题行为 | 备注 |
+| --- | --- | --- |
+| `session_renamed` → `report_tab_event(Renamed)` | 更新**目标 tab** 标题（`upgrade_tab_title`）；不改 active | 后台 tab 改名不抢行标题；active 恰为目标 tab 时行标题随投影更新（`renamed_updates_target_tab_without_changing_active`） |
+| `session_viewed` → `report_tab_event(Viewed)` | 更新 active 到目标 tab；载荷带 title 时更新目标 tab，缺省不覆盖不查缓存 | title 无值时行标题保持上一个真标题或新 active tab 的已有真标题 |
+| `session_deleted` → `report_tab_event(Deleted)` | **不消费载荷标题、不查缓存**；删除 tab 后按 active 变化重投影 | `session_deleted_ignores_payload_title_and_cache` |
+| 权威事件（`turn_started` / `turn_completed` / 审批 / 失败） | 在 tabs 模式经 `report_authoritative_tab` 写目标 tab；不改 active（`turn_started` 除外） | 后台 `turn_completed` 不改 active/不抢行标题 |
+| 未知信息事件 | tabs 模式不得绕过 `refresh_line_projection` 直接改行级标题；`Registry::report` 拒绝 tabs 模式非 `User` 标题 | `tabs_informational_event_cannot_bypass_line_projection` / `report_in_tabs_mode_cannot_bypass_line_projection` |
+
+### 8.5 与持久化 / 恢复的关系
+
+`tabs` 集合与 tab 标题不落盘（opencode TUI 退出后 tab 状态本就丢失）。持久化保存的是 active
+tab 的 `native_session_id` 与投影后的行级 `title` / `title_source` / `state`；恢复出的行只有
+行级字段，`tabs` 为空（`persistence_projects_active_tab_and_restore_never_creates_tabs`）。

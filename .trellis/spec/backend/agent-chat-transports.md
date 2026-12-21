@@ -73,6 +73,14 @@
 | SSH | `RemoteTerminalManager::create_session`（表项就绪之后、io 线程启动之前）+ io 循环的 250ms tick → `OutputActivity::poll` + io 线程收尾 → `exit_and_notify` | 同上（远端无可靠退出码，一律 `Exited`） |
 | CLI hook | `live_sessions::wiring::hooks::project` | `turn_completed` / `approval_requested` / `input_requested` / `session_failed` → 权威 `Signal`；`turn_started` → `TurnStarted`（**不开**输出推断门 —— 门只由 `TurnFinished` / `ApprovalRequested` 置位），用于「后台子 agent 在会话已判完成后又开工」（第 40 轮）；其余纯信息事件只更新标题 |
 
+> **多 tab 模式（opencode 2.x，2026-12，任务 `12-21-opencode-multi-tab-live-sessions`）**：
+> `session_viewed` / `session_renamed` / `session_deleted` 经 `Registry::report_tab_event` 更新
+> 行内 tab 集合；已进入 tab 模式后，`turn_started` / `turn_completed` / 审批 / 失败经
+> `Registry::report_authoritative_signal`（内部按 `has_tabs` 分派）写目标 tab（仅 `turn_started` 切 active）。行级
+> `title` / `title_source` / `state` / `native_session_id` 只由 `refresh_line_projection`
+> 从 active tab / 聚合状态投影（唯一写点，`report` / `record_native_session_id` 不得旁路）。
+> 详见 `live-sessions-state.md` §15 与 `session-title-domain.md` §8。
+
 **不新增事件通道**：注册表是既有 chat 事件流与 PTY 生命周期的第二个消费者。
 `agent_id` 与 `workspace` 都是**显式入参**（`create_terminal_session` 的 `agent_id`、
 `SessionHandle.workspace`），不从命令行字符串反推（同 `ChatLaunch::inprocess` 的教训）。
