@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ReleaseInfo, UpdateStatus } from '../../types';
-import { downloadPercent, isBusy, shouldShowIndicator } from '../notifyPolicy';
+import { downloadPercent, isBusy, releaseOf, shouldShowIndicator } from '../notifyPolicy';
 
 const release: ReleaseInfo = {
   version: '1.0.13',
@@ -75,5 +75,27 @@ describe('isBusy', () => {
     expect(isBusy(available)).toBe(false);
     expect(isBusy({ kind: 'ready', release })).toBe(false);
     expect(isBusy({ kind: 'failed', message: 'x', retryable: true })).toBe(false);
+  });
+});
+
+describe('releaseOf', () => {
+  it('returns the release for actionable states', () => {
+    expect(releaseOf(available)).toBe(release);
+    expect(releaseOf({ kind: 'downloading', release, downloaded: 1, total: 10 })).toBe(release);
+    expect(releaseOf({ kind: 'ready', release })).toBe(release);
+  });
+
+  it('returns null for states without an actionable release', () => {
+    const withoutRelease: UpdateStatus[] = [
+      { kind: 'idle' },
+      { kind: 'checking' },
+      { kind: 'upToDate' },
+      { kind: 'unsupported' },
+      { kind: 'installing' },
+      { kind: 'failed', message: 'x', retryable: true },
+    ];
+    for (const status of withoutRelease) {
+      expect(releaseOf(status)).toBeNull();
+    }
   });
 });

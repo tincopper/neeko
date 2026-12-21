@@ -57,9 +57,9 @@ beforeEach(() => {
 describe('UpdateSection', () => {
   it('opens the shared update dialog from the compact card', async () => {
     render(<UpdateSection />);
-    expect(screen.getByText('检查更新')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '查看更新内容' }));
-    expect(screen.getByText('更新到 v1.0.13')).toBeInTheDocument();
+    expect(screen.getByText('Check for updates')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View changelog' }));
+    expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
     await screen.findByText('new updater dialog');
   });
 });

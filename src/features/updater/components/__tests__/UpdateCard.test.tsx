@@ -44,10 +44,10 @@ beforeEach(() => {
 });
 
 describe('UpdateCard', () => {
-  it('renders Chinese idle copy and triggers a check', () => {
+  it('renders idle copy and triggers a check', () => {
     const props = mountCard({ kind: 'idle' });
-    expect(screen.getByText('尚未检查更新')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
+    expect(screen.getByText('Not checked yet')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
     expect(props.onCheck).toHaveBeenCalledTimes(1);
   });
 
@@ -56,19 +56,19 @@ describe('UpdateCard', () => {
     expect(screen.getByText('Neeko v1.0.13')).toBeInTheDocument();
     expect(screen.queryByText('Fixes and improvements')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /下载并安装/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Download and install/ }));
     expect(props.onDownload).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '查看更新内容' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View changelog' }));
     expect(props.onOpenChangelog).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '跳过此版本' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip this version' }));
     expect(props.onSkip).toHaveBeenCalledWith('1.0.13');
   });
 
   it('opens the release page for manual installs', () => {
     mountCard({ kind: 'available', release, installMode: 'manual' });
-    fireEvent.click(screen.getByRole('button', { name: '打开发布页面' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open releases page' }));
     expect(mockOpenBrowser).toHaveBeenCalledWith(release.releaseUrl);
   });
 
@@ -77,7 +77,7 @@ describe('UpdateCard', () => {
       { kind: 'available', release, installMode: 'inPlace' },
       { skippedVersion: '1.0.13' },
     );
-    fireEvent.click(screen.getByRole('button', { name: '撤销跳过' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unskip' }));
     expect(props.onUnskip).toHaveBeenCalledTimes(1);
   });
 
@@ -91,7 +91,7 @@ describe('UpdateCard', () => {
       },
       { percent: 40 },
     );
-    expect(screen.getByText('正在下载 v1.0.13')).toBeInTheDocument();
+    expect(screen.getByText('Downloading v1.0.13')).toBeInTheDocument();
     expect(screen.getByText('40.0 MB / 100.0 MB')).toBeInTheDocument();
     expect(screen.getByText('40%')).toBeInTheDocument();
     expect(downloading.onDownload).not.toHaveBeenCalled();
@@ -99,19 +99,19 @@ describe('UpdateCard', () => {
 
   it('triggers install when ready', () => {
     const props = mountCard({ kind: 'ready', release });
-    fireEvent.click(screen.getByRole('button', { name: /重启以更新/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Restart to update/ }));
     expect(props.onInstall).toHaveBeenCalledTimes(1);
   });
 
   it('renders installing copy', () => {
     mountCard({ kind: 'installing' });
-    expect(screen.getByText('正在安装… Neeko 将自动重启。')).toBeInTheDocument();
+    expect(screen.getByText('Installing… Neeko will restart automatically.')).toBeInTheDocument();
   });
 
   it('shows the failure message and retries when retryable', () => {
     const props = mountCard({ kind: 'failed', message: 'offline', retryable: true });
     expect(screen.getByText('offline')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
     expect(props.onCheck).toHaveBeenCalledTimes(1);
   });
 });

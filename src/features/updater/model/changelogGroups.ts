@@ -19,6 +19,13 @@ export const CHANGELOG_CATEGORY_ORDER: readonly ChangelogCategory[] = [
   'fix',
 ];
 
+/** 类别 → 分组标题（新增类别时编译器强制补齐）。 */
+export const CHANGELOG_CATEGORY_LABELS: Record<ChangelogCategory, string> = {
+  feature: 'Features',
+  improvement: 'Improvements',
+  fix: 'Fixes',
+};
+
 /**
  * 把 `(current, latest]` 区间的 changelog 跨版本摊平并按类别分组。
  *

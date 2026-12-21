@@ -1,87 +1,25 @@
 import React from 'react';
 
-import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
-import { cn } from '@/lib/utils';
-import { Download, Loader2, RotateCw } from '@/shared/components/icons';
+import { Download, Loader2 } from '@/shared/components/icons';
+import { Button } from '@/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/ui/Dialog';
 
 import { useChangelog } from '../hooks/useChangelog';
 import { useUpdater } from '../hooks/useUpdater';
-import { formatBytes } from '../model/format';
-import type { ReleaseInfo, UpdateStatus } from '../types';
+import { releaseOf } from '../model/notifyPolicy';
+import { dialogSubtitleOf, dialogTitleOf } from '../model/statusCopy';
+import type { UpdateStatus } from '../types';
 
-import { ghostButton, primaryButton, secondaryButton } from './buttonStyles';
 import { ChangelogBody } from './ChangelogBody';
-
-export interface UpdateDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}
-
-function releaseOf(status: UpdateStatus): ReleaseInfo | null {
-  switch (status.kind) {
-    case 'available':
-    case 'downloading':
-    case 'ready':
-      return status.release;
-    default:
-      return null;
-  }
-}
-
-function titleOf(status: UpdateStatus): string {
-  const release = releaseOf(status);
-  if (release) return `更新到 v${release.version}`;
-  if (status.kind === 'installing') return '正在安装更新';
-  if (status.kind === 'failed') return '更新未完成';
-  return '检查更新';
-}
-
-function subtitleOf(status: UpdateStatus): string {
-  const release = releaseOf(status);
-  if (release) return `自 v${release.currentVersion} 以来的更新内容`;
-  if (status.kind === 'installing') return '安装完成后 Neeko 将自动重启';
-  if (status.kind === 'failed') return '请查看下方错误信息';
-  return '等待更新状态';
-}
-
-/** 下载中：进度条 + 已下载 / 总量 + 百分比。 */
-function DownloadProgress({
-  downloaded,
-  total,
-  percent,
-}: {
-  downloaded: number;
-  total: number | null;
-  percent: number | null;
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      <div
-        className="h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary"
-        role="progressbar"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent ?? undefined}
-      >
-        <div
-          className={cn(
-            'h-full bg-accent-blue transition-[width] duration-150',
-            percent === null && 'w-1/3 animate-pulse',
-          )}
-          style={percent === null ? undefined : { width: `${percent}%` }}
-        />
-      </div>
-      <div className="flex justify-between font-mono text-meta text-text-muted">
-        <span>
-          {formatBytes(downloaded)}
-          {total ? ` / ${formatBytes(total)}` : ''}
-        </span>
-        <span>{percent === null ? '' : `${percent}%`}</span>
-      </div>
-    </div>
-  );
-}
+import { DownloadProgress } from './DownloadProgress';
+import {
+  DownloadInstallButton,
+  OpenReleasesButton,
+  RestartToUpdateButton,
+  RetryButton,
+  SkipVersionToggle,
+} from './UpdateActions';
+import { ActionErrorText, ManualInstallNote } from './UpdateNotices';
 
 interface PrimaryActionProps {
   status: UpdateStatus;
@@ -103,51 +41,36 @@ function PrimaryAction({
   switch (status.kind) {
     case 'available':
       return status.installMode === 'inPlace' ? (
-        <button type="button" className={primaryButton} disabled={busy} onClick={onDownload}>
-          <Download size={13} aria-hidden />
-          下载并安装
-        </button>
+        <DownloadInstallButton onClick={onDownload} disabled={busy} />
       ) : (
-        <button
-          type="button"
-          className={primaryButton}
-          onClick={() => {
-            void openInDefaultBrowser(status.release.releaseUrl);
-          }}
-        >
-          打开发布页面
-        </button>
+        <OpenReleasesButton url={status.release.releaseUrl} variant="primary" />
       );
     case 'downloading':
       return (
-        <button type="button" className={primaryButton} disabled>
-          <Download size={13} aria-hidden />
-          {percent === null ? '下载中…' : `下载中 ${percent}%`}
-        </button>
+        <Button type="button" variant="primary" size="xs" disabled>
+          <Download aria-hidden className="size-3.5" />
+          {percent === null ? 'Downloading…' : `Downloading ${percent}%`}
+        </Button>
       );
     case 'ready':
-      return (
-        <button type="button" className={primaryButton} disabled={busy} onClick={onInstall}>
-          <RotateCw size={13} aria-hidden />
-          重启以更新
-        </button>
-      );
+      return <RestartToUpdateButton onClick={onInstall} disabled={busy} />;
     case 'installing':
       return (
-        <button type="button" className={primaryButton} disabled>
-          <Loader2 size={13} className="animate-spin" aria-hidden />
-          安装中…
-        </button>
+        <Button type="button" variant="primary" size="xs" disabled>
+          <Loader2 aria-hidden className="size-3.5 animate-spin" />
+          Installing…
+        </Button>
       );
     case 'failed':
-      return status.retryable ? (
-        <button type="button" className={primaryButton} disabled={busy} onClick={onCheck}>
-          重试
-        </button>
-      ) : null;
+      return status.retryable ? <RetryButton onClick={onCheck} disabled={busy} /> : null;
     default:
       return null;
   }
+}
+
+export interface UpdateDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }
 
 /**
@@ -180,10 +103,10 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = React.memo(({ open, onO
       >
         <DialogHeader className="mb-0 space-y-1 border-b border-border-subtle px-5 py-4">
           <DialogTitle className="text-ui-lg font-semibold text-text-primary">
-            {titleOf(status)}
+            {dialogTitleOf(status)}
           </DialogTitle>
           <DialogDescription className="mt-0.5 text-meta text-text-muted">
-            {subtitleOf(status)}
+            {dialogSubtitleOf(status)}
           </DialogDescription>
         </DialogHeader>
 
@@ -198,16 +121,12 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = React.memo(({ open, onO
           {status.kind === 'installing' ? (
             <div className="flex items-center gap-2 text-meta text-text-secondary">
               <Loader2 size={13} className="animate-spin" aria-hidden />
-              安装中… Neeko 将自动重启
+              Installing… Neeko will restart automatically
             </div>
           ) : null}
-          {status.kind === 'failed' ? (
-            <span className="text-meta text-accent-red break-words">{status.message}</span>
-          ) : null}
+          {status.kind === 'failed' ? <ActionErrorText message={status.message} /> : null}
           {status.kind === 'available' && status.installMode === 'manual' ? (
-            <span className="text-meta text-text-muted">
-              当前版本由包管理器安装，请从发布页面下载并安装新版本。
-            </span>
+            <ManualInstallNote />
           ) : null}
           {release ? (
             <ChangelogBody
@@ -216,33 +135,24 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = React.memo(({ open, onO
               onReload={reload}
             />
           ) : null}
-          {actionError ? (
-            <span className="text-meta text-accent-red break-words">{actionError}</span>
-          ) : null}
+          {actionError ? <ActionErrorText message={actionError} /> : null}
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-border-subtle px-5 py-4">
           <div>
             {status.kind === 'available' ? (
-              skippedVersion === status.release.version ? (
-                <button type="button" className={ghostButton} onClick={unskipVersion}>
-                  撤销跳过
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={ghostButton}
-                  onClick={() => skipVersion(status.release.version)}
-                >
-                  跳过此版本
-                </button>
-              )
+              <SkipVersionToggle
+                version={status.release.version}
+                skipped={skippedVersion === status.release.version}
+                onSkip={skipVersion}
+                onUnskip={unskipVersion}
+              />
             ) : null}
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" className={secondaryButton} onClick={() => onOpenChange(false)}>
-              稍后
-            </button>
+            <Button type="button" variant="secondary" size="xs" onClick={() => onOpenChange(false)}>
+              Later
+            </Button>
             <PrimaryAction
               status={status}
               busy={busy}

@@ -1,19 +1,11 @@
 import { useCallback, useState } from 'react';
 
+import { errorMessageOf } from '@/shared/utils/errorReporting';
+
 import { updaterApi } from '../api/updaterApi';
 import { downloadPercent, isBusy, shouldShowIndicator } from '../model/notifyPolicy';
 import { useUpdaterStore } from '../store/updaterStore';
 import type { UpdateStatus } from '../types';
-
-/** 把 IPC 拒绝值转成可展示文本（AppError 可能是对象）。 */
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    return String((error as { message: unknown }).message);
-  }
-  return String(error);
-}
 
 export interface UseUpdater {
   status: UpdateStatus;
@@ -31,7 +23,6 @@ export interface UseUpdater {
   installAndRestart: () => Promise<void>;
   skipVersion: (version: string) => void;
   unskipVersion: () => void;
-  clearActionError: () => void;
 }
 
 /**
@@ -52,14 +43,13 @@ export function useUpdater(): UseUpdater {
     try {
       await operation();
     } catch (error: unknown) {
-      setActionError(errorMessage(error));
+      setActionError(errorMessageOf(error));
     }
   }, []);
 
   const check = useCallback(() => run(updaterApi.check), [run]);
   const download = useCallback(() => run(updaterApi.download), [run]);
   const installAndRestart = useCallback(() => run(updaterApi.installAndRestart), [run]);
-  const clearActionError = useCallback(() => setActionError(null), []);
 
   return {
     status,
@@ -73,6 +63,5 @@ export function useUpdater(): UseUpdater {
     installAndRestart,
     skipVersion,
     unskipVersion,
-    clearActionError,
   };
 }

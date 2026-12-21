@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Changelog } from '../../types';
-import { CHANGELOG_CATEGORY_ORDER, groupChangelog, type ChangelogGroup } from '../changelogGroups';
+import {
+  CHANGELOG_CATEGORY_LABELS,
+  CHANGELOG_CATEGORY_ORDER,
+  groupChangelog,
+  type ChangelogGroup,
+} from '../changelogGroups';
 
 const changelog: Changelog = {
   currentVersion: '1.0.10',
@@ -77,5 +82,11 @@ describe('groupChangelog', () => {
 
   it('exposes the canonical category order', () => {
     expect(CHANGELOG_CATEGORY_ORDER).toEqual(['feature', 'improvement', 'fix']);
+  });
+
+  it('labels every category', () => {
+    expect(CHANGELOG_CATEGORY_ORDER.map((category) => CHANGELOG_CATEGORY_LABELS[category])).toEqual(
+      ['Features', 'Improvements', 'Fixes'],
+    );
   });
 });

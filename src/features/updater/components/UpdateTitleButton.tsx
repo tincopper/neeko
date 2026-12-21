@@ -5,27 +5,13 @@ import { ArrowDown, Download, RotateCw } from '@/shared/components/icons';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/Tooltip';
 
 import { useUpdater } from '../hooks/useUpdater';
+import { titleButtonTooltipOf } from '../model/statusCopy';
 import type { UpdateStatus } from '../types';
 
 import { UpdateDialog } from './UpdateDialog';
 
 const iconButton =
   'relative flex items-center justify-center w-6 h-6 rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-blue';
-
-function tooltipText(status: UpdateStatus): string {
-  switch (status.kind) {
-    case 'available':
-      return `发现新版本 · v${status.release.version}`;
-    case 'downloading':
-      return `正在下载 v${status.release.version}`;
-    case 'ready':
-      return `v${status.release.version} 已就绪 · 重启以更新`;
-    case 'installing':
-      return '正在安装更新…';
-    default:
-      return '更新';
-  }
-}
 
 /** 下载中：环形进度 + 下载图标（直径 16，与 24px 按钮匹配）。 */
 const ProgressRing: React.FC<{ percent: number | null }> = ({ percent }) => {
@@ -94,7 +80,7 @@ const UpdateEntry: React.FC<EntryProps> = ({ status, percent }) => {
               onClick={openDialog}
               aria-haspopup="dialog"
               aria-expanded={open}
-              aria-label={tooltipText(status)}
+              aria-label={titleButtonTooltipOf(status)}
             >
               {status.kind === 'available' ? (
                 <ArrowDown size={15} strokeWidth={2.2} aria-hidden />
@@ -115,7 +101,7 @@ const UpdateEntry: React.FC<EntryProps> = ({ status, percent }) => {
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom" sideOffset={6}>
-            <p>{tooltipText(status)}</p>
+            <p>{titleButtonTooltipOf(status)}</p>
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>

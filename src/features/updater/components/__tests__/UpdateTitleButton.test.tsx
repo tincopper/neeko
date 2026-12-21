@@ -63,7 +63,9 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    expect(screen.getByRole('button', { name: /发现新版本 · v1\.0\.13/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Update available · v1\.0\.13/ }),
+    ).toBeInTheDocument();
   });
 
   it('opens the modal update dialog on click', async () => {
@@ -72,9 +74,9 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    fireEvent.click(screen.getByRole('button', { name: /发现新版本/ }));
-    expect(screen.getByText('更新到 v1.0.13')).toBeInTheDocument();
-    expect(screen.getByText('自 v1.0.12 以来的更新内容')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
+    expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
+    expect(screen.getByText("What's new since v1.0.12")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText('crash on quit')).toBeInTheDocument();
     });
@@ -86,11 +88,11 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    fireEvent.click(screen.getByRole('button', { name: /发现新版本/ }));
-    fireEvent.click(screen.getByRole('button', { name: '跳过此版本' }));
+    fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip this version' }));
     expect(useUpdaterStore.getState().skippedVersion).toBe('1.0.13');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.queryByText('更新到 v1.0.13')).not.toBeInTheDocument();
+    expect(screen.queryByText('Update to v1.0.13')).not.toBeInTheDocument();
   });
 
   it('shows the progress ring while downloading', () => {
@@ -99,7 +101,7 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    expect(screen.getByRole('button', { name: /正在下载 v1\.0\.13/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Downloading v1\.0\.13/ })).toBeInTheDocument();
   });
 
   it('closes the dialog on Escape', async () => {
@@ -108,11 +110,11 @@ describe('UpdateTitleButton', () => {
       skippedVersion: null,
     });
     render(<UpdateTitleButton />);
-    fireEvent.click(screen.getByRole('button', { name: /发现新版本/ }));
-    expect(screen.getByText('更新到 v1.0.13')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
+    expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => {
-      expect(screen.queryByText('更新到 v1.0.13')).not.toBeInTheDocument();
+      expect(screen.queryByText('Update to v1.0.13')).not.toBeInTheDocument();
     });
   });
 

@@ -5,7 +5,7 @@
  * 但更新的版本出现时重新提示；下载中与就绪是用户主动发起的动作，始终可见。
  */
 
-import type { UpdateStatus } from '../types';
+import type { ReleaseInfo, UpdateStatus } from '../types';
 
 /**
  * 顶部栏更新入口是否出现。
@@ -22,6 +22,18 @@ export function shouldShowIndicator(status: UpdateStatus, skippedVersion: string
       return true;
     default:
       return false;
+  }
+}
+
+/** 取出当前可操作的发布信息（可用 / 下载中 / 已就绪），其余状态返回 `null`。 */
+export function releaseOf(status: UpdateStatus): ReleaseInfo | null {
+  switch (status.kind) {
+    case 'available':
+    case 'downloading':
+    case 'ready':
+      return status.release;
+    default:
+      return null;
   }
 }
 

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { errorMessageOf } from '@/shared/utils/errorReporting';
+
 import { updaterApi } from '../api/updaterApi';
 import type { Changelog } from '../types';
 
@@ -17,16 +19,6 @@ export interface UseChangelog {
 }
 
 const IDLE: ChangelogState = { status: 'idle', changelog: null };
-
-/** 把 IPC 拒绝值转成可展示文本（AppError 可能是对象）。 */
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === 'string') return error;
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    return String((error as { message: unknown }).message);
-  }
-  return String(error);
-}
 
 /**
  * 按需拉取聚合 changelog 的局部状态 hook（不入全局 store —— 后端已缓存）。
@@ -55,7 +47,7 @@ export function useChangelog(enabled: boolean): UseChangelog {
       })
       .catch((error: unknown) => {
         if (!disposed) {
-          setState({ status: 'error', changelog: null, message: errorMessage(error) });
+          setState({ status: 'error', changelog: null, message: errorMessageOf(error) });
         }
       });
 

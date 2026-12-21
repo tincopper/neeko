@@ -1,12 +1,21 @@
-import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
 import { cn } from '@/lib/utils';
 import { ArrowDown, Download, Loader2, RotateCw } from '@/shared/components/icons';
 
-import { formatBytes, formatReleaseDate } from '../model/format';
+import { formatReleaseDate } from '../model/format';
 import type { UpdateStatus } from '../types';
 
-import { ghostButton, primaryButton, secondaryButton } from './buttonStyles';
+import { DownloadProgress } from './DownloadProgress';
+import {
+  CheckForUpdatesButton,
+  DownloadInstallButton,
+  OpenReleasesButton,
+  RestartToUpdateButton,
+  SkipVersionToggle,
+  ViewChangelogButton,
+} from './UpdateActions';
+import { ActionErrorText, ManualInstallNote } from './UpdateNotices';
 
+/** 发布页兜底入口（平台无安装包 / 手动安装形态时使用）。 */
 const RELEASES_PAGE_URL = 'https://github.com/tincopper/neeko/releases';
 
 export interface UpdateCardProps {
@@ -45,18 +54,14 @@ export function UpdateCard({
   onOpenChangelog,
   className,
 }: UpdateCardProps) {
-  const checkButton = (
-    <button type="button" className={secondaryButton} onClick={onCheck} disabled={busy}>
-      检查更新
-    </button>
-  );
+  const checkButton = <CheckForUpdatesButton onClick={onCheck} disabled={busy} />;
 
   const body = (() => {
     switch (status.kind) {
       case 'idle':
         return (
           <div className="flex items-center justify-between gap-3">
-            <span className="text-meta text-text-secondary">尚未检查更新</span>
+            <span className="text-meta text-text-secondary">Not checked yet</span>
             {checkButton}
           </div>
         );
@@ -64,30 +69,24 @@ export function UpdateCard({
         return (
           <div className="flex items-center gap-2 text-meta text-text-secondary">
             <Loader2 size={13} className="animate-spin" aria-hidden />
-            正在检查更新…
+            Checking for updates…
           </div>
         );
       case 'upToDate':
         return (
           <div className="flex items-center justify-between gap-3">
-            <span className="text-meta text-accent-green">当前已是最新版本</span>
+            <span className="text-meta text-accent-green">You are up to date</span>
             {checkButton}
           </div>
         );
       case 'unsupported':
         return (
           <div className="flex flex-col gap-2">
-            <span className="text-meta text-text-secondary">最新版本未提供当前平台的安装包。</span>
+            <span className="text-meta text-text-secondary">
+              No installer for this platform in the latest release.
+            </span>
             <div className="flex gap-2">
-              <button
-                type="button"
-                className={secondaryButton}
-                onClick={() => {
-                  void openInDefaultBrowser(RELEASES_PAGE_URL);
-                }}
-              >
-                打开发布页面
-              </button>
+              <OpenReleasesButton url={RELEASES_PAGE_URL} />
               {checkButton}
             </div>
           </div>
@@ -96,7 +95,7 @@ export function UpdateCard({
         return (
           <div className="flex flex-col gap-2">
             <span className="text-meta text-accent-red">
-              {status.retryable ? '检查更新失败' : '更新被拒绝'}
+              {status.retryable ? 'Update check failed' : 'Update rejected'}
             </span>
             <span className="text-meta text-text-muted break-words">{status.message}</span>
             {status.retryable ? checkButton : null}
@@ -104,7 +103,6 @@ export function UpdateCard({
         );
       case 'available': {
         const { release, installMode } = status;
-        const skipped = skippedVersion === release.version;
         const released = formatReleaseDate(release.pubDateUnix);
         return (
           <div className="flex flex-col gap-2">
@@ -113,121 +111,66 @@ export function UpdateCard({
               <span className="text-ui-md font-semibold text-text-primary">
                 Neeko v{release.version}
               </span>
-              <span className="text-meta text-text-muted">可用</span>
+              <span className="text-meta text-text-muted">Available</span>
             </div>
             <span className="text-meta text-text-muted">
-              当前版本 v{release.currentVersion}
-              {released ? ` · 发布于 ${released}` : ''}
+              Current version v{release.currentVersion}
+              {released ? ` · Released ${released}` : ''}
             </span>
-            {installMode === 'manual' ? (
-              <span className="text-meta text-text-muted">
-                当前版本由包管理器安装，请前往发布页面下载新版本。
-              </span>
-            ) : null}
+            {installMode === 'manual' ? <ManualInstallNote /> : null}
             <div className="mt-1 flex items-center justify-between gap-2">
               {installMode === 'inPlace' ? (
-                <button
-                  type="button"
-                  className={primaryButton}
-                  onClick={onDownload}
-                  disabled={busy}
-                >
-                  <Download size={13} aria-hidden />
-                  下载并安装
-                </button>
+                <DownloadInstallButton onClick={onDownload} disabled={busy} />
               ) : (
-                <button
-                  type="button"
-                  className={primaryButton}
-                  onClick={() => {
-                    void openInDefaultBrowser(release.releaseUrl);
-                  }}
-                >
-                  打开发布页面
-                </button>
+                <OpenReleasesButton url={release.releaseUrl} variant="primary" />
               )}
               <div className="flex items-center gap-1">
-                {onOpenChangelog ? (
-                  <button type="button" className={ghostButton} onClick={onOpenChangelog}>
-                    查看更新内容
-                  </button>
-                ) : null}
-                {skipped ? (
-                  <button type="button" className={ghostButton} onClick={onUnskip}>
-                    撤销跳过
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className={ghostButton}
-                    onClick={() => onSkip(release.version)}
-                  >
-                    跳过此版本
-                  </button>
-                )}
+                {onOpenChangelog ? <ViewChangelogButton onClick={onOpenChangelog} /> : null}
+                <SkipVersionToggle
+                  version={release.version}
+                  skipped={skippedVersion === release.version}
+                  onSkip={onSkip}
+                  onUnskip={onUnskip}
+                />
               </div>
             </div>
           </div>
         );
       }
-      case 'downloading': {
-        const value = percent ?? 0;
+      case 'downloading':
         return (
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2 text-text-primary">
               <Download size={13} className="text-accent-blue" aria-hidden />
-              <span className="text-ui-md font-semibold">正在下载 v{status.release.version}</span>
-            </div>
-            <div
-              className="h-1.5 w-full overflow-hidden rounded-full bg-bg-tertiary"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent ?? undefined}
-            >
-              <div
-                className={cn(
-                  'h-full bg-accent-blue transition-[width] duration-150',
-                  percent === null && 'w-1/3 animate-pulse',
-                )}
-                style={percent === null ? undefined : { width: `${value}%` }}
-              />
-            </div>
-            <div className="flex justify-between font-mono text-meta text-text-muted">
-              <span>
-                {formatBytes(status.downloaded)}
-                {status.total ? ` / ${formatBytes(status.total)}` : ''}
+              <span className="text-ui-md font-semibold">
+                Downloading v{status.release.version}
               </span>
-              <span>{percent === null ? '' : `${percent}%`}</span>
             </div>
+            <DownloadProgress
+              downloaded={status.downloaded}
+              total={status.total}
+              percent={percent}
+            />
             <span className="text-meta text-text-muted">
-              可以继续工作 —— 只有在你选择重启时 Neeko 才会重启。
+              You can keep working — Neeko only restarts when you choose to.
             </span>
           </div>
         );
-      }
       case 'ready':
         return (
           <div className="flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <RotateCw size={13} className="text-accent-green" aria-hidden />
               <span className="text-ui-md font-semibold text-text-primary">
-                v{status.release.version} 已准备就绪
+                v{status.release.version} is ready
               </span>
             </div>
             <span className="text-meta text-text-muted">
-              签名校验通过。Neeko 将重启，会话随后恢复。
+              Signature verified. Neeko will restart and restore your sessions.
             </span>
             <div className="flex items-center gap-2">
-              <button type="button" className={primaryButton} onClick={onInstall} disabled={busy}>
-                <RotateCw size={13} aria-hidden />
-                重启以更新
-              </button>
-              {onOpenChangelog ? (
-                <button type="button" className={ghostButton} onClick={onOpenChangelog}>
-                  查看更新内容
-                </button>
-              ) : null}
+              <RestartToUpdateButton onClick={onInstall} disabled={busy} />
+              {onOpenChangelog ? <ViewChangelogButton onClick={onOpenChangelog} /> : null}
             </div>
           </div>
         );
@@ -235,7 +178,7 @@ export function UpdateCard({
         return (
           <div className="flex items-center gap-2 text-meta text-text-secondary">
             <Loader2 size={13} className="animate-spin" aria-hidden />
-            正在安装… Neeko 将自动重启。
+            Installing… Neeko will restart automatically.
           </div>
         );
       default:
@@ -253,9 +196,7 @@ export function UpdateCard({
       )}
     >
       {body}
-      {actionError ? (
-        <span className="text-meta text-accent-red break-words">{actionError}</span>
-      ) : null}
+      {actionError ? <ActionErrorText message={actionError} /> : null}
     </div>
   );
 }

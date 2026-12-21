@@ -87,15 +87,17 @@ beforeEach(() => {
 describe('UpdateDialog', () => {
   it('renders the header, summary line, grouped entries and version badges', async () => {
     renderDialog(availableInPlace);
-    expect(screen.getByText('更新到 v1.0.13')).toBeInTheDocument();
-    expect(screen.getByText('自 v1.0.12 以来的更新内容')).toBeInTheDocument();
+    expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
+    expect(screen.getByText("What's new since v1.0.12")).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText('12 个版本 · 显示最新 2 个, v1.0.12 – v1.0.13')).toBeInTheDocument();
+      expect(
+        screen.getByText('12 releases · showing latest 2, v1.0.12 – v1.0.13'),
+      ).toBeInTheDocument();
     });
-    expect(screen.getByText('新功能 1')).toBeInTheDocument();
-    expect(screen.getByText('改进 1')).toBeInTheDocument();
-    expect(screen.getByText('修复 1')).toBeInTheDocument();
+    expect(screen.getByText('Features 1')).toBeInTheDocument();
+    expect(screen.getByText('Improvements 1')).toBeInTheDocument();
+    expect(screen.getByText('Fixes 1')).toBeInTheDocument();
     expect(screen.getByText('new updater dialog')).toBeInTheDocument();
     expect(screen.getByText('faster git status')).toBeInTheDocument();
     expect(screen.getByText('crash on quit')).toBeInTheDocument();
@@ -107,7 +109,7 @@ describe('UpdateDialog', () => {
     mockChangelog.mockResolvedValue({ ...changelog, source: 'latestNotes' });
     renderDialog(availableInPlace);
     await waitFor(() => {
-      expect(screen.getByText('仅显示最新版本的更新内容')).toBeInTheDocument();
+      expect(screen.getByText("Showing the latest release's changelog only")).toBeInTheDocument();
     });
   });
 
@@ -115,30 +117,30 @@ describe('UpdateDialog', () => {
     mockChangelog.mockRejectedValue({ message: 'rate limited' });
     renderDialog(availableInPlace);
     await waitFor(() => {
-      expect(screen.getByText('无法获取更新内容')).toBeInTheDocument();
+      expect(screen.getByText('Failed to load the changelog')).toBeInTheDocument();
     });
     expect(screen.getByText('rate limited')).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('button', { name: '打开发布页面' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open releases page' })[0]);
     expect(mockOpenBrowser).toHaveBeenCalledWith(release.releaseUrl);
   });
 
   it('downloads in place and skips/undoes skip for available updates', async () => {
     renderDialog(availableInPlace);
-    fireEvent.click(screen.getByRole('button', { name: /下载并安装/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Download and install/ }));
     expect(mockDownload).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '跳过此版本' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip this version' }));
     expect(useUpdaterStore.getState().skippedVersion).toBe('1.0.13');
-    expect(screen.getByRole('button', { name: '撤销跳过' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unskip' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '撤销跳过' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Unskip' }));
     expect(useUpdaterStore.getState().skippedVersion).toBeNull();
-    expect(screen.getByRole('button', { name: '跳过此版本' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Skip this version' })).toBeInTheDocument();
   });
 
   it('opens the release page for manual installs', () => {
     renderDialog({ kind: 'available', release, installMode: 'manual' });
-    fireEvent.click(screen.getByRole('button', { name: '打开发布页面' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open releases page' }));
     expect(mockOpenBrowser).toHaveBeenCalledWith(release.releaseUrl);
   });
 
@@ -147,37 +149,37 @@ describe('UpdateDialog', () => {
     const progress = screen.getByRole('progressbar');
     expect(progress).toHaveAttribute('aria-valuenow', '40');
     expect(screen.getByText('40.0 MB / 100.0 MB')).toBeInTheDocument();
-    const primary = screen.getByRole('button', { name: /下载中 40%/ });
+    const primary = screen.getByRole('button', { name: /Downloading 40%/ });
     expect(primary).toBeDisabled();
   });
 
   it('restarts to update when ready', () => {
     renderDialog({ kind: 'ready', release });
-    fireEvent.click(screen.getByRole('button', { name: /重启以更新/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Restart to update/ }));
     expect(mockInstall).toHaveBeenCalledTimes(1);
   });
 
   it('shows an installing note with a disabled button', () => {
     renderDialog({ kind: 'installing' });
-    expect(screen.getByText('正在安装更新')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /安装中…/ })).toBeDisabled();
+    expect(screen.getByText('Installing update')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Installing…/ })).toBeDisabled();
   });
 
   it('retries a retryable failure', () => {
     renderDialog({ kind: 'failed', message: 'connection reset', retryable: true });
-    fireEvent.click(screen.getByRole('button', { name: '重试' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(mockCheck).toHaveBeenCalledTimes(1);
   });
 
   it('does not offer retry for a non-retryable failure', () => {
     renderDialog({ kind: 'failed', message: 'signature mismatch', retryable: false });
     expect(screen.getByText('signature mismatch')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('closes via the later button and Escape', async () => {
     const { onOpenChange } = renderDialog(availableInPlace);
-    fireEvent.click(screen.getByRole('button', { name: '稍后' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
 
     fireEvent.keyDown(document.body, { key: 'Escape' });

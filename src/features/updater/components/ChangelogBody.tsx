@@ -1,39 +1,17 @@
 import React from 'react';
 
-import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
 import { Loader2 } from '@/shared/components/icons';
 
 import type { ChangelogState } from '../hooks/useChangelog';
-import { groupChangelog } from '../model/changelogGroups';
+import { CHANGELOG_CATEGORY_LABELS, groupChangelog } from '../model/changelogGroups';
 import { formatChangelogRange } from '../model/format';
-import type { ChangelogCategory } from '../types';
 
-import { ghostButton, secondaryButton } from './buttonStyles';
-
-const CATEGORY_LABELS: Record<ChangelogCategory, string> = {
-  feature: '新功能',
-  improvement: '改进',
-  fix: '修复',
-};
+import { OpenReleasesButton, RetryButton } from './UpdateActions';
 
 export interface ChangelogBodyProps {
   state: ChangelogState;
   releaseUrl: string;
   onReload: () => void;
-}
-
-function OpenReleaseButton({ releaseUrl }: { releaseUrl: string }) {
-  return (
-    <button
-      type="button"
-      className={secondaryButton}
-      onClick={() => {
-        void openInDefaultBrowser(releaseUrl);
-      }}
-    >
-      打开发布页面
-    </button>
-  );
 }
 
 /**
@@ -47,7 +25,7 @@ export const ChangelogBody: React.FC<ChangelogBodyProps> = React.memo(
       return (
         <div className="flex items-center gap-2 text-meta text-text-secondary">
           <Loader2 size={13} className="animate-spin" aria-hidden />
-          正在加载更新内容…
+          Loading changelog…
         </div>
       );
     }
@@ -55,15 +33,13 @@ export const ChangelogBody: React.FC<ChangelogBodyProps> = React.memo(
     if (state.status === 'error' || !state.changelog) {
       return (
         <div className="flex flex-col gap-2">
-          <span className="text-meta text-accent-red">无法获取更新内容</span>
+          <span className="text-meta text-accent-red">Failed to load the changelog</span>
           {state.message ? (
             <span className="text-meta text-text-muted break-words">{state.message}</span>
           ) : null}
           <div className="flex items-center gap-2">
-            <OpenReleaseButton releaseUrl={releaseUrl} />
-            <button type="button" className={ghostButton} onClick={onReload}>
-              重试
-            </button>
+            <OpenReleasesButton url={releaseUrl} />
+            <RetryButton onClick={onReload} variant="ghost" />
           </div>
         </div>
       );
@@ -76,8 +52,8 @@ export const ChangelogBody: React.FC<ChangelogBodyProps> = React.memo(
     if (groups.length === 0) {
       return (
         <div className="flex flex-col gap-2">
-          <span className="text-meta text-text-muted">此版本未提供更新内容</span>
-          <OpenReleaseButton releaseUrl={releaseUrl} />
+          <span className="text-meta text-text-muted">No changelog for this version</span>
+          <OpenReleasesButton url={releaseUrl} />
         </div>
       );
     }
@@ -86,16 +62,18 @@ export const ChangelogBody: React.FC<ChangelogBodyProps> = React.memo(
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
           <span className="text-meta text-text-muted">
-            {range.total} 个版本 · 显示最新 {range.shown} 个, {range.from} – {range.to}
+            {range.total} releases · showing latest {range.shown}, {range.from} – {range.to}
           </span>
           {changelog.source === 'latestNotes' ? (
-            <span className="text-meta text-text-muted">仅显示最新版本的更新内容</span>
+            <span className="text-meta text-text-muted">
+              Showing the latest release&apos;s changelog only
+            </span>
           ) : null}
         </div>
         {groups.map((group) => (
           <section key={group.category} className="flex flex-col gap-1.5">
             <h4 className="text-ui-md font-semibold text-text-primary">
-              {CATEGORY_LABELS[group.category]} {group.entries.length}
+              {CHANGELOG_CATEGORY_LABELS[group.category]} {group.entries.length}
             </h4>
             <ul className="flex flex-col gap-1.5">
               {group.entries.map((entry, index) => (
