@@ -31,7 +31,12 @@ function item(over: Partial<AgentChatQueuedPrompt> = {}): AgentChatQueuedPrompt 
 describe('PromptQueue', () => {
   it('空队列不渲染（不占位、不留空壳）', () => {
     const { container } = render(
-      <PromptQueue items={[]} onRemove={() => undefined} onContinue={() => undefined} />,
+      <PromptQueue
+        items={[]}
+        onRemove={() => undefined}
+        onContinue={() => undefined}
+        onRetry={() => undefined}
+      />,
     );
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByTestId('prompt-queue')).not.toBeInTheDocument();
@@ -43,6 +48,7 @@ describe('PromptQueue', () => {
         items={[item(), item({ id: 'q2', text: 'second prompt', status: 'queued' })]}
         onRemove={() => undefined}
         onContinue={() => undefined}
+        onRetry={() => undefined}
       />,
     );
 
@@ -62,6 +68,7 @@ describe('PromptQueue', () => {
         items={[item({ text: 'delete me' })]}
         onRemove={onRemove}
         onContinue={() => undefined}
+        onRetry={() => undefined}
       />,
     );
 
@@ -79,6 +86,7 @@ describe('PromptQueue', () => {
         ]}
         onRemove={() => undefined}
         onContinue={onContinue}
+        onRetry={() => undefined}
       />,
     );
 
@@ -90,12 +98,28 @@ describe('PromptQueue', () => {
     expect(onContinue).toHaveBeenCalledTimes(1);
   });
 
+  it('failed 项显示 Retry 并回传 id', () => {
+    const onRetry = vi.fn();
+    render(
+      <PromptQueue
+        items={[item({ status: 'failed', error: '余额不足' })]}
+        onRemove={() => undefined}
+        onContinue={() => undefined}
+        onRetry={onRetry}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry prompt: first prompt' }));
+    expect(onRetry).toHaveBeenCalledWith('q1');
+  });
+
   it('没有 paused 项时不显示 Continue（只有 failed 也需要用户显式处理）', () => {
     render(
       <PromptQueue
         items={[item({ status: 'failed', error: 'boom' })]}
         onRemove={() => undefined}
         onContinue={() => undefined}
+        onRetry={() => undefined}
       />,
     );
     expect(screen.queryByText('Continue')).not.toBeInTheDocument();

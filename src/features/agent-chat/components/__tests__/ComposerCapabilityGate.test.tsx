@@ -52,6 +52,7 @@ function renderComposer(view: ModelAvailability, options: SessionConfigOption[])
       onRemoveAttachment={() => undefined}
       onOpenAttachDrop={() => undefined}
       onModelChange={() => undefined}
+      onAgentChange={() => undefined}
       onConfigChange={() => undefined}
     />,
   );

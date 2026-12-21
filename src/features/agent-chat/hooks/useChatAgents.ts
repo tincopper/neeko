@@ -20,20 +20,52 @@ import { isChatEnabled, type AgentConfig } from '@/shared/types/agent';
  * 正确语义是**未知**：列表加载出来之前没有「当前 agent」这回事。现在的顺序是
  *
  * 1. `agentId` 命中列表 → 用它的真实数据；
- * 2. 列表已加载但 `agentId` 未落定 → 取**列表首项**（后端给的就是默认顺序）；
- * 3. 列表还没到 → 空壳（渲染方显示占位图标）。
+ * 2. 未指定或失效 → 项目首选 Agent（`preferredAgentId`，命中且可聊天时）；
+ * 3. 再否则 → 取**列表首项**（后端给的就是默认顺序）；
+ * 4. 列表还没到 → 空壳（渲染方显示占位图标）。
  *
  * 硬编码一个真实存在的 agent 名字比显示「未知」更糟：它会让用户以为选中了
  * mockAgent，而实际会话用的是别的。
  */
+export interface SelectedChatAgent {
+  id: string;
+  name: string;
+  icon?: string | null;
+}
+
 export interface ChatAgentsState {
   /** 全部可对话 agent。 */
   chatAgents: AgentConfig[];
   /** 当前选中的展示三元组（id / name / icon）。 */
-  selectedAgent: { id: string; name: string; icon?: string | null };
+  selectedAgent: SelectedChatAgent;
 }
 
-export function useChatAgents(agentId: string | undefined): ChatAgentsState {
+function toSelectedAgent(agent: AgentConfig): SelectedChatAgent {
+  return { id: agent.id, name: agent.name, icon: agent.icon };
+}
+
+/**
+ * 解析当前选中的 Agent（纯函数，优先级：tab 显式 → 项目首选 → 全局首项）。
+ *
+ * 列表未加载时返回空壳（`id = agentId ?? ''`），不硬编码某个真实 agent。
+ */
+export function resolveSelectedChatAgent(
+  chatAgents: AgentConfig[],
+  agentId: string | undefined,
+  preferredAgentId?: string | null,
+): SelectedChatAgent {
+  const findById = (id: string | null | undefined) =>
+    id ? chatAgents.find((agent) => agent.id === id) : undefined;
+  const selected = findById(agentId) ?? findById(preferredAgentId) ?? chatAgents[0];
+  return selected
+    ? toSelectedAgent(selected)
+    : { id: agentId ?? '', name: agentId ?? '', icon: null };
+}
+
+export function useChatAgents(
+  agentId: string | undefined,
+  preferredAgentId?: string | null,
+): ChatAgentsState {
   // 从 **agentStore** 派生，而不是自己 `listChatAgents()` 一次。
   //
   // 曾经是「空依赖 useEffect + 独立 useState」：只在挂载时拉一次，于是
@@ -42,21 +74,10 @@ export function useChatAgents(agentId: string | undefined): ChatAgentsState {
   // 现在 `saveAgent()` 的 refresh 直接反映到这里。
   const all = useAgentStore((s) => s.agents);
   const chatAgents = useMemo(() => (all ?? []).filter(isChatEnabled), [all]);
-
-  const selectedAgent = useMemo(() => {
-    // 1. 命中真实数据
-    const found = agentId ? chatAgents.find((a) => a.id === agentId) : undefined;
-    if (found) {
-      return { id: found.id, name: found.name, icon: found.icon };
-    }
-    // 2. `agentId` 未落定（或不在列表里）→ 用列表首项，而不是硬编码某个 agent
-    const first = chatAgents[0];
-    if (first) {
-      return { id: first.id, name: first.name, icon: first.icon };
-    }
-    // 3. 列表还没到 → 空壳（渲染方用占位图标）
-    return { id: agentId ?? '', name: agentId ?? '', icon: null };
-  }, [chatAgents, agentId]);
+  const selectedAgent = useMemo(
+    () => resolveSelectedChatAgent(chatAgents, agentId, preferredAgentId),
+    [chatAgents, agentId, preferredAgentId],
+  );
 
   return { chatAgents, selectedAgent };
 }

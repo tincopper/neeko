@@ -54,7 +54,14 @@ function submission(text: string) {
 }
 
 /** 把队列动作包进有状态的 harness：`streaming` 与 `messages` 是真实 React 状态。 */
-function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: boolean } = {}) {
+function setup(
+  params: {
+    multiTurn?: boolean;
+    streaming?: boolean;
+    restoring?: boolean;
+    modelId?: string;
+  } = {},
+) {
   const sessionIdRef = { current: 's1' as string | undefined };
   const ensureSession = vi.fn(() => Promise.resolve(sessionIdRef.current ?? 's1'));
   const currentToken = vi.fn(() => ({ generation: 1, agentId: 'opencode' }));
@@ -65,6 +72,7 @@ function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: b
   const toRequestSkills = vi.fn(() => ['skill-a']);
   const setInput = vi.fn();
   const resetTurn = vi.fn();
+  let currentModelId = params.modelId ?? 'm1';
 
   const view = renderHook(() => {
     const tab = useEditorStore((s) => s.tabs[TAB_KEY]?.tabs.find((t) => t.id === TAB_ID));
@@ -75,7 +83,7 @@ function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: b
       items,
       workspace: SESSION,
       agentId: 'opencode',
-      modelId: 'm1',
+      modelId: currentModelId,
       toRequestSkills,
       sessionIdRef,
       ensureSession,
@@ -101,6 +109,10 @@ function setup(params: { multiTurn?: boolean; streaming?: boolean; restoring?: b
   return {
     ...view,
     settle,
+    setModelId: (modelId: string) => {
+      currentModelId = modelId;
+      view.rerender();
+    },
     ensureSession,
     currentToken,
     isCurrent,
@@ -211,7 +223,9 @@ describe('useQueueCoordinator', () => {
 
       await settle(reason);
       expect(mockStart).toHaveBeenCalledTimes(1);
-      expect(result.current.queueItems.map((i) => i.status)).toEqual(['paused', 'paused']);
+      expect(result.current.queueItems.map((i) => i.status)).toEqual(
+        reason === 'error' ? ['failed', 'paused', 'paused'] : ['paused', 'paused'],
+      );
 
       // 后续结算也不得偷偷恢复（paused 只能由用户显式 Continue）
       await settle('completed');
@@ -247,6 +261,32 @@ describe('useQueueCoordinator', () => {
     expect(items[0].error).toContain('Conflict');
     expect(items[1]).toMatchObject({ text: 'two', status: 'paused' });
     expect(mockStart).toHaveBeenCalledTimes(1);
+  });
+
+  it('streamed provider failure keeps prompt text visible and retries it', async () => {
+    const { result, setModelId } = setup({ modelId: 'old-provider/model' });
+    act(() => result.current.handleSend(submission('implement this')));
+    await flushMicrotasks();
+    expect(mockStart).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.onTurnFailed('当前模型余额不足，请切换模型后重试。'));
+    expect(storedQueue()).toMatchObject([
+      {
+        text: 'implement this',
+        status: 'failed',
+        modelId: 'old-provider/model',
+        error: '当前模型余额不足，请切换模型后重试。',
+      },
+    ]);
+
+    setModelId('new-provider/model');
+    act(() => result.current.retryFailed(storedQueue()[0].id));
+    await flushMicrotasks();
+    expect(mockStart).toHaveBeenCalledTimes(2);
+    expect(mockStart.mock.calls[1][0]).toMatchObject({
+      prompt: 'implement this',
+      modelId: 'new-provider/model',
+    });
   });
 
   it('multiTurn=false：运行中提交不入自动队列，返回 false（草稿保留）且留下可见副本', () => {

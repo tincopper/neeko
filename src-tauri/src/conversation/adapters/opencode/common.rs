@@ -30,19 +30,48 @@ pub(super) fn split_synthetic_path(path: &Path) -> Option<(PathBuf, String)> {
     Some((PathBuf::from(db_part), session_id.to_string()))
 }
 
-/// Extract model ID from OpenCode's JSON model column.
+/// OpenCode 模型列里的一对标识：模型 id + 可选的 provider。
+struct ModelIdentity {
+    model: String,
+    provider: Option<String>,
+}
+
+/// 解析 OpenCode 的 JSON model 列。
 ///
-/// Supports two formats:
+/// 支持两种形状：
 /// - `{"id": "glm-5.2", "providerID": "zai-coding-plan"}`
 /// - `{"modelID": "claude-sonnet-4-5"}`
-pub(super) fn extract_model_id_from_json(json_str: &str) -> Option<String> {
+fn parse_model_identity(json_str: &str) -> Option<ModelIdentity> {
     let value: serde_json::Value = serde_json::from_str(json_str).ok()?;
-    value
+    let model = value
         .get("id")
         .and_then(|v| v.as_str())
         .or_else(|| value.get("modelID").and_then(|v| v.as_str()))
+        .filter(|s| !s.is_empty())?;
+    let provider = value
+        .get("providerID")
+        .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+        .map(str::to_string);
+    Some(ModelIdentity {
+        model: model.to_string(),
+        provider,
+    })
+}
+
+/// 消息级模型 label：只取 model id（历史展示口径）。
+pub(super) fn extract_model_id_from_json(json_str: &str) -> Option<String> {
+    parse_model_identity(json_str).map(|identity| identity.model)
+}
+
+/// 会话级恢复标识：`providerID/modelID`（无 provider 时保持裸 model id）。
+///
+/// 只存裸 id 会让同名模型在不同 provider 间不可分辨，恢复时可能选错 provider。
+pub(super) fn extract_model_ref_from_json(json_str: &str) -> Option<String> {
+    parse_model_identity(json_str).map(|identity| match identity.provider {
+        Some(provider) => format!("{provider}/{}", identity.model),
+        None => identity.model,
+    })
 }
 
 /// Normalize timestamp to milliseconds.

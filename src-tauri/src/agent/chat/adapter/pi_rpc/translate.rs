@@ -10,6 +10,8 @@ use serde_json::Value;
 
 use crate::agent::chat::events::{StreamEvent, TurnEndReason};
 
+use super::super::tool_title::tool_title;
+
 /// 一次翻译的完整产出。
 ///
 /// 除了事件，还可能附带「回写一条审批时需要知道什么」。形状与事件**必须同源**
@@ -200,27 +202,25 @@ fn translate_message_update(session_id: &str, ev: &Value) -> Vec<StreamEvent> {
 
 /// 工具开始。
 ///
-/// `title` 优先取 `args.command`（bash 的实际命令）：只填工具名时，工具执行
-/// **中**的卡片是空的 —— 前端 `extractCommand` 的输出回显兜底要等
-/// `tool_execution_end` 才有材料（2026-10-22 实测截图：光秃秃的 "$ bash"）。
+/// `title` 走所有适配器共用的 [`tool_title`]（与 opencode 同一套呈现规则）：
+/// bash 取 `args.command`（实际命令），read / edit / write 取 `args.path`（文件路径），
+/// grep / find 取 `args.pattern`。
 ///
-/// 其余工具（read/edit）的 args 字段名不统一（`path` 等）—— 没有可提取的
-/// 命令时回落到工具名，具体参数由 `ToolOutput` 的流式输出呈现。
+/// 历史（2026-10 实测）：此处只取 `args.command`，其余工具一律回落工具名 ——
+/// 于是 read 卡片标题渲染成 `read read`、edit 卡片根本不显示路径。
+/// 工具执行**中**卡片空的旧问题（光秃秃的 `$ bash`）也由同一规则解决。
 fn translate_tool_start(session_id: &str, ev: &Value) -> Vec<StreamEvent> {
     let Some(call_id) = ev.get("toolCallId").and_then(Value::as_str) else {
         // 没有 id 就无法与后续 update/end 关联 —— 发了也是孤儿事件。
         return Vec::new();
     };
     let name = ev.get("toolName").and_then(Value::as_str).unwrap_or("tool");
-    let title = ev
-        .pointer("/args/command")
-        .and_then(Value::as_str)
-        .unwrap_or(name);
+    let title = tool_title(name, ev.get("args"));
     vec![StreamEvent::ToolStart {
         session_id: session_id.into(),
         call_id: call_id.into(),
         name: name.into(),
-        title: title.into(),
+        title,
     }]
 }
 
@@ -287,11 +287,17 @@ fn result_to_text(value: Option<&Value>) -> String {
     let details = value.get("details");
 
     // 结构化 diff 优先：它是工具变更的精确描述。
-    for holder in [Some(value), details].into_iter().flatten() {
-        if let Some(diff) = holder.get("diff").and_then(Value::as_str) {
-            if !diff.trim().is_empty() {
-                return diff.to_string();
-            }
+    // `patch`（标准 unified diff）排在 `diff`（带行号的展示型 diff）前 —— 前端
+    // DiffCard 的对比高亮按 unified diff 分类（`@@` hunk / `+` / `-`），
+    // 展示型 diff 没有 hunk 头，短改动会被误判成普通文本渲染成一坨。
+    for key in ["patch", "diff"] {
+        let diff = [Some(value), details]
+            .into_iter()
+            .flatten()
+            .find_map(|holder| holder.get(key).and_then(Value::as_str))
+            .filter(|diff| !diff.trim().is_empty());
+        if let Some(diff) = diff {
+            return diff.to_string();
         }
     }
     // 文本块数组。
@@ -567,6 +573,24 @@ mod tests {
         let out = evs("s1", &ev);
         assert!(
             matches!(&out[0], StreamEvent::ToolOutput { output, .. } if output.contains("+++ b"))
+        );
+    }
+
+    /// edit 的 details 同时带 `patch`（标准 unified diff）与 `diff`（带行号展示型）：
+    /// 取 `patch` —— 前端 DiffCard 按 unified diff 分类高亮（`@@` hunk / `+` / `-`），
+    /// 展示型 diff 无 hunk 头，短改动会被当普通文本渲染成一坨。
+    #[test]
+    fn unified_patch_wins_over_display_diff() {
+        let ev = json!({"type": "tool_execution_end", "toolCallId": "tc1",
+        "result": {"details": {
+            "diff": " 1 ctx\n-2 old\n+2 new",
+            "patch": "--- src/a.ts\n+++ src/a.ts\n@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n"
+        }}});
+        let out = evs("s1", &ev);
+        assert!(
+            matches!(&out[0], StreamEvent::ToolOutput { output, .. } if output.starts_with("--- src/a.ts")),
+            "got: {:?}",
+            out
         );
     }
 
@@ -872,20 +896,58 @@ mod real_protocol_probe {
         }
     }
 
-    /// 非 bash 工具（read/edit）的 args 字段名不同 —— 没有可提取的命令时
-    /// 回落到工具名，不 panic。
+    /// 非 bash 工具（read/edit/write）的 args 带 `path` —— 标题取路径，
+    /// 不能回落工具名（回落会让 read 卡片显示 `read read`、edit 卡片没有路径）。
     #[test]
-    fn tool_start_without_command_arg_falls_back_to_tool_name() {
+    fn tool_start_title_uses_path_for_file_tools() {
+        for tool in ["read", "edit", "write"] {
+            let ev = serde_json::json!({
+                "type": "tool_execution_start",
+                "toolCallId": "call_02",
+                "toolName": tool,
+                "args": {"path": "/tmp/x.rs"}
+            });
+            let t = translate("s1", &ev);
+            match t.events.first() {
+                Some(StreamEvent::ToolStart { title, .. }) => {
+                    assert_eq!(title, "/tmp/x.rs", "tool {tool} must title by path");
+                }
+                other => panic!("expected ToolStart with path title, got {other:?}"),
+            }
+        }
+    }
+
+    /// grep / find 的 args 带 `pattern` —— 搜索工具标题取模式串（路径只是范围）。
+    #[test]
+    fn tool_start_title_uses_pattern_for_search_tools() {
         let ev = serde_json::json!({
             "type": "tool_execution_start",
-            "toolCallId": "call_02",
-            "toolName": "read",
-            "args": {"path": "/tmp/x.rs"}
+            "toolCallId": "call_03",
+            "toolName": "grep",
+            "args": {"pattern": "fn main", "path": "src"}
         });
         let t = translate("s1", &ev);
         match t.events.first() {
             Some(StreamEvent::ToolStart { title, .. }) => {
-                assert_eq!(title, "read");
+                assert_eq!(title, "fn main");
+            }
+            other => panic!("expected ToolStart title, got {other:?}"),
+        }
+    }
+
+    /// 既无 command 也无路径字段时回落到工具名（不 panic）。
+    #[test]
+    fn tool_start_without_extractable_arg_falls_back_to_tool_name() {
+        let ev = serde_json::json!({
+            "type": "tool_execution_start",
+            "toolCallId": "call_04",
+            "toolName": "custom_tool",
+            "args": {}
+        });
+        let t = translate("s1", &ev);
+        match t.events.first() {
+            Some(StreamEvent::ToolStart { title, .. }) => {
+                assert_eq!(title, "custom_tool");
             }
             other => panic!("expected ToolStart fallback title, got {other:?}"),
         }

@@ -4,6 +4,7 @@ use crate::agent::chat::adapter::session_config::CATEGORY_THOUGHT_LEVEL;
 use crate::agent::chat::adapter::AgentContext;
 use crate::agent::chat::events::{ErrorKind, StreamEvent, TodoItem, TurnEndReason};
 
+use super::super::tool_title::tool_title;
 use super::{
     adapter::{missing_session_message, models_from_api_response, session_exists_from_status},
     config_options::{
@@ -20,7 +21,6 @@ use super::{
         ServeProtocol,
     },
     pump::{process_buffered_lines, PumpTarget, Translator},
-    tool_title::tool_title,
 };
 
 fn sse_event(json: &str) -> ServeEvent {

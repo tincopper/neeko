@@ -60,6 +60,8 @@ interface ChatComposerProps {
   onStop: () => void;
   onOpenAttachDrop: () => void;
   onModelChange: (model: ModelInfo) => void;
+  /** 切换 Agent：更新 tab 并记下项目首选（后续新聊天沿用）。 */
+  onAgentChange: (agentId: string) => void;
   /** `model_config` / `thought_level` 变更（下发 session/set_config_option）。 */
   onConfigChange?: (configId: string, value: string | boolean) => void;
   /**
@@ -86,6 +88,7 @@ export default function ChatComposer({
   onStop,
   onOpenAttachDrop,
   onModelChange,
+  onAgentChange,
   onConfigChange,
   sessionConfigView,
   multiTurn,
@@ -136,8 +139,7 @@ export default function ChatComposer({
             <ModelSelector
               chatAgents={chatAgents}
               selectedAgent={selectedAgent}
-              tabKey={tabKey}
-              tabId={tabId}
+              onSelectAgent={onAgentChange}
             />
             {/* 模型选择器：`session_config` 与 `per_turn` 都显示 ——
                 前者走 set_config_option，后者随每轮请求下发。只有 `none` 隐藏。 */}

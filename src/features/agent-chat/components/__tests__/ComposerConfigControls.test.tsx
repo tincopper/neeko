@@ -38,6 +38,7 @@ const BASE_PROPS = {
   models: [],
   selectedModel: null,
   onModelChange: () => {},
+  onAgentChange: () => {},
   onConfigChange: () => {},
   contextWindow: null,
   tabKey: 't',

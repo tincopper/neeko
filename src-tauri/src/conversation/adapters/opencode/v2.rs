@@ -38,7 +38,8 @@ use self::query::{
 };
 use super::super::CONVERSATION_ROLES;
 use super::common::{
-    extract_model_id_from_json, normalize_timestamp, PREVIEW_ENRICH_LIMIT, SYNTHETIC_SEP,
+    extract_model_id_from_json, extract_model_ref_from_json, normalize_timestamp,
+    PREVIEW_ENRICH_LIMIT, SYNTHETIC_SEP,
 };
 use crate::conversation::adapter::{ParsedMessage, ParsedMeta};
 use crate::conversation::types::MessageBlock;
@@ -98,7 +99,7 @@ pub(super) fn parse_db(
                 title,
                 first_user_message,
                 recent_messages,
-                model: model_json.as_deref().and_then(extract_model_id_from_json),
+                model: model_json.as_deref().and_then(extract_model_ref_from_json),
                 started_at: normalize_timestamp(time_created),
                 updated_at: normalize_timestamp(time_updated),
                 message_count,
@@ -146,7 +147,7 @@ pub(super) fn parse_session_meta(conn: &Connection, session_id: &str) -> Result<
         title,
         first_user_message,
         recent_messages,
-        model: model_json.as_deref().and_then(extract_model_id_from_json),
+        model: model_json.as_deref().and_then(extract_model_ref_from_json),
         started_at: normalize_timestamp(time_created),
         updated_at: normalize_timestamp(time_updated),
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

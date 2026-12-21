@@ -9,6 +9,7 @@ import type {
   PendingUserInput,
 } from '../components/messageModel';
 import { contextWindowOf, nextBlockId, nextMsgId } from '../components/messageModel';
+import { formatAgentChatError } from '../utils/agentChatError';
 
 /**
  * **会话级**状态（非话轮）：上下文、用户输入请求、计划、用量、错误。
@@ -82,8 +83,10 @@ export function useSessionLevelEvents(params: {
   setStreaming: (value: boolean) => void;
   /** 消息流 state setter（系统消息在这里追加 —— 本 hook 是唯一消费者）。 */
   setMessages: Dispatch<SetStateAction<ChatMessage[]>>;
+  /** Agent 失败后通知队列保存当前 prompt，便于切模型后重试。 */
+  onAgentError?: (message: string) => void;
 }): SessionLevelEvents {
-  const { onContextInit, flushDeltas, setStreaming, setMessages } = params;
+  const { onContextInit, flushDeltas, setStreaming, setMessages, onAgentError } = params;
   /** 往消息流里追加一条系统消息（错误提示等）。`setMessages` 身份稳定，无依赖负担。 */
   const appendSystemMessage = useCallback(
     (text: string) => {
@@ -120,11 +123,14 @@ export function useSessionLevelEvents(params: {
           if (meter) setContextWindow(meter);
           return true;
         }
-        case 'error':
+        case 'error': {
           flushDeltas();
           setStreaming(false);
-          appendSystemMessage(`⚠ ${ev.message} (${ev.code})`);
+          const message = formatAgentChatError(ev.message);
+          onAgentError?.(message);
+          appendSystemMessage(`⚠ ${message} (${ev.code})`);
           return true;
+        }
         default:
           // **必须返回 false**：调用方 `if (sub.handle(ev)) return;` 会把返回
           // true 的事件当成「已处理」而不再往下走 —— 对未识别事件也返回 true
@@ -132,7 +138,7 @@ export function useSessionLevelEvents(params: {
           return false;
       }
     },
-    [onContextInit, flushDeltas, setStreaming, appendSystemMessage],
+    [onContextInit, flushDeltas, setStreaming, appendSystemMessage, onAgentError],
   );
 
   // 两句返回的稳定性不同（见 `SessionLevelEvents` 的表格）：

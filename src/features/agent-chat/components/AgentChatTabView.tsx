@@ -62,6 +62,7 @@ export default function AgentChatTabView({
     input,
     skillCount,
     chatAgents,
+    selectAgent,
     models,
     selectedModel,
     selectModel,
@@ -89,6 +90,7 @@ export default function AgentChatTabView({
     queueItems,
     removeQueued,
     continueQueue,
+    retryFailedPrompt,
   } = useAgentChat({ tabKey, tabId, workspace: session, data, mockMode });
 
   // agent 消息/提及的拼根基准 = **当前视图单元的工作树根**（worktree 单元 = 工作树根）。
@@ -238,7 +240,12 @@ export default function AgentChatTabView({
 
       {proposedPlan && <ProposedPlanCard plan={proposedPlan} />}
 
-      <PromptQueue items={queueItems} onRemove={removeQueued} onContinue={continueQueue} />
+      <PromptQueue
+        items={queueItems}
+        onRemove={removeQueued}
+        onContinue={continueQueue}
+        onRetry={retryFailedPrompt}
+      />
 
       <RestoreBanner restoring={restoring} error={restoreError} onRetry={retryRestore} />
 
@@ -261,6 +268,7 @@ export default function AgentChatTabView({
           onStop={handleStop}
           onOpenAttachDrop={openAttachDrop}
           onModelChange={selectModel}
+          onAgentChange={selectAgent}
           onConfigChange={handleSetConfigOption}
         />
       )}

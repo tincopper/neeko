@@ -97,6 +97,7 @@ function renderComposer(params: { sources?: ComposerPaletteSource[] } = {}): Ren
       onRemoveAttachment={() => undefined}
       onOpenAttachDrop={() => undefined}
       onModelChange={() => undefined}
+      onAgentChange={() => undefined}
     />,
   );
   // 编辑器实例挂在 editable DOM 上（@tiptap/react 写入 editor 字段）。

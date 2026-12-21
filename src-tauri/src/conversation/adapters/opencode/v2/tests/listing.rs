@@ -80,7 +80,7 @@ fn parses_model_and_timestamps() {
         .map(|(m, _)| m)
         .unwrap();
 
-    assert_eq!(main.model.as_deref(), Some("glm-5"));
+    assert_eq!(main.model.as_deref(), Some("opencode/glm-5"));
     assert_eq!(main.title.as_deref(), Some("主会话"));
     assert_eq!(main.project_path.as_deref(), Some("/proj"));
     assert_eq!(main.updated_at, T0 + 300);

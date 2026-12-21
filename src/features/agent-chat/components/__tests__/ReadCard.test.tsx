@@ -87,6 +87,32 @@ describe('ReadCard', () => {
     // 无内容不崩溃
     expect(screen.getByTestId('read-card')).toBeInTheDocument();
   });
+
+  it('拿不到路径（title 只回落到工具名）时不重复显示 `read read`', () => {
+    render(<ReadCard tool={makeTool({ name: 'read', title: 'read', output: 'plain content' })} />);
+
+    // 只有前缀那一个 read，不重复工具名
+    expect(screen.getAllByText('read')).toHaveLength(1);
+    expect(screen.queryByTestId('file-path-link')).not.toBeInTheDocument();
+  });
+
+  it('pi 风格：title 就是绝对路径、输出为纯文本时标题显示路径且可点击打开', () => {
+    const onOpenFile = vi.fn();
+    render(
+      <ReadCard
+        tool={makeTool({
+          name: 'read_file',
+          title: '/repo/src/main.rs',
+          output: '   1 fn main() {}\n   2',
+        })}
+        onOpenFile={onOpenFile}
+      />,
+    );
+
+    expect(screen.getByText('/repo/src/main.rs')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('file-path-link'));
+    expect(onOpenFile).toHaveBeenCalledWith('/repo/src/main.rs');
+  });
 });
 
 describe('extractReadPath / extractReadContent', () => {

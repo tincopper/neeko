@@ -8,6 +8,8 @@ interface PromptQueueProps {
   onRemove: (id: string) => void;
   /** 显式继续：把 `paused` 项放回 FIFO（有 paused 项时才渲染按钮）。 */
   onContinue: () => void;
+  /** 失败 prompt 重试（沿用原内容，使用当前选中的模型）。 */
+  onRetry: (id: string) => void;
 }
 
 const STATUS_LABEL: Record<AgentChatQueuedPrompt['status'], string> = {
@@ -23,7 +25,12 @@ const STATUS_LABEL: Record<AgentChatQueuedPrompt['status'], string> = {
  * 归 tab data（`useCommandQueue`），消费归 `useQueueCoordinator` —— 这里没有任何
  * 状态，因此切 tab / 重挂载后同一份数据仍能原样显示。
  */
-const PromptQueue = memo(function PromptQueue({ items, onRemove, onContinue }: PromptQueueProps) {
+const PromptQueue = memo(function PromptQueue({
+  items,
+  onRemove,
+  onContinue,
+  onRetry,
+}: PromptQueueProps) {
   if (items.length === 0) return null;
   const hasPaused = items.some((item) => item.status === 'paused');
 
@@ -49,6 +56,16 @@ const PromptQueue = memo(function PromptQueue({ items, onRemove, onContinue }: P
               {item.text}
             </span>
             <span className="prompt-queue-status">{STATUS_LABEL[item.status]}</span>
+            {item.status === 'failed' && (
+              <button
+                type="button"
+                className="prompt-queue-retry"
+                aria-label={`Retry prompt: ${item.text}`}
+                onClick={() => onRetry(item.id)}
+              >
+                Retry
+              </button>
+            )}
             <button
               type="button"
               className="prompt-queue-remove"

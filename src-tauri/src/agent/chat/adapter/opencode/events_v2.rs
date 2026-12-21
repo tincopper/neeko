@@ -15,15 +15,15 @@
 //! # 两版共享的部分
 //!
 //! 工具标题的渲染规则（bash 显示命令、read 显示路径、task 显示 `Type Task: desc`）
-//! 与协议无关，统一在 [`super::tool_title`]。两版的用户看到同一张卡片，
+//! 与协议无关，统一在 [`super::super::tool_title`]。两版的用户看到同一张卡片，
 //! 行为分叉会变成「换个版本工具卡片长得不一样」这种说不清的问题。
 
 use std::collections::{HashMap, HashSet};
 
 use crate::agent::chat::events::{ErrorKind, StreamEvent, TurnEndReason};
 
+use super::super::tool_title::tool_title;
 use super::events_v1::ServeEvent;
-use super::tool_title::tool_title;
 
 /// V2 跨事件状态。
 ///

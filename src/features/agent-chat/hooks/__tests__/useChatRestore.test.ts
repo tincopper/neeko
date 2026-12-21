@@ -466,6 +466,25 @@ describe('useChatRestore.restoreConversation', () => {
    * 代号过期（期间用户切了 agent / 另起恢复）：**不 bind、不提交**，
    * 且把这次操作的半初始化状态交给 `abortExternalSession`。
    */
+  it('falls back to the first currently available model when the historical model is unavailable', async () => {
+    historyMock.mockResolvedValue([]);
+    resumeMock.mockResolvedValue('sid-fallback');
+    const availableModel = { id: 'provider/current-model', name: 'Current model' };
+    modelsMock.mockResolvedValue({ kind: 'available', models: [availableModel] });
+    const setSelectedModel = vi.fn();
+    const { result } = renderRestore({ setSelectedModel });
+
+    await act(async () => {
+      await result.current.restoreConversation({
+        ...conv('opencode', 'native-1'),
+        model: 'missing-provider/retired-model',
+      });
+    });
+
+    expect(resumeMock.mock.calls[0][0]).toMatchObject({ modelId: 'provider/current-model' });
+    expect(setSelectedModel).toHaveBeenCalledWith(availableModel);
+  });
+
   it('discards the result when the token is no longer current', async () => {
     historyMock.mockResolvedValue([]);
     const owner = makeOwner();

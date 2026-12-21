@@ -204,7 +204,7 @@ pub(super) fn translate_tool(
         .unwrap_or("tool")
         .to_string();
     let title =
-        super::tool_title::tool_title(&name, part.get("state").and_then(|s| s.get("input")));
+        super::super::tool_title::tool_title(&name, part.get("state").and_then(|s| s.get("input")));
     match part
         .get("state")
         .and_then(|s| s.get("status"))

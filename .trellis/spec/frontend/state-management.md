@@ -3871,6 +3871,14 @@ rememberCredentials: selectedServer
 
 ## Agent Chat 会话 owner 与 prompt 队列（2026-12）
 
+### Agent 选择优先级与项目记忆（2026-12）
+
+新聊天 tab 的 Agent 解析顺序：tab 显式 `agentId` → 项目首选（`project.selected_agents[0]`，
+且必须在可聊天列表内）→ 全局可聊天列表首项。`useChatAgentSelection` 在首次解析出默认值时
+写回 tab data（后续项目首选变化不改变已有 tab）；用户在聊天里切换 Agent 时同步写回
+`project.selected_agents`（本地 store + `set_project_agents`），后续新建聊天沿用，不再每次回到
+全局首项（tomgs-go 曾因此默认预开 opencode 空会话）。
+
 ### 会话身份只有一个写入口
 
 静默开会话、普通发送、历史恢复三条异步链都会产生「当前 session id」。各自直写
@@ -3893,6 +3901,11 @@ rememberCredentials: selectedServer
 **全部成功后才**提交 messages / model / 清 tab 上的恢复目标。任一步失败：`abortExternalSession`
 清理半初始化会话，保留 target 与 `restoreError`，用户可 Retry。`restoring` 单飞；
 恢复中 composer 以 RestoreBanner 替代（草稿在 tab data，不丢）。
+
+模型恢复先按历史会话保存的完整 model identity 精确匹配；OpenCode identity 为
+`providerID/modelID`。旧裸 model ID 只在模型目录中唯一命中时回落匹配；缺失或不可用时选当前
+目录首个可用模型，否则让 agent 原生默认值接管。恢复后的流式执行错误不能丢掉已发送 prompt：
+把原 prompt/files/skills 保留为 `failed` 队列项，Retry 使用用户此刻选中的模型。
 
 ### 视图卸载 ≠ 会话结束
 

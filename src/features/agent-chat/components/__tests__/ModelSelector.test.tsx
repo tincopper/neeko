@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/shared/types/agent';
 
@@ -34,8 +34,7 @@ describe('ModelSelector 复用 agent CLI 图标', () => {
       <ModelSelector
         chatAgents={[makeAgent({ id: 'a1', name: 'Claude Code', icon: 'claude-code.png' })]}
         selectedAgent={makeSelected('claude-code.png', 'Claude Code', 'a1')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
 
@@ -54,8 +53,7 @@ describe('ModelSelector 复用 agent CLI 图标', () => {
           makeAgent({ id: 'a2', name: 'Gemini', icon: 'gemini.png' }),
         ]}
         selectedAgent={makeSelected('claude-code.png', 'Claude Code', 'a1')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
 
@@ -75,8 +73,7 @@ describe('ModelSelector 复用 agent CLI 图标', () => {
       <ModelSelector
         chatAgents={[makeAgent({ id: 'custom-x', name: 'CustomX', icon: null })]}
         selectedAgent={makeSelected(null, 'CustomX', 'custom-x')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
 
@@ -91,8 +88,7 @@ describe('ModelSelector 复用 agent CLI 图标', () => {
       <ModelSelector
         chatAgents={[makeAgent({ id: 'custom-x', name: 'CustomX', icon: null })]}
         selectedAgent={makeSelected(null, 'CustomX', 'custom-x')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
 
@@ -123,8 +119,7 @@ describe('ModelSelector 的可访问性语义', () => {
       <ModelSelector
         chatAgents={AGENTS}
         selectedAgent={makeSelected('claude-code.png', 'Claude Code', 'a1')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Claude Code/ }));
@@ -138,8 +133,7 @@ describe('ModelSelector 的可访问性语义', () => {
       <ModelSelector
         chatAgents={AGENTS}
         selectedAgent={makeSelected('gemini.png', 'Gemini', 'a2')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Gemini/ }));
@@ -151,14 +145,32 @@ describe('ModelSelector 的可访问性语义', () => {
     expect(claude).toHaveAttribute('aria-selected', 'false');
   });
 
+  it('selecting an agent reports the choice through onSelectAgent', () => {
+    const onSelectAgent = vi.fn();
+    render(
+      <ModelSelector
+        chatAgents={AGENTS}
+        selectedAgent={makeSelected('claude-code.png', 'Claude Code', 'a1')}
+        onSelectAgent={onSelectAgent}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Claude Code/ }));
+    const gemini = screen
+      .getAllByRole('option')
+      .find((option) => option.textContent?.includes('Gemini'));
+    if (!gemini) throw new Error('Gemini option not found');
+    fireEvent.click(gemini);
+
+    expect(onSelectAgent).toHaveBeenCalledWith('a2');
+  });
+
   /** 空态提示必须在 listbox 外面 —— 否则屏幕阅读器整段忽略。 */
   it('should keep the empty hint outside the listbox', () => {
     render(
       <ModelSelector
         chatAgents={[]}
         selectedAgent={makeSelected(null, 'CustomX', 'custom-x')}
-        tabKey="t"
-        tabId="tab"
+        onSelectAgent={() => undefined}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /CustomX/ }));

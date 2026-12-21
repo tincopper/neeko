@@ -44,8 +44,8 @@
   .prompt-queue { margin:0 16px 8px; padding:8px 10px; background:var(--bg-secondary); border-radius:var(--radius); display:flex; flex-direction:column; gap:6px; }
   .prompt-queue-head { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-muted); }
   .prompt-queue-title { flex:1; min-width:0; }
-  .prompt-queue-continue { flex:0 0 auto; border:none; border-radius:var(--radius-sm); background:transparent; color:var(--accent-blue); font-size:11.5px; padding:2px 8px; cursor:pointer; transition:background 120ms; }
-  .prompt-queue-continue:hover { background:var(--bg-hover); }
+  .prompt-queue-continue, .prompt-queue-retry { flex:0 0 auto; border:none; border-radius:var(--radius-sm); background:transparent; color:var(--accent-blue); font-size:11.5px; padding:2px 8px; cursor:pointer; transition:background 120ms; }
+  .prompt-queue-continue:hover, .prompt-queue-retry:hover { background:var(--bg-hover); }
   .prompt-queue-list { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; }
   .prompt-queue-item { display:flex; align-items:center; gap:8px; padding:3px 6px; border-radius:var(--radius-sm); font-size:12px; color:var(--text-secondary); }
   .prompt-queue-item:hover { background:var(--bg-hover); }
@@ -60,7 +60,7 @@
   /* ── 消息行 ───────────────────────────────────────────────────────────── */
   .msg { display:flex; gap:10px; margin-bottom:10px; }
   .msg.user { justify-content:flex-end; flex-wrap:wrap; }
-  .msg.user .bubble { max-width:82%; }
+  .msg.user .bubble { max-width:82%; min-width:0; }
   /* 用户消息底部（时间+复制）：位于气泡外下方，换行后右对齐 */
   .msg.user .msg-footer { width:100%; }
   .msg.system { justify-content:center; }
@@ -77,14 +77,16 @@
   .msg-copy.copied { color:var(--accent-green); }
 
   /* 气泡：无边框，靠底色分层（用户气泡淡蓝底） */
-  .bubble { padding:7px 11px; border-radius:var(--radius); background:var(--bg-tertiary); font-size:13px; line-height:1.5; }
+  /* `overflow-wrap:anywhere`：长 URL / 路径 / 标识符（无空格无连字符）也必须折行，
+   * 否则会撑出气泡边界、被容器右缘裁掉（2026-12 实测）。 */
+  .bubble { padding:7px 11px; border-radius:var(--radius); background:var(--bg-tertiary); font-size:13px; line-height:1.5; min-width:0; overflow-wrap:anywhere; }
   .bubble.u { background:rgba(var(--accent-blue-rgb),.14); }
 
   .sys-banner { display:flex; align-items:center; gap:7px; padding:6px 12px; background:var(--bg-secondary); border-radius:var(--radius); font-size:11px; color:var(--text-muted); }
   .sys-banner .rich { display:block; }
 
   /* ── 富文本正文（MessageContent） ─────────────────────────────────────── */
-  .rich { display:flex; flex-direction:column; gap:4px; }
+  .rich { display:flex; flex-direction:column; gap:4px; min-width:0; overflow-wrap:anywhere; }
   .rich p { margin:0; line-height:1.55; font-size:13px; color:var(--text-secondary); }
   .rich p:last-child { margin:0; }
   .rich b { font-weight:600; color:var(--text-primary); }

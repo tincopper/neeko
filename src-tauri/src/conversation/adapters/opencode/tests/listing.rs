@@ -96,7 +96,7 @@ fn should_parse_all_metas() {
     let (meta, syn_path) = &metas[0];
     assert_eq!(meta.native_session_id, "ses-001");
     assert_eq!(meta.title.as_deref(), Some("Fix UI bug"));
-    assert_eq!(meta.model.as_deref(), Some("claude-sonnet-4-5"));
+    assert_eq!(meta.model.as_deref(), Some("anthropic/claude-sonnet-4-5"));
     // 徽标必须等于正文视图条数（无 part 的消息不会渲染，也不该计数）
     assert_eq!(
         meta.message_count as usize,

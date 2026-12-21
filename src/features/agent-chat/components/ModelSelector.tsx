@@ -1,7 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
-import { useEditorStore } from '@/shared/store/editorStore';
 import type { AgentConfig } from '@/shared/types/agent';
 
 import { AgentBadge } from './AgentBadge';
@@ -10,13 +9,12 @@ import { displayName } from './constants';
 function ModelSelector({
   chatAgents,
   selectedAgent,
-  tabKey,
-  tabId,
+  onSelectAgent,
 }: {
   chatAgents: AgentConfig[];
   selectedAgent: { id: string; name: string; icon?: string | null };
-  tabKey: string;
-  tabId: string;
+  /** 选择 Agent：由上层注入（更新 tab + 记项目首选），本组件不直接碰 store。 */
+  onSelectAgent: (agentId: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -86,7 +84,7 @@ function ModelSelector({
                   aria-selected={isSelected}
                   className={`model-option${isSelected ? ' selected' : ''}`}
                   onClick={() => {
-                    useEditorStore.getState().updateTab(tabKey, tabId, { agentId: a.id });
+                    onSelectAgent(a.id);
                     setOpen(false);
                   }}
                 >

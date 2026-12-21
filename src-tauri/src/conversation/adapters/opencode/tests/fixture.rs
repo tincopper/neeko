@@ -45,7 +45,7 @@ pub(super) fn create_opencode_fixture(dir: &TempDir) -> PathBuf {
         -- Session 1: active, with messages
         INSERT INTO session (id, title, directory, time_created, time_updated, model)
         VALUES ('ses-001', 'Fix UI bug', '/projects/test', 1736935200000, 1736938800000,
-                '{\"id\":\"claude-sonnet-4-5\"}');
+                '{\"id\":\"claude-sonnet-4-5\",\"providerID\":\"anthropic\"}');
 
         INSERT INTO message (id, session_id, time_created, data)
         VALUES ('m1', 'ses-001', 1736935201000,

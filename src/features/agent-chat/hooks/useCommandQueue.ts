@@ -41,6 +41,8 @@ export interface CommandQueue {
   pauseAll: () => void;
   /** `paused` → `queued`（`failed` 原样保留），恢复自动消费。 */
   resume: () => void;
+  /** 失败项重试：保留原 prompt/files/skills，但使用当前选择的模型。 */
+  retryFailed: (id: string, modelId: string | undefined) => boolean;
   remove: (id: string) => void;
   clear: () => void;
 }
@@ -127,6 +129,23 @@ export function useCommandQueue(params: {
     );
   }, [tabKey, tabId]);
 
+  const retryFailed = useCallback(
+    (id: string, modelId: string | undefined) => {
+      const queue = readQueuedPrompts(tabKey, tabId);
+      const item = queue.find((queued) => queued.id === id && queued.status === 'failed');
+      if (!item) return false;
+      writeQueuedPrompts(
+        tabKey,
+        tabId,
+        queue.map((queued) =>
+          queued.id === id ? { ...queued, status: 'queued', error: undefined, modelId } : queued,
+        ),
+      );
+      return true;
+    },
+    [tabKey, tabId],
+  );
+
   const remove = useCallback(
     (id: string) => {
       writeQueuedPrompts(
@@ -142,5 +161,5 @@ export function useCommandQueue(params: {
     writeQueuedPrompts(tabKey, tabId, []);
   }, [tabKey, tabId]);
 
-  return { items, enqueue, beginNext, fail, pauseAll, resume, remove, clear };
+  return { items, enqueue, beginNext, fail, pauseAll, resume, retryFailed, remove, clear };
 }

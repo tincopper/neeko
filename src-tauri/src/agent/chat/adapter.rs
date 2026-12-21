@@ -21,6 +21,7 @@ pub mod opencode;
 pub mod pi_rpc;
 pub mod registry;
 pub mod session_config;
+mod tool_title;
 
 pub use acp::AcpAdapter;
 pub use deepseek::DeepSeekHarnessAdapter;

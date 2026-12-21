@@ -10,14 +10,10 @@ import { formatChatTime } from '../utils/chatFormat';
 
 import { dispatchQueuedPrompt } from './queueDispatch';
 import { readQueuedPrompts, useCommandQueue } from './useCommandQueue';
+import { useQueueFailure } from './useQueueFailure';
 import type { SessionToken } from './useSessionAcquisition';
 
-/**
- * 一次回合的**终态**（单一结算入口）。
- *
- * `turn_end` 只给 `completed | stopped | error`；`session_done` 映射成
- * `disconnected`（会话没了，后面的 prompt 不能自动投递）。
- */
+/** 回合终态：`turn_end` 给 completed/stopped/error；`session_done` 映射成 disconnected。 */
 export type { TurnSettlement };
 
 /** 能力位为 false / 未知时，运行中提交的可见原因（fail-closed，不建假队列）。 */
@@ -34,34 +30,16 @@ export interface QueueCoordinator {
   continueQueue: () => void;
   /** 回合结算（由 `useTurnStream` 的唯一回调调用）。 */
   onTurnSettled: (reason: TurnSettlement) => void;
+  /** 流式错误：把当前 prompt 放回 failed 队首，供换模型后重试。 */
+  onTurnFailed: (reason: string) => void;
+  /** 失败 prompt 重试；使用当前模型，原 prompt/files/skills 不变。 */
+  retryFailed: (id: string) => void;
   /** 会话失效（Stop / 切 agent / 恢复接管）：暂停队列，不清队列。 */
   onSessionInvalidated: () => void;
 }
 
-/**
- * prompt 队列的**唯一调度点**：提交 → 立即发送或入队 → 回合结算 → 发送队首。
- *
- * # 为什么单独抽出来
- *
- * 「运行中提交」过去在 `useAgentChat.handleSend` 里直接 `return` —— 文字被
- * `submitComposer` 清掉、请求没发出、用户没有任何提示（静默丢失）。而队列消费
- * 不能散落在 `turn_end` / `session_done` / error / stop 四处各自触发一次：同一次
- * 回合结束会连续到达两个事件，分开触发就会把同一条 prompt 发两遍。
- *
- * 因此这里只暴露一个 `onTurnSettled`，`useTurnStream` 把两种终态事件都归给它。
- *
- * # 去重靠 in-flight 引用，不靠 `streaming` state
- *
- * `setStreaming(false)` 是异步的：`turn_end` 处理函数在同一帧里刚把它写 false，
- * 读到的 props 仍是 `true`。若用 props 判「能不能发下一条」，FIFO 会在第一次
- * 结算后永久停住。所以「正在发」用同步 ref 记账，props 只用于 UI。
- *
- * # 失败不自动无限重试
- *
- * 发送失败 → 该项 `failed` 插回队首 + 剩余项 `paused`。用户能看见发生了什么，
- * 且必须显式 Continue 才会继续 —— 否则一个必失败的 prompt 会把整条队列刷成
- * 请求风暴。
- */
+/** Prompt 队列唯一调度点：发送 / FIFO 入队 / 回合结算 / 显式重试。
+ * 同步 `busyRef` 防同帧双发；流式错误把当前 prompt 保回 failed 队首供换模型重试。 */
 export function useQueueCoordinator(params: {
   tabKey: string;
   tabId: string;
@@ -117,7 +95,7 @@ export function useQueueCoordinator(params: {
   } = params;
 
   const queue = useCommandQueue({ tabKey, tabId, items });
-  const { enqueue, beginNext, fail, pauseAll, resume, remove } = queue;
+  const { enqueue, beginNext, fail, pauseAll, resume, retryFailed: retryItem, remove } = queue;
 
   /** 有一次 dispatch 在路上（同步判据，见上方 docstring）。 */
   const busyRef = useRef(false);
@@ -142,6 +120,19 @@ export function useQueueCoordinator(params: {
     },
     [setMessages],
   );
+  const resetInFlight = useCallback(() => {
+    busyRef.current = false;
+    streamingRef.current = false;
+    setStreaming(false);
+  }, [setStreaming]);
+
+  const {
+    begin: beginActivePrompt,
+    clear: clearActivePrompt,
+    failActive,
+    onTurnFailed,
+    retryFailed,
+  } = useQueueFailure({ fail, pauseAll, resetInFlight, retryItem, modelId });
 
   /**
    * 发送队首。所有发送（即时与排队）都走这里，因此「用户消息 / streaming /
@@ -164,6 +155,7 @@ export function useQueueCoordinator(params: {
     }
 
     // 同步占位：等待会话获取/请求在途期间，后续提交必须排队而不是并发发送。
+    beginActivePrompt(item);
     busyRef.current = true;
     streamingRef.current = true;
     setMessages((prev) => [
@@ -211,6 +203,7 @@ export function useQueueCoordinator(params: {
     fail,
     pauseAll,
     appendSystemMessage,
+    beginActivePrompt,
   ]);
 
   const handleSend = useCallback<QueueCoordinator['handleSend']>(
@@ -243,9 +236,21 @@ export function useQueueCoordinator(params: {
     [agentId, modelId, toRequestSkills, multiTurn, enqueue, pump],
   );
 
+  const retryFailedPrompt = useCallback(
+    (id: string) => {
+      if (retryFailed(id)) pump();
+    },
+    [pump, retryFailed],
+  );
+
   const onTurnSettled = useCallback(
     (reason: TurnSettlement) => {
       busyRef.current = false;
+      if (reason === 'error') {
+        failActive('Agent 执行失败，请检查错误信息后重试');
+      } else {
+        clearActivePrompt();
+      }
       // 结算即「这一轮结束了」：同一帧里 state 还没刷新，同步值先落。
       streamingRef.current = false;
       if (reason === 'completed') {
@@ -255,13 +260,14 @@ export function useQueueCoordinator(params: {
       // stopped / error / disconnected：保留队列但停止自动消费（用户显式 Continue）。
       pauseAll();
     },
-    [pump, pauseAll],
+    [pump, pauseAll, failActive, clearActivePrompt],
   );
 
   const onSessionInvalidated = useCallback(() => {
+    clearActivePrompt();
     busyRef.current = false;
     pauseAll();
-  }, [pauseAll]);
+  }, [pauseAll, clearActivePrompt]);
 
   const continueQueue = useCallback(() => {
     resume();
@@ -282,6 +288,8 @@ export function useQueueCoordinator(params: {
     removeQueued,
     continueQueue,
     onTurnSettled,
+    onTurnFailed,
+    retryFailed: retryFailedPrompt,
     onSessionInvalidated,
   };
 }

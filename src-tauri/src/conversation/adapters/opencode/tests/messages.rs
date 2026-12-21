@@ -1,6 +1,6 @@
 //! v1 正文解析与块映射（`message` JOIN `part`，迁移前的布局）。
 
-use super::super::common::extract_model_id_from_json;
+use super::super::common::{extract_model_id_from_json, extract_model_ref_from_json};
 use super::super::v1::extract_part_text;
 use super::super::OpenCodeAdapter;
 use super::fixture::*;
@@ -33,10 +33,18 @@ fn should_extract_model_id() {
         extract_model_id_from_json(json),
         Some("claude-sonnet-4-5".to_string())
     );
+    assert_eq!(
+        extract_model_ref_from_json(json),
+        Some("anthropic/claude-sonnet-4-5".to_string())
+    );
 
     let old_json = r#"{"modelID":"claude-sonnet-4-5"}"#;
     assert_eq!(
         extract_model_id_from_json(old_json),
+        Some("claude-sonnet-4-5".to_string())
+    );
+    assert_eq!(
+        extract_model_ref_from_json(old_json),
         Some("claude-sonnet-4-5".to_string())
     );
 

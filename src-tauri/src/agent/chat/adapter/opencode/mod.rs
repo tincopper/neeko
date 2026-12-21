@@ -31,7 +31,6 @@ mod protocol;
 mod pump;
 mod request;
 mod session;
-mod tool_title;
 
 #[cfg(test)]
 mod integ;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { renderHook } from '@testing-library/react';
+import { fireEvent, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useChatAutoFollow } from '../useChatAutoFollow';
@@ -55,8 +55,22 @@ function flushFrames() {
   for (const cb of queued) cb();
 }
 
+/** ResizeObserver 替身：用例手动触发回调，模拟「内容长高但文本信号未变」。 */
+let resizeCallbacks: Array<() => void> = [];
+class ResizeObserverStub {
+  private cb: () => void;
+  constructor(cb: () => void) {
+    this.cb = cb;
+    resizeCallbacks.push(cb);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 beforeEach(() => {
   rafQueue = [];
+  resizeCallbacks = [];
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
     rafQueue.push(() => cb(0));
     return rafQueue.length;
@@ -167,5 +181,62 @@ describe('useChatAutoFollow', () => {
     flushFrames();
 
     expect(writes).toHaveLength(0);
+  });
+
+  it('内容一次长过阈值（新消息/大段文本）时仍跟随', () => {
+    const scroller = makeScroller({ scrollHeight: 1000, clientHeight: 400 });
+    const writes = spyScrollTop(scroller);
+    const { rerender } = mount(scroller, 10);
+    flushFrames();
+    writes.length = 0;
+
+    // 一次提交长高 400px（远超 24px 贴底阈值）：若按「增长后的距离」判贴底，
+    // 会被误判成用户已离开底部而永久停止跟随。
+    (scroller as unknown as { scrollHeight: number }).scrollHeight = 1400;
+    rerender({ signal: 500, streaming: true });
+    flushFrames();
+
+    expect(writes).toEqual([1400]);
+  });
+
+  it('用户上滚（scroll 事件）后停止跟随，滚回底部后恢复跟随', () => {
+    const scroller = makeScroller({ scrollHeight: 1000, clientHeight: 400 });
+    const writes = spyScrollTop(scroller);
+    const { rerender } = mount(scroller, 10);
+    flushFrames();
+
+    // 用户手动上滚离开底部
+    scroller.scrollTop = 200;
+    fireEvent.scroll(scroller);
+    writes.length = 0;
+
+    rerender({ signal: 300, streaming: true });
+    flushFrames();
+    expect(writes).toHaveLength(0);
+
+    // 用户滚回底部 → 恢复自动跟随
+    scroller.scrollTop = 600;
+    fireEvent.scroll(scroller);
+    writes.length = 0;
+
+    rerender({ signal: 600, streaming: true });
+    flushFrames();
+    expect(writes).toEqual([1000]);
+  });
+
+  it('内容长高但文本信号未变（工具输出增长）也跟随', () => {
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+    const scroller = makeScroller({ scrollHeight: 1000, clientHeight: 400 });
+    scroller.appendChild(document.createElement('div'));
+    const writes = spyScrollTop(scroller);
+    mount(scroller, 10);
+    flushFrames();
+    writes.length = 0;
+
+    (scroller as unknown as { scrollHeight: number }).scrollHeight = 1300;
+    for (const cb of resizeCallbacks) cb();
+    flushFrames();
+
+    expect(writes).toEqual([1300]);
   });
 });

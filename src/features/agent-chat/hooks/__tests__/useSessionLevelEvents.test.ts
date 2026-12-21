@@ -11,10 +11,11 @@ function setup() {
   const setStreaming = vi.fn();
   /** 收 updater 函数的 mock：断言时对空数组求值即可看到要追加的消息。 */
   const setMessages = vi.fn();
+  const onAgentError = vi.fn();
   const { result } = renderHook(() =>
-    useSessionLevelEvents({ onContextInit, flushDeltas, setStreaming, setMessages }),
+    useSessionLevelEvents({ onContextInit, flushDeltas, setStreaming, setMessages, onAgentError }),
   );
-  return { result, onContextInit, flushDeltas, setStreaming, setMessages };
+  return { result, onContextInit, flushDeltas, setStreaming, setMessages, onAgentError };
 }
 
 /**
@@ -115,6 +116,27 @@ describe('useSessionLevelEvents', () => {
     const next = updater([]);
     expect(next).toHaveLength(1);
     expect(next[0].role).toBe('system');
+  });
+
+  it('formats balance failures and reports them for the preserved failed prompt', () => {
+    const { result, onAgentError, setMessages } = setup();
+    const raw = '402: {"message":"Insufficient Balance","type":"insufficient_balance_error"}';
+
+    act(() => {
+      result.current.handle({
+        type: 'error',
+        session_id: 's1',
+        message: raw,
+        code: 'E_TURN_FAILED',
+      } as StreamEvent);
+    });
+
+    const message = '当前模型余额不足，请切换模型后重试。';
+    expect(onAgentError).toHaveBeenCalledWith(message);
+    const updater = setMessages.mock.calls[0][0] as (
+      prev: { id: string; role: string; blocks: { text: string }[] }[],
+    ) => { id: string; role: string; blocks: { text: string }[] }[];
+    expect(updater([])[0].blocks[0].text).toBe(`⚠ ${message} (E_TURN_FAILED)`);
   });
 
   it.each([

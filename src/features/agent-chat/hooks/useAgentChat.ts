@@ -17,7 +17,7 @@ import type { PendingApproval, TurnSettlement } from '../types';
 
 import { useAgentEventStream } from './useAgentEventStream';
 import { useAgentSessionLifecycle } from './useAgentSessionLifecycle';
-import { useChatAgents } from './useChatAgents';
+import { useChatAgentSelection } from './useChatAgentSelection';
 import { useChatAttachments } from './useChatAttachments';
 import { useChatRestore } from './useChatRestore';
 import { useDeltaBatcher, type PendingDelta } from './useDeltaBatcher';
@@ -69,8 +69,13 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   const { skillCount, toRequestSkills } = useChatAttachments();
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [streaming, setStreaming] = useState(false);
-  // 可对话 agent 列表 + 选中项派生（只读，与消息流无关）。
-  const { chatAgents, selectedAgent } = useChatAgents(agentId);
+  // 可对话 agent 列表 + 选中项派生 + 项目级选择记忆（与消息流无关）。
+  const { chatAgents, selectedAgent, selectAgent } = useChatAgentSelection({
+    agentId,
+    tabKey,
+    tabId,
+    projectId: workspace.projectId,
+  });
   // 选中模型的状态 + 跨 tab 切换持久化 + 切 agent 时的清理（见该 hook 文档）。
   const {
     selectedModel,
@@ -89,6 +94,14 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   } = useSessionConfigOptions(() => sessionIdRef.current);
   /** 会话上下文：后端解析出的执行根 + 回显的执行地址。 */
   const [ctxInfo, setCtxInfo] = useState<CtxInfo | null>(null);
+  // coordinator 在后面才创建；ref 让会话 Error 事件能把失败 prompt 交还给队列。
+  const queueActionsRef = useQueueSink();
+  const handleAgentError = useCallback(
+    (message: string) => {
+      queueActionsRef.current.onTurnFailed(message);
+    },
+    [queueActionsRef],
+  );
 
   // 系统消息追加内聚在 useSessionLevelEvents（唯一消费者）；这里传 state setter。
   const {
@@ -99,6 +112,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     flushDeltas,
     setStreaming,
     setMessages,
+    onAgentError: handleAgentError,
   });
 
   // 切换 **agent** 时清空 sessionId：复用旧会话会把新 agent 的请求路由过去
@@ -124,10 +138,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   // 本文件贴着 ratchet 线，且那段逻辑与消息流无耦合。落定后的 agent id 必须
   // 给生命周期与模型列表（`data.agentId` 新建 tab 时为空）。
   const settled = selectedAgent.id;
-  // coordinator 的稳定动作容器：它要在 `useTurnStream` / 生命周期之后才创建（三者的
-  // 依赖是反向的），但生命周期（切 agent）与话轮流（回合终结）都必须能调到它。
-  // 写入点在下方 coordinator 创建之后的单一个 effect（不在渲染期写 ref）。
-  const queueActionsRef = useQueueSink();
+  // coordinator 的稳定动作容器已在上方声明；写入点仍集中在下方单个 effect。
   // `useCallback` 必需：lifecycle 的切换 effect 把 `onAgentChanged` 排除在依赖外
   //（「由调用方保证稳定」）。内联箭头会让那条 effect 每渲染都跑一遍。
   const handleAgentChanged = useCallback(() => {
@@ -297,7 +308,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     // 同语义，必须走 `discardSession`（cancel + 清 ref/tab），否则下一条 prompt
     // 会带着死 id 去"续写"并得到 continuation conflict。
     discardSession();
-  }, [discardSession]);
+  }, [discardSession, queueActionsRef, setPendingUserInput]);
 
   const handleUserInput = useCallback(
     async (text: string) => {
@@ -340,7 +351,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     queueActionsRef.current.onSessionInvalidated();
     setStreaming(false);
     discardSession();
-  }, [discardSession]);
+  }, [discardSession, queueActionsRef]);
 
   // ── 会话恢复（历史列表 + 恢复执行 + Histor 入口一次性恢复）─────────────
   // 整组抽成子 hook：它与消息流只有「写 messages / 请求会话身份」两个接触点；会话身份
@@ -397,9 +408,10 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
   useEffect(() => {
     queueActionsRef.current = {
       onTurnSettled: queue.onTurnSettled,
+      onTurnFailed: queue.onTurnFailed,
       onSessionInvalidated: queue.onSessionInvalidated,
     };
-  }, [queue.onTurnSettled, queue.onSessionInvalidated]);
+  }, [queue.onTurnSettled, queue.onTurnFailed, queue.onSessionInvalidated, queueActionsRef]);
 
   return {
     // 会话状态
@@ -419,6 +431,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     skillCount,
     // agent/model 选择态
     chatAgents,
+    selectAgent,
     models,
     selectedModel,
     setSelectedModel,
@@ -441,6 +454,7 @@ export function useAgentChat({ tabKey, tabId, workspace, data, mockMode }: UseAg
     queuePaused: queue.queuePaused,
     removeQueued: queue.removeQueued,
     continueQueue: queue.continueQueue,
+    retryFailedPrompt: queue.retryFailed,
     // 会话恢复（方案 C+）
     resumableList,
     resumableLoading,

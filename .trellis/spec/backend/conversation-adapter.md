@@ -356,6 +356,11 @@ v2 行模型（`v2.rs`）：`session_message.type` 列 + `data` JSON ——
 实测 `ses_e8a035681…` 有 3 条 user、最近 5 回合一条都没有，从窗口里找会退化成 `opencode <id8>`。
 v1 读取器仍从预览窗口取（历史行为，`title` 列 NOT NULL 时几乎不触发），属已知差异。
 
+恢复用的 OpenCode **会话级模型标识**必须保留 `providerID/modelID`（例如
+`opencode/mimo-v2.6-flash-free`）；只保留 `modelID` 会在同名 provider 间丢失身份。
+消息级 model label 仍可按既有协议显示裸 model ID。旧会话没有 providerID 时保持裸 ID，前端
+只在唯一候选时允许兼容匹配。
+
 **计数判据 = 类型白名单，不是「有没有可见文本」**：`json_extract(data,'$.content')` 对 27k 行
 大 JSON 实测 **9.9s**（列表扫描会卡死），按类型走 `(session_id, type, seq)` 索引 **0.018s**。
 代价是 `content` 为空的 assistant 行（中断回合，实测 288/24734、涉及 127 个会话）也算一个回合，

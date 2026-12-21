@@ -12,22 +12,17 @@ export interface ReadCardProps {
 }
 
 /**
- * 从 read 工具输出中提取被读取的文件路径。
- * 优先取 title（形如路径时）；否则从 opencode 风格的 XML 输出
- * `<path>…</path>` 提取；最后回退 title / 工具名。
+ * 从 read 工具提取被读取的文件路径。
+ *
+ * title 就是路径（或文件名）时直接用；title 只回落到工具名（拿不到路径）时，
+ * 再从 opencode 风格的 XML 输出 `<path>…</path>` 提取；都没有返回空串。
  */
 export function extractReadPath(tool: ToolCard): string {
   const title = tool.title.trim();
-  if (
-    title &&
-    title !== tool.name &&
-    (title.includes('/') || title.includes('\\') || title.startsWith('~'))
-  ) {
-    return title;
-  }
+  if (title && title !== tool.name && title !== 'read') return title;
   const fromOutput = tool.output?.match(/<path>([^<]+)<\/path>/);
   if (fromOutput) return fromOutput[1].trim();
-  return title || tool.name;
+  return '';
 }
 
 /**
@@ -48,6 +43,7 @@ export function extractReadContent(output: string | undefined): string | undefin
 export default function ReadCard({ tool, onOpenFile }: ReadCardProps) {
   const [open, setOpen] = useState(false);
   const path = extractReadPath(tool);
+  const hasPath = path !== '';
   const content = extractReadContent(tool.output);
   const hasContent = Boolean(content);
 
@@ -66,21 +62,22 @@ export default function ReadCard({ tool, onOpenFile }: ReadCardProps) {
         {statusIcon}
       </span>
       <span className="file-prefix">read</span>
-      {onOpenFile ? (
-        <button
-          type="button"
-          className="file-path file-path-link"
-          data-testid="file-path-link"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenFile(path);
-          }}
-        >
-          {path}
-        </button>
-      ) : (
-        <span className="file-path">{path}</span>
-      )}
+      {hasPath &&
+        (onOpenFile ? (
+          <button
+            type="button"
+            className="file-path file-path-link"
+            data-testid="file-path-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenFile(path);
+            }}
+          >
+            {path}
+          </button>
+        ) : (
+          <span className="file-path">{path}</span>
+        ))}
       <span className="file-status" data-testid="file-status" aria-label={tool.status}>
         {tool.status === 'running' ? (
           <Loader2 size={13} className="spin" />

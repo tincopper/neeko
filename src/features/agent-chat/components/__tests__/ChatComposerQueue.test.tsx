@@ -31,6 +31,7 @@ function renderComposer(params: { streaming: boolean; multiTurn: boolean }) {
       onStop={() => undefined}
       onOpenAttachDrop={() => undefined}
       onModelChange={() => undefined}
+      onAgentChange={() => undefined}
     />,
   );
   const dom = screen.getByRole('textbox') as HTMLElement & { editor?: Editor };

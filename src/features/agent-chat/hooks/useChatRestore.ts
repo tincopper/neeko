@@ -13,7 +13,7 @@ import { resumeAgentChat } from '../api/agentChatApi';
 import type { ChatMessage } from '../components/messageModel';
 import { supportsChatResume } from '../utils/chatResumeSupport';
 import { convertHistory } from '../utils/historyConvert';
-import { loadConversationHistory, matchModel } from '../utils/historyRestore';
+import { loadConversationHistory, resolveRestoreModel } from '../utils/historyRestore';
 
 import type { SessionToken } from './useAgentSessionLifecycle';
 
@@ -192,16 +192,16 @@ export function useChatRestore(
           return;
         }
 
-        // 2) 目标模型（沿用既有匹配逻辑；匹配不到 / 查不到 → 回落 agent 默认）。
+        // 2) 目标模型：历史模型唯一匹配则沿用，否则回落当前目录首项；
+        //    目录不可用 → 由 agent 原生默认模型接管。
         let targetModel: ModelInfo | undefined;
-        if (meta.model) {
-          try {
-            const result = await listAgentModels(targetAgentId);
-            targetModel =
-              result.kind === 'available' ? matchModel(result.models, meta.model) : undefined;
-          } catch {
-            /* 模型匹配失败 → 回落 agent 默认模型 */
+        try {
+          const result = await listAgentModels(targetAgentId);
+          if (result.kind === 'available') {
+            targetModel = resolveRestoreModel(result.models, meta.model);
           }
+        } catch {
+          /* 模型目录暂不可用 → 由 agent 原生默认模型接管 */
         }
 
         // 3) 原生 resume（建立可续写的 live 会话）。过期 sid 由 bind 收掉。

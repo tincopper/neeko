@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use rusqlite::Connection;
 
 use super::common::{
-    directory_owns_any_clause, extract_model_id_from_json, normalize_timestamp,
+    directory_owns_any_clause, extract_model_ref_from_json, normalize_timestamp,
     PREVIEW_ENRICH_LIMIT, PREVIEW_LIMIT, SYNTHETIC_SEP,
 };
 use crate::conversation::adapter::ParsedMeta;
@@ -86,7 +86,7 @@ pub(super) fn parse_opencode_db(
         let synthetic_path = PathBuf::from(format!("{}{}{}", db_path.display(), SYNTHETIC_SEP, id));
         let started_at = normalize_timestamp(time_created);
         let updated_at = normalize_timestamp(time_updated);
-        let model = model_json.as_deref().and_then(extract_model_id_from_json);
+        let model = model_json.as_deref().and_then(extract_model_ref_from_json);
 
         // 徽标对所有会话都有值（分组聚合一次算完）；预览仍只给最近的 N 个会话。
         let message_count = counts.get(&id).copied().unwrap_or(0);
@@ -266,7 +266,7 @@ pub(super) fn parse_opencode_session(conn: &Connection, session_id: &str) -> Res
         title,
         first_user_message: first_user_raw,
         recent_messages,
-        model: model_json.as_deref().and_then(extract_model_id_from_json),
+        model: model_json.as_deref().and_then(extract_model_ref_from_json),
         started_at: normalize_timestamp(time_created),
         updated_at: normalize_timestamp(time_updated),
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

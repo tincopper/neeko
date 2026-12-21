@@ -4,28 +4,65 @@ import {
   scanConversations,
 } from '@/features/conversation/api/conversationApi';
 import type { ConversationMessage } from '@/features/conversation/types';
-import { resolveModelById } from '@/shared/utils/modelTarget';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 /**
  * 把历史会话记录的 model 字符串匹配回 `ModelInfo`。
  *
- * 历史记录里可能是 `providerID/modelID` 复合串，也可能就是模型 id。`ModelInfo.id`
- * 的语义是**不透明**的（opencode 的复合串本身就带 provider 前缀，Claude 可能是
- * `default` 别名），因此这里不做 provider 拆解匹配 —— 按整串全等，再退化到单段 id。
- * 无匹配返回 `undefined`（回落 agent 默认模型）。
- *
- * 重名歧义（同一裸 id 出现在多个 provider 下）交给 `resolveModelById` ——
- * 历史记录同样只有裸 id，无法分辨 group，那是协议层的上限。
+ * OpenCode 历史新格式保存 `providerID/modelID`，Pi / 旧记录可能只保存 model id。
+ * 先按不透明完整 id 精确匹配；provider/model 与模型列表的 `group + id` 形状互转；
+ * 旧裸 id 只有在唯一候选时才回落，避免同名 provider 下静默挑错。
+ * 无匹配或有歧义返回 `undefined`，调用方再回落到当前可用模型。
  */
+function uniqueModel(models: ModelInfo[]): ModelInfo | undefined {
+  return models.length === 1 ? models[0] : undefined;
+}
+
+/** 拆 `provider/model`；无分隔符或分隔符在首尾时返回 `null`。 */
+function splitProviderModel(value: string): { providerId: string; modelId: string } | null {
+  const separator = value.indexOf('/');
+  if (separator <= 0 || separator === value.length - 1) return null;
+  return { providerId: value.slice(0, separator), modelId: value.slice(separator + 1) };
+}
+
+/** 模型 id 的最后一段（`provider/model` → `model`；无分隔符则原样返回）。 */
+function bareModelIdOf(modelId: string): string {
+  const separator = modelId.lastIndexOf('/');
+  return separator >= 0 ? modelId.slice(separator + 1) : modelId;
+}
+
 export function matchModel(
   models: ModelInfo[],
   historyModel: string | null | undefined,
 ): ModelInfo | undefined {
   if (!historyModel) return undefined;
-  const [, ...rest] = historyModel.split('/');
-  const bareId = rest.join('/') || historyModel;
-  return resolveModelById(models, historyModel) ?? resolveModelById(models, bareId);
+
+  // 1) 不透明完整 id 精确命中（可能同时命中多条 → 歧义，不猜）。
+  const exact = uniqueModel(models.filter((model) => model.id === historyModel));
+  if (exact) return exact;
+
+  // 2) `provider/model` 与模型目录的 `group + id` 形状互转。
+  const parts = splitProviderModel(historyModel);
+  if (parts) {
+    const byGroup = uniqueModel(
+      models.filter((model) => model.id === parts.modelId && model.group === parts.providerId),
+    );
+    if (byGroup) return byGroup;
+  }
+
+  // 3) 旧记录只有裸 model id（也兼容目录仍用 `provider/model` 复合 id）：必须唯一命中。
+  return uniqueModel(models.filter((model) => bareModelIdOf(model.id) === historyModel));
+}
+
+/**
+ * 恢复会话时的目标模型：历史模型能唯一匹配就用它，否则回落当前模型目录的首项；
+ * 目录为空时返回 `undefined`（交由 agent 原生默认模型接管）。
+ */
+export function resolveRestoreModel(
+  models: ModelInfo[],
+  historyModel: string | null | undefined,
+): ModelInfo | undefined {
+  return (historyModel ? matchModel(models, historyModel) : undefined) ?? models[0];
 }
 
 /**

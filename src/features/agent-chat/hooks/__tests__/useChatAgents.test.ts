@@ -74,6 +74,31 @@ describe('useChatAgents — derived from agentStore', () => {
     expect(result.current.selectedAgent.id).toBe('claude-code');
   });
 
+  /** 项目首选优先于全局首项：新聊天不再默认落到列表首项（例如 opencode）。 */
+  it('uses the project preferred agent when no tab agent is settled', () => {
+    seed(AGENTS);
+    const { result } = renderHook(() => useChatAgents(undefined, 'pi'));
+    expect(result.current.selectedAgent.id).toBe('pi');
+  });
+
+  it('keeps an explicit tab agent over the project preferred one', () => {
+    seed(AGENTS);
+    const { result } = renderHook(() => useChatAgents('claude-code', 'pi'));
+    expect(result.current.selectedAgent.id).toBe('claude-code');
+  });
+
+  it('ignores a preferred agent that is not chat-capable and falls back to the first', () => {
+    seed(AGENTS.map((a) => (a.id === 'pi' ? { ...a, chat_enabled: false } : a)));
+    const { result } = renderHook(() => useChatAgents(undefined, 'pi'));
+    expect(result.current.selectedAgent.id).toBe('claude-code');
+  });
+
+  it('ignores a preferred agent missing from the chat list', () => {
+    seed(AGENTS);
+    const { result } = renderHook(() => useChatAgents(undefined, 'codex'));
+    expect(result.current.selectedAgent.id).toBe('claude-code');
+  });
+
   it('returns an empty shell before the list arrives', () => {
     const { result } = renderHook(() => useChatAgents(undefined));
     expect(result.current.chatAgents).toHaveLength(0);

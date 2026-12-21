@@ -10,12 +10,14 @@ import type { TurnSettlement } from '../types';
  */
 export interface QueueActionsSink {
   onTurnSettled: (reason: TurnSettlement) => void;
+  onTurnFailed: (reason: string) => void;
   onSessionInvalidated: () => void;
 }
 
 /** 占位 sink：coordinator 尚未创建（首帧）时的安全默认值。 */
 export const NOOP_QUEUE_ACTIONS: QueueActionsSink = {
   onTurnSettled: () => undefined,
+  onTurnFailed: () => undefined,
   onSessionInvalidated: () => undefined,
 };
 
