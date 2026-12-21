@@ -913,3 +913,85 @@ Go 单测 Debug 启动成功后，若适配器/连接未发送 terminated 或 EO
 ### Next Steps
 
 - 实机复测 Go 单测 Debug 自然结束与无响应适配器 Stop 场景
+
+
+## Session 597: opencode 2.x 多 tab 会话列表兼容（T5 验收与文档收尾）
+<!-- trellis-session: v=2 fp=d7cb9f823bb2f62f -->
+
+**Date**: 2026-12-21
+**Task**: opencode 2.x 多 tab 会话列表兼容（T5 验收与文档收尾）
+**Branch**: `main`
+
+### Summary
+
+opencode 2.x 多 tab 兼容全量落地（T1–T5）：一个 PTY 一行、tab 状态聚合与 active 标题投影、--standalone 探测注入与多 tab 语义事件；真机隔离验收采集 7 条实际模板 POST 并通过 fail-open 验证，check:quick 18/18 护栏通过。
+
+### Main Changes
+
+- T4 多 tab：新增 TabState / SessionEntry.tabs / active_tab / line_ended；evidence::aggregate_states 聚合优先级；Registry::report_tab_event 与 report_authoritative_tab；refresh_line_projection 唯一行级投影写点与行终态守卫
+- T2 事件键与模板：ingest/event.rs 新增 turn_started/session_viewed/session_renamed/session_deleted 常量；neeko-opencode-status-v2.js 订阅 session.viewed/renamed、session.deleted 上报、兼容 2.1.4 session.created 字段，保留 fail-open
+- T3 归属路径 A：agent/probing.rs HELP_GATED_FLAGS 数据表 + 2s help 探测；AgentManager OnceCell 缓存并注入 --standalone；list_agents/get_agent_config 确保探测、boot 后台预热
+- T4 切片 C：wiring/hooks.rs tab 事件/权威信号分派与按目标 tab 的 Prompt/缓存回落；Registry::report 在 tabs 模式拒绝非 User 标题绕行投影
+- 文档与验收：live-sessions-state.md §15、session-title-domain.md §8、agent-hooks-domain.md 新场景章节、agent-chat-transports.md §0.2 补充；acceptance.md 与 research/acceptance-assets/；回写 prd.md AC、design.md Q1–Q5、implement.md T5 清单
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] [OK] cargo test --lib live_sessions：265 passed
+- [OK] [OK] cargo test --lib agent::hooks::templates：17 passed；agent::builtin：16 passed；agent::manager：46 passed
+- [OK] [OK] pnpm check:quick：18/18 护栏通过（fmt + clippy --all-targets 全绿）
+- [OK] [OK] 真机隔离验收（acceptance.md）：opencode 2.1.4 --standalone + 实际模板采集 7 条 POST（token_ok 全 true、hints 正确）；AC7 N/A（Q4 只做 A）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 用户 review 后自行提交；发布注意：模板（T2）与后端 tab 路由（T4）必须同版本合入/回滚，T3（--standalone 探测注入）可独立回滚
+
+
+## Session 598: opencode 多 tab 收尾：高内聚/低耦合重构与独立验证
+<!-- trellis-session: v=2 fp=9330b9b5a30172de -->
+
+**Date**: 2026-12-21
+**Task**: opencode 多 tab 收尾：高内聚/低耦合重构与独立验证
+**Branch**: `main`
+
+### Summary
+
+对 12-21 的未提交改动做高内聚/低耦合/可扩展性重构：路由收口进注册表、FlagProbeCache 与 EvidenceCursor 抽出、探测并发化、title_target 免克隆、JS fail-open 加固；独立验证子代理发现 report_authoritative 缺 tabs 守卫（Major）并修复；补 3 条用例（含 2 条变异验证）。
+
+### Main Changes
+
+- live_sessions/registry.rs：route_tab 外壳 + report_authoritative_signal 路由收口 + title_target 窄接口；report_authoritative 补 tabs 守卫（并发窗口兜底）
+- live_sessions/evidence.rs：EvidenceCursor 合成 state/observations/turn；end_line_with_tabs 透传 declared source
+- agent/probing.rs：FlagProbeCache + spec_for 唯一查表点 + probe_with_timeout 并发（join_all）
+- agent/manager.rs：flag_probe 改持 Arc<FlagProbeCache>，ensure_probed_flags 已完成时早退
+- templates/neeko-opencode-status-v2.js：sessionField 加 800ms 超时、resolveSessionMeta 并行回查
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `d99ba5a6` | feat(agent): inject help-gated CLI flags from a --help probe |
+| `86821fb4` | feat(live-sessions): aggregate opencode tabs into one sidebar row |
+| `d858c1b1` | docs(spec): record opencode multi-tab live-session contracts |
+
+### Testing
+
+- [OK] [OK] cargo test --lib：4090 passed / 11 ignored
+- [OK] [OK] cargo clippy --lib --tests：0 warning；cargo fmt --check：clean
+- [OK] [OK] pnpm check:quick：18/18 护栏通过
+- [OK] [OK] 变异验证：去掉并发 ⇒ probes_run_concurrently 红；去掉 tabs 守卫 ⇒ report_authoritative_cannot_bypass 红
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 发布注意：模板（T2）与后端 tab 路由（T4）必须同版本合入/回滚；T3（--standalone 探测）可独立回滚
