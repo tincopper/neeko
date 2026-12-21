@@ -1061,3 +1061,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 602: Agent-Chat 历史模型恢复精确匹配 + 余额错误提示与 prompt 重试
+<!-- trellis-session: v=2 fp=8fbef5643f69a399 -->
+
+**Date**: 2026-12-21
+**Task**: Agent-Chat 历史模型恢复精确匹配 + 余额错误提示与 prompt 重试
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f9dec177` | chore: record journal |
+
+### Status
+
+[OK] **Completed**

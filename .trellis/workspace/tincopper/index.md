@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 601
+- **Total Sessions**: 602
 - **Last Active**: 2026-12-21
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1063 | Active |
+| `journal-11.md` | ~1085 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 602 | 2026-12-21 | Agent-Chat 历史模型恢复精确匹配 + 余额错误提示与 prompt 重试 | `f9dec177` | `main` |
 | 601 | 2026-12-21 | Agent-Chat 工具卡片标题显示路径（pi 共用 tool_title）+ edit 走 unified patch | `ea1324bb` | `main` |
 | 600 | 2026-12-21 | Agent-Chat 气泡长词换行 + 流式自动跟随滚动 | `6632076f` | `main` |
 | 599 | 2026-12-21 | Files 右键菜单新建项置顶 + 新建文件自动在编辑器打开 | `7093451d` | `main` |
