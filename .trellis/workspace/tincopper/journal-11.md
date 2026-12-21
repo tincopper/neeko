@@ -1105,3 +1105,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 604: 整理 Agent-Chat 改动：抽纯函数、去 store 直连、Rust 共享工具去重
+<!-- trellis-session: v=2 fp=90f32a1c8b0a9324 -->
+
+**Date**: 2026-12-21
+**Task**: 整理 Agent-Chat 改动：抽纯函数、去 store 直连、Rust 共享工具去重
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9c9747a3` | chore: record journal |
+
+### Status
+
+[OK] **Completed**
