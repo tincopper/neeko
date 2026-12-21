@@ -1083,3 +1083,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 603: Agent-Chat 默认 Agent 沿用项目首选并记忆聊天内切换
+<!-- trellis-session: v=2 fp=8faab13f9777ae11 -->
+
+**Date**: 2026-12-21
+**Task**: Agent-Chat 默认 Agent 沿用项目首选并记忆聊天内切换
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `22888b48` | chore: record journal |
+
+### Status
+
+[OK] **Completed**
