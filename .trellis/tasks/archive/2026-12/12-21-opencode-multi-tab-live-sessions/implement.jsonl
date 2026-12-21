@@ -1,0 +1,12 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "live session 证据/仲裁模型与行级状态不变量；多 tab 惰性分区与聚合投影的基线"}
+{"file": ".trellis/spec/backend/session-title-domain.md", "reason": "标题阶梯、admit/should_upgrade 与可见性/命名正交；行标题投影必须复用"}
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "hook 模板契约、多实例坐标、fail-open 与模板锚点测试基线"}
+{"file": ".trellis/spec/backend/persistence-and-cache.md", "reason": "session_cursors 双向投影（cursor::from_entry/into_entry）与写门/读门约束"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "命令层/Facade 约定与版本探测接入边界"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "core::exec 统一命令执行接口与同步桥语义（T3 探测 --help 必须走此入口）"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "锁内不做 IO/落盘、阻塞池边界（registry 与 hook 投递遵循）"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "仓库审查红线与禁止模式（if let 嵌套、平台差异集中化、测试夹具等）"}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "模块落点与目录职责边界"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 测试规范、嵌入资产换行与测试夹具要求"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端 Vitest 规范（T3 若补前端测试）"}
+{"file": ".trellis/spec/frontend/type-safety.md", "reason": "前端严格类型约束（T3 若触及 AgentConfig TS 类型）"}
