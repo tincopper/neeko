@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.18] - 2026-12-21
+
+### 🚀 Features
+
+- **agent**: Inject help-gated CLI flags from a --help probe
+- **live-sessions**: Aggregate opencode tabs into one sidebar row
+- **file**: Top-align create items in context menu and open new files
+
+### 🐛 Bug Fixes
+
+- **release**: Decode git output and write notes as UTF-8
+
+### 📚 Documentation
+
+- **spec**: Record opencode multi-tab live-session contracts
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive 12-21-opencode-multi-tab-live-sessions
+
 ## [1.0.17] - 2026-12-21
 
 ### 🚀 Features
@@ -69,6 +89,7 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 12-20-debug-operation-orchestrator
 - **task**: Archive 12-20-debug-operation-frontend-cutover
 - **task**: Archive 12-20-debug-operation-lifecycle
+- Release v1.0.17
 
 ## [1.0.16] - 2026-12-15
 
