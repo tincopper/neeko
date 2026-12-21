@@ -995,3 +995,25 @@ opencode 2.x 多 tab 兼容全量落地（T1–T5）：一个 PTY 一行、tab �
 ### Next Steps
 
 - 发布注意：模板（T2）与后端 tab 路由（T4）必须同版本合入/回滚；T3（--standalone 探测）可独立回滚
+
+
+## Session 599: Files 右键菜单新建项置顶 + 新建文件自动在编辑器打开
+<!-- trellis-session: v=2 fp=b185342426e75302 -->
+
+**Date**: 2026-12-21
+**Task**: Files 右键菜单新建项置顶 + 新建文件自动在编辑器打开
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7093451d` | chore: record journal |
+
+### Status
+
+[OK] **Completed**

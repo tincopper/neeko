@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 598
+- **Total Sessions**: 599
 - **Last Active**: 2026-12-21
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~997 | Active |
+| `journal-11.md` | ~1019 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 599 | 2026-12-21 | Files 右键菜单新建项置顶 + 新建文件自动在编辑器打开 | `7093451d` | `main` |
 | 598 | 2026-12-21 | opencode 多 tab 收尾：高内聚/低耦合重构与独立验证 | `d99ba5a6`, `86821fb4`, `d858c1b1` | `main` |
 | 597 | 2026-12-21 | opencode 2.x 多 tab 会话列表兼容（T5 验收与文档收尾） | - | `main` |
 | 596 | 2026-12-19 | 修复 DAP 调试会话在适配器退出/连接断开时卡 running | `764a598e` | `main` |
