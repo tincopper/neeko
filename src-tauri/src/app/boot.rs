@@ -250,6 +250,16 @@ fn on_setup(app: &tauri::App) {
         crate::agent::team::REAP_INTERVAL,
     );
     state.set_team_reaper(reaper);
+
+    // 启动期 CLI 能力探测（help 门控 flag，如 opencode `--standalone`）：后台一次、
+    // 不阻塞 setup；失败 / 超时按不支持降级。命令层首次读快照时也会 await 同一缓存，
+    // 这里只是预热，不是唯一触发点。
+    let probe_manager = Arc::clone(&state.agent_manager);
+    state.runtime.spawn(async move {
+        if let Err(err) = crate::agent::AgentManager::ensure_probed_flags(&probe_manager).await {
+            log::warn!("[boot] agent flag probe failed: {err}");
+        }
+    });
 }
 
 /// 注入主窗口句柄：菜单/事件统一从 AppState 取，避免运行时查找依赖 Tauri 内部

@@ -2,6 +2,7 @@
 
 use crate::agent::chat::adapter::{AgentCommand, ModelCatalogResult};
 use crate::agent::chat::commands::resolve_agent_config;
+use crate::agent::AgentManager;
 use crate::common::agent::types::{AgentConfig, ModelInfo};
 use crate::AppError;
 use crate::AppStateWrapper;
@@ -10,18 +11,25 @@ use std::path::Path;
 use tauri::State;
 
 /// List all registered agents.
+///
+/// 读取快照前确保 help 门控 flag 探测已完成（缓存一次，失败/超时按不支持降级）。
 #[tauri::command]
-pub fn list_agents(state: State<AppStateWrapper>) -> Result<Vec<AgentConfig>, AppError> {
+pub async fn list_agents(state: State<'_, AppStateWrapper>) -> Result<Vec<AgentConfig>, AppError> {
+    AgentManager::ensure_probed_flags(&state.agent_manager).await?;
     state
         .agent_manager
         .lock()
         .map_err(AppError::from)
-        .map(|am| am.get_agents().to_vec())
+        .map(|am| am.get_agents())
 }
 
 /// Get a single agent by ID.
 #[tauri::command]
-pub fn get_agent(agent_id: String, state: State<AppStateWrapper>) -> Result<AgentConfig, AppError> {
+pub async fn get_agent(
+    agent_id: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<AgentConfig, AppError> {
+    AgentManager::ensure_probed_flags(&state.agent_manager).await?;
     state
         .agent_manager
         .lock()

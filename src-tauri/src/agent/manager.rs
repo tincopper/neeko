@@ -1,9 +1,11 @@
 //! Agent registry and installation-check logic.
 
+use crate::agent::probing::{self, ProbeRequest, ProbeResults};
 use crate::common::agent::types::AgentConfig;
 use crate::common::executor::factory::ExecTarget;
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Arc;
 
 /// Registry of AI agent configurations.
 ///
@@ -21,6 +23,13 @@ pub struct AgentManager {
     /// 这个信息**只存后端**：前端曾经为它保管 `AppConfig.agentOverrides` 键集合，
     /// 于是又多了一份需要同步的真相。
     overridden: std::collections::HashSet<String>,
+    /// help 门控 flag 探测结果缓存（进程生命周期内只探测一次，不落盘）。
+    ///
+    /// 缓存本体是 [`probing::FlagProbeCache`]（探测主题自己的生命周期）；用 `Arc`
+    /// 持有是因为命令层在 `std::sync::Mutex` 后读取 `AgentManager`，必须把句柄克隆出锁、
+    /// 释放锁后再 `await` 探测 —— 持 `std::sync::MutexGuard` 跨 `await` 会阻塞其他命令
+    /// 且可能死锁。
+    flag_probe: Arc<probing::FlagProbeCache>,
 }
 
 impl Default for AgentManager {
@@ -37,6 +46,7 @@ impl AgentManager {
         Self {
             agents: crate::agent::builtin::default_configs(),
             overridden: std::collections::HashSet::new(),
+            flag_probe: Arc::new(probing::FlagProbeCache::new()),
         }
     }
 
@@ -68,6 +78,7 @@ impl AgentManager {
                 self.overridden.insert(id.clone());
             }
         }
+        self.apply_cached_probe();
     }
 
     /// 是否为内置 agent id。
@@ -98,6 +109,71 @@ impl AgentManager {
         self.agents.iter().find(|a| a.id == agent_id)
     }
 
+    /// 将探测结果应用到当前配置快照（幂等）。
+    ///
+    /// 通用逻辑不认具体 agent id：注入规则来自 [`probing::HELP_GATED_FLAGS`] 数据表。
+    pub fn apply_probed_flags_with(&mut self, results: &ProbeResults) {
+        for agent in &mut self.agents {
+            probing::apply_probe_results(agent, results);
+        }
+    }
+
+    /// 用注入探测器确保 help 门控 flag 探测已完成（每个 manager 只探测一次），
+    /// 并把结果应用到当前配置。
+    ///
+    /// 生产路径见 [`Self::ensure_probed_flags`]；本函数供单测注入闭包（不执行真实二进制）。
+    pub async fn ensure_probed_flags_with<F, Fut>(&mut self, probe: F)
+    where
+        F: Fn(ProbeRequest) -> Fut,
+        Fut: Future<Output = Option<String>>,
+    {
+        let requests = probing::probe_requests(&self.agents);
+        let cache = Arc::clone(&self.flag_probe);
+        cache.ensure(requests, probe).await;
+        self.apply_cached_probe();
+    }
+
+    /// 生产入口：在共享 `Mutex<AgentManager>` 上确保探测已完成并应用结果。
+    ///
+    /// 锁只用于取探测输入与写回结果，**不跨 `await` 持有**。探测失败 / 超时 / 旧版 CLI
+    /// 一律降级为「不支持」（不返回错误）；只有锁中毒沿用命令层既有错误口径。
+    pub async fn ensure_probed_flags(
+        manager: &std::sync::Mutex<Self>,
+    ) -> Result<(), crate::common::error::AppError> {
+        let cache = {
+            let guard = manager
+                .lock()
+                .map_err(crate::common::error::AppError::from)?;
+            Arc::clone(&guard.flag_probe)
+        };
+        // 已完成 ⇒ 直接返回：不重建探测请求（`list_agents` / `get_agent` 每次调用都走这里）。
+        // 配置变更时 `add_agent` / `remove_agent` / `restore_overrides` 自己重放缓存。
+        if cache.get().is_some() {
+            return Ok(());
+        }
+        let requests = {
+            let guard = manager
+                .lock()
+                .map_err(crate::common::error::AppError::from)?;
+            probing::probe_requests(&guard.agents)
+        };
+        cache.ensure(requests, probing::run_help_probe).await;
+        // 结果应用（幂等）：配置可能在探测期间被覆盖 / 复位，重放一次缓存结果。
+        manager
+            .lock()
+            .map_err(crate::common::error::AppError::from)?
+            .apply_cached_probe();
+        Ok(())
+    }
+
+    /// 配置被覆盖 / 复位后重放已缓存的探测结果（探测未完成时 no-op）。
+    fn apply_cached_probe(&mut self) {
+        let Some(results) = self.flag_probe.get().cloned() else {
+            return;
+        };
+        self.apply_probed_flags_with(&results);
+    }
+
     /// Register an agent.
     ///
     /// 内置 id → 原位替换（覆盖，不产生重复条目，`is_builtin` 身份保留）；
@@ -117,11 +193,13 @@ impl AgentManager {
             agent.is_builtin = true;
             *slot = agent;
             self.overridden.insert(slot_id);
+            self.apply_cached_probe();
             return;
         }
         agent.is_builtin = false;
         self.agents.retain(|a| a.id != agent.id);
         self.agents.push(agent);
+        self.apply_cached_probe();
     }
 
     /// Unregister an agent by ID.
@@ -141,10 +219,12 @@ impl AgentManager {
                     *slot = d;
                 }
                 self.overridden.remove(agent_id);
+                self.apply_cached_probe();
                 return;
             }
         }
         self.agents.retain(|a| a.id != agent_id);
+        self.apply_cached_probe();
     }
 
     /// Resolve agent IDs to their CLI command names.
@@ -861,5 +941,287 @@ mod tests {
         let agent = manager.get_agent("opencode").unwrap();
         let args = agent.resolve_post_prompt_args();
         assert!(args.is_empty());
+    }
+
+    // ── T3：help 门控 flag 探测注入（opencode `--standalone`）────────────────
+
+    /// help 输出声明 `--standalone` ⇒ opencode 的 `args` 与 `interactive_prompt_args`
+    /// 都前置注入；探测命令按数据表构造（`opencode --help`）。
+    #[tokio::test]
+    async fn probed_flags_inject_standalone_into_opencode_args_and_interactive_prompt_args() {
+        use crate::agent::probing::ProbeRequest;
+
+        let mut manager = AgentManager::new();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<ProbeRequest>::new()));
+        let seen_in = Arc::clone(&seen);
+        manager
+            .ensure_probed_flags_with(move |request| {
+                seen_in.lock().expect("lock").push(request);
+                async {
+                    Some(
+                        "Usage: opencode [options]\n  --standalone  Run with a private server"
+                            .to_string(),
+                    )
+                }
+            })
+            .await;
+
+        let agent = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(agent.args, vec!["--standalone"]);
+        assert_eq!(
+            agent.interactive_prompt_args,
+            Some(vec!["--standalone".into(), "--prompt".into()])
+        );
+
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen.len(), 1, "数据表只声明了一个待探测 agent");
+        assert_eq!(seen[0].agent_id, "opencode");
+        assert_eq!(seen[0].command, "opencode");
+        assert_eq!(seen[0].args, vec!["--help"]);
+    }
+
+    /// 旧版 opencode 的 help 不含 `--standalone` ⇒ 参数原样、不报错（R8 退化）。
+    #[tokio::test]
+    async fn probed_flags_are_not_injected_for_legacy_opencode() {
+        let mut manager = AgentManager::new();
+        let before = manager.get_agent("opencode").expect("opencode").clone();
+        manager
+            .ensure_probed_flags_with(|_| async {
+                Some("Usage: opencode [options]\n  --prompt  Prefill prompt".to_string())
+            })
+            .await;
+
+        let after = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(after.args, before.args);
+        assert_eq!(
+            after.interactive_prompt_args,
+            before.interactive_prompt_args
+        );
+    }
+
+    /// 探测失败 / 空输出 ⇒ 视为不支持：不注入、不报错、不阻塞（不 panic）。
+    #[tokio::test]
+    async fn failed_or_empty_probe_output_degrades_without_injection() {
+        for output in [None, Some(String::new()), Some("  \n\t ".to_string())] {
+            let mut manager = AgentManager::new();
+            let probe_output = output.clone();
+            manager
+                .ensure_probed_flags_with(move |_| {
+                    let output = probe_output.clone();
+                    async move { output }
+                })
+                .await;
+
+            let agent = manager.get_agent("opencode").expect("opencode");
+            assert!(
+                agent.args.is_empty(),
+                "探测失败/空输出不得注入 args（output={output:?}）"
+            );
+            assert_eq!(
+                agent.interactive_prompt_args,
+                Some(vec!["--prompt".into()]),
+                "既有 --prompt 保持原样"
+            );
+        }
+    }
+
+    /// 探测范围由数据表决定：只为声明的 agent 发请求；其他 agent 配置不受影响。
+    #[tokio::test]
+    async fn probe_scope_is_data_driven_and_leaves_other_agents_untouched() {
+        use crate::agent::probing::ProbeRequest;
+
+        let mut manager = AgentManager::new();
+        let before: Vec<(String, Vec<String>, Option<Vec<String>>)> = manager
+            .get_agents()
+            .into_iter()
+            .filter(|a| a.id != "opencode")
+            .map(|a| (a.id, a.args, a.interactive_prompt_args))
+            .collect();
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<ProbeRequest>::new()));
+        let seen_in = Arc::clone(&seen);
+        manager
+            .ensure_probed_flags_with(move |request| {
+                seen_in.lock().expect("lock").push(request);
+                async { Some("--standalone".to_string()) }
+            })
+            .await;
+
+        let seen = seen.lock().expect("lock");
+        let probed_ids: Vec<&str> = seen.iter().map(|r| r.agent_id.as_str()).collect();
+        assert_eq!(probed_ids, vec!["opencode"], "探测只按数据表发起");
+        drop(seen);
+
+        for agent in manager
+            .get_agents()
+            .into_iter()
+            .filter(|a| a.id != "opencode")
+        {
+            let expected = before
+                .iter()
+                .find(|(id, _, _)| id == &agent.id)
+                .unwrap_or_else(|| panic!("missing snapshot for {}", agent.id));
+            assert_eq!(agent.args, expected.1, "{} 的 args 不应被改动", agent.id);
+            assert_eq!(
+                agent.interactive_prompt_args, expected.2,
+                "{} 的交互参数不应被改动",
+                agent.id
+            );
+        }
+    }
+
+    /// 探测结果缓存进 manager：连续三次读快照只跑一次探测器。
+    #[tokio::test]
+    async fn ensure_probed_flags_with_probes_only_once_per_manager() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut manager = AgentManager::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        for _ in 0..3 {
+            let calls = Arc::clone(&calls);
+            manager
+                .ensure_probed_flags_with(move |_| {
+                    let calls = Arc::clone(&calls);
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        Some("--standalone".to_string())
+                    }
+                })
+                .await;
+        }
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "进程生命周期内只应探测一次"
+        );
+    }
+
+    /// 重复应用幂等；既有 `args` / `interactive_prompt_args` 的顺序保持不变，
+    /// 注入的 flag 前置。
+    #[tokio::test]
+    async fn applying_probed_flags_is_idempotent_and_preserves_existing_args() {
+        let mut manager = AgentManager::new();
+        manager.add_agent(AgentConfig {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+            command: "opencode".into(),
+            args: vec!["--existing".into()],
+            interactive_prompt_args: Some(vec!["--prompt".into(), "--after".into()]),
+            ..Default::default()
+        });
+
+        for _ in 0..2 {
+            manager
+                .ensure_probed_flags_with(|_| async {
+                    Some("--standalone  Run with a private server".to_string())
+                })
+                .await;
+        }
+
+        let agent = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(agent.args, vec!["--standalone", "--existing"]);
+        assert_eq!(
+            agent.interactive_prompt_args,
+            Some(vec![
+                "--standalone".into(),
+                "--prompt".into(),
+                "--after".into()
+            ]),
+            "只注入一次且保留既有参数顺序"
+        );
+    }
+
+    /// `interactive_prompt_args` 为 `None` 时只注入 `args`，不凭空创建交互参数。
+    #[tokio::test]
+    async fn injection_does_not_create_missing_interactive_prompt_args() {
+        let mut manager = AgentManager::new();
+        manager.add_agent(AgentConfig {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+            command: "opencode".into(),
+            args: vec![],
+            interactive_prompt_args: None,
+            ..Default::default()
+        });
+        manager
+            .ensure_probed_flags_with(|_| async { Some("--standalone".to_string()) })
+            .await;
+
+        let agent = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(agent.args, vec!["--standalone"]);
+        assert_eq!(agent.interactive_prompt_args, None);
+    }
+
+    /// 探测完成后配置被复位 / 覆盖：缓存的探测结果继续生效（不丢 `--standalone`）。
+    #[tokio::test]
+    async fn cached_probe_flags_survive_reset_override_and_restore() {
+        let mut manager = AgentManager::new();
+        manager
+            .ensure_probed_flags_with(|_| async { Some("--standalone".to_string()) })
+            .await;
+
+        // ① 恢复出厂（内置 id）
+        manager.remove_agent("opencode");
+        let reset = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(reset.args, vec!["--standalone"]);
+
+        // ② 覆盖为不带 flag 的配置
+        manager.add_agent(AgentConfig {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+            command: "custom-opencode".into(),
+            args: vec!["--foo".into()],
+            interactive_prompt_args: Some(vec!["--prompt".into()]),
+            ..Default::default()
+        });
+        let overridden = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(overridden.args, vec!["--standalone", "--foo"]);
+        assert_eq!(
+            overridden.interactive_prompt_args,
+            Some(vec!["--standalone".into(), "--prompt".into()])
+        );
+
+        // ③ 启动期恢复覆盖（在探测已缓存时也无损）
+        let overrides = HashMap::from([(
+            "opencode".to_string(),
+            AgentConfig {
+                id: "opencode".into(),
+                name: "OpenCode Restored".into(),
+                command: "restored-opencode".into(),
+                interactive_prompt_args: Some(vec!["--prompt".into()]),
+                ..Default::default()
+            },
+        )]);
+        manager.restore_overrides(&overrides);
+        let restored = manager.get_agent("opencode").expect("opencode");
+        assert_eq!(restored.args, vec!["--standalone"]);
+    }
+
+    /// 生产入口（`&Mutex<AgentManager>`）在无探测请求时不会启动进程、锁不跨 await、
+    /// 正常返回并保留配置（hermetic：命令为空 ⇒ 请求表为空）。
+    #[tokio::test]
+    async fn ensure_probed_flags_wrapper_handles_no_requests_without_process() {
+        let manager = std::sync::Mutex::new(AgentManager::new());
+        manager.lock().expect("lock").add_agent(AgentConfig {
+            id: "opencode".into(),
+            name: "OpenCode".into(),
+            command: String::new(),
+            ..Default::default()
+        });
+
+        AgentManager::ensure_probed_flags(&manager)
+            .await
+            .expect("probe wrapper ok");
+        AgentManager::ensure_probed_flags(&manager)
+            .await
+            .expect("second ensure uses cache");
+
+        let agent = manager
+            .lock()
+            .expect("lock")
+            .get_agent("opencode")
+            .expect("opencode")
+            .clone();
+        assert!(agent.args.is_empty());
     }
 }

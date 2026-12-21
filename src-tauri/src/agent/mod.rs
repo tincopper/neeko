@@ -16,6 +16,7 @@ pub mod manager;
 pub mod model_discovery;
 pub mod path_resolver;
 pub mod plugin;
+pub mod probing;
 pub mod resource_deployer;
 pub mod team;
 
