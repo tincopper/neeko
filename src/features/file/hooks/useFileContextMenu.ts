@@ -44,7 +44,7 @@ interface UseFileContextMenuParams {
  *
  * 菜单项集合只由「节点种类（文件/目录/HTML）+ 项目能力（Local/Remote）+ 回调是否提供」
  * 决定，与面板其余状态无关 —— 独立成 hook 使 `useFilePanelState` 只做状态编排。
- * 顺序与分组（separator 位置）是 UX 契约：打开/浏览器 → 复制 → 定位 → 增删改。
+ * 顺序与分组（separator 位置）是 UX 契约：新建 → 打开/浏览器 → 复制 → 定位 → 增删改。
  */
 export function useFileContextMenu({
   projectPath,
@@ -66,6 +66,32 @@ export function useFileContextMenu({
     (node: FileNode): ContextMenuItem[] => {
       const items: ContextMenuItem[] = [];
       const isHtmlFile = !node.is_dir && /\.(html|htm)$/i.test(node.name);
+      // 只在需要分组边界时插分隔线：空组或已处于边界时不重复插（避免连续分隔线）
+      const pushSeparator = () => {
+        const last = items[items.length - 1];
+        if (last && last.separator !== true) items.push({ separator: true });
+      };
+
+      // 文件/目录创建（右键方式）：目标目录 = 目录节点自身 / 文件节点所在目录。
+      // 置顶为第一组：新建是文件树里最高频的动作。
+      if (onCreateFile || onCreateDirectory) {
+        const targetDir = node.is_dir ? node.path : getParentPath(node.path);
+        if (onCreateFile) {
+          items.push({
+            label: 'New File',
+            icon: FilePlus,
+            action: () => startCreating(targetDir, 'file'),
+          });
+        }
+        if (onCreateDirectory) {
+          items.push({
+            label: 'New Folder',
+            icon: FolderPlus,
+            action: () => startCreating(targetDir, 'dir'),
+          });
+        }
+        pushSeparator();
+      }
 
       if (!node.is_dir) {
         items.push({
@@ -93,7 +119,7 @@ export function useFileContextMenu({
         }
       }
 
-      items.push({ separator: true });
+      pushSeparator();
 
       items.push({
         label: 'Copy Path',
@@ -116,7 +142,7 @@ export function useFileContextMenu({
       }
 
       if (projectType === 'Local' && onRevealInExplorer) {
-        items.push({ separator: true });
+        pushSeparator();
         items.push({
           label: 'Reveal in File Manager',
           icon: FolderOpen,
@@ -124,28 +150,8 @@ export function useFileContextMenu({
         });
       }
 
-      // 文件/目录创建（右键方式）：目标目录 = 目录节点自身 / 文件节点所在目录
-      if (onCreateFile || onCreateDirectory) {
-        items.push({ separator: true });
-        const targetDir = node.is_dir ? node.path : getParentPath(node.path);
-        if (onCreateFile) {
-          items.push({
-            label: 'New File',
-            icon: FilePlus,
-            action: () => startCreating(targetDir, 'file'),
-          });
-        }
-        if (onCreateDirectory) {
-          items.push({
-            label: 'New Folder',
-            icon: FolderPlus,
-            action: () => startCreating(targetDir, 'dir'),
-          });
-        }
-      }
-
       if (onRenamePath) {
-        items.push({ separator: true });
+        pushSeparator();
         items.push({
           label: 'Rename',
           icon: Pencil,
@@ -154,7 +160,7 @@ export function useFileContextMenu({
       }
 
       if (onDeletePath) {
-        items.push({ separator: true });
+        pushSeparator();
         items.push({
           label: 'Delete',
           icon: Trash2,

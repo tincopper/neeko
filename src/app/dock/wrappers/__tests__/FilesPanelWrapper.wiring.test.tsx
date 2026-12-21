@@ -123,12 +123,13 @@ function renderWrapper() {
     onFileSave: vi.fn().mockResolvedValue(true),
     onFileSaveTab: vi.fn().mockResolvedValue(true),
   };
-  return renderRTL(
+  const view = renderRTL(
     createElement(FileActionsProvider, { value }, createElement(FilesPanelWrapper)),
     {
       wrapper: createAppProviderWrapper(),
     },
   );
+  return { ...view, onFileSelect: value.onFileSelect };
 }
 
 beforeEach(() => {
@@ -236,6 +237,49 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
       // data-active 退场 = is_active 真的关掉了 —— 那才是本次接线的作用面。
       expect(row).not.toHaveAttribute('data-active');
     });
+  });
+});
+
+describe('FilesPanel 生产接线：新建后自动在编辑器打开', () => {
+  it('新建文件成功后以相对路径打开该文件（右键入口）', async () => {
+    const { onFileSelect } = renderWrapper();
+    expect(await screen.findByText('src')).toBeInTheDocument();
+
+    fireEvent.contextMenu(screen.getByText('src'));
+    fireEvent.click(screen.getByText('New File'));
+    const input = screen.getByPlaceholderText('filename');
+    fireEvent.change(input, { target: { value: 'new.ts' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith('src/new.ts'));
+  });
+
+  it('新建文件成功后以相对路径打开该文件（头部按钮入口）', async () => {
+    const { onFileSelect } = renderWrapper();
+    expect(await screen.findByText('src')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle('New File'));
+    const input = screen.getByPlaceholderText('filename');
+    fireEvent.change(input, { target: { value: 'root.ts' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith('root.ts'));
+  });
+
+  it('新建目录不触发编辑器打开', async () => {
+    const { onFileSelect } = renderWrapper();
+    expect(await screen.findByText('src')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle('New Folder'));
+    const input = screen.getByPlaceholderText('folder name');
+    fireEvent.change(input, { target: { value: 'lib' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    // 创建命令发出后仍不应打开任何文件
+    await waitFor(() =>
+      expect(invokeSpy).toHaveBeenCalledWith('create_directory', expect.anything()),
+    );
+    expect(onFileSelect).not.toHaveBeenCalled();
   });
 });
 

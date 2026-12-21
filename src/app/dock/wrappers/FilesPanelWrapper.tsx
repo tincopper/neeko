@@ -120,8 +120,15 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       handleRefresh();
       // 显式刷新**该单元**的 status，使新文件立即着色（Untracked）
       if (workspaceKey) void refreshWorkspaceStatus(workspaceKey);
+      // 新建文件成功后自动在编辑器打开（相对根路径，与点击树行同一条入口）。
+      // 打开失败不回滚创建结果，也不把「文件已建好」报成 New File 失败 —— 只记日志。
+      if (kind === 'file') {
+        void onFileSelect(relPath).catch((err) => {
+          console.error('[FilesPanelWrapper] Failed to open created file:', err);
+        });
+      }
     },
-    [treeProjectId, handleRefresh, workspaceKey],
+    [treeProjectId, handleRefresh, workspaceKey, onFileSelect],
   );
 
   const handleCreateFile = useCallback(
