@@ -1039,3 +1039,25 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 601: Agent-Chat 工具卡片标题显示路径（pi 共用 tool_title）+ edit 走 unified patch
+<!-- trellis-session: v=2 fp=f10f9044ea8ba7d0 -->
+
+**Date**: 2026-12-21
+**Task**: Agent-Chat 工具卡片标题显示路径（pi 共用 tool_title）+ edit 走 unified patch
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ea1324bb` | chore: record journal |
+
+### Status
+
+[OK] **Completed**

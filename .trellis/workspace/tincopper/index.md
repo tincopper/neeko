@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 600
+- **Total Sessions**: 601
 - **Last Active**: 2026-12-21
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1041 | Active |
+| `journal-11.md` | ~1063 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 601 | 2026-12-21 | Agent-Chat 工具卡片标题显示路径（pi 共用 tool_title）+ edit 走 unified patch | `ea1324bb` | `main` |
 | 600 | 2026-12-21 | Agent-Chat 气泡长词换行 + 流式自动跟随滚动 | `6632076f` | `main` |
 | 599 | 2026-12-21 | Files 右键菜单新建项置顶 + 新建文件自动在编辑器打开 | `7093451d` | `main` |
 | 598 | 2026-12-21 | opencode 多 tab 收尾：高内聚/低耦合重构与独立验证 | `d99ba5a6`, `86821fb4`, `d858c1b1` | `main` |
