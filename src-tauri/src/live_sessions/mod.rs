@@ -46,6 +46,6 @@ pub use agent_commands::AgentCommandResolver;
 pub use entry::{SessionAttribution, SessionEntry, SessionKind, SessionState};
 pub use env::SESSION_ID_ENV;
 pub use events::{emit_changed, notify_if_changed, SESSIONS_EVENT};
-pub use registry::{NativeIdOutcome, Registry, ReportAuthority};
+pub use registry::{NativeIdOutcome, Registry, ReportAuthority, TabEventKind};
 pub use state::Signal;
 pub use view::{LiveSessionsSnapshot, LiveSessionsWait, SessionView};

@@ -431,10 +431,14 @@ fn opencode_v2_template_keep_contract_anchors() {
         "event.subscribe",   // V2 事件订阅（替代 V1 的 event 回调）
         "session.execution", // V2 生命周期族（started/succeeded/failed/interrupted）
         "permission.asked",  // 权限门（2.0.28 二进制仍在发射）
+        "session.viewed",    // 已读回执（交互信号 / 标题后到）
+        "session.renamed",   // 标题变更（AI 自动命名 + 手动改名）
         "readdirSync",       // v5 多实例：坐标目录扫描 + fan-out
         "Promise.allSettled",
         "127.0.0.1", // loopback 锚点
-        "title:",    // 主题上报（R7.5）
+        "AbortController",
+        "AbortSignal.timeout", // 800ms 超时（fail-open）
+        "title:",              // 主题上报（R7.5）
     ] {
         assert!(V2.contains(anchor), "V2 模板缺少契约锚点 {anchor:?}");
     }
@@ -448,6 +452,102 @@ fn opencode_v2_template_keep_contract_anchors() {
         assert!(
             !V2.contains(dead),
             "V2 模板含 V1 已死形态 {dead:?}（loader 拒载 / 静默无通知的根源）"
+        );
+    }
+}
+
+/// 取 V2 模板里某个 `if (type === "<native>")` 分支的**分支体**（剥离行注释后按括号配平）。
+///
+/// 为什么要收窄到分支：整个模板 `contains("post("session_deleted"")` 会被别处的同名调用
+/// 顶替 —— 删掉 `session.deleted` 分支里的上报，全文件查找仍为绿。锚点必须落在分支体内。
+fn opencode_v2_event_branch(live_template: &str, native_event: &str) -> String {
+    let anchor = format!("if (type === \"{native_event}\") {{");
+    let start = live_template
+        .find(&anchor)
+        .unwrap_or_else(|| panic!("V2 模板缺 {anchor:?} 分支"));
+    let open = start + anchor.len() - 1;
+    crate::common::testing::enclosed_body(live_template, open).to_string()
+}
+
+/// V2 模板多 tab 事件面上报（opencode 2.1.4 实测见 `research/opencode-multitab-spike.md`）：
+/// - `session.viewed` → `session_viewed`（已读回执，无 title 需回查）；
+/// - `session.renamed` → `session_renamed`（data 自带 title）；
+/// - `session.deleted` → `session_deleted`（保留既有本地清理）；
+/// - `session.execution.started` → `turn_started`（用户交互信号）；
+/// - 事件键引用 `ingest::event` 常量本身，任一侧改名都会让本用例先红。
+#[test]
+fn opencode_v2_template_reports_tab_lifecycle_events() {
+    use crate::agent::hooks::ingest::event::{
+        EVENT_SESSION_DELETED, EVENT_SESSION_RENAMED, EVENT_SESSION_VIEWED, EVENT_TURN_STARTED,
+    };
+    use crate::common::testing::strip_line_comments;
+
+    const V2: &str = include_str!("../templates/neeko-opencode-status-v2.js");
+    let live = strip_line_comments(&template_text(V2));
+
+    for event in [
+        EVENT_SESSION_VIEWED,
+        EVENT_SESSION_RENAMED,
+        EVENT_SESSION_DELETED,
+        EVENT_TURN_STARTED,
+    ] {
+        let call = format!("post(\"{event}\"");
+        assert!(
+            live.contains(&call),
+            "V2 模板缺少 {call:?} 上报（语义事件键与模板必须双向一致）"
+        );
+    }
+
+    for native in ["session.viewed", "session.renamed"] {
+        let anchor = format!("if (type === \"{native}\") {{");
+        assert!(
+            live.contains(&anchor),
+            "V2 模板未订阅处理 {native:?}（当前 tab / 标题后到会静默失效）"
+        );
+    }
+
+    let deleted = opencode_v2_event_branch(&live, "session.deleted");
+    assert!(
+        deleted.contains("sessionDirs.delete"),
+        "session.deleted 分支丢了既有本地清理（常驻进程 session 表会无界增长）"
+    );
+    assert!(
+        deleted.contains(&format!("post(\"{EVENT_SESSION_DELETED}\"")),
+        "session.deleted 分支未上报 {EVENT_SESSION_DELETED:?}（多 tab 删除不清理）"
+    );
+
+    let started = opencode_v2_event_branch(&live, "session.execution.started");
+    assert!(
+        started.contains(&format!("post(\"{EVENT_TURN_STARTED}\"")),
+        "session.execution.started 分支未上报 {EVENT_TURN_STARTED:?}（active tab 信号缺失）"
+    );
+
+    let viewed = opencode_v2_event_branch(&live, "session.viewed");
+    assert!(
+        viewed.contains(&format!("post(\"{EVENT_SESSION_VIEWED}\"")),
+        "session.viewed 分支未上报 {EVENT_SESSION_VIEWED:?}（当前 tab 信号缺失）"
+    );
+
+    let renamed = opencode_v2_event_branch(&live, "session.renamed");
+    assert!(
+        renamed.contains(&format!("post(\"{EVENT_SESSION_RENAMED}\"")),
+        "session.renamed 分支未上报 {EVENT_SESSION_RENAMED:?}（标题后到会丢失）"
+    );
+
+    // fail-open 三件套：超时 + fan-out 逐个吞错 + 处理器 try/catch。
+    // `session.get` 的回查也有独立预算（挂在 viewed/started/renamed 热路径上）。
+    for anchor in [
+        "REPORT_TIMEOUT_MS = 800",
+        "AbortSignal.timeout(REPORT_TIMEOUT_MS)",
+        "SESSION_LOOKUP_TIMEOUT_MS = 800",
+        "Promise.race",
+        "Promise.allSettled",
+        "try {",
+        "catch {",
+    ] {
+        assert!(
+            live.contains(anchor),
+            "V2 模板丢失 fail-open 锚点 {anchor:?}（异常会拖慢或打断 OpenCode）"
         );
     }
 }

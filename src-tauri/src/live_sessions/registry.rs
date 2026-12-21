@@ -20,7 +20,7 @@
 //!    同一条事实也是「哪些来源还能说话」的判据：升级后字节活动与前台探测静默
 //!    （`live-sessions-state.md` §12）。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -31,7 +31,7 @@ use crate::agent::chat::session_store::{ResumeCursor, SessionStore};
 use crate::common::git::WorkspaceSession;
 use crate::live_sessions::agent_commands::{AgentCommandResolver, NoopAgentCommandResolver};
 use crate::live_sessions::cursor::dedupe_restorable;
-use crate::live_sessions::entry::{SessionEntry, SessionKind, SessionState, TitleSource};
+use crate::live_sessions::entry::{SessionEntry, SessionKind, SessionState, TabState, TitleSource};
 use crate::live_sessions::log_id;
 use crate::live_sessions::state::Signal;
 use crate::live_sessions::title;
@@ -90,6 +90,17 @@ impl ReportAuthority {
     pub const fn allows_rebind(self) -> bool {
         matches!(self, Self::Authoritative)
     }
+}
+
+/// tab 族事件种类（`session_viewed` / `session_renamed` / `session_deleted`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabEventKind {
+    /// 用户切到 / 已读某个 tab（`session.viewed`）。
+    Viewed,
+    /// CLI 给某个 tab 改名（`session.renamed`）。
+    Renamed,
+    /// 某个 tab 被删除（`session.deleted`）。
+    Deleted,
 }
 
 /// 原生会话 id 的写入结果（`Rebound` 是本任务新增的事实：CLI 在同一 PTY 内换了会话）。
@@ -237,6 +248,10 @@ impl Registry {
             if entry.state.is_terminal() {
                 return (false, false);
             }
+            // tabs 模式下状态只认 tab 事件；行级观察/状态冻结，撤诉不得重仲裁。
+            if entry.has_tabs() {
+                return (false, false);
+            }
             // 与 `apply_activity` 同一条守卫：身份升级后字节活动整段静默
             // （`live-sessions-state.md` §12：一个来源只允许在它真的携带信息的地方发言）。
             if entry.agent_id.is_some() {
@@ -282,6 +297,7 @@ impl Registry {
     }
 
     fn apply_signal(&self, session_id: &str, signal: Signal, from_activity: bool) -> bool {
+        let mut ignored_in_tabs = false;
         // 外层 `None` = 会话未知；内层 `(changed, persist)` = 状态是否变、是否该写穿。
         let outcome = self.mutate(session_id, |entry| {
             // **来源的发言范围**（`live-sessions-state.md` §12）：agent TUI 空闲时光标闪烁
@@ -293,13 +309,31 @@ impl Registry {
             }
             // `apply` 与 `apply_activity` 的差别只剩"谁说的"：前者是 CLI 的结构化上报，
             // 后者是输出推断。**没有门** —— 门要回答的"那条真事实还作数吗"由轮次坐标回答。
+            // 先算出来：tabs 模式的行终止也要按同一来源记账（`Stopped` 的来源由它决定）。
             let declared = if from_activity {
                 crate::live_sessions::evidence::Source::Activity
             } else {
                 crate::live_sessions::evidence::Source::Cli
             };
-            apply_transition(entry, session_id, signal, declared)
+            // tabs 模式：只有 PTY 终止信号能结束这一行；非终态行级信号一律忽略，
+            // 避免行级状态机与 tab 聚合互相覆盖。
+            if entry.has_tabs() {
+                if is_terminal_signal(signal) {
+                    return end_line_with_tabs(entry, signal, declared);
+                }
+                ignored_in_tabs = true;
+                return (false, false);
+            }
+            let outcome = apply_transition(entry, session_id, signal, declared);
+            // PTY 进程退出 / 会话关闭：行进终态，此后迟到的 tab 族事件不得再复活它。
+            if is_terminal_signal(signal) && entry.state.is_terminal() {
+                entry.line_ended = true;
+            }
+            outcome
         });
+        if ignored_in_tabs {
+            log::debug!("[live_sessions] ignored row-level {signal:?} in tab mode: {session_id}");
+        }
         match outcome {
             None => {
                 log::debug!("[live_sessions] dropped {signal:?} for unknown session: {session_id}");
@@ -337,7 +371,11 @@ impl Registry {
         let applied = self.mutate(session_id, |entry| {
             let mut changed = false;
             if let Some((source, text)) = title {
-                changed |= upgrade_title(entry, source, text);
+                // tab 模式下行级标题只由 `refresh_line_projection` 投影；`report` 不携带
+                // 目标 tab 身份，非 User 标题不得绕过投影直接改写行级字段。
+                if !entry.has_tabs() || source == TitleSource::User {
+                    changed |= upgrade_title(entry, source, text);
+                }
             }
             if engage && !entry.has_user_input {
                 entry.has_user_input = true;
@@ -366,11 +404,11 @@ impl Registry {
     /// [`Registry::report_terminal_input`]，那里才有「agent 终端不得命名」的裁决。
     pub fn report_user_input(&self, session_id: &str, title: &str) -> bool {
         let applied = self.mutate(session_id, |entry| {
-            if entry.state.is_terminal() {
+            if line_has_ended(entry) {
                 return false;
             }
             let mut changed = false;
-            if !entry.has_real_title() {
+            if !entry.has_tabs() && !entry.has_real_title() {
                 changed |= upgrade_title(entry, TitleSource::Prompt, title);
             }
             changed |= mark_entry_user_activity(entry);
@@ -482,6 +520,7 @@ impl Registry {
             if entry.kind != SessionKind::Terminal
                 || entry.agent_id.is_some()
                 || entry.state.is_terminal()
+                || entry.has_tabs()
             {
                 return false;
             }
@@ -516,6 +555,13 @@ impl Registry {
         signal: Signal,
     ) -> bool {
         let outcome = self.mutate(session_id, |entry| {
+            // tabs 模式：行级状态 / 标题只由 `refresh_line_projection` 投影。
+            // `report_authoritative_signal` 已按 `has_tabs` 分派，这里是**并发窗口的兜底**
+            // —— 路由读与写入不在同一把锁里，窗口内从单会话切到 tab 模式时，本入口
+            // 不得把行级 `state` 写出与 tab 聚合不一致的值（§15 不变量）。
+            if entry.has_tabs() {
+                return false;
+            }
             let mut changed = false;
             if let Some((source, text)) = title {
                 changed |= upgrade_title(entry, source, text);
@@ -554,6 +600,125 @@ impl Registry {
                 changed
             }
         }
+    }
+
+    /// tab 路由的统一加锁外壳：trim + 空判 + 终态守卫 + 单次 `mutate` + 锁外收尾。
+    ///
+    /// `require_tabs = true` 时额外要求行已进入 tab 模式（权威 tab 事件的守卫）。
+    /// 路由判据（单会话 / tab）由 [`Registry::report_authoritative_signal`] 承担，
+    /// 调用方不再需要读 `has_tabs` —— 少一个公开谓词，也少一处 TOCTOU。
+    fn route_tab(
+        &self,
+        session_id: &str,
+        native_id: &str,
+        require_tabs: bool,
+        op: &str,
+        apply: impl FnOnce(&mut SessionEntry, &str) -> bool,
+    ) -> bool {
+        let native_id = native_id.trim();
+        if native_id.is_empty() {
+            return false;
+        }
+        let applied = self.mutate(session_id, |entry| {
+            if line_has_ended(entry) || (require_tabs && !entry.has_tabs()) {
+                return false;
+            }
+            apply(entry, native_id)
+        });
+        self.finish(session_id, applied, op)
+    }
+
+    /// tab 族事件路由（`session_viewed` / `session_renamed` / `session_deleted`）。
+    ///
+    /// 首个 tab 族事件让行惰性进入多 tab 模式：若行级已记有 native id，把它 seed 成首个
+    /// tab（证据与标题随之迁移，`User` 标题不迁移）；此后行级状态 / 标题 / native id
+    /// 只由 [`refresh_line_projection`] 投影。PTY 已结束的行被终态守卫吸收。
+    ///
+    /// 返回 `true` 当且仅当这次事件造成了可见变化（行级投影变化，或 User 标题遮蔽下的
+    /// active tab 标题变化），调用方据此 bump 一次版本号。
+    pub fn report_tab_event(
+        &self,
+        session_id: &str,
+        native_id: &str,
+        kind: TabEventKind,
+        title: Option<(TitleSource, &str)>,
+    ) -> bool {
+        self.route_tab(
+            session_id,
+            native_id,
+            false,
+            "report_tab_event",
+            |entry, id| apply_tab_event(entry, id, kind, title),
+        )
+    }
+
+    /// 权威状态信号的**统一入口**：路由判据（tab / 单会话）住在这里，调用方不判。
+    ///
+    /// - tab 模式 ⇒ [`Registry::report_authoritative_tab`]（只更新目标 tab）；
+    /// - 单会话 ⇒ 先按 [`ReportAuthority::Authoritative`] 记录 / 改绑 native id，再走
+    ///   既有 [`Registry::report_authoritative`]（路径逐字不变）。
+    ///
+    /// `resolve_title` 是**延后执行**的标题解析闭包：单会话路径必须先写 native id
+    /// （换会话可能清掉旧标题）再解析，tab 路径无此约束 —— 由本方法按分支安排时机，
+    /// 调用方不需要知道顺序。
+    ///
+    /// 两条腿之间仍有一次「读 `has_tabs` → 写」的窗口，但两条写入口各自带 tab 守卫
+    /// （`record_native_session_id` 拒绝 tabs 模式改绑、`report_authoritative_tab` 要求
+    /// tabs 模式），窗口内切换以注册表最新状态为准，不会写出半套身份。
+    pub fn report_authoritative_signal(
+        &self,
+        session_id: &str,
+        native_id: &str,
+        signal: Signal,
+        resolve_title: impl FnOnce() -> Option<(TitleSource, String)>,
+    ) -> bool {
+        if self.has_tabs(session_id) {
+            let resolved = resolve_title();
+            let title = resolved
+                .as_ref()
+                .map(|(source, text)| (*source, text.as_str()));
+            self.report_authoritative_tab(session_id, native_id, title, signal)
+        } else {
+            self.record_native_session_id(session_id, native_id, ReportAuthority::Authoritative);
+            let resolved = resolve_title();
+            let title = resolved
+                .as_ref()
+                .map(|(source, text)| (*source, text.as_str()));
+            self.report_authoritative(session_id, title, signal)
+        }
+    }
+
+    /// 多 tab 模式下的权威状态事件（`turn_started` / `turn_finished` / 审批请求 / 失败）。
+    ///
+    /// 只处理已进入 tab 模式的行（`has_tabs()`；单会话路径逐字不变）。事件只更新目标
+    /// tab；行级状态 = 所有 tab 的聚合。[`Signal::TurnStarted`] 是用户交互信号，会把
+    /// active 切到该 tab；`TurnFinished` / 审批 / 失败永不改 active（后台完成不抢标题）。
+    /// 返回 `true` 当且仅当行级可见事实有变化。
+    pub fn report_authoritative_tab(
+        &self,
+        session_id: &str,
+        native_id: &str,
+        title: Option<(TitleSource, &str)>,
+        signal: Signal,
+    ) -> bool {
+        self.route_tab(
+            session_id,
+            native_id,
+            true,
+            "report_authoritative_tab",
+            |entry, id| apply_authoritative_tab_event(entry, id, title, signal),
+        )
+    }
+
+    /// 该行是否已进入多 tab 模式（**仅 crate 内分派用**）。
+    ///
+    /// 未知会话答 `false`（与 `session_has_agent` 同口径：不给幽灵行）。
+    /// 外部路由请用 [`Registry::report_authoritative_signal`]，不要自己读这个谓词。
+    #[must_use]
+    fn has_tabs(&self, session_id: &str) -> bool {
+        self.guard()
+            .get(session_id)
+            .is_some_and(|entry| entry.has_tabs())
     }
 
     /// chat 首次 Engage / 补标题的入口（`Silent → Turn`、续聊主链路）。
@@ -746,19 +911,27 @@ impl Registry {
             let Some(entry) = sessions.get_mut(session_id) else {
                 return NativeIdOutcome::Unknown;
             };
-            match entry.native_session_id.as_deref() {
-                Some(current) if current == native_session_id => (NativeIdOutcome::Unchanged, None),
-                None => {
-                    entry.native_session_id = Some(native_session_id.to_string());
-                    (NativeIdOutcome::Recorded, None)
-                }
-                Some(current) if !authority.allows_rebind() => {
-                    (NativeIdOutcome::Rejected, Some(current.to_string()))
-                }
-                Some(current) => {
-                    let previous = current.to_string();
-                    rebind_conversation(entry, native_session_id);
-                    (NativeIdOutcome::Rebound, Some(previous))
+            // 进入 tab 模式后行级 native id 只由 active tab 投影维护（refresh_line_projection），
+            // 迟到的单会话写入不得改绑行身份。
+            if entry.has_tabs() {
+                (NativeIdOutcome::Rejected, entry.native_session_id.clone())
+            } else {
+                match entry.native_session_id.as_deref() {
+                    Some(current) if current == native_session_id => {
+                        (NativeIdOutcome::Unchanged, None)
+                    }
+                    None => {
+                        entry.native_session_id = Some(native_session_id.to_string());
+                        (NativeIdOutcome::Recorded, None)
+                    }
+                    Some(current) if !authority.allows_rebind() => {
+                        (NativeIdOutcome::Rejected, Some(current.to_string()))
+                    }
+                    Some(current) => {
+                        let previous = current.to_string();
+                        rebind_conversation(entry, native_session_id);
+                        (NativeIdOutcome::Rebound, Some(previous))
+                    }
                 }
             }
         };
@@ -798,6 +971,31 @@ impl Registry {
     #[must_use]
     pub fn entry(&self, session_id: &str) -> Option<SessionEntry> {
         self.guard().get(session_id).cloned()
+    }
+
+    /// 标题解析所需的最小只读视图：`(目标是否已有真标题, agent_id)`。
+    ///
+    /// tab 模式看目标 tab，单会话看行级。唯一消费者是 `wiring::hooks::resolve_title`
+    /// —— 让它不必克隆整个 [`SessionEntry`]（含 `tabs` 与全部 `observations`）就能拿到
+    /// 这两个字段，tab 形状也不必泄漏到接线层。未知会话 → `None`。
+    #[must_use]
+    pub fn title_target(
+        &self,
+        session_id: &str,
+        native_id: &str,
+    ) -> Option<(bool, Option<String>)> {
+        let native_id = native_id.trim();
+        self.guard().get(session_id).map(|entry| {
+            let has_real_title = if entry.has_tabs() {
+                entry
+                    .tabs
+                    .get(native_id)
+                    .is_some_and(TabState::has_real_title)
+            } else {
+                entry.has_real_title()
+            };
+            (has_real_title, entry.agent_id.clone())
+        })
     }
 
     /// 这条会话是否已经绑定了 agent（**廉价读**：锁内 `HashMap` 查一次，不 clone 条目）。
@@ -886,6 +1084,11 @@ impl Registry {
     /// 与「用过」的置位无关 —— 终端 / CLI 的后续标题更新走这里，不经过 [`Registry::report`]。
     pub fn set_title(&self, session_id: &str, source: TitleSource, text: &str) -> bool {
         let applied = self.mutate(session_id, |entry| {
+            // tab 模式下非 User 标题只能来自 tab 事件 / 行级投影，禁止绕过
+            // `refresh_line_projection` 直接改写行标题。
+            if entry.has_tabs() && source != TitleSource::User {
+                return false;
+            }
             if !upgrade_title(entry, source, text) {
                 return false;
             }
@@ -1175,6 +1378,10 @@ fn mark_entry_user_activity(entry: &mut SessionEntry) -> bool {
         entry.has_user_input = true;
         changed = true;
     }
+    // tabs 模式下状态只认 tab 事件；行级轮次 / 观察 / 状态冻结，只置位可见性。
+    if entry.has_tabs() {
+        return changed;
+    }
     // 只翻轮：上一轮的 hook / CLI 结论立即失效，而**不**替用户宣称"正在运行"。
     entry.turn = entry.turn.saturating_add(1);
     entry.observations.clear();
@@ -1218,81 +1425,449 @@ fn apply_transition(
     signal: Signal,
     declared: crate::live_sessions::evidence::Source,
 ) -> (bool, bool) {
-    use crate::live_sessions::evidence::{arbitrate, record, source_of, starts_turn, turn_after};
-
-    // 终态吸收（跨轮次）：进程已经不在了，再多的迟到信号都不能复活它。
-    // 它必须在记观察之前 —— 否则一条 `Stopped` 观察会被后来的输出翻供。
-    if entry.state.is_terminal() {
-        return (false, false);
-    }
-
-    let source = source_of(signal, declared);
-    let Some(claimed) = evidence_state_of(entry, signal) else {
-        return (false, false);
-    };
-    // 同一来源在本轮已经持有相同结论 ⇒ 这条信号不携带新信息（电平的重复采样）。
-    let repeated = entry.observations.iter().any(|observation| {
-        observation.turn == entry.turn
-            && observation.source == source
-            && observation.state == claimed
-    });
-    entry.turn = turn_after(entry.turn, source, starts_turn(signal) && !repeated);
-    record(
-        &mut entry.observations,
-        crate::live_sessions::evidence::Observation {
-            state: claimed,
-            source,
-            turn: entry.turn,
-            at: Utc::now().timestamp_millis(),
-        },
+    let outcome = advance_evidence(
+        crate::live_sessions::evidence::EvidenceCursor::new(
+            &mut entry.state,
+            &mut entry.observations,
+            &mut entry.turn,
+        ),
+        signal,
+        declared,
     );
-
-    // 没有观察 ⇒ **不知道**。`entry.state` 不能当兜底：它是"上一次的结论"，
-    // 而轮次已经翻过 —— 拿旧结论充数正是这个任务要消灭的推断。
-    let next = arbitrate(&entry.observations, entry.turn).unwrap_or(SessionState::Unverified);
-    if next != entry.state {
-        // 「这条会话为什么是这个状态」必须能直接从日志回答：说的人是谁（`source`）、
-        // 说了什么（`signal`）、在第几轮、从什么变成什么。没有这一行时，真机排查只能
-        // 靠猜 —— 而本域的历史缺陷恰恰都是「状态停在旧结论上」，猜不出成因。
-        log::info!(
-            "[live_sessions] {} {:?} → {:?} ({source:?} {signal:?}, turn {})",
-            log_id::short(session_id),
-            entry.state,
-            next,
-            entry.turn
-        );
-        entry.state = next;
-        entry.updated_at = Utc::now();
-        {
-            let turn_finished = matches!(signal, Signal::TurnFinished);
-            if turn_finished {
-                entry.turn_count = entry.turn_count.saturating_add(1);
-            }
-            // 本函数**只管状态**，而状态列没有真正的读者：启动恢复把每一行都投影成
-            // `Stopped`（`cursor::into_entry`），`status` 只服务于兼容旧 chat 语义。
-            // 因此只有「顺带记录了别的事实」的转移值得落盘 —— `turn_count`
-            // （`TurnFinished` 累计）与终态。
-            //
-            // 中间态（Running / AwaitingApproval）**不写**：这条路径的高频调用方是
-            // chat 的 16ms 合帧 emit 与 PTY 活动 tick，每次转移同步写一次 SQLite 就是
-            // 把阻塞调用压在异步执行器 / reader 线程上（红线 3 取向）。标题 / 可见性 /
-            // 原生 id 的落盘不在这里，走 report 家族（那边一次变化的收益是永久的）。
-            (true, turn_finished || next.is_terminal())
-        }
-    } else {
-        (false, false)
+    if !outcome.changed {
+        return (false, false);
     }
+    // 「这条会话为什么是这个状态」必须能直接从日志回答：说的人是谁（`source`）、
+    // 说了什么（`signal`）、在第几轮、从什么变成什么。没有这一行时，真机排查只能
+    // 靠猜 —— 而本域的历史缺陷恰恰都是「状态停在旧结论上」，猜不出成因。
+    log::info!(
+        "[live_sessions] {} {:?} → {:?} ({:?} {signal:?}, turn {})",
+        log_id::short(session_id),
+        outcome.previous,
+        outcome.next,
+        outcome.source,
+        outcome.turn
+    );
+    entry.updated_at = Utc::now();
+    if outcome.turn_finished {
+        entry.turn_count = entry.turn_count.saturating_add(1);
+    }
+    // 本函数**只管状态**，而状态列没有真正的读者：启动恢复把每一行都投影成
+    // `Stopped`（`cursor::into_entry`），`status` 只服务于兼容旧 chat 语义。
+    // 因此只有「顺带记录了别的事实」的转移值得落盘 —— `turn_count`
+    // （`TurnFinished` 累计）与终态。
+    //
+    // 中间态（Running / AwaitingApproval）**不写**：这条路径的高频调用方是
+    // chat 的 16ms 合帧 emit 与 PTY 活动 tick，每次转移同步写一次 SQLite 就是
+    // 把阻塞调用压在异步执行器 / reader 线程上（红线 3 取向）。标题 / 可见性 /
+    // 原生 id 的落盘不在这里，走 report 家族（那边一次变化的收益是永久的）。
+    (true, outcome.turn_finished || outcome.next.is_terminal())
 }
 
 /// 这条信号在当前状态下**声称**什么（`None` = 不产生观察）。
 ///
 /// 唯一看当前状态的规则：`ApprovalResolved` 在没有待审批时是噪声（用户误点 / 迟到回执），
 /// 不得把空闲会话推进到 `Running`。其余全部是 `evidence::state_of` 的纯映射。
-fn evidence_state_of(entry: &SessionEntry, signal: Signal) -> Option<SessionState> {
-    if matches!(signal, Signal::ApprovalResolved) && entry.state != SessionState::AwaitingApproval {
+fn evidence_state_of(state: SessionState, signal: Signal) -> Option<SessionState> {
+    if matches!(signal, Signal::ApprovalResolved) && state != SessionState::AwaitingApproval {
         return None;
     }
     crate::live_sessions::evidence::state_of(signal)
+}
+
+/// 一条证据推进的完整结论（单会话行与 tab 共用同一套规则；唯一判定核心）。
+struct TransitionOutcome {
+    /// 仲裁结论是否真的改变了状态。
+    changed: bool,
+    /// 信号是否是 `TurnFinished`（`changed` 为真时调用方据此累计 `turn_count`）。
+    turn_finished: bool,
+    previous: SessionState,
+    next: SessionState,
+    turn: u32,
+    source: crate::live_sessions::evidence::Source,
+}
+
+/// 共享证据推进核心：终态吸收 → 噪声判据 → 幂等重复判定 → 翻轮 → 记录 → 仲裁。
+///
+/// 状态坐标由调用方以 [`EvidenceCursor`] 传入：单会话行用 `SessionEntry` 的行级坐标，
+/// tab 用 [`TabState`] 的坐标。规则只此一份，两个形态不复制策略。
+fn advance_evidence(
+    cursor: crate::live_sessions::evidence::EvidenceCursor<'_>,
+    signal: Signal,
+    declared: crate::live_sessions::evidence::Source,
+) -> TransitionOutcome {
+    use crate::live_sessions::evidence::{arbitrate, record, source_of, starts_turn, turn_after};
+
+    let crate::live_sessions::evidence::EvidenceCursor {
+        state,
+        observations,
+        turn,
+    } = cursor;
+
+    let previous = *state;
+    let source = source_of(signal, declared);
+    // 终态吸收（跨轮次）：进程已经不在了，再多的迟到信号都不能复活它。
+    // 它必须在记观察之前 —— 否则一条 `Stopped` 观察会被后来的输出翻供。
+    if previous.is_terminal() {
+        return TransitionOutcome {
+            changed: false,
+            turn_finished: false,
+            previous,
+            next: previous,
+            turn: *turn,
+            source,
+        };
+    }
+    let Some(claimed) = evidence_state_of(previous, signal) else {
+        return TransitionOutcome {
+            changed: false,
+            turn_finished: false,
+            previous,
+            next: previous,
+            turn: *turn,
+            source,
+        };
+    };
+    // 同一来源在本轮已经持有相同结论 ⇒ 这条信号不携带新信息（电平的重复采样）。
+    let repeated = observations.iter().any(|observation| {
+        observation.turn == *turn && observation.source == source && observation.state == claimed
+    });
+    // 顺序不可交换：`turn_after` 必须在 `record` 之前，否则 `TurnStarted` 会把观察记在
+    // 上一轮、然后立刻被自己的翻轮裁掉。
+    *turn = turn_after(*turn, source, starts_turn(signal) && !repeated);
+    record(
+        observations,
+        crate::live_sessions::evidence::Observation {
+            state: claimed,
+            source,
+            turn: *turn,
+            at: Utc::now().timestamp_millis(),
+        },
+    );
+
+    // 没有观察 ⇒ **不知道**。`state` 不能当兜底：它是"上一次的结论"，而轮次可能已经
+    // 翻过 —— 拿旧结论充数正是这个任务要消灭的推断。
+    let next = arbitrate(observations, *turn).unwrap_or(SessionState::Unverified);
+    let changed = next != previous;
+    if changed {
+        *state = next;
+    }
+    TransitionOutcome {
+        changed,
+        turn_finished: matches!(signal, Signal::TurnFinished),
+        previous,
+        next,
+        turn: *turn,
+        source,
+    }
+}
+
+/// 行是否已经结束（PTY 退出 / 会话关闭；或单会话行已落终态）。
+///
+/// 与 `entry.state.is_terminal()` 分开：tab 聚合可能因单个 tab `Failed` 而呈现终态，
+/// 但那不是「这一行结束」—— 后续 tab 事件仍可路由并把聚合改回非终态。
+fn line_has_ended(entry: &SessionEntry) -> bool {
+    entry.line_ended || (!entry.has_tabs() && entry.state.is_terminal())
+}
+
+/// 行级信号是否属于 PTY 生命周期终态（只有它们能结束 tabs 模式的行）。
+const fn is_terminal_signal(signal: Signal) -> bool {
+    matches!(
+        signal,
+        Signal::Exited | Signal::Failed | Signal::Stopped | Signal::Closed
+    )
+}
+
+/// tabs 模式下行收到 PTY 终态信号：清空 tab 集合，行级落对应终态并置 `line_ended`。
+///
+/// 保留行级展示字段（`title` / `title_source` / `native_session_id` / 可见性）作为
+/// 侧栏展示与恢复目标；`updated_at` 刷新并写穿。
+fn end_line_with_tabs(
+    entry: &mut SessionEntry,
+    signal: Signal,
+    declared: crate::live_sessions::evidence::Source,
+) -> (bool, bool) {
+    entry.tabs.clear();
+    entry.active_tab = None;
+    entry.line_ended = true;
+    entry.observations.clear();
+    entry.turn = 0;
+    // 聚合出来的 Failed 可能来自单个 tab；行结束必须按本次终态信号落状态。
+    entry.state = SessionState::Unverified;
+    let _ = advance_evidence(
+        crate::live_sessions::evidence::EvidenceCursor::new(
+            &mut entry.state,
+            &mut entry.observations,
+            &mut entry.turn,
+        ),
+        signal,
+        declared,
+    );
+    entry.updated_at = Utc::now();
+    (true, true)
+}
+
+/// 惰性进入 tab 模式：把行级 native id seed 成首个 tab，迁移证据与标题。
+///
+/// `User` 标题属于行（不迁入 tab，行级保留）。无 native id 时什么也不做 —— 等事件
+/// 真正创建首个 tab（[`ensure_tab`]）时再清理行级坐标，空删除不会破坏单会话不变量。
+fn enter_tab_mode(entry: &mut SessionEntry) {
+    if entry.has_tabs() {
+        return;
+    }
+    let Some(old_native_id) = entry
+        .native_session_id
+        .clone()
+        .filter(|id| !id.trim().is_empty())
+    else {
+        return;
+    };
+    let observations = std::mem::take(&mut entry.observations);
+    let old_turn = entry.turn;
+    entry.turn = 0;
+    let (title, title_source) = if entry.title_source == TitleSource::User {
+        (String::new(), TitleSource::Placeholder)
+    } else {
+        (entry.title.clone(), entry.title_source)
+    };
+    entry.tabs.insert(
+        old_native_id.clone(),
+        TabState {
+            native_session_id: old_native_id.clone(),
+            state: entry.state,
+            title,
+            title_source,
+            turn: old_turn,
+            observations,
+            last_activity_at: Utc::now(),
+        },
+    );
+    entry.active_tab = Some(old_native_id);
+}
+
+/// 取目标 tab，不存在则创建（空标题 / `Unverified` / 无观察）。
+///
+/// 创建首个 tab 即真正进入多 tab 模式：行级轮次坐标冻结清零，状态交给聚合投影。
+fn ensure_tab<'a>(entry: &'a mut SessionEntry, native_id: &str) -> &'a mut TabState {
+    if entry.tabs.is_empty() {
+        entry.observations.clear();
+        entry.turn = 0;
+    }
+    let now = Utc::now();
+    entry
+        .tabs
+        .entry(native_id.to_string())
+        .or_insert_with(|| TabState {
+            native_session_id: native_id.to_string(),
+            state: SessionState::Unverified,
+            title: String::new(),
+            title_source: TitleSource::Placeholder,
+            turn: 0,
+            observations: Vec::new(),
+            last_activity_at: now,
+        })
+}
+
+/// 升级一个 tab 的标题，返回是否真的改了（行级 [`upgrade_title`] 的 tab 形态）。
+///
+/// 复用同一套准入 + 覆盖序；额外规则：`Prompt` 只允许给尚无真标题的 tab 命名一次。
+fn upgrade_tab_title(
+    tab: &mut TabState,
+    agent_id: Option<&str>,
+    source: TitleSource,
+    text: &str,
+) -> bool {
+    if source == TitleSource::Prompt && tab.has_real_title() {
+        return false;
+    }
+    let Some(title) = title::admit(source, text, agent_id) else {
+        if tab.title.is_empty() {
+            log::debug!(
+                "[live_sessions] tab title candidate rejected ({source:?}): {:?}",
+                text.chars().take(32).collect::<String>()
+            );
+        }
+        return false;
+    };
+    if !title::should_upgrade(tab.title_source, source) {
+        return false;
+    }
+    if tab.title == title && tab.title_source == source {
+        return false;
+    }
+    tab.title = title;
+    tab.title_source = source;
+    true
+}
+
+/// 行级展示投影重算 —— tab 模式下 `title` / `title_source` / `state` / `native_session_id`
+/// 的唯一写点（`updated_at` 仅在此四项变化时刷新）。
+///
+/// 标题优先级：`User`（保留行级）> active tab 真标题 > 行级上一个真标题（不闪）>
+/// `Placeholder`（tabs 空）；状态 = 所有 tab 的聚合（tabs 空且行未结束 → `Unverified`）；
+/// native id = active tab（同步持久化恢复目标）。
+fn refresh_line_projection(entry: &mut SessionEntry) -> bool {
+    let previous_title = entry.title.clone();
+    let previous_source = entry.title_source;
+    let previous_state = entry.state;
+    let previous_native = entry.native_session_id.clone();
+
+    if entry.title_source != TitleSource::User {
+        let active_title = entry
+            .active_tab
+            .as_deref()
+            .and_then(|id| entry.tabs.get(id))
+            .filter(|tab| tab.has_real_title())
+            .map(|tab| (tab.title_source, tab.title.clone()));
+        if let Some((source, title)) = active_title {
+            entry.title = title;
+            entry.title_source = source;
+        } else if entry.tabs.is_empty() {
+            entry.title.clear();
+            entry.title_source = TitleSource::Placeholder;
+        }
+        // tabs 非空且 active 没有真标题：保持现有行级标题（上一个真标题）。
+    }
+
+    entry.state = if entry.tabs.is_empty() {
+        if entry.line_ended {
+            entry.state
+        } else {
+            SessionState::Unverified
+        }
+    } else {
+        crate::live_sessions::evidence::aggregate_states(entry.tabs.values().map(|tab| tab.state))
+            .unwrap_or(SessionState::Unverified)
+    };
+    entry.native_session_id = entry.active_tab.clone();
+
+    let changed = entry.title != previous_title
+        || entry.title_source != previous_source
+        || entry.state != previous_state
+        || entry.native_session_id != previous_native;
+    if changed {
+        entry.updated_at = Utc::now();
+    }
+    changed
+}
+
+/// 删除 active tab 后的继任者：`last_activity_at` 最大者；同刻按 native id 升序取首。
+fn next_active_tab(tabs: &BTreeMap<String, TabState>) -> Option<String> {
+    tabs.iter()
+        .max_by(|(id_a, a), (id_b, b)| {
+            a.last_activity_at
+                .cmp(&b.last_activity_at)
+                .then_with(|| id_b.cmp(id_a))
+        })
+        .map(|(id, _)| id.clone())
+}
+
+/// 确保目标 tab 存在、刷新其活动时间，并按需升级标题；返回标题是否真的变了。
+///
+/// `Viewed` / `Renamed` / 权威 tab 事件共用同一套「先确保 tab，再谈标题」的顺序。
+fn touch_tab_title(
+    entry: &mut SessionEntry,
+    native_id: &str,
+    title: Option<(TitleSource, &str)>,
+) -> bool {
+    let now = Utc::now();
+    let agent_id = entry.agent_id.clone();
+    let tab = ensure_tab(entry, native_id);
+    tab.last_activity_at = now;
+    match title {
+        Some((source, text)) => upgrade_tab_title(tab, agent_id.as_deref(), source, text),
+        None => false,
+    }
+}
+
+/// 把一条 tab 族事件应用到条目（调用方已完成终态守卫）。
+fn apply_tab_event(
+    entry: &mut SessionEntry,
+    native_id: &str,
+    kind: TabEventKind,
+    title: Option<(TitleSource, &str)>,
+) -> bool {
+    if kind == TabEventKind::Deleted {
+        // 空行上的 Deleted：没有 seed 目标也没有可删的 tab ⇒ 保持单会话路径（no-op）。
+        if entry.tabs.is_empty() && entry.native_session_id.as_deref() != Some(native_id) {
+            return false;
+        }
+    }
+    enter_tab_mode(entry);
+    match kind {
+        TabEventKind::Viewed => {
+            let title_upgraded = touch_tab_title(entry, native_id, title);
+            entry.active_tab = Some(native_id.to_string());
+            refresh_line_projection(entry) || title_upgraded
+        }
+        TabEventKind::Renamed => {
+            let was_empty = entry.tabs.is_empty();
+            let title_upgraded = touch_tab_title(entry, native_id, title);
+            if was_empty && entry.active_tab.is_none() {
+                entry.active_tab = Some(native_id.to_string());
+            }
+            let projection_changed = refresh_line_projection(entry);
+            let active_title_upgraded =
+                title_upgraded && entry.active_tab.as_deref() == Some(native_id);
+            projection_changed || active_title_upgraded
+        }
+        TabEventKind::Deleted => {
+            if entry.tabs.remove(native_id).is_none() {
+                return false;
+            }
+            if entry.active_tab.as_deref() == Some(native_id) {
+                entry.active_tab = next_active_tab(&entry.tabs);
+            }
+            refresh_line_projection(entry)
+        }
+    }
+}
+
+/// 把一条权威状态信号应用到目标 tab 并重投影行级展示（调用方已确认 `has_tabs()`）。
+fn apply_authoritative_tab_event(
+    entry: &mut SessionEntry,
+    native_id: &str,
+    title: Option<(TitleSource, &str)>,
+    signal: Signal,
+) -> bool {
+    use crate::live_sessions::evidence::Source;
+
+    // 交互信号（TurnStarted）：用户刚在该 tab 发消息 ⇒ active 切过去；其余信号永不改 active。
+    if matches!(signal, Signal::TurnStarted) {
+        entry.active_tab = Some(native_id.to_string());
+    }
+    let title_upgraded = touch_tab_title(entry, native_id, title);
+    let outcome = {
+        let tab = ensure_tab(entry, native_id);
+        advance_evidence(
+            crate::live_sessions::evidence::EvidenceCursor::new(
+                &mut tab.state,
+                &mut tab.observations,
+                &mut tab.turn,
+            ),
+            signal,
+            Source::Hook,
+        )
+    };
+    let active_title_upgraded = title_upgraded && entry.active_tab.as_deref() == Some(native_id);
+
+    // `updated_at` 只跟**行级持久化 / 展示事实**走：投影（title/state/native id）、
+    // `has_user_input`、`turn_count`。tab-only 的标题变化只 bump 版本号、不刷新它 ——
+    // 与 `apply_tab_event` 同一口径（`live-sessions-state.md` §15）。
+    let mut row_fact_changed = false;
+    if !entry.has_user_input {
+        entry.has_user_input = true;
+        row_fact_changed = true;
+    }
+    if outcome.changed && outcome.turn_finished {
+        entry.turn_count = entry.turn_count.saturating_add(1);
+        row_fact_changed = true;
+    }
+    row_fact_changed |= refresh_line_projection(entry);
+    if row_fact_changed {
+        entry.updated_at = Utc::now();
+    }
+    row_fact_changed || active_title_upgraded
 }
 
 #[cfg(test)]

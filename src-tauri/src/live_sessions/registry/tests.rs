@@ -2304,3 +2304,1152 @@ fn an_empty_payload_keeps_the_stored_flag() {
         "库里的标记不得被启动期的空载荷擦掉"
     );
 }
+
+// ── 多 tab 聚合：惰性进入 / Viewed / Renamed ─────────────────────────────
+
+/// opencode 终端夹具：agent 已识别、尚未进入 tab 模式、也还没有用户输入。
+fn opencode_terminal(id: &str, cwd: &str) -> SessionEntry {
+    SessionEntry::new(
+        id,
+        SessionKind::Terminal,
+        Some("opencode".into()),
+        WorkspaceSession::of("p1", Some(cwd.to_string())),
+        cwd,
+    )
+}
+
+/// 首个 tab 族事件把行级证据迁移进旧 native id 的 tab，并清空行级坐标。
+#[test]
+fn lazy_entry_migrates_row_evidence_and_keeps_previous_title() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    registry.record_native_session_id("t1", "old-tab", ReportAuthority::Authoritative);
+    assert!(registry.report_authoritative(
+        "t1",
+        Some((TitleSource::Native, "old title")),
+        Signal::TurnStarted
+    ));
+    assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+
+    let before = registry.entry("t1").unwrap();
+    assert_eq!(before.state, SessionState::Ready);
+    assert_eq!(before.native_session_id.as_deref(), Some("old-tab"));
+    assert_eq!(before.turn, 1);
+    assert_eq!(before.observations.len(), 1);
+    assert!(!before.has_tabs());
+
+    assert!(registry.report_tab_event("t1", "new-tab", TabEventKind::Viewed, None));
+    let after = registry.entry("t1").unwrap();
+    assert!(after.has_tabs());
+    assert_eq!(after.active_tab.as_deref(), Some("new-tab"));
+    assert_eq!(after.native_session_id.as_deref(), Some("new-tab"));
+    assert!(after.observations.is_empty(), "行级观察迁走并清空");
+    assert_eq!(after.turn, 0, "行级轮次坐标冻结为 0");
+    assert_eq!(after.title, "old title", "新 tab 无标题时保留上一个真标题");
+    assert_eq!(after.title_source, TitleSource::Native);
+    assert_eq!(after.state, SessionState::Ready);
+
+    let old = after
+        .tabs
+        .get("old-tab")
+        .expect("旧 native id 被 seed 成 tab");
+    assert_eq!(old.state, SessionState::Ready);
+    assert_eq!(old.turn, 1);
+    assert_eq!(old.observations.len(), 1);
+    assert_eq!(old.title, "old title");
+    assert_eq!(old.title_source, TitleSource::Native);
+
+    let new = after.tabs.get("new-tab").expect("新 tab");
+    assert_eq!(new.state, SessionState::Unverified);
+    assert_eq!(new.title, "");
+    assert_eq!(new.title_source, TitleSource::Placeholder);
+}
+
+/// 行级 `User` 标题属于这一行，不随惰性进入复制进 tab；行级字段保持不变。
+#[test]
+fn lazy_entry_does_not_migrate_user_title_into_seeded_tab() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    registry.record_native_session_id("t1", "old-tab", ReportAuthority::Authoritative);
+    assert!(registry.set_title("t1", TitleSource::User, "我的会话"));
+
+    assert!(registry.report_tab_event("t1", "new-tab", TabEventKind::Viewed, None));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的会话");
+    assert_eq!(entry.title_source, TitleSource::User);
+
+    let old = entry.tabs.get("old-tab").expect("seeded old tab");
+    assert_eq!(old.title, "", "User 标题不迁入 tab");
+    assert_eq!(old.title_source, TitleSource::Placeholder);
+}
+
+/// Viewed：创建未知 tab、切换 active、标题升级目标 tab，并刷新行级投影。
+#[test]
+fn viewed_creates_unknown_tab_switches_active_and_updates_projection() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    let first = registry.entry("t1").unwrap();
+    assert_eq!(first.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(first.native_session_id.as_deref(), Some("tab-a"));
+    assert_eq!(first.state, SessionState::Unverified);
+    assert_eq!(first.title, "");
+    assert_eq!(first.tabs.len(), 1);
+    assert!(!first.has_user_input, "Viewed 不是用户输入，不置位");
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "B title"))
+    ));
+    let second = registry.entry("t1").unwrap();
+    assert_eq!(second.active_tab.as_deref(), Some("tab-b"));
+    assert_eq!(second.native_session_id.as_deref(), Some("tab-b"));
+    assert_eq!(second.title, "B title");
+    assert_eq!(second.title_source, TitleSource::Native);
+    assert_eq!(second.tabs["tab-b"].title, "B title");
+    assert_eq!(second.tabs["tab-a"].title, "");
+
+    // 切回无标题的 tab-a：active 跟着切，但行标题保留上一个真标题（不闪）。
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    let third = registry.entry("t1").unwrap();
+    assert_eq!(third.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(third.native_session_id.as_deref(), Some("tab-a"));
+    assert_eq!(third.title, "B title");
+    assert_eq!(third.title_source, TitleSource::Native);
+}
+
+/// Viewed 幂等：同值不 bump；已存在 tab 携带标题时必须刷新投影。
+#[test]
+fn viewed_is_idempotent_and_refreshes_existing_tab_projection() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+
+    let version = registry.version();
+    assert!(!registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert_eq!(registry.version(), version, "同值 Viewed 不重复 bump");
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "A title");
+    assert_eq!(entry.title_source, TitleSource::Native);
+    assert_eq!(entry.tabs["tab-a"].title, "A title");
+}
+
+/// Renamed：只改目标 tab；后台 tab 改名不改 active / 行标题，也不 bump。
+#[test]
+fn renamed_updates_target_tab_without_changing_active() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "B title"))
+    ));
+    assert_eq!(
+        registry.entry("t1").unwrap().active_tab.as_deref(),
+        Some("tab-b")
+    );
+
+    let version = registry.version();
+    assert!(!registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "A renamed"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-b"));
+    assert_eq!(entry.title, "B title");
+    assert_eq!(entry.tabs["tab-a"].title, "A renamed");
+    assert_eq!(registry.version(), version, "后台改名不改行投影 ⇒ 不 bump");
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "B renamed"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-b"));
+    assert_eq!(entry.title, "B renamed");
+    assert_eq!(entry.title_source, TitleSource::Native);
+    assert_eq!(entry.tabs["tab-b"].title, "B renamed");
+
+    // 后台未知 tab 改名：创建 tab，但不抢 active、不改行标题。
+    assert!(!registry.report_tab_event(
+        "t1",
+        "tab-c",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "C title"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-b"));
+    assert_eq!(entry.title, "B renamed");
+    assert_eq!(entry.tabs["tab-c"].title, "C title");
+}
+
+/// Prompt 只命名一次；弱来源（Prompt）永不覆盖强来源（Native）。
+#[test]
+fn renamed_prompt_names_only_once_and_weak_source_does_not_overwrite() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Renamed,
+        Some((TitleSource::Prompt, "fix parser"))
+    ));
+    assert_eq!(
+        registry.entry("t1").unwrap().tabs["tab-a"].title,
+        "fix parser"
+    );
+    assert_eq!(registry.entry("t1").unwrap().title, "fix parser");
+
+    assert!(!registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Renamed,
+        Some((TitleSource::Prompt, "another prompt"))
+    ));
+    assert_eq!(
+        registry.entry("t1").unwrap().tabs["tab-a"].title,
+        "fix parser"
+    );
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "Native title"))
+    ));
+    assert!(!registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Renamed,
+        Some((TitleSource::Prompt, "weak prompt"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.tabs["tab-a"].title, "Native title");
+    assert_eq!(entry.tabs["tab-a"].title_source, TitleSource::Native);
+}
+
+// ── 多 tab 聚合：权威事件路由 / active 信号 / Deleted / User 标题 ─────────
+
+/// 权威事件在 tab 模式下只更新目标 tab；新 tab 的 `TurnStarted` 把 active 切过去并置位可见性。
+#[test]
+fn authoritative_tab_updates_target_tab_and_aggregates_line_state() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert!(!registry.entry("t1").unwrap().has_user_input);
+
+    assert!(registry.report_authoritative_tab(
+        "t1",
+        "tab-b",
+        Some((TitleSource::Native, "B title")),
+        Signal::TurnStarted
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(
+        entry.active_tab.as_deref(),
+        Some("tab-b"),
+        "TurnStarted 是交互信号"
+    );
+    assert_eq!(entry.native_session_id.as_deref(), Some("tab-b"));
+    assert_eq!(entry.title, "B title");
+    assert_eq!(entry.title_source, TitleSource::Native);
+    assert_eq!(entry.state, SessionState::Running);
+    assert!(entry.has_user_input, "权威事件置位 has_user_input");
+    assert_eq!(entry.turn_count, 0);
+    assert_eq!(entry.tabs["tab-b"].state, SessionState::Running);
+    assert_eq!(entry.tabs["tab-b"].title, "B title");
+
+    // 已存在 tab 的 TurnStarted 也把 active 切过去（用户刚在该 tab 发消息）。
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.tabs["tab-a"].state, SessionState::Running);
+    assert_eq!(
+        entry.title, "B title",
+        "active tab 无真标题时保留上一个真标题"
+    );
+
+    // 后台 tab B 完成 / 审批 / 失败：只改 B 的 tab 状态与聚合，不改 active、不抢标题。
+    assert!(registry.report_authoritative_tab("t1", "tab-b", None, Signal::TurnFinished));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.tabs["tab-b"].state, SessionState::Ready);
+    assert_eq!(
+        entry.turn_count, 1,
+        "TurnFinished 状态变化使行级 turn_count +1"
+    );
+    assert_eq!(entry.state, SessionState::Running, "Running > Ready");
+    assert_eq!(entry.title, "B title");
+
+    assert!(registry.report_authoritative_tab("t1", "tab-b", None, Signal::ApprovalRequested));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.tabs["tab-b"].state, SessionState::AwaitingApproval);
+    assert_eq!(
+        entry.state,
+        SessionState::AwaitingApproval,
+        "AwaitingApproval 聚合优先"
+    );
+    assert_eq!(entry.title, "B title");
+    assert_eq!(entry.turn_count, 1);
+
+    assert!(registry.report_authoritative_tab("t1", "tab-b", None, Signal::Failed));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.tabs["tab-b"].state, SessionState::Failed);
+    assert_eq!(
+        entry.state,
+        SessionState::Running,
+        "后台 Failed 不压过 active Running"
+    );
+    assert!(!entry.line_ended, "tab 级 Failed 不是行结束");
+}
+
+/// 后台 tab 完成一轮：不抢 active、不改行标题，行状态按聚合更新。
+#[test]
+fn background_tab_completion_does_not_steal_title_or_active() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(registry.report_authoritative_tab(
+        "t1",
+        "tab-b",
+        Some((TitleSource::Native, "B title")),
+        Signal::TurnStarted
+    ));
+    assert_eq!(
+        registry.entry("t1").unwrap().active_tab.as_deref(),
+        Some("tab-b")
+    );
+
+    // 切回 A（Viewed 已读 tab 也切 active）后 B 完成：不得抢回 active / 标题。
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert_eq!(registry.entry("t1").unwrap().title, "A title");
+
+    assert!(registry.report_authoritative_tab("t1", "tab-b", None, Signal::TurnFinished));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.native_session_id.as_deref(), Some("tab-a"));
+    assert_eq!(entry.title, "A title");
+    assert_eq!(entry.title_source, TitleSource::Native);
+    assert_eq!(entry.tabs["tab-b"].state, SessionState::Ready);
+    assert_eq!(
+        entry.state,
+        SessionState::Ready,
+        "A Unverified + B Ready = Ready"
+    );
+    assert_eq!(entry.turn_count, 1);
+
+    assert!(registry.report_authoritative_tab("t1", "tab-b", None, Signal::ApprovalRequested));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.title, "A title");
+    assert_eq!(
+        entry.state,
+        SessionState::AwaitingApproval,
+        "后台审批聚合到行状态"
+    );
+}
+
+/// `turn_count` 与 turn 幂等对齐；`updated_at` 只在行级投影 / 可见性变化时刷新。
+#[test]
+fn authoritative_tab_turn_count_and_updated_at_follow_row_projection() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+
+    // 创建后台 tab B（状态仍 Unverified）：不改变行投影。
+    assert!(!registry.report_tab_event("t1", "tab-b", TabEventKind::Renamed, None));
+
+    let before = registry.entry("t1").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    // 后台 B 变成 Failed（rank 3 < active A Running rank 4）：聚合 / 标题 / active / turn_count 全不变。
+    assert!(
+        !registry.report_authoritative_tab("t1", "tab-b", None, Signal::Failed),
+        "后台 tab 纯状态变化且行投影未变 ⇒ 不报告变化"
+    );
+    let after = registry.entry("t1").unwrap();
+    assert_eq!(after.tabs["tab-b"].state, SessionState::Failed);
+    assert_eq!(after.state, SessionState::Running);
+    assert_eq!(
+        after.updated_at, before.updated_at,
+        "行级投影未变不刷新 updated_at"
+    );
+    assert!(!after.line_ended, "tab 级 Failed 不置 line_ended");
+
+    // active tab 状态变化：turn_count 仅在 TurnFinished 状态变化时 +1。
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnFinished));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.tabs["tab-a"].state, SessionState::Ready);
+    assert_eq!(entry.turn_count, 1);
+    assert!(entry.updated_at > before.updated_at);
+
+    // 重复 TurnFinished：同结论幂等，不 +1，不报告变化。
+    let turn_before_finished = registry.entry("t1").unwrap().tabs["tab-a"].turn;
+    assert!(!registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnFinished));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.turn_count, 1);
+    assert_eq!(entry.tabs["tab-a"].turn, turn_before_finished);
+
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    assert_eq!(
+        registry.entry("t1").unwrap().turn_count,
+        1,
+        "TurnStarted 不增加 turn_count"
+    );
+    let turn_before = registry.entry("t1").unwrap().tabs["tab-a"].turn;
+    assert!(!registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(
+        entry.tabs["tab-a"].turn, turn_before,
+        "重复 TurnStarted 不翻轮"
+    );
+    assert_eq!(entry.state, SessionState::Running);
+}
+
+/// 重复的 `TurnFinished` 不重复累加 `turn_count`。
+#[test]
+fn repeated_tab_turn_finished_does_not_double_count() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnFinished));
+    assert_eq!(registry.entry("t1").unwrap().turn_count, 1);
+    assert!(!registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnFinished));
+    assert_eq!(registry.entry("t1").unwrap().turn_count, 1);
+}
+
+/// Deleted 非 active：不影响 active / 标题，也不改行投影（不 bump）。
+#[test]
+fn deleted_non_active_keeps_active_and_title() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(!registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "B title"))
+    ));
+
+    let version = registry.version();
+    assert!(!registry.report_tab_event("t1", "tab-b", TabEventKind::Deleted, None));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+    assert_eq!(entry.native_session_id.as_deref(), Some("tab-a"));
+    assert_eq!(entry.title, "A title");
+    assert!(!entry.tabs.contains_key("tab-b"));
+    assert_eq!(
+        registry.version(),
+        version,
+        "删后台 tab 不改行投影 ⇒ 不 bump"
+    );
+}
+
+/// Deleted active：继任者取 `last_activity_at` 最大者；同刻按 native id 字典序升序。
+#[test]
+fn deleted_active_picks_most_recent_tab_with_native_id_tiebreak() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    for tab in ["tab-a", "tab-b", "tab-c"] {
+        assert!(registry.report_tab_event("t1", tab, TabEventKind::Viewed, None));
+    }
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    let base = Utc::now();
+    registry.mutate("t1", |entry| {
+        entry.tabs.get_mut("tab-a").unwrap().last_activity_at =
+            base - chrono::Duration::seconds(30);
+        entry.tabs.get_mut("tab-b").unwrap().last_activity_at =
+            base - chrono::Duration::seconds(10);
+        entry.tabs.get_mut("tab-c").unwrap().last_activity_at =
+            base - chrono::Duration::seconds(10);
+    });
+
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Deleted, None));
+    let entry = registry.entry("t1").unwrap();
+    assert!(!entry.tabs.contains_key("tab-a"));
+    assert_eq!(
+        entry.active_tab.as_deref(),
+        Some("tab-b"),
+        "同刻取 native id 较小者"
+    );
+    assert_eq!(entry.native_session_id.as_deref(), Some("tab-b"));
+
+    // 再删 active 继任者：只剩 C，无论时间戳。
+    assert!(registry.report_tab_event("t1", "tab-b", TabEventKind::Deleted, None));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-c"));
+    assert_eq!(entry.native_session_id.as_deref(), Some("tab-c"));
+}
+
+/// 删最后一个 tab：非 User 行回 Placeholder/Unverified/None；User 行保留标题且仍可列出。
+#[test]
+fn deleted_last_tab_resets_placeholder_projection_but_keeps_user_title() {
+    let (plain_registry, _store) = registry();
+    plain_registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(plain_registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(plain_registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    assert!(plain_registry.report_tab_event("t1", "tab-a", TabEventKind::Deleted, None));
+    let entry = plain_registry.entry("t1").unwrap();
+    assert!(entry.tabs.is_empty());
+    assert!(entry.active_tab.is_none());
+    assert_eq!(entry.title, "");
+    assert_eq!(entry.title_source, TitleSource::Placeholder);
+    assert_eq!(entry.state, SessionState::Unverified);
+    assert_eq!(entry.native_session_id, None);
+    assert!(entry.has_user_input);
+    assert!(!entry.line_ended);
+
+    // User 标题：删除最后一个 tab 后仍保留。
+    let (user_registry, _store) = registry();
+    user_registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(user_registry.set_title("t1", TitleSource::User, "我的名字"));
+    assert!(user_registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(user_registry.report_tab_event("t1", "tab-a", TabEventKind::Deleted, None));
+    let entry = user_registry.entry("t1").unwrap();
+    assert!(entry.tabs.is_empty());
+    assert_eq!(entry.title, "我的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+    assert_eq!(entry.state, SessionState::Unverified);
+    assert_eq!(entry.native_session_id, None);
+    assert!(
+        ResumeCursor::from_entry(&entry).is_some(),
+        "User 改名行仍计入持久化"
+    );
+}
+
+/// 边界：`session_deleted` 命中**行自身的 native id**（尚未进入 tab 模式）。
+///
+/// 首个 tab 族事件惰性 seed 出该 tab，随即被删除清掉 —— 行回到「无 tab / 无 native id /
+/// 无标题」的 `Unverified`，但 `line_ended` 保持 false（PTY 可能还活着，CLI 可以再开
+/// 新会话）。这不是「行结束」，所以迟到的 tab 族事件仍应被接受。
+#[test]
+fn deleted_on_the_rows_own_native_id_seeds_then_clears_without_ending_the_line() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    registry.record_native_session_id("t1", "tab-a", ReportAuthority::Authoritative);
+    assert_eq!(
+        registry.entry("t1").unwrap().native_session_id.as_deref(),
+        Some("tab-a")
+    );
+
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Deleted, None));
+    let entry = registry.entry("t1").unwrap();
+    assert!(entry.tabs.is_empty());
+    assert!(entry.active_tab.is_none());
+    assert_eq!(entry.native_session_id, None);
+    assert_eq!(entry.state, SessionState::Unverified);
+    assert_eq!(entry.title, "");
+    assert_eq!(entry.title_source, TitleSource::Placeholder);
+    assert!(!entry.line_ended, "删除会话不等于 PTY 结束");
+
+    // 行未结束：之后到达的新 tab 事件仍被接受。
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "B title"))
+    ));
+    assert_eq!(
+        registry.entry("t1").unwrap().active_tab.as_deref(),
+        Some("tab-b")
+    );
+}
+
+/// 行级 `User` 标题在 tab 切换 / 改名 / 删除过程中永不被覆盖。
+#[test]
+fn user_title_survives_tab_switch_rename_and_delete() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(registry.set_title("t1", TitleSource::User, "我的名字"));
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "B title"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+    assert_eq!(entry.tabs["tab-b"].title, "B title");
+
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "B renamed"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+    assert_eq!(entry.tabs["tab-b"].title, "B renamed");
+
+    assert!(registry.report_tab_event("t1", "tab-b", TabEventKind::Deleted, None));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+    assert_eq!(entry.active_tab.as_deref(), Some("tab-a"));
+
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Deleted, None));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+}
+
+/// tabs 模式下 `report` 不得绕过 `refresh_line_projection` 改行标题（`User` 例外）。
+#[test]
+fn report_in_tabs_mode_cannot_bypass_line_projection() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+
+    let version = registry.version();
+    assert!(!registry.report("t1", Some((TitleSource::Native, "bypass")), false));
+    assert_eq!(registry.version(), version, "被拒绝的绕行不得 bump");
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "A title", "行级标题保持 active tab 投影");
+    assert_eq!(entry.tabs["tab-a"].title, "A title");
+
+    // engage 仍然只是行级可见性写入。
+    assert!(registry.report("t1", None, true));
+    assert!(registry.entry("t1").unwrap().has_user_input);
+
+    // User 标题与 `set_title` 同源：允许直接写行级。
+    assert!(registry.report("t1", Some((TitleSource::User, "我的名字")), false));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的名字");
+    assert_eq!(entry.title_source, TitleSource::User);
+}
+
+/// tabs 模式下 `report_authoritative`（单会话权威入口）不得改写行级 state / title。
+///
+/// 这是**并发窗口的兜底**：`report_authoritative_signal` 的路由读与写入不在同一把锁里，
+/// 窗口内从单会话切到 tab 模式时，本入口必须拒绝写入，否则会破坏 §15 不变量
+/// `entry.state == aggregate_states(tabs)`。
+#[test]
+fn report_authoritative_cannot_bypass_tab_aggregation() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    let before = registry.entry("t1").unwrap();
+    let version = registry.version();
+
+    assert!(!registry.report_authoritative(
+        "t1",
+        Some((TitleSource::Native, "bypass")),
+        Signal::TurnFinished
+    ));
+    assert_eq!(registry.version(), version, "被拒绝的旁路不得 bump");
+    let after = registry.entry("t1").unwrap();
+    assert_eq!(after.state, before.state, "行级状态保持 tab 聚合");
+    assert_eq!(after.title, "A title", "行级标题保持投影");
+    assert_eq!(after.tabs["tab-a"].state, SessionState::Running);
+}
+
+/// `updated_at` 只跟**行级持久化 / 展示事实**走：User 标题遮蔽下重命名 active tab
+/// 只 bump 版本号、不刷新 `updated_at` —— tab 族事件与权威事件两条腿同一口径。
+#[test]
+fn user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at() {
+    // 两条腿各跑一遍：`Renamed`（tab 族）与「无状态变化的权威信号」。
+    for authoritative in [false, true] {
+        let (registry, _store) = registry();
+        registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+        assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+        assert!(registry.report("t1", Some((TitleSource::User, "我的名字")), false));
+
+        let before = registry.entry("t1").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+
+        // 权威腿用 `ApprovalResolved`：无待审批时是噪声，不产生状态变化，只剩标题升级。
+        let changed = if authoritative {
+            registry.report_authoritative_tab(
+                "t1",
+                "tab-a",
+                Some((TitleSource::Native, "tab 名")),
+                Signal::ApprovalResolved,
+            )
+        } else {
+            registry.report_tab_event(
+                "t1",
+                "tab-a",
+                TabEventKind::Renamed,
+                Some((TitleSource::Native, "tab 名")),
+            )
+        };
+
+        let after = registry.entry("t1").unwrap();
+        assert!(
+            changed,
+            "active tab 标题变化必须上报（authoritative={authoritative}）"
+        );
+        assert_eq!(after.tabs["tab-a"].title, "tab 名");
+        assert_eq!(after.title, "我的名字", "User 标题遮蔽行级标题");
+        assert_eq!(
+            after.updated_at, before.updated_at,
+            "行级展示事实未变不得刷新 updated_at（authoritative={authoritative}）"
+        );
+    }
+}
+
+// ── 多 tab：行终态守卫 / 非终态信号 / 输入 / 持久化 / 全局不变量 ──────────
+
+/// PTY 终止信号在 tabs 模式清空 tabs/active、落对应行终态并置 `line_ended`；
+/// 迟到的 tab 族事件与权威事件全部被吸收。
+#[test]
+fn terminal_signal_in_tabs_mode_clears_tabs_and_ends_line() {
+    for (signal, expected_state) in [
+        (Signal::Exited, SessionState::Stopped),
+        (Signal::Failed, SessionState::Failed),
+        (Signal::Stopped, SessionState::Stopped),
+        (Signal::Closed, SessionState::Stopped),
+    ] {
+        let (registry, _store) = registry();
+        registry.register(opencode_terminal("t1", "/proj"));
+        assert!(registry.report_tab_event(
+            "t1",
+            "tab-a",
+            TabEventKind::Viewed,
+            Some((TitleSource::Native, "A title"))
+        ));
+        assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+
+        assert!(registry.apply("t1", signal), "{signal:?} 必须报告变化");
+        let entry = registry.entry("t1").unwrap();
+        assert!(entry.tabs.is_empty(), "{signal:?} 清空 tabs");
+        assert!(entry.active_tab.is_none());
+        assert!(entry.line_ended, "{signal:?} 置 line_ended");
+        assert_eq!(entry.state, expected_state, "{signal:?} 落行终态");
+        assert_eq!(
+            entry.native_session_id.as_deref(),
+            Some("tab-a"),
+            "保留恢复目标"
+        );
+        assert_eq!(entry.title, "A title", "保留展示标题");
+        assert_eq!(entry.title_source, TitleSource::Native);
+        assert!(entry.has_user_input);
+
+        let version = registry.version();
+        assert!(!registry.report_tab_event("t1", "late", TabEventKind::Viewed, None));
+        assert!(!registry.report_tab_event(
+            "t1",
+            "late",
+            TabEventKind::Renamed,
+            Some((TitleSource::Native, "late title"))
+        ));
+        assert!(!registry.report_tab_event("t1", "late", TabEventKind::Deleted, None));
+        assert!(!registry.report_authoritative_tab("t1", "late", None, Signal::TurnStarted));
+        assert!(!registry.report_user_input("t1", "ls"));
+        assert!(!registry.apply("t1", Signal::TurnStarted));
+        assert_eq!(registry.version(), version, "迟到事件不得 bump");
+        assert_eq!(registry.entry("t1").unwrap().state, expected_state);
+    }
+}
+
+/// 单会话行在 PTY 终止后也不再被迟到的 tab 族事件复活。
+#[test]
+fn pt_exit_guard_ignores_late_tab_events_for_single_session_rows() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    registry.record_native_session_id("t1", "old-tab", ReportAuthority::Authoritative);
+    assert!(registry.report_authoritative("t1", None, Signal::TurnStarted));
+    assert!(registry.apply("t1", Signal::Stopped));
+
+    let version = registry.version();
+    assert!(!registry.report_tab_event("t1", "late-tab", TabEventKind::Viewed, None));
+    assert!(!registry.report_tab_event(
+        "t1",
+        "late-tab",
+        TabEventKind::Renamed,
+        Some((TitleSource::Native, "late"))
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert!(!entry.has_tabs(), "终态行不进入 tab 模式");
+    assert_eq!(entry.state, SessionState::Stopped);
+    assert_eq!(entry.native_session_id.as_deref(), Some("old-tab"));
+    assert_eq!(registry.version(), version);
+}
+
+/// tabs 模式下 `apply` 只能做 PTY 终止转移：非终态行级信号全部忽略。
+#[test]
+fn non_terminal_row_signals_are_ignored_in_tabs_mode() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+
+    let version = registry.version();
+    assert!(!registry.apply("t1", Signal::TurnFinished));
+    assert!(!registry.apply("t1", Signal::TurnStarted));
+    assert!(!registry.apply("t1", Signal::ApprovalRequested));
+    assert!(!registry.apply_activity("t1"));
+    assert!(!registry.revoke_activity("t1"));
+    assert_eq!(registry.version(), version);
+
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.state, SessionState::Running);
+    assert_eq!(entry.turn, 0, "行级轮次冻结");
+    assert!(entry.observations.is_empty(), "行级观察冻结为空");
+    assert_eq!(entry.tabs["tab-a"].state, SessionState::Running);
+    assert_eq!(entry.tabs["tab-a"].turn, 1, "tab 内证据继续正常记账");
+    assert_eq!(entry.tabs["tab-a"].observations.len(), 1);
+}
+
+/// tabs 模式下 `report_user_input` / `mark_entry_user_activity` 只置位可见性，
+/// 不碰行级状态 / 轮次 / 观察。
+#[test]
+fn report_user_input_in_tabs_mode_only_sets_user_input() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert!(registry.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None));
+    assert!(!registry.entry("t1").unwrap().has_user_input);
+
+    assert!(registry.report_user_input("t1", "ls"));
+    let entry = registry.entry("t1").unwrap();
+    assert!(entry.has_user_input);
+    assert_eq!(entry.state, SessionState::Unverified, "不重仲裁行级状态");
+    assert_eq!(entry.turn, 0, "不翻行级轮次");
+    assert!(entry.observations.is_empty());
+    assert_eq!(entry.title, "", "tab 模式标题由投影唯一写入");
+    assert_eq!(entry.title_source, TitleSource::Placeholder);
+
+    let version = registry.version();
+    assert!(!registry.report_user_input("t1", "ls again"));
+    assert_eq!(registry.version(), version, "已置位不重复 bump");
+
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    assert!(!registry.report_user_input("t1", "next"));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.state, SessionState::Running);
+    assert_eq!(entry.tabs["tab-a"].state, SessionState::Running);
+    assert_eq!(entry.tabs["tab-a"].observations.len(), 1);
+    assert_eq!(entry.turn, 0);
+    assert!(entry.observations.is_empty());
+
+    // 直接调用内部入口也必须带 tab 守卫。
+    let mut snapshot = registry.entry("t1").unwrap();
+    snapshot.has_user_input = false;
+    snapshot.turn = 7;
+    snapshot.state = SessionState::Ready;
+    snapshot.observations.clear();
+    assert!(mark_entry_user_activity(&mut snapshot));
+    assert!(snapshot.has_user_input);
+    assert_eq!(
+        snapshot.turn, 7,
+        "tabs 模式 mark_entry_user_activity 不翻轮"
+    );
+    assert_eq!(snapshot.state, SessionState::Ready);
+    assert!(snapshot.observations.is_empty());
+    assert!(!mark_entry_user_activity(&mut snapshot));
+}
+
+/// 进入 tabs 模式后 `record_native_session_id` 被拒绝（行身份由 active tab 投影维护）。
+#[test]
+fn record_native_session_id_is_rejected_in_tab_mode() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert_eq!(
+        registry.record_native_session_id("t1", "tab-a", ReportAuthority::Authoritative),
+        NativeIdOutcome::Recorded
+    );
+    assert!(registry.report_tab_event("t1", "tab-b", TabEventKind::Viewed, None));
+
+    let version = registry.version();
+    assert_eq!(
+        registry.record_native_session_id("t1", "other", ReportAuthority::Authoritative),
+        NativeIdOutcome::Rejected
+    );
+    assert_eq!(
+        registry.record_native_session_id("t1", "tab-b", ReportAuthority::Authoritative),
+        NativeIdOutcome::Rejected
+    );
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.native_session_id.as_deref(), Some("tab-b"));
+    assert_eq!(entry.tabs.len(), 2);
+    assert_eq!(registry.version(), version);
+}
+
+/// 没有 tab 族事件时旧单会话路径（含换会话改绑）完全不经过 tab 逻辑。
+#[test]
+fn single_session_path_never_enters_tab_mode_without_tab_events() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    assert_eq!(
+        registry.record_native_session_id("t1", "old", ReportAuthority::Authoritative),
+        NativeIdOutcome::Recorded
+    );
+    assert!(registry.report_authoritative("t1", None, Signal::TurnStarted));
+    assert!(registry.report_authoritative("t1", None, Signal::TurnFinished));
+    assert!(registry.set_title("t1", TitleSource::Native, "旧会话"));
+    assert!(!registry.entry("t1").unwrap().has_tabs());
+
+    assert_eq!(
+        registry.record_native_session_id("t1", "fresh", ReportAuthority::Authoritative),
+        NativeIdOutcome::Rebound
+    );
+    let entry = registry.entry("t1").unwrap();
+    assert!(!entry.has_tabs());
+    assert_eq!(entry.native_session_id.as_deref(), Some("fresh"));
+    assert_eq!(entry.title, "");
+    assert_eq!(entry.title_source, TitleSource::Placeholder);
+}
+
+/// 持久化投影只落 active tab 的 native id 与行级展示；恢复不重建 tabs。
+#[test]
+fn persistence_projects_active_tab_and_restore_never_creates_tabs() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A title"))
+    ));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "B title"))
+    ));
+    assert!(registry.report_authoritative_tab("t1", "tab-b", None, Signal::TurnFinished));
+
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.state, SessionState::Running);
+    let cursor = ResumeCursor::from_entry(&entry).expect("listed entry");
+    assert_eq!(cursor.native_session_id.as_deref(), Some("tab-b"));
+    assert_eq!(cursor.title, "B title");
+    assert_eq!(cursor.title_source, PersistedTitleSource::Native);
+    assert_eq!(cursor.status, SessionStatus::from(entry.state));
+    assert_eq!(cursor.turn_count, 1);
+
+    let restored = cursor.into_entry().expect("restorable");
+    assert!(!restored.has_tabs());
+    assert!(restored.tabs.is_empty());
+    assert!(restored.active_tab.is_none());
+    assert_eq!(restored.state, SessionState::Stopped);
+    assert_eq!(restored.native_session_id.as_deref(), Some("tab-b"));
+    assert_eq!(restored.title, "B title");
+}
+
+/// `adopt` 只继承行级身份（标题 / 可见性 / native id），不继承 tabs。
+#[test]
+fn adopt_does_not_inherit_tabs() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("old", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event(
+        "old",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "Old title"))
+    ));
+    assert!(registry.report_authoritative_tab("old", "tab-a", None, Signal::Failed));
+    assert!(!registry.entry("old").unwrap().line_ended);
+    assert!(registry.entry("old").unwrap().has_tabs());
+
+    registry.register(opencode_terminal("new", "/proj"));
+    assert!(registry.adopt("old", "new"));
+    let adopted = registry.entry("new").unwrap();
+    assert!(!adopted.has_tabs(), "adopt 不继承 tabs");
+    assert!(adopted.tabs.is_empty());
+    assert!(adopted.active_tab.is_none());
+    assert_eq!(adopted.title, "Old title");
+    assert_eq!(adopted.title_source, TitleSource::Native);
+    assert!(adopted.has_user_input);
+    assert_eq!(adopted.native_session_id.as_deref(), Some("tab-a"));
+    assert!(registry.entry("old").is_none());
+}
+
+fn assert_tab_invariants(entry: &SessionEntry, step: usize) {
+    use crate::live_sessions::evidence::{aggregate_states, arbitrate};
+
+    assert_eq!(
+        entry.has_tabs(),
+        entry.active_tab.is_some(),
+        "第 {step} 步：has_tabs() 必须等价于 active_tab.is_some()"
+    );
+    assert_eq!(
+        entry.title_source == TitleSource::Placeholder,
+        entry.title.is_empty(),
+        "第 {step} 步：Placeholder 必须等价于空标题"
+    );
+    if entry.has_tabs() {
+        let active = entry.active_tab.as_deref().expect("active");
+        assert!(
+            entry.tabs.contains_key(active),
+            "第 {step} 步：active tab 必须在 tabs 集合中"
+        );
+        let expected = aggregate_states(entry.tabs.values().map(|tab| tab.state))
+            .unwrap_or(SessionState::Unverified);
+        assert_eq!(
+            entry.state, expected,
+            "第 {step} 步：行级状态必须等于 tab 聚合"
+        );
+        for (id, tab) in &entry.tabs {
+            let tab_expected =
+                arbitrate(&tab.observations, tab.turn).unwrap_or(SessionState::Unverified);
+            assert_eq!(
+                tab.state, tab_expected,
+                "第 {step} 步：tab {id} 必须等于仲裁结果"
+            );
+            assert_eq!(tab.native_session_id, *id);
+        }
+    } else {
+        let expected =
+            arbitrate(&entry.observations, entry.turn).unwrap_or(SessionState::Unverified);
+        assert_eq!(
+            entry.state, expected,
+            "第 {step} 步：单会话行级状态必须等于仲裁结果"
+        );
+    }
+}
+
+/// 全局不变量：任意 tab 操作序列之后，行级 / tab 级状态都与仲裁 / 聚合一致。
+#[test]
+fn tab_invariants_hold_across_all_tab_operations() {
+    let (registry, _store) = registry();
+    registry.register(opencode_terminal("t1", "/proj"));
+    type Step = Box<dyn Fn(&Registry)>;
+    let steps: Vec<Step> = vec![
+        Box::new(|r| {
+            assert_eq!(
+                r.record_native_session_id("t1", "tab-a", ReportAuthority::Authoritative),
+                NativeIdOutcome::Recorded
+            );
+        }),
+        Box::new(|r| {
+            r.report_authoritative(
+                "t1",
+                Some((TitleSource::Native, "A title")),
+                Signal::TurnStarted,
+            );
+        }),
+        Box::new(|r| {
+            r.report_tab_event("t1", "tab-b", TabEventKind::Viewed, None);
+        }),
+        Box::new(|r| {
+            r.report_tab_event(
+                "t1",
+                "tab-b",
+                TabEventKind::Renamed,
+                Some((TitleSource::Native, "B title")),
+            );
+        }),
+        Box::new(|r| {
+            r.report_authoritative_tab("t1", "tab-b", None, Signal::TurnStarted);
+        }),
+        Box::new(|r| {
+            r.report_authoritative_tab("t1", "tab-b", None, Signal::TurnFinished);
+        }),
+        Box::new(|r| {
+            r.report_authoritative_tab("t1", "tab-a", None, Signal::ApprovalRequested);
+        }),
+        Box::new(|r| {
+            r.report_tab_event("t1", "tab-a", TabEventKind::Viewed, None);
+        }),
+        Box::new(|r| {
+            r.report_tab_event("t1", "tab-a", TabEventKind::Deleted, None);
+        }),
+        Box::new(|r| {
+            r.report_authoritative_tab("t1", "tab-b", None, Signal::TurnStarted);
+        }),
+        Box::new(|r| {
+            r.report_authoritative_tab("t1", "tab-b", None, Signal::TurnFinished);
+        }),
+        Box::new(|r| {
+            r.report_user_input("t1", "next");
+        }),
+        Box::new(|r| {
+            r.apply("t1", Signal::TurnStarted);
+        }),
+        Box::new(|r| {
+            r.set_title("t1", TitleSource::Prompt, "should be ignored");
+        }),
+        Box::new(|r| {
+            r.report_tab_event("t1", "tab-b", TabEventKind::Deleted, None);
+        }),
+        Box::new(|r| {
+            r.report_tab_event(
+                "t1",
+                "tab-c",
+                TabEventKind::Viewed,
+                Some((TitleSource::Native, "C title")),
+            );
+        }),
+        Box::new(|r| {
+            r.apply("t1", Signal::Exited);
+        }),
+    ];
+
+    for (index, step) in steps.iter().enumerate() {
+        step(&registry);
+        let entry = registry.entry("t1").expect("entry");
+        assert_tab_invariants(&entry, index);
+        if index == steps.len() - 1 {
+            assert!(entry.line_ended);
+            assert!(entry.tabs.is_empty());
+            assert_eq!(entry.state, SessionState::Stopped);
+        }
+    }
+}

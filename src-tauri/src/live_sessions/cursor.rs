@@ -10,7 +10,7 @@
 //! 「运行时词表 ⇄ 持久化词表」的映射与被映射的运行时词汇住在一起（`session_store`
 //! 不需要认识 `SessionState` / `TitleSource`），依赖方向保持 `live_sessions → agent::chat`。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 
@@ -182,6 +182,11 @@ impl ResumeCursor {
             // 行仍要回填（恢复链条 / conversation / 团队语义都靠它存在）——本字段只影响
             // 前端左侧列表的列出判据，不影响能不能恢复。
             docked_only: self.docked_only,
+            // 恢复出来的行从未进入多 tab 模式：tabs 是进程内的运行时聚合，
+            // 持久化只保存行级展示投影（schema 零变更）。
+            tabs: BTreeMap::new(),
+            active_tab: None,
+            line_ended: false,
         })
     }
 }

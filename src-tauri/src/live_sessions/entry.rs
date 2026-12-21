@@ -8,6 +8,7 @@
 use chrono::{DateTime, Utc};
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 // 词表本体在 `common::agent::title`（conversation 也要用同一份判据）；
 // 这里 `pub use` 保持 `entry::TitleSource` 的既有路径可用。
@@ -126,6 +127,39 @@ impl SessionAttribution {
     }
 }
 
+/// 一个 tab 的运行时状态（多 tab 聚合的最小单元）。
+///
+/// 身份是 `native_session_id`（= hook 事件的 `agent_session_id`）。tab 的状态仍由
+/// `evidence::arbitrate` 判定；行级 `state` 是这些 tab 的聚合投影（见
+/// [`crate::live_sessions::evidence::aggregate_states`]），且只能由注册表的
+/// `refresh_line_projection` 写入 —— 禁止在别处直接改行级字段。
+#[derive(Debug, Clone)]
+pub struct TabState {
+    /// 该 tab 的原生会话 id（opencode session id；hook 事件携带、trim 后非空）。
+    pub native_session_id: String,
+    /// tab 内唯一判定：`arbitrate(&observations, turn).unwrap_or(Unverified)`。
+    pub state: SessionState,
+    /// 该 tab 的真标题（空串 = `Placeholder`，沿用行级不变量）。
+    pub title: String,
+    /// 标题来源（质量顺序见 [`TitleSource`]）。
+    pub title_source: TitleSource,
+    /// 当前轮次（仲裁坐标；只有强来源 `TurnStarted` 会翻轮）。
+    pub turn: u32,
+    /// 当前轮次里的全部观察（每条来源至多一条）。
+    pub observations: Vec<crate::live_sessions::evidence::Observation>,
+    /// 最近一次活动时刻：active tab 被删除后挑选「最近活动」继任者的依据。
+    /// 更新点：权力事件（含 Viewed/Renamed）与 tab 状态变化。
+    pub last_activity_at: DateTime<Utc>,
+}
+
+impl TabState {
+    /// 该 tab 是否有可展示的真标题（与行级 `has_real_title` 同一判据）。
+    #[must_use]
+    pub const fn has_real_title(&self) -> bool {
+        !self.title.is_empty()
+    }
+}
+
 /// 一条 live session 条目（注册表的 value）。
 #[derive(Debug, Clone)]
 pub struct SessionEntry {
@@ -204,6 +238,16 @@ pub struct SessionEntry {
     /// 它替代了 `awaiting_user_activity` 那个单向布尔：门需要的"上一条真事实还作数吗"
     /// 这个问题，由轮次坐标本身回答。
     pub observations: Vec<crate::live_sessions::evidence::Observation>,
+    /// 多 tab 集合；空 = 未进入 tab 模式（既有单会话路径）。
+    pub tabs: BTreeMap<String, TabState>,
+    /// 当前查看的 tab（必须是 `tabs` 的 key）；`tabs` 为空时恒 `None`。
+    pub active_tab: Option<String>,
+    /// 这一行的 PTY 是否已经结束（进程退出 / 会话关闭的终态信号已到达）。
+    ///
+    /// 与 `state.is_terminal()` 不同：tab 聚合可能因为单个 tab `Failed` 而呈现终态，
+    /// 但那不是「这一行结束」—— 后续 tab 事件仍可路由并把聚合改回非终态。
+    /// tab 路由入口与用户输入守卫用本字段（或单会话行的终态）判断行是否已经结束。
+    pub(crate) line_ended: bool,
 }
 
 impl SessionEntry {
@@ -242,6 +286,9 @@ impl SessionEntry {
             // 前台没有任何 tab ⇒ 谈不上「只由 dock 承载」，默认不属于 dock。
             docked_only: false,
             observations: Vec::new(),
+            tabs: BTreeMap::new(),
+            active_tab: None,
+            line_ended: false,
         }
     }
 
@@ -288,6 +335,15 @@ impl SessionEntry {
     #[must_use]
     pub const fn has_real_title(&self) -> bool {
         !self.title.is_empty()
+    }
+
+    /// 是否已进入多 tab 模式（`tabs` 非空）。
+    ///
+    /// 不变量：`has_tabs() ⟺ active_tab.is_some()`；`tabs` 为空时走既有单会话路径，
+    /// 行为逐字不变。
+    #[must_use]
+    pub fn has_tabs(&self) -> bool {
+        !self.tabs.is_empty()
     }
 }
 
@@ -360,5 +416,20 @@ mod tests {
         assert_eq!(entry.state, SessionState::Running);
         assert_eq!(entry.kind, SessionKind::Terminal);
         assert_eq!(entry.agent_id, None);
+    }
+
+    /// 新条目未进入多 tab 模式：`tabs` 为空、`active_tab` 为 `None`、`has_tabs()` 为 false。
+    #[test]
+    fn new_entry_starts_without_tabs() {
+        let entry = SessionEntry::new(
+            "s1",
+            SessionKind::Terminal,
+            Some("opencode".into()),
+            ws("p1", None),
+            "/proj",
+        );
+        assert!(entry.tabs.is_empty());
+        assert!(entry.active_tab.is_none());
+        assert!(!entry.has_tabs());
     }
 }

@@ -29,7 +29,8 @@
 //!
 //! - **不做时间判定**：`at` 只用于同 rank 内「谁更新」，不用于「是否过期」。
 //!   过期是轮次的事，不是时钟的事。
-//! - **不认识 `Signal`**：信号是"发生了什么"，观察是"据此我们相信什么"。映射在接线层。
+//! - **信号语义只有一份映射**：`Signal` → `Source` / 观察的映射集中在
+//!   [`source_of`] / [`state_of`]（接线层只负责传入调用方声明的 `Source`）。
 //! - **返回 `Option`**：`None` = 没有可用的证据。把它显示成什么由调用方决定 ——
 //!   今天的答案是 `SessionState::Unverified`（"我们不知道"），而不是 `Ready`。
 //!   保持 `Option` 让本模块与词表解耦：判定是判定，词表是词表。
@@ -90,6 +91,37 @@ pub struct Observation {
     pub turn: u32,
     /// 何时说的（epoch 毫秒，**只用于同 rank 内的先后**，不用于过期判定）。
     pub at: i64,
+}
+
+/// 一条证据坐标：`state` / `observations` / `turn` 三者恒同进同退。
+///
+/// [`crate::live_sessions::entry::SessionEntry`]（单会话行）与
+/// [`crate::live_sessions::entry::TabState`]（一个 tab）都持有这三项；判定核心
+/// `registry::advance_evidence` 只收一个 `EvidenceCursor`，两个形态不各写一份策略。
+#[derive(Debug)]
+pub struct EvidenceCursor<'a> {
+    /// 当前状态。
+    pub state: &'a mut SessionState,
+    /// 当前还作数的观察（每来源每轮至多一条）。
+    pub observations: &'a mut Vec<Observation>,
+    /// 当前轮次。
+    pub turn: &'a mut u32,
+}
+
+impl<'a> EvidenceCursor<'a> {
+    /// 组装一个证据坐标视图。
+    #[must_use]
+    pub const fn new(
+        state: &'a mut SessionState,
+        observations: &'a mut Vec<Observation>,
+        turn: &'a mut u32,
+    ) -> Self {
+        Self {
+            state,
+            observations,
+            turn,
+        }
+    }
 }
 
 /// 一条信号从某个入口进来时，该记成哪个来源的观察（**唯一**映射点）。
@@ -155,7 +187,7 @@ pub const fn observation_of(
 ///
 /// 1. 终态吸收由 [`arbitrate`] 承担（跨轮次），不在这里；
 /// 2. `ApprovalResolved` 在**没有待审批**时是噪声（用户误点 / 迟到回执）——
-///    那条规则留在 [`state_of`] 的调用点（`registry::apply_transition`），
+///    那条规则留在 [`state_of`] 的调用点（`registry::evidence_state_of`），
 ///    因为它判据是"当前是否真的在等审批"。
 #[must_use]
 pub const fn state_of(signal: Signal) -> Option<SessionState> {
@@ -239,6 +271,34 @@ pub fn arbitrate(observations: &[Observation], turn: u32) -> Option<SessionState
         .filter(|candidate| candidate.turn == turn)
         .max_by_key(|candidate| (candidate.source.rank(), candidate.at))
         .map(|candidate| candidate.state)
+}
+
+/// 聚合优先级秩：`AwaitingApproval > Running > Failed > Ready > Unverified > Stopped`。
+///
+/// 唯一优先级表；改顺序必须同时改 `aggregate_states` 的优先级矩阵用例。
+const fn aggregate_rank(state: SessionState) -> u8 {
+    match state {
+        SessionState::AwaitingApproval => 5,
+        SessionState::Running => 4,
+        SessionState::Failed => 3,
+        SessionState::Ready => 2,
+        SessionState::Unverified => 1,
+        SessionState::Stopped => 0,
+    }
+}
+
+/// 行级状态 = 所有 tab 状态的聚合投影（纯函数，无 IO、无锁、无时钟）。
+///
+/// 优先级：`AwaitingApproval > Running > Failed > Ready > Unverified > Stopped`。
+/// 空输入 → `None`（调用方按 `Unverified` 处理）。
+///
+/// 「全部终态才 `Stopped`」的精确含义：全部 tab 都是 `Stopped` 才 `Stopped`；
+/// 若存在 `Failed`（也是终态）则 `Failed` 胜出；混有非终态则非终态胜出。
+#[must_use]
+pub fn aggregate_states(states: impl IntoIterator<Item = SessionState>) -> Option<SessionState> {
+    states
+        .into_iter()
+        .max_by_key(|state| aggregate_rank(*state))
 }
 
 #[cfg(test)]
@@ -462,5 +522,98 @@ mod tests {
         let mut backward = forward;
         backward.reverse();
         assert_eq!(arbitrate(&forward, 1), arbitrate(&backward, 1));
+    }
+
+    // ── 多 tab 聚合（行级状态投影）────────────────────────────────────────
+
+    /// 空集没有证据：调用方按 `Unverified` 处理，本函数返回 `None` 不猜。
+    #[test]
+    fn aggregate_states_returns_none_for_empty_input() {
+        assert_eq!(aggregate_states([]), None);
+        assert_eq!(aggregate_states(Vec::<SessionState>::new()), None);
+    }
+
+    /// 优先级矩阵：`AwaitingApproval > Running > Failed > Ready > Unverified > Stopped`。
+    ///
+    /// 对全部两两组合（两个输入顺序）断言「高者胜」，并逐项钉住顺序本身。
+    #[test]
+    fn aggregate_states_priority_matrix_is_total_and_order_independent() {
+        use SessionState::{AwaitingApproval, Unverified};
+        let ordered = [
+            Stopped,
+            Unverified,
+            Ready,
+            Failed,
+            Running,
+            AwaitingApproval,
+        ];
+        for (lower_index, lower) in ordered.iter().enumerate() {
+            for higher in &ordered[lower_index + 1..] {
+                assert_eq!(
+                    aggregate_states([*lower, *higher]),
+                    Some(*higher),
+                    "{higher:?} 必须优先于 {lower:?}"
+                );
+                assert_eq!(
+                    aggregate_states([*higher, *lower]),
+                    Some(*higher),
+                    "聚合与输入顺序无关：{higher:?} 必须优先于 {lower:?}"
+                );
+            }
+        }
+    }
+
+    /// 单元素 / 全同值的聚合保持原状态（尤其全 `Failed` 保留失败语义，全 `Stopped` 才 `Stopped`）。
+    #[test]
+    fn aggregate_states_preserves_single_and_uniform_terminal_sets() {
+        use SessionState::{AwaitingApproval, Unverified};
+        for state in [
+            Stopped,
+            Unverified,
+            Ready,
+            Failed,
+            Running,
+            AwaitingApproval,
+        ] {
+            assert_eq!(aggregate_states([state]), Some(state), "{state:?}");
+            assert_eq!(
+                aggregate_states([state, state, state]),
+                Some(state),
+                "{state:?}"
+            );
+        }
+        assert_eq!(aggregate_states([Failed, Failed]), Some(Failed));
+        assert_eq!(aggregate_states([Stopped, Stopped]), Some(Stopped));
+    }
+
+    /// 代表三元组：非终态胜过终态；审批态最优先；`Failed` 胜过 `Stopped`。
+    #[test]
+    fn aggregate_states_representative_triples() {
+        use SessionState::{AwaitingApproval, Unverified};
+        assert_eq!(
+            aggregate_states([Stopped, Failed, Running]),
+            Some(Running),
+            "混有非终态时非终态胜出"
+        );
+        assert_eq!(
+            aggregate_states([Unverified, Ready, Stopped]),
+            Some(Ready),
+            "Ready 优先于 Unverified"
+        );
+        assert_eq!(
+            aggregate_states([Ready, Failed, AwaitingApproval]),
+            Some(AwaitingApproval),
+            "审批态最优先"
+        );
+        assert_eq!(
+            aggregate_states([Failed, Stopped]),
+            Some(Failed),
+            "混合终态保留 Failed"
+        );
+        assert_eq!(
+            aggregate_states([Stopped, Unverified]),
+            Some(Unverified),
+            "Stopped 最低秩"
+        );
     }
 }

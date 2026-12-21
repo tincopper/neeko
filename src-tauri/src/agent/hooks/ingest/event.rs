@@ -37,6 +37,24 @@ use crate::common::agent::title::TitleSource;
 /// `ingest::notify::classify` 对未知键返回 `None` 正是本键能存活的前提 —— 它只驱动状态，不弹通知。
 pub const EVENT_TURN_STARTED: &str = "turn_started";
 
+/// 语义事件键：用户当前查看了该会话（opencode 2.x `session.viewed` 已读回执）。
+///
+/// 与 [`EVENT_TURN_STARTED`] 并列作为「用户交互信号」：二者都驱动多 tab 行的
+/// `active_tab` 更新（见 `live_sessions/wiring/hooks.rs`）。单源放在本文件，模板与
+/// 服务端引用同一常量；同样**不**进 `agent::chat::notify::event_keys`（只驱动状态，不弹通知）。
+pub const EVENT_SESSION_VIEWED: &str = "session_viewed";
+
+/// 语义事件键：会话标题变更（opencode 2.x `session.renamed`，AI 自动命名与手动改名均触发）。
+///
+/// 标题后到场景的唯一事件驱动来源；不弹通知（只更新行/ tab 标题）。
+pub const EVENT_SESSION_RENAMED: &str = "session_renamed";
+
+/// 语义事件键：会话被删除（opencode 2.x `session.deleted`）。
+///
+/// 与「关闭 tab（无事件）」区分：删除是权威事实，驱动 tab 集合移除与行投影重算；
+/// 不弹通知。
+pub const EVENT_SESSION_DELETED: &str = "session_deleted";
+
 /// CLI hook 上报的一条状态事件（Neeko 与 shim 之间唯一的载荷契约）。
 ///
 /// 字段回答三个问题：**是谁**（`agent_session_id`）、**发生了什么**（`event` / `detail` /
