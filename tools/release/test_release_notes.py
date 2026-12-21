@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import List
+from unittest import mock
 
 import importlib.util
 
@@ -214,6 +216,39 @@ class GitIntegrationTests(unittest.TestCase):
                 json.dumps({"version": "2.3.4"}), encoding="utf-8"
             )
             self.assertEqual(release_notes.read_version(root), "2.3.4")
+
+
+class GitDecodingTests(unittest.TestCase):
+    def test_git_output_uses_explicit_utf8_decoding(self) -> None:
+        """Windows runner 的 locale 是 cp1252，中文 commit 必须以 UTF-8 解码。"""
+        completed = subprocess.CompletedProcess(
+            args=["git"], returncode=0, stdout="fix: 修复\n"
+        )
+        with mock.patch.object(release_notes.subprocess, "run", return_value=completed) as run:
+            output = release_notes._git("/repo", ["log", "--format=%s"])
+
+        self.assertEqual(output, "fix: 修复\n")
+        kwargs = run.call_args.kwargs
+        self.assertEqual(kwargs.get("encoding"), "utf-8")
+        self.assertEqual(kwargs.get("errors"), "replace")
+
+
+class MainStdoutEncodingTests(unittest.TestCase):
+    def test_main_writes_utf8_when_stdout_locale_is_cp1252(self) -> None:
+        """Windows 重定向到 $GITHUB_OUTPUT 时 stdout 默认 cp1252，中文正文不能抛错。"""
+        with tempfile.TemporaryDirectory() as root:
+            _make_repo(root, ["feat(lsp): 外部库源码导航"])
+            buffer = io.BytesIO()
+            stream = io.TextIOWrapper(buffer, encoding="cp1252")
+            with mock.patch.object(release_notes.sys, "stdout", stream):
+                code = release_notes.main(["--root", root, "--range", "HEAD"])
+            stream.flush()
+            raw = buffer.getvalue()
+
+        self.assertEqual(code, 0)
+        text = raw.decode("utf-8")
+        self.assertIn("## 新功能", text)
+        self.assertIn("外部库源码导航", text)
 
 
 def _make_repo_commit(root: str, subject: str) -> None:

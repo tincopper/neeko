@@ -131,6 +131,9 @@
   条目文本为 `scope: description`。`.github/workflows/build.yml` 的 `Generate release notes` 步骤
   把它写进 `tauri-action` 的 `releaseBody`（`generateReleaseNotes: false`；`fetch-depth: 0` +
   `setup-python` 是必需前置）。脚本单测：`python3 -m unittest tools/release/test_release_notes.py`。
+  **编码契约**：git 输出以 UTF-8 显式解码（`errors="replace"`），正文以 UTF-8 写出 ——
+  Windows runner 的 locale 是 cp1252，不显式指定时中文 commit 会让 `text=True` 解码失败
+  （`stdout` 变 `None`）且重定向的 stdout 写中文会抛 `UnicodeEncodeError`。
 - **跨语言契约**：`## 新功能` / `## 改进` / `## 修复` 三个二级标题由
   `src-tauri/src/updater/changelog.rs::parse_release_notes` 解析（兼容 `Features/Improvements/Fixes`；
   其它章节如 `Installation`、`What's Changed` 一律跳过）。**改标题文案必须同时改两侧**

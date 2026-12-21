@@ -128,11 +128,18 @@ def render_body(entries: Dict[str, List[str]], installation: str = INSTALLATION_
 
 
 def _git(root: str, argv: Sequence[str]) -> str:
+    """执行 git 并以 UTF-8 解码输出。
+
+    Windows runner 的 locale 是 cp1252：不显式指定 encoding 时中文 commit 会解码失败，
+    `stdout` 变成 None；`errors="replace"` 保证单个非法字节不会让发布构建整体崩溃。
+    """
     result = subprocess.run(
         ["git", "-C", root, *argv],
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return result.stdout
 
@@ -185,6 +192,18 @@ def build_release_notes(
     return render_body(entries, INSTALLATION_SECTION if installation is None else installation)
 
 
+def _write_stdout(text: str) -> None:
+    """以 UTF-8 写出正文。
+
+    Windows 上 stdout 被重定向到 `$GITHUB_OUTPUT` 时不再是控制台，Python 按 locale
+    编码（cp1252）写出，中文会抛 `UnicodeEncodeError`。
+    """
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is not None:
+        reconfigure(encoding="utf-8")
+    sys.stdout.write(text)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="生成 Neeko Release 正文（分类更新内容）")
     parser.add_argument("--root", default=".", help="仓库根目录（默认当前目录）")
@@ -203,7 +222,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"release_notes: {error}", file=sys.stderr)
         return 1
-    sys.stdout.write(body)
+    _write_stdout(body)
     return 0
 
 
