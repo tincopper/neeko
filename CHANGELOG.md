@@ -2,6 +2,74 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.17] - 2026-12-21
+
+### 🚀 Features
+
+- **updater**: Aggregate changelog and redesign update dialog
+- **git**: Add branch context menu with merge, rebase and push
+- **live-sessions**: Persist dock-only surface so docked sessions stay out of the sidebar
+- **console**: Add console and debug path links with external read-only support
+- **runner**: Improve debug panel progress, console clear, history and duplicate-submit guard
+- **lsp**: 外部库源码导航（注册表探针/导航链/Quick Open/External Libraries）
+- **editor**: Improve completion and snippet workflow
+- **dap**: Add debug attempt domain and data-driven rerun
+- **dap**: Drive attempts through native build providers
+- **dap**: Cut frontend debug over to operation attempts
+- **dap**: Run debug operations in background
+
+### 🐛 Bug Fixes
+
+- **dap**: Make terminated status sticky and emit before cleanup
+- **editor**: Clamp selection toolbar inside editor bounds
+- **runner**: Dedupe debug history and queue same-name runs
+- **agent**: Stop leaking Neeko session identity env to child spawns
+- **agent-chat**: Serialize session acquisition and bind by generation CAS
+- **lsp**: Support Windows local external roots
+- **terminal**: Stop tab visibility from costing output, sessions or WebGL contexts
+- **lsp**: Keep completion coordinates fresh on typing
+- **dap**: Converge sessions when adapter exits or disconnects
+- **editor**: Center gutter icons with line numbers
+- **dap**: Rebuild native debug artifacts on rerun
+
+### 🚜 Refactor
+
+- **dap**: Unify debug operations behind attempt lifecycle
+
+### ⚡ Performance
+
+- **editor**: Cut WKWebView typing CPU and add perf guardrails
+- Multiplex terminal drain and cut main-thread IPC work
+
+### 🧪 Testing
+
+- **debug**: Split session history tests
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive 12-16-updater-changelog-dialog
+- **task**: Archive 12-15-git-log-commit-context-menu
+- **task**: Archive 12-16-git-branch-context-menu
+- **task**: Archive 12-16-sidebar-docked-session-persistence
+- **task**: Archive 12-16-console-debug-path-links
+- **task**: Archive 12-16-debug-panel-ux
+- **task**: Archive 12-17-perf-t7-render-compositing
+- **task**: Archive 12-16-perf-main-thread-audit
+- **task**: Remove moved T6 task directory leftovers
+- **task**: Archive 12-17-external-roots-registry
+- **task**: Archive 12-17-external-navigation-chain
+- **task**: Archive 12-17-quick-open-external-files
+- **task**: Archive 12-17-external-libraries-tree
+- **task**: Archive 12-17-external-source-navigation
+- **task**: Archive 12-18-neeko-session-id-env-leak
+- **task**: Archive 12-18-agent-chat-session-acquisition-race
+- **task**: Archive 12-19-terminal-hidden-lossless-drain
+- **task**: Archive 12-19-terminal-reattach-repaint-selfheal
+- **task**: Archive 12-19-debug-rerun-rebuild
+- **task**: Archive 12-20-debug-operation-orchestrator
+- **task**: Archive 12-20-debug-operation-frontend-cutover
+- **task**: Archive 12-20-debug-operation-lifecycle
+
 ## [1.0.16] - 2026-12-15
 
 ### 🚀 Features
@@ -106,6 +174,7 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 12-14-project-ui-scope
 - **task**: Archive 12-15-editor-view-state-retention
 - **task**: Archive 12-15-git-log-panel
+- Release v1.0.16
 
 ## [1.0.15] - 2026-12-09
 
