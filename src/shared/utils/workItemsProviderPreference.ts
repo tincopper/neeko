@@ -1,50 +1,13 @@
-/**
- * Work Items provider preference shared by Tasks and Settings.
- *
- * This is a machine-local presentation preference, not provider credentials or
- * domain data. Both consumers must use this key and the same tolerant storage
- * behavior so Settings cannot drift from the Tasks panel.
- */
-export interface PreferenceStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
+import { createBooleanPreference } from './booleanPreference';
 
+/**
+ * GitHub PR 来源开关的偏好（design §8.3：默认**关闭**）。
+ *
+ * Settings 与 Tasks **两个域**消费同一份偏好，所以它必须住在 `shared/`：只存
+ * `true` / `false`，默认 `false`；存储不可用时读回 `false`、写入静默失败。
+ * 读写实现与订阅机制见 `utils/booleanPreference` / `hooks/useBooleanPreference`。
+ */
 export const PROVIDER_STORAGE_KEY = 'neeko.work-items.githubProvider';
 
-/** Only the exact string true enables the optional GitHub source. */
-export function parseGithubProvider(raw: string | null): boolean {
-  return raw === 'true';
-}
-
-/** Read the preference; unavailable storage falls back to disabled. */
-export function readGithubProviderPreference(storage: PreferenceStorage | null): boolean {
-  if (storage === null) return false;
-  try {
-    return parseGithubProvider(storage.getItem(PROVIDER_STORAGE_KEY));
-  } catch {
-    return false;
-  }
-}
-
-/** Write the preference; private-mode and quota errors stay silent. */
-export function writeGithubProviderPreference(
-  storage: PreferenceStorage | null,
-  enabled: boolean,
-): void {
-  if (storage === null) return;
-  try {
-    storage.setItem(PROVIDER_STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch {
-    // A local preference failure must not break the toggle interaction.
-  }
-}
-
-/** Safely obtain localStorage in environments where reading the property can throw. */
-export function localStorageOrNull(): PreferenceStorage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+/** Settings 与 Tasks 共用的唯一偏好实例（读写同一把 key）。 */
+export const githubProviderPreference = createBooleanPreference(PROVIDER_STORAGE_KEY);

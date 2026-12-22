@@ -38,6 +38,9 @@ const BASE_PROPS: React.ComponentProps<typeof TasksPanelHeader> = {
   githubAvailability: 'ready',
   githubBlockedReason: null,
   onToggleGithub: vi.fn(),
+  maximized: false,
+  canMaximize: true,
+  onToggleMaximize: vi.fn(),
 };
 
 function renderHeader(overrides: Partial<typeof BASE_PROPS> = {}): HTMLElement {
@@ -181,6 +184,54 @@ describe('TasksPanelHeader — 字阶对齐全仓', () => {
 
     const tokens = new Set(refresh.className.split(/\s+/));
     expect(tokens).not.toContain('text-micro');
+  });
+});
+
+describe('TasksPanelHeader — 铺满/还原入口', () => {
+  /**
+   * 入口的语义（design §4、R3–R4、R7）：
+   * - 只在 `canMaximize` 时存在（工作区无真内容 ⇒ 看板已自动全宽，切换无意义）；
+   * - 分栏态 `Maximize2` / 「Fill the center area」，铺满态 `Minimize2` / 「Restore split view」；
+   * - accessible name + title + 焦点环；点击把动作交出去。
+   */
+  it('canMaximize=false 时不渲染按钮（无内容时看板已自动全宽）', () => {
+    renderHeader({ canMaximize: false });
+    expect(screen.queryByTestId('tasks-maximize-toggle')).not.toBeInTheDocument();
+  });
+
+  it('canMaximize=true 但没有 handler 时也不渲染（没有回调的按钮是死按钮）', () => {
+    renderHeader({ canMaximize: true, onToggleMaximize: undefined });
+    expect(screen.queryByTestId('tasks-maximize-toggle')).not.toBeInTheDocument();
+  });
+
+  it('分栏态：Maximize2 + 「Fill the center area」，点击回调一次', async () => {
+    const onToggleMaximize = vi.fn();
+    renderHeader({ maximized: false, canMaximize: true, onToggleMaximize });
+
+    const button = screen.getByRole('button', { name: 'Fill the center area' });
+    expect(button).toHaveAttribute('title', 'Fill the center area');
+    expect(within(button).getByTestId('icon-maximize')).toBeInTheDocument();
+    expect(within(button).queryByTestId('icon-restore')).not.toBeInTheDocument();
+    // 焦点环：图标按钮没有可见文字，键盘可达性靠 focus-visible 样式表达。
+    expect(button).toHaveClass('focus-visible:ring-2');
+
+    await userEvent.click(button);
+    expect(onToggleMaximize).toHaveBeenCalledTimes(1);
+  });
+
+  it('铺满态：Minimize2 + 「Restore split view」', () => {
+    renderHeader({ maximized: true, canMaximize: true });
+
+    const button = screen.getByRole('button', { name: 'Restore split view' });
+    expect(button).toHaveAttribute('title', 'Restore split view');
+    expect(within(button).getByTestId('icon-restore')).toBeInTheDocument();
+    expect(within(button).queryByTestId('icon-maximize')).not.toBeInTheDocument();
+  });
+
+  it('按钮住在 identity 区（标题旁，不新增 header 分组）', () => {
+    renderHeader({ canMaximize: true });
+    const identity = screen.getByTestId('tasks-workspace-identity');
+    expect(within(identity).getByTestId('tasks-maximize-toggle')).toBeInTheDocument();
   });
 });
 

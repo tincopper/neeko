@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useRefreshAction } from '@/shared/hooks/useRefreshAction';
 import { useToast } from '@/shared/hooks/useToast';
+import { localStorageOrNull } from '@/shared/utils/preferenceStorage';
 import { Island } from '@/ui/Island';
 
 import { usePanelShortcuts } from '../hooks/usePanelShortcuts';
@@ -14,14 +15,10 @@ import { useWorkItemDialogSubmit } from '../hooks/useWorkItemDialogSubmit';
 import { GITHUB_PR_PROVIDER_LABEL } from '../providers/githubPr';
 import { GITLAB_PROVIDER_LABEL } from '../providers/gitlabMr';
 import { LINEAR_PROVIDER_LABEL } from '../providers/linearIssues';
-import type { TeamRunTarget } from '../types';
+import type { TasksLayoutProps, TeamRunTarget } from '../types';
 import { filterWorkItems } from '../utils/filterWorkItems';
 import type { TranscriptTarget } from '../utils/runStatus';
-import {
-  localStorageOrNull,
-  readViewPreference,
-  writeViewPreference,
-} from '../utils/viewPreference';
+import { readViewPreference, writeViewPreference } from '../utils/viewPreference';
 
 import TasksPanelBody from './TasksPanelBody';
 import TasksPanelHeader, { type TaskView } from './TasksPanelHeader';
@@ -60,7 +57,7 @@ import WorkItemDialog from './WorkItemDialog';
  * `board` / `list` 与 `githubProvider` 是这台机器的偏好：挂载期状态会让每次重开面板都回到
  * Board / 关掉 PR（design §4.5、§8.3），所以它们各有一份 localStorage 落点。
  */
-interface TasksPanelProps {
+interface TasksPanelProps extends TasksLayoutProps {
   /** 宿主注入的激活项目（`null` = 没有激活项目，面板显示空态且不发 IPC）。 */
   projectId: string | null;
   /**
@@ -89,7 +86,16 @@ interface TasksPanelProps {
 }
 
 const TasksPanel: React.FC<TasksPanelProps> = React.memo(
-  ({ projectId, repoLabel = '', isGitlabWorkspace = false, onOpenTeam, onOpenTranscript }) => {
+  ({
+    projectId,
+    repoLabel = '',
+    isGitlabWorkspace = false,
+    onOpenTeam,
+    onOpenTranscript,
+    maximized = false,
+    canMaximize = false,
+    onToggleMaximize,
+  }) => {
     const {
       items,
       loading,
@@ -206,6 +212,9 @@ const TasksPanel: React.FC<TasksPanelProps> = React.memo(
             githubAvailability={github.availability}
             githubBlockedReason={github.blockedReason}
             onToggleGithub={github.setEnabled}
+            maximized={maximized}
+            canMaximize={canMaximize}
+            onToggleMaximize={onToggleMaximize}
           />
 
           {/* 只有读失败进入状态区；provider 未连接 / workspace 不匹配不占用 Tasks 内容空间。 */}

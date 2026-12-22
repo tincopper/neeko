@@ -8,16 +8,16 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { localStorageOrNull, type PreferenceStorage } from '@/shared/utils/preferenceStorage';
+
 import {
-  localStorageOrNull,
   parseView,
   readViewPreference,
   VIEW_STORAGE_KEY,
   writeViewPreference,
-  type ViewStorage,
 } from '../viewPreference';
 
-function memoryStorage(initial: Record<string, string> = {}): ViewStorage & {
+function memoryStorage(initial: Record<string, string> = {}): PreferenceStorage & {
   data: Record<string, string>;
 } {
   const data = { ...initial };
@@ -59,7 +59,7 @@ describe('readViewPreference', () => {
   });
 
   it('getItem 抛错时回落 board（隐私模式）', () => {
-    const storage: ViewStorage = {
+    const storage: PreferenceStorage = {
       getItem: () => {
         throw new Error('SecurityError');
       },
@@ -84,7 +84,7 @@ describe('writeViewPreference', () => {
   });
 
   it('setItem 抛错时静默（配额耗尽 / 被禁用不该让切视图报错）', () => {
-    const storage: ViewStorage = {
+    const storage: PreferenceStorage = {
       getItem: () => null,
       setItem: () => {
         throw new Error('QuotaExceededError');

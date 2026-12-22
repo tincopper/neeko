@@ -21,10 +21,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const target = vi.hoisted(() => ({ current: null as unknown }));
 
 vi.mock('@/features/work-items', () => ({
-  TasksPanel: ({ onOpenTeam }: { onOpenTeam?: (value: unknown) => void }) => (
-    <button type="button" onClick={() => onOpenTeam?.(target.current)}>
-      open team
-    </button>
+  TasksPanel: ({
+    onOpenTeam,
+    maximized,
+    canMaximize,
+    onToggleMaximize,
+  }: {
+    onOpenTeam?: (value: unknown) => void;
+    maximized?: boolean;
+    canMaximize?: boolean;
+    onToggleMaximize?: () => void;
+  }) => (
+    <div>
+      <button type="button" onClick={() => onOpenTeam?.(target.current)}>
+        open team
+      </button>
+      <span
+        data-testid="layout-props"
+        data-maximized={String(maximized)}
+        data-can-maximize={String(canMaximize)}
+      />
+      <button type="button" onClick={onToggleMaximize}>
+        toggle maximize
+      </button>
+    </div>
   ),
 }));
 
@@ -69,6 +89,35 @@ beforeEach(() => {
   useProjectStore.setState({
     projects: [createProject({ id: ACTIVE }), createProject({ id: TEAM_PROJECT })] as never,
     activeProjectId: ACTIVE,
+  });
+});
+
+describe('TasksPanelWrapper — 铺满布局 props 接线', () => {
+  /**
+   * wrapper 只做**透传**：铺满状态的所有者是中心区（`AppCenter`），wrapper 不认识它。
+   * 判据是「注入什么就转交什么」，且默认值让 dock registry 的无 props 渲染退回分栏态。
+   */
+  it('把 maximized / canMaximize / onToggleMaximize 原样转交给面板', () => {
+    const onToggleMaximize = vi.fn();
+
+    render(<TasksPanelWrapper maximized canMaximize onToggleMaximize={onToggleMaximize} />, {
+      wrapper: createProjectActionsWrapper(),
+    });
+
+    const props = screen.getByTestId('layout-props');
+    expect(props).toHaveAttribute('data-maximized', 'true');
+    expect(props).toHaveAttribute('data-can-maximize', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle maximize' }));
+    expect(onToggleMaximize).toHaveBeenCalledTimes(1);
+  });
+
+  it('无 props 渲染（dock registry）时退回分栏态且无铺满入口', () => {
+    render(<TasksPanelWrapper />, { wrapper: createProjectActionsWrapper() });
+
+    const props = screen.getByTestId('layout-props');
+    expect(props).toHaveAttribute('data-maximized', 'false');
+    expect(props).toHaveAttribute('data-can-maximize', 'false');
   });
 });
 

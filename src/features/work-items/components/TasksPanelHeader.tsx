@@ -1,9 +1,11 @@
-import { Plus, Search, X } from 'lucide-react';
+import { Maximize2, Minimize2, Plus, Search, X } from 'lucide-react';
 import React, { useCallback } from 'react';
 
+import type { TasksLayoutProps } from '@/features/work-items/types';
 import { cn } from '@/lib/utils';
 import { RefreshIconButton } from '@/shared/components/RefreshIconButton';
 import { Button } from '@/ui/Button';
+import { IconButton } from '@/ui/IconButton';
 import { Input } from '@/ui/Input';
 import { ToggleGroup, ToggleGroupItem } from '@/ui/ToggleGroup';
 
@@ -41,11 +43,13 @@ import type { PanelView } from '../utils/viewPreference';
  *
  * 层级是「海面 → 主岛（`TasksPanel` 的 `tasks-main-island`）→ 头部 + 内容」。
  * 头部若自己再套 `<Island>`，就是**岛中岛**：两层圆角阴影之间那条缝没有任何含义，
- * 而且看起来像「头部是另一个面板」。所以它**只给一条底边分割线**，表面透传岛底
- * （与 `LibraryToolbar` / `GitControlPanel` / `PaneTabBar` 同款），岛壳由主岛给。
+ * 而且看起来像「头部是另一个面板」。
  *
- * 曾经它是一条裸 `border-b` 横条直接压在海面底色上 —— 那是另一种极端（看起来不像面板的
- * 一部分）。现在两头都对：它在岛里，且不重复岛壳。
+ * 它**不自刷表面、也不画分隔线**：头部与内容之间靠「岛底 → 内容分区」的色差与留白划界。
+ * `TasksPanel.test.tsx` 钉住 `border-b` / `border-t` / `bg-bg-*` 都不出现 ——
+ * 刷一层 `bg-bg-tertiary` 会与它下面的分区（也是 tertiary）连成一片，分隔线形同虚设。
+ * 注：`LibraryToolbar` / `GitControlPanel` 确实写 `border-b`，那是它们自己的选择；
+ * 本面板的选择被测试固定下来，不要照抄那段注释。
  *
  * # 工具栏的三分区（2026-11-03 三次修订）
  *
@@ -80,7 +84,7 @@ const VIEWS: { id: TaskView; label: string }[] = [
   { id: 'list', label: 'List' },
 ];
 
-interface TasksPanelHeaderProps {
+interface TasksPanelHeaderProps extends TasksLayoutProps {
   view: TaskView;
   onSelectView: (view: TaskView) => void;
   search: string;
@@ -111,6 +115,9 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
     githubAvailability,
     githubBlockedReason,
     onToggleGithub,
+    maximized = false,
+    canMaximize = false,
+    onToggleMaximize,
   }) => {
     const handleSearch = useCallback(
       (event: React.ChangeEvent<HTMLInputElement>) => onSearchChange(event.target.value),
@@ -133,17 +140,17 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
       [githubEnabled, onToggleGithub],
     );
 
+    // 铺满/还原的语义：图标与 accessible name 同时表达当前状态（点下去会变成什么）。
+    const maximizeLabel = maximized ? 'Restore split view' : 'Fill the center area';
+
     return (
       // 一行横排 + `flex-wrap` 兑窄：本面板现在是**中心全宽视图**（tab 面板），
       // 搜索/筛选/视图切换原来竖着堆三行，在 1400px 宽的看板上方就是三条空得很厉害的栏。
       // 不写断点式响应式：同一份标记在窄窗口（用户把窗口拉窄）下靠 `wrap` 自动堆回去。
       //
       // 岛内 header：**不套 `<Island>`**（岛壳在主岛那一层，见文件头），
-      // 也**不自刷 `bg-bg-*`** —— 表面透传岛底，只靠 `border-b` 划界。
-      // 全仓同款：`LibraryToolbar` / `GitControlPanel` / `PaneTabBar` / `McpProjectContent`
-      // 都只写 `border-b`。刷一层 `bg-bg-tertiary` 有两个后果：读起来像「头部是另一块面板」
-      // （而它明明在同一座岛里），且一条满宽 tertiary 横条会与它下面的分区（也是 tertiary）
-      // 直接连成一片、分隔线形同虚设。
+      // 也**不自刷 `bg-bg-*`、不画 `border-*`** —— 头部与内容靠岛底 → 分区的色差划界。
+      // `TasksPanel.test.tsx` 钉住这条（刷 tertiary 会与下面的分区连成一片）。
       <header className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2.5">
         {/* 工作台身份：标题与控件分开，用户在看板、详情和创建表单之间切换时始终知道自己在哪。 */}
         <div
@@ -152,6 +159,25 @@ const TasksPanelHeader: React.FC<TasksPanelHeaderProps> = React.memo(
         >
           <h2 className="text-sm font-semibold tracking-tight text-text-primary">Tasks</h2>
           <span className="text-micro text-text-muted">Work items</span>
+          {/* 铺满/还原：只在工作区有真内容时出现（无内容时看板已自动全宽）。
+              图标按钮不写背景/边框（岛内 header 同款），只给 hover 与 focus ring。
+              `self-center` 让它相对基线对齐的文字垂直居中。 */}
+          {canMaximize && onToggleMaximize !== undefined ? (
+            <IconButton
+              size="md"
+              onClick={onToggleMaximize}
+              aria-label={maximizeLabel}
+              title={maximizeLabel}
+              data-testid="tasks-maximize-toggle"
+              className="self-center text-text-muted"
+            >
+              {maximized ? (
+                <Minimize2 aria-hidden="true" data-testid="icon-restore" className="size-3.5" />
+              ) : (
+                <Maximize2 aria-hidden="true" data-testid="icon-maximize" className="size-3.5" />
+              )}
+            </IconButton>
+          ) : null}
         </div>
 
         {/* ① 视图切换：分段控件 = `ui/ToggleGroup` 的 raised 变体（Radix，radio 语义 +

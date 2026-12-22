@@ -57,6 +57,7 @@ export { optionSecondary } from './selection';
 export { ToggleGroup, ToggleGroupItem } from './ToggleGroup';
 export { ResizablePanelGroup, ResizablePanel, ResizableHandle } from './Resizable';
 export { Island, ISLAND_CLASS, type IslandProps } from './Island';
+export { IconButton, type IconButtonProps, type IconButtonSize } from './IconButton';
 export { Tabs, TabsList, TabsTrigger, TabsContent } from './Tabs';
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from './Tooltip';
 export {

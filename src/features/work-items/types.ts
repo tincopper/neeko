@@ -196,6 +196,21 @@ export interface DispatchWorkItemToTeamParams {
 }
 
 /**
+ * 「铺满中心区」的布局控制面（`AppCenter` → wrapper → 面板 → header 同一条链）。
+ *
+ * 收成一个接口的原因：这组 props 曾在 4 个文件里各抄一遍（含三段几乎相同的注释），
+ * 而它们描述的是**同一件事** —— 铺满状态的所有者是中心区，feature 只转发。
+ */
+export interface TasksLayoutProps {
+  /** 当前是否为铺满态（决定图标与 accessible name）。 */
+  maximized?: boolean;
+  /** 工作区有真内容才允许铺满 —— 无内容时看板已自动全宽，切换入口无意义。 */
+  canMaximize?: boolean;
+  /** 铺满 / 还原切换；缺省时入口不渲染（没有 handler 的按钮是死按钮）。 */
+  onToggleMaximize?: () => void;
+}
+
+/**
  * 团队记录的**可寻址身份**（打开团队面板要它）。
  *
  * 来自团队域（`Team` 行），不是从「当前激活项目」推的：用户派完活再切项目时，后者会把面板

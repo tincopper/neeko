@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
 import { invokeErrorMessage } from '@/shared/utils/invokeError';
 import { Button } from '@/ui/Button';
+import { IconButton } from '@/ui/IconButton';
 
 import type { ShowToast } from '../hooks/useRunSingleWorkItem';
 import type { StagePlan, TeamRunTarget } from '../types';
@@ -149,10 +150,7 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
             className="flex shrink-0 items-center gap-1"
           >
             {isLocal ? null : (
-              <button
-                type="button"
-                onClick={handleOpenExternal}
-                disabled={externalLink.url === null}
+              <IconButton
                 aria-label="Open in browser"
                 title={
                   externalLink.loading
@@ -160,26 +158,19 @@ const WorkItemDetail: React.FC<WorkItemDetailProps> = React.memo(
                     : (externalLink.error ??
                       (externalLink.url === null ? 'The page address is unavailable' : undefined))
                 }
-                // 图标按钮：`size-7` 与全仓工具栏图标按钮同档（`TasksPanelHeader` 的 Refresh）。
-                // 禁用态用 `disabled:opacity-40` 而不是换色：它仍是同一个按钮，只是暂时不可用。
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
+                disabled={externalLink.url === null}
+                onClick={handleOpenExternal}
               >
                 <ExternalLink
                   aria-hidden="true"
                   data-testid="icon-open-external"
                   className="size-3.5"
                 />
-              </button>
+              </IconButton>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close work item detail"
-              title="Close"
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent-blue focus-visible:outline-none"
-            >
+            <IconButton aria-label="Close work item detail" title="Close" onClick={onClose}>
               <X aria-hidden="true" data-testid="icon-close-detail" className="size-3.5" />
-            </button>
+            </IconButton>
           </div>
         </header>
 

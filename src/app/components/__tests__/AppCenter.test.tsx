@@ -1,13 +1,23 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAppViewStore } from '@/shared/store/appViewStore';
+
+/**
+ * 铺满偏好的 storage key（字面量，与 `useTasksMaximizedPreference` 的私有常量同值）。
+ *
+ * 这里刻意不 import 那个常量：它是**本域私有**的实现细节，而本测试要钉的正是
+ * 「换个 key 就会丢偏好」这条跨模块契约 —— 用同一个导出会让两边一起改而测不出问题。
+ */
+const TASKS_MAXIMIZED_STORAGE_KEY = 'neeko.work-items.maximized';
 
 // 判据 hook 的逻辑由它自己的单测钉住；这里 mock 掉以隔离 store 装配，
 // 只测 AppCenter 吃判据后的**几何**（折叠/分栏/handle 禁用）。
 // 开关必须走 zustand store 而不是裸模块变量：AppCenter 是 React.memo —— 裸变量翻转
 // 后 rerender 会被 props 浅比较拦下（内部订阅才能穿透 memo）。
 const contentFlag = vi.hoisted(() => ({ setContent: () => {} }));
+const CENTER_LAYOUT_STORAGE_KEY =
+  'react-resizable-panels:neeko-center-split:center-project:center-tasks';
 
 vi.mock('@/app/hooks/useWorkspaceContentState', async () => {
   const { create } = await import('zustand');
@@ -43,7 +53,28 @@ vi.mock('@/app/dock/wrappers/LibraryPanelWrapper', async () => {
 // Tasks 走同一个可见性契约：常驻挂载 + `hidden` 切换，拉取门控在子树自己身上。
 vi.mock('@/app/dock/wrappers/TasksPanelWrapper', async () => {
   const { useVisible } = await import('@/shared/contexts');
-  const Probe = () => <div data-testid="view-tasks" data-visible={String(useVisible())} />;
+  // 探针同时上报**几何接线**（铺满 props）与可见性 —— AppCenter 的职责只是注入与声明，
+  // 铺满/还原按钮的真行为由 header 自己的测试钉住。
+  const Probe = ({
+    maximized = false,
+    canMaximize = false,
+    onToggleMaximize,
+  }: {
+    maximized?: boolean;
+    canMaximize?: boolean;
+    onToggleMaximize?: () => void;
+  }) => (
+    <div
+      data-testid="view-tasks"
+      data-visible={String(useVisible())}
+      data-maximized={String(maximized)}
+      data-can-maximize={String(canMaximize)}
+    >
+      <button type="button" onClick={onToggleMaximize}>
+        toggle maximize
+      </button>
+    </div>
+  );
   return { default: Probe };
 });
 
@@ -150,6 +181,7 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
   beforeEach(() => {
     useAppViewStore.setState({ appView: 'normal' });
     act(() => contentFlag.setContent(true));
+    window.localStorage.clear();
     vi.restoreAllMocks();
   });
 
@@ -215,5 +247,140 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
     expect(await screen.findByTestId('view-library')).toBeInTheDocument();
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
     expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
+  });
+});
+
+describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
+  /**
+   * 铺满 = 与「工作区无内容自动全宽」**同一条几何路径**的用户偏好分支：
+   * `tasksOwnsCenter = tasksActive && (tasksMaximized || !hasRealContent)`。
+   *
+   * 判据（design §3 的四态矩阵）：
+   * - 铺满 ⇒ 分栏整条 hidden（ProjectView 保持挂载）、独占中心挂载点顶上、分栏右格**不挂载**；
+   * - 还原 ⇒ 回到分栏右格，分栏比例不变（`SPLIT_ID` / `CENTER_PANEL_IDS` 未动）。
+   */
+  beforeEach(() => {
+    useAppViewStore.setState({ appView: 'normal' });
+    act(() => contentFlag.setContent(true));
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('铺满偏好为 true 且有内容：独占中心、分栏右格不挂载、只有一份 Tasks', async () => {
+    window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+
+    const tasks = await screen.findByTestId('view-tasks');
+    // ProjectView 保持挂载但被 hidden（TerminalInsert / file-drop 注册不丢）
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
+    expect(isHidden(tasks)).toBe(false);
+    // 分栏右格不在场（几何只有一个所有者）
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+    // 铺满态：不双挂
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
+    // 铺满 props 注入正确
+    expect(tasks).toHaveAttribute('data-maximized', 'true');
+    expect(tasks).toHaveAttribute('data-can-maximize', 'true');
+  });
+
+  it('默认（无偏好）走分栏右格，注入「可铺满」但非铺满', async () => {
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+
+    const tasks = await screen.findByTestId('view-tasks');
+    expect(tasks).toHaveAttribute('data-maximized', 'false');
+    expect(tasks).toHaveAttribute('data-can-maximize', 'true');
+    expect(isHidden(tasks)).toBe(false);
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+  });
+
+  it('点击还原：回到分栏右格并恢复已保存的非默认分栏比例', async () => {
+    window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
+    window.localStorage.setItem(
+      CENTER_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ 'center-project': 70, 'center-tasks': 30 }),
+    );
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+
+    const tasks = await screen.findByTestId('view-tasks');
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
+
+    fireEvent.click(within(tasks).getByRole('button', { name: 'toggle maximize' }));
+
+    // 回到分栏：ProjectView 可见、handle 回来、Tasks 仍在且只有一份。
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(false);
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
+    expect(screen.getByTestId('view-tasks')).toHaveAttribute('data-maximized', 'false');
+    expect(screen.getByTestId('center-project')).toHaveStyle({ flex: '70 1 0px' });
+    expect(screen.getByTestId('center-tasks')).toHaveStyle({ flex: '30 1 0px' });
+  });
+
+  it('工作区无内容 + 铺满偏好：自动全宽仍生效，canMaximize=false（无切换入口）', async () => {
+    act(() => contentFlag.setContent(false));
+    window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+
+    const tasks = await screen.findByTestId('view-tasks');
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
+    expect(isHidden(tasks)).toBe(false);
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+    // 无内容 ⇒ 不显示切换入口（已自动全宽）
+    expect(tasks).toHaveAttribute('data-can-maximize', 'false');
+  });
+
+  it('hasRealContent 改变时保留显式铺满偏好', async () => {
+    act(() => contentFlag.setContent(false));
+    window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+
+    const initialTasks = await screen.findByTestId('view-tasks');
+    expect(initialTasks).toHaveAttribute('data-maximized', 'true');
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+
+    act(() => contentFlag.setContent(true));
+
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
+    expect(screen.getByTestId('view-tasks')).toHaveAttribute('data-maximized', 'true');
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+  });
+
+  it('离开 Tasks 再回来（library → tasks）：铺满偏好不丢', async () => {
+    window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+    await screen.findByTestId('view-tasks');
+    expect(screen.queryByRole('separator')).not.toBeInTheDocument();
+
+    act(() => useAppViewStore.setState({ appView: 'library' }));
+    await screen.findByTestId('view-library');
+    // 条件格关闭即卸载（不占几何）—— 偏好必须活在组件之外才活得下来。
+    expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
+
+    act(() => useAppViewStore.setState({ appView: 'tasks' }));
+
+    const tasks = await screen.findByTestId('view-tasks');
+    expect(tasks).toHaveAttribute('data-maximized', 'true');
+    expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
+  });
+
+  it('从铺满切回分栏时只挂载一份 Tasks（不在两个挂载点同时出现）', async () => {
+    window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
+    useAppViewStore.setState({ appView: 'tasks' });
+    render(<AppCenter />);
+
+    const tasks = await screen.findByTestId('view-tasks');
+    fireEvent.click(within(tasks).getByRole('button', { name: 'toggle maximize' }));
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
+
+    fireEvent.click(
+      within(screen.getByTestId('view-tasks')).getByRole('button', { name: 'toggle maximize' }),
+    );
+    expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
   });
 });
