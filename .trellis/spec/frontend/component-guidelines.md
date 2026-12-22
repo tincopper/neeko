@@ -257,6 +257,33 @@ const ProjectItem: React.FC<ProjectItemProps> = ({
 
 > 存量：全仓仍有约 90 处裸 `<input>`（分布在 20+ 文件）。逐文件迁移是独立任务，但**新增或修改的代码不得再引入新的裸文本输入**。
 
+## 纯图标按钮复用 `ui/IconButton`（禁止裸写 `<button>` + 长类串）
+
+`src/ui/IconButton.tsx` 是全仓唯一的图标按钮形态：方形 + hover 换底 + accent 焦点环 + 禁用态，
+尺寸走 `size`（`sm` 20px / `md` 24px / `lg` 28px）。
+
+```tsx
+// Wrong：同一面板内 4 份逐字重复的长类串，差异只有 size 与文字色
+<button className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-bg-hover …" />
+
+// Correct
+<IconButton aria-label="Close" title="Close" onClick={onClose}>
+  <X aria-hidden="true" className="size-3.5" />
+</IconButton>
+```
+
+**判据**：
+
+1. **图标必须 `aria-hidden`，名称由按钮给**（`aria-label` 或 `title`）—— 组件不替调用方
+   决定名称，同一个图标在不同上下文里的动作不同。
+2. **颜色用 `className` 覆盖**（`cn` 是 tailwind-merge，后者胜）：默认 `text-text-secondary`，
+   头部/弱位用 `text-text-muted`。
+3. **不是每个 `button` 都是图标按钮**：搜索框里的「清空」是绝对定位浮层（几何不同），
+   侧栏导航行是整行可点（`SettingsPanel` 那两处）—— 它们保持自己的形态。
+
+> 存量：`TeamHeader` / `TeamHeaderMenu` 仍是裸 `<button>`（`size-5` + `grid`），
+> 可迁移但超出当次任务范围。
+
 ## 多 Tab 面板 + 内嵌现有组件模式
 
 ### 适用场景
@@ -513,7 +540,7 @@ async 作用域且永不收敛 ⇒ 后续渲染全部丢失（表现为「明明
 
 | 层 | 谁负责 | 类名 | 禁止 |
 | --- | --- | --- | --- |
-| 海面 | 中心框架（`CenterViewFrame`） | `bg-bg-primary` | 视图自己再画一层海面 |
+| 海面 | 中心框架（`AppCenter` 的 `CENTER_WRAPPER_CLASS`） | `bg-bg-primary` | 视图自己再画一层海面 |
 | 岛屿 | 每块**独立可滚动/可聚焦**的内容块 | `ISLAND_CLASS` | 手写 `rounded-* border border-border bg-bg-secondary` 冒充岛屿 |
 | 岛内分区 | 主岛内的列 / 列表 / 空态容器 | `bg-bg-tertiary` | 分区套 `ISLAND_CLASS`（一排浮岛） |
 | 分区内控件面 | 分区里的卡片 / 行 / 输入框 | `bg-bg-primary` 或 `bg-bg-secondary`（**必须与所在分区不同色**） | 与所在分区同色（对比恒 1.00，只剩一个方框） |
@@ -542,7 +569,12 @@ async 作用域且永不收敛 ⇒ 后续渲染全部丢失（表现为「明明
    填成洞。机器判据：`src/app/components/__tests__/AppCenter.test.tsx` 的
    「中心视图的包装形状」三条。
 
-#### 中心视图框架：几何的**唯一所有者**（`src/app/components/CenterViewFrame.tsx`）
+#### 中心视图框架：几何的**唯一所有者**（`src/app/components/AppCenter.tsx`）
+
+> ⚠ 本节标题与表格曾经指向 `src/app/components/CenterViewFrame.tsx` —— **该文件从未存在**
+> （全仓 grep 0 命中，也没有 `CENTER_VIEW_FRAME_CLASS`）。实际所有者是 `AppCenter.tsx` 的
+> `CENTER_WRAPPER_CLASS`（`flex-1 flex flex-col overflow-hidden bg-bg-primary`）。
+> 指向不存在组件的规范比没有规范更坏：下一个人会去找一个不存在的抽取点。
 
 > 触发事故：Tasks 面板「高度和宽度没有和其他中间内容区域对齐」。用户的原话指出了真正的
 > 判据：「中间这块应该是应用的一个统一组件，而不是每创建一个功能其中间的大小需要重新实现，
@@ -562,7 +594,7 @@ async 作用域且永不收敛 ⇒ 后续渲染全部丢失（表现为「明明
 
 **框架与内容的边界**（新增中心视图时照此填，不要自己写外壳）：
 
-| 归 `CenterViewFrame` | 归功能视图 |
+| 归 `AppCenter` 的包装层 | 归功能视图 |
 | --- | --- |
 | 海面（`bg-bg-primary`） | 岛（`<Island>` / `ResizablePanel` + `ISLAND_CLASS`） |
 | 尺寸链（`flex-1 min-h-0 flex-col`） | 岛内的分栏、列表、空态、表格 |
@@ -574,14 +606,61 @@ async 作用域且永不收敛 ⇒ 后续渲染全部丢失（表现为「明明
 
 硬约束（违反即 Block）：
 
-1. **一个视图只用 `CENTER_VIEW_FRAME_CLASS` 这一份几何**，禁止再写 `p-*` / `rounded-*` /
+1. **一个视图只用 `CENTER_WRAPPER_CLASS` 这一份几何**，禁止再写 `p-*` / `rounded-*` /
    `bg-bg-primary` / `h-full`。视图只负责「我这一格里放什么岛」。
-2. **AppCenter 里恰好一层框架**。给每个视图各套一个 `CenterViewFrame` 也会破坏不变量
-   （N 个几何所有者）—— 视图是框架的**子节点**。
+2. **AppCenter 里恰好一层包装**。给每个视图各套一个包装层也会破坏不变量
+   （N 个几何所有者）—— 视图是包装层的**子节点**。
 3. **显隐用 `hidden` 类，不用原生 `hidden` 属性**：后者被 `.flex`（author 样式）覆盖，不生效。
-4. 机器判据：`CenterViewAlignment.test.tsx`（四视图框架类串集合相等 + 恰好一层）+
-   `CenterViewFrame.test.tsx`（框架不含 `p-*`/`m-*`/`rounded-*`）+ 各视图自己的
-   「本面板不自写几何」用例。
+4. 机器判据：`AppCenter.test.tsx` 的「中心视图的包装形状」用例（含 `hidden` 必须加在
+   普通包装 div 上、不能加在 Group 上）+ 各视图自己的「本面板不自写几何」用例。
+
+#### 中心区「铺满」类偏好的**几何排他性**（2026-12-22）
+
+> 触发：Tasks 面板需求「显示范围支持动态调整，支持铺满区域」。
+
+一个中心视图可能有多条「占满 `center-area`」的来源（Tasks：① 工作区无真内容自动全宽；
+② 用户点 header 按钮选择铺满）。它们**必须合成一个布尔**，并且**分栏格的挂载条件
+必须排除它**。
+
+# 判据必须是一个**纯函数**，不是两条裸布尔（2026-12-22 重构）
+
+初版把 `tasksOwnsCenter` / `tasksInSplit` 写成 `AppCenter` 里两条裸布尔，
+「铺满时分栏格必须不挂载」这条不变量只存在于注释里。重构后收成
+`src/app/components/centerGeometry.ts::centerGeometryOf()`：
+
+```ts
+const { tasksOwnsCenter, tasksInSplit, canMaximizeTasks } = centerGeometryOf({
+  tasksActive,
+  hasRealContent,
+  tasksMaximized,
+});
+// tasksOwnsCenter = tasksActive && (tasksMaximized || !hasRealContent)   // 唯一全宽判据
+// tasksInSplit    = tasksActive && hasRealContent && !tasksMaximized     // 分栏格只在非铺满时挂
+// canMaximizeTasks = tasksActive && hasRealContent
+```
+
+判据：`centerGeometry.test.ts` 逐组合断言（含「8 种组合里两者永不共存」的穷举）。
+**新增第三个全宽来源时改这里一处**，而不是去两个消费点各加一个 `||`。
+
+**为什么分栏格必须排除（写错的症状）**：两个挂载点都是条件渲染时，铺满会让「隐藏的分栏」
+里仍挂着一份 Tasks、独占中心再挂一份 —— 两个实例同时订阅数据、同时注册面板内快捷键，
+而隐藏那一份的行为在 DevTools 里完全看不出来。判据：`getAllByTestId('view-tasks')).toHaveLength(1)`
+（铺满 / 还原 / 来回切各一次）。
+
+**四条配套约束**：
+
+1. **让位用 `hidden`，不是卸载**：整条分栏 `hidden` 而 `ProjectView` 保持挂载
+   （TerminalInsert / file-drop 注册不能丢）。`hidden` 必须加在**普通包装 div** 上，
+   不能加在 `ResizablePanelGroup` 上（v4 自带 inline `display:flex`，`.hidden` 不生效）。
+2. **还原必须复用原分栏比例**：铺满期间不改 `SPLIT_ID` / `panelIds`，否则 `useDefaultLayout`
+   会把用户拖好的比例重置。回归要写**非默认比例**（如 70/30）并断言还原后仍是它 ——
+   只断言「handle 回来」在比例被重置时也是绿的。
+3. **「能不能铺满」由中心区注入，不由 feature 重算**：`canMaximize` 来自
+   `useWorkspaceContentState().hasRealContent`（经 `centerGeometryOf`），经 wrapper props
+   下传；feature 不认识 `AppCenter`，也不读中心内容态（否则同一条事实有两个派生点）。
+4. **同一组布局 props 只定义一次**：`TasksLayoutProps`（`features/work-items/types.ts`）
+   由 `AppCenter` → wrapper → 面板 → header 四层 `extends`。初版在 4 个文件里各抄一份
+   （含 3 段几乎相同的注释），新增一个控制项要改 4 处。
 
 #### 表面用法：**同一面板内相邻两层不能同色**（2026-11-03）
 
@@ -985,23 +1064,24 @@ button，不管它叫什么。
 **三条硬约束**：
 
 1. **没有海就没有岛**（海面归中心框架，**不归面板**）。全仓只有一个地方画海面：
-   `CenterViewFrame`（`CENTER_VIEW_FRAME_CLASS` 含 `bg-bg-primary`）。视图与面板
+   `AppCenter` 的 `CENTER_WRAPPER_CLASS`（`flex-1 flex flex-col overflow-hidden bg-bg-primary`）。
+   视图与面板
    **不许**再自写 `bg-bg-primary` —— 上一轮就是因为「面板根自写海面 + 宿主也给一层」
    得到**两层海**，四周多缩 6px，对不齐。历史参照（现在仍合法的两处）：
    `LibraryPanel` 与 `EditorGroupLayout` 的根自画海面 —— 它们**不在 `AppCenter` 的
-   `CenterViewFrame` 里**（前者是 dock 面板，后者是编辑器组）。
+   包装层里**（前者是 dock 面板，后者是编辑器组）。
 2. **岛与分区不能同色**。空态 / 加载中 / 无匹配这些「没有行可渲染」的容器曾经套 `<Island>`
    （`bg-secondary`）—— 而它们就住在主岛里（也是 `bg-secondary`）：同色叠同色，视觉上仍是一片白，
    只是多了一层看不见的圆角。它们该是 `bg-tertiary` 分区。
 3. **机器判据**：`TasksPanel.test.tsx` 的「岛 / 岛内分区是两个不同表面」——
    同时断言 `island.bg-secondary` / `column.bg-tertiary`；海面那一条归
-   `CenterViewFrame.test.tsx`（因为海面已经不由面板画了）。
+   `AppCenter.test.tsx`（因为海面已经不由面板画了）。
    只断言其中一个、或只断言「有 Island 元素」，等于没断言。
 
 #### 面板层级总表（Tasks 作为参照实现）
 
 ```
-海面（bg-primary，由 `CenterViewFrame` 提供）
+海面（bg-primary，由 `AppCenter` 的 `CENTER_WRAPPER_CLASS` 提供）
 └ 主岛（<Island data-testid="tasks-main-island">：头部 + 内容都在岛内）
   ├ 岛内 header（**不自刷表面** + border-b，**不**套 <Island>）
   └ 分栏（gap-px）

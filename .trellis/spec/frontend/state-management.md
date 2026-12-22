@@ -283,8 +283,46 @@ const [fetched, setFetched] = useState(null);
 const feed = useProviderFeed({ slot: session?.key ?? null, ready, visible, fetch, … });
 ```
 
-### 8. 中心视图路由（单一数据源 `appViewStore`）
+### 场景：机器级呈现偏好（共享原语 + `useSyncExternalStore`，2026-12-22）
 
+「Tasks 铺满中心区」这类**机器级 UI 偏好**（不进 SQLite、不过 IPC、不同步给别的窗口）
+有四层固定形状，**四层都是共享原语**，新增一个偏好只写一行：
+
+```
+shared/utils/preferenceStorage.ts      PreferenceStorage + localStorageOrNull()（全仓唯一入口）
+shared/utils/booleanPreference.ts      createBooleanPreference(key) → { storageKey, read, write }
+shared/hooks/useBooleanPreference.ts   createBooleanPreferenceHook(preference) → () => { value, setValue }
+<domain>/…Preference.ts                 createBooleanPreference(KEY) + 对外字段名（一行）
+```
+
+**判据（每条都对应一个已踩过的坑）**：
+
+| 判据 | 反面 |
+| --- | --- |
+| 解析只认精确字面量（如 `'true'`） | `'1'` / `'TRUE'` / `JSON.parse` 兜底 ⇒ 垃圾值被当成开启 |
+| 读失败 / storage 不可用回落**安全默认值** | 隐私模式下 `window.localStorage` **取属性本身就抛**，不是返回 `null` |
+| 写失败**静默** | 一次偏好没存上不该让交互报错 |
+| **setter 先更新内存快照，再尽力写 storage，最后通知订阅者** | 只通知不更新快照 ⇒ storage 被禁时按钮可见但点了没反应 |
+| `useSyncExternalStore` 的快照是**原始值** | 返回对象字面量 ⇒ 每帧判不等 ⇒ 无限重渲 |
+| 跨窗口靠 `storage` 事件（key 匹配或 `null`） | 只在组件内 `useState` ⇒ 另一个窗口改了这边不动 |
+| 状态在**工厂闭包**里，每偏好一份 | 写成模块级变量 ⇒ 两个偏好共用一份快照，切一个另一个跟着变 |
+
+反例（**不要用**）：Zustand `persist` 的默认 `createJSONStorage` 不包 `setItem` 的 try/catch，
+而 `set()` 会同步调用 `setItem` —— 隐私模式下点一下开关就把异常抛到事件处理器里。
+要用 persist 必须先包一层 `PersistStorage`。
+
+**订阅生命周期**：最后一个订阅者离开时把内存快照清成 `undefined`，否则下一个挂载的组件
+会读到上一个会话的陈旧值（测试之间也会互相污染）。
+
+**非布尔偏好**（如 `viewPreference` 的 `'board' | 'list'`）套不进布尔工厂：它保留自己的
+`read`/`write`，但必须复用 `PreferenceStorage` 与 `localStorageOrNull` —— 接口与 storage
+访问只有一份，容错判据可以有两份。
+
+**测试分层**：通用行为（严格解析 / 容错 / 同窗口共享 / 跨窗口 / 快照生命周期）只在
+`booleanPreference.test.ts` + `useBooleanPreference.test.ts` 里测一遍；每个具体偏好只钉
+**本域专有事实**（storage key 与默认值）—— key 变了会让用户偏好静默重置，值得单独钉。
+
+### 8. 中心视图路由（单一数据源 `appViewStore`）
 中心区域（`app/components/AppCenter.tsx`）只读 `useAppViewStore.appView` 决定渲染：
 
 - `settings`：条件渲染（切走即卸载）
