@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 604
-- **Last Active**: 2026-12-21
+- **Total Sessions**: 606
+- **Last Active**: 2026-12-22
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1129 | Active |
+| `journal-11.md` | ~1172 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 606 | 2026-12-22 | Tasks 面板铺满中心区（可最大化/还原）+ 偏好原语与几何判据去重 | `f1c1b88a`, `8d4e1991` | `main` |
+| 605 | 2026-12-22 | Tasks 面板铺满中心区（可最大化/还原） | - | `main` |
 | 604 | 2026-12-21 | 整理 Agent-Chat 改动：抽纯函数、去 store 直连、Rust 共享工具去重 | `9c9747a3` | `main` |
 | 603 | 2026-12-21 | Agent-Chat 默认 Agent 沿用项目首选并记忆聊天内切换 | `22888b48` | `main` |
 | 602 | 2026-12-21 | Agent-Chat 历史模型恢复精确匹配 + 余额错误提示与 prompt 重试 | `f9dec177` | `main` |

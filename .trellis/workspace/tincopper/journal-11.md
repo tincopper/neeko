@@ -1127,3 +1127,46 @@ Session summary was not supplied.
 ### Status
 
 [OK] **Completed**
+
+
+## Session 605: Tasks 面板铺满中心区（可最大化/还原）
+<!-- trellis-session: v=2 fp=d9b9857bf02edcf5 -->
+
+**Date**: 2026-12-22
+**Task**: Tasks 面板铺满中心区（可最大化/还原）
+**Branch**: `main`
+
+### Summary
+
+新增共享偏好 tasksMaximizedPreference（严格 true 解析 + 容错读写 + 内存快照）与 useTasksMaximizedPreference（useSyncExternalStore）；AppCenter 用 tasksOwnsCenter = tasksActive && (maximized || !hasRealContent) 与 tasksInSplit（排除铺满，避免双挂）合成唯一全宽判据，ProjectView 保持挂载、分栏比例 storage 未动；TasksPanelWrapper/TasksPanel 注入 maximized/canMaximize/onToggleMaximize；TasksPanelHeader identity 区加 Maximize2/Minimize2 图标按钮（仅 canMaximize 时渲染）。测试覆盖四态矩阵、单实例、非默认分栏比例恢复、storage 写失败仍可交互、hasRealContent 翻转保持偏好。check:quick 全绿（19 护栏）。同步 spec：修正 CenterViewFrame 不存在的漂移、新增「中心区铺满类偏好的几何排他性」与「机器级呈现偏好共享快照」两节。
+
+### Git Commits
+
+(No commits - planning session)
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 606: Tasks 面板铺满中心区（可最大化/还原）+ 偏好原语与几何判据去重
+<!-- trellis-session: v=2 fp=b51aa74be84dc07d -->
+
+**Date**: 2026-12-22
+**Task**: Tasks 面板铺满中心区（可最大化/还原）+ 偏好原语与几何判据去重
+**Branch**: `main`
+
+### Summary
+
+Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2/Minimize2 图标按钮，偏好存 localStorage（neeko.work-items.maximized），跨重挂与视图切换保持。几何判据收成 centerGeometryOf() 纯函数（tasksOwnsCenter / tasksInSplit 互斥，8 组合穷举测试）；还原复用用户拖好的中心分栏比例。顺带把交付过程中暴露的四处重复收敛：两份逐行相同的布尔偏好读写 -> createBooleanPreference()；两份相同的订阅实现 -> createBooleanPreferenceHook()；PreferenceStorage/ViewStorage 两份接口 + localStorageOrNull 三条导出路径 -> shared/utils/preferenceStorage.ts；布局 props 四份 -> TasksLayoutProps；同一面板内 4 份图标按钮类串 -> ui/IconButton。去重同时修掉 useGithubProviderPreference 缺内存快照的潜在缺陷（storage 被禁时按钮可见但点了没反应）。pnpm check:quick 19 护栏全绿，14 个相关测试文件 / 147 用例通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f1c1b88a` | feat(work-items): let Tasks fill the center area, and dedupe the preference primitives |
+| `8d4e1991` | docs(spec): record center-area geometry and the preference primitives |
+
+### Status
+
+[OK] **Completed**
