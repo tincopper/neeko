@@ -1,0 +1,7 @@
+{"file":".trellis/spec/frontend/component-guidelines.md","reason":"检查中心区 full-width/hidden 几何、Resizable 条件面板、表面层级与 header 样式契约。"}
+{"file":".trellis/spec/frontend/state-management.md","reason":"检查持久化偏好的单一所有者、跨层读写、无 hasRealContent 影子副本和共享状态边界。"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"检查 import firewall、组件职责、React 性能和项目质量门禁。"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"检查测试覆盖、组件 mock 和状态边界的验证方式。"}
+{"file":".trellis/tasks/12-22-tasks-panel-maximize/prd.md","reason":"按验收标准审查实现是否只覆盖铺满/还原范围。"}
+{"file":".trellis/tasks/12-22-tasks-panel-maximize/design.md","reason":"按四态渲染矩阵、单 Tasks 实例、还原布局与左栏不变约束检查。"}
+{"file":".trellis/tasks/12-22-tasks-panel-maximize/implement.md","reason":"按实施清单、验证命令和风险回滚点进行完成度检查。"}
