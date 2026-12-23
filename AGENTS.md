@@ -184,8 +184,8 @@ Tauri Event 字符串（如 `terminal-output-{id}`、`git-status-diff`）禁止�
 **覆盖面要诚实**：`check:quick` 的单元测试只到**改动文件相关**的那些（`pnpm test` 是全集）；
 改 `.rs` 时它**不跑 `cargo test`**（无 import 图，粒度是整个 crate）。两处缺口由 push / CI 兜底。
 
-**收尾**：只跑这一次 `pnpm check:quick` 确认通过 → 同步必要 spec 文档 →
-`python3 ./.trellis/scripts/add_session.py --title "<title>" --commit "<hash>"` →
+**收尾**：只跑这一次 `pnpm check:quick` 确认通过 → 同步 spec →
+`task.py archive` 与 `add_session.py` 加 `--no-commit`，合并为 bookkeeping 提交 →
 **不要主动提交代码**。
 
 ## Quick Change Playbooks

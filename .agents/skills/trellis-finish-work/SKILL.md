@@ -29,7 +29,7 @@ Run:
 git status --porcelain
 ```
 
-Filter out paths under `.trellis/workspace/` and `.trellis/tasks/` — those are managed by `add_session.py` and `task.py archive` auto-commits and will appear dirty as part of this skill's own work.
+Filter out paths under `.trellis/workspace/` and `.trellis/tasks/` — those are managed by this skill's single bookkeeping commit (task archive + journal) and will appear dirty as part of this skill's own work.
 
 For each remaining dirty path, decide whether it belongs to **the current task** or to **other parallel work** (e.g., another terminal window editing the same repo). Heuristics:
 
@@ -50,10 +50,10 @@ Then route:
 ## Step 3: Archive task(s)
 
 ```bash
-python3 ./.trellis/scripts/task.py archive <task-name>
+python3 ./.trellis/scripts/task.py archive <task-name> --no-commit
 ```
 
-At minimum: the current active task (if any). Plus any extra tasks the user confirmed in Step 1. Each archive produces a `chore(task): archive ...` commit via the script's auto-commit.
+At minimum: the current active task (if any). Plus any extra tasks the user confirmed in Step 1. `--no-commit` leaves the archive move unstaged for the single bookkeeping commit in Step 5 (add `--skip-branch-validation` when the task has no PR branch, e.g. a local main-only flow).
 
 If there is no active task and the user did not confirm any cleanup archives, skip this step.
 
@@ -63,9 +63,19 @@ If there is no active task and the user did not confirm any cleanup archives, sk
 python3 ./.trellis/scripts/add_session.py \
   --title "Session Title" \
   --commit "hash1,hash2" \
-  --summary "Brief summary"
+  --summary "Brief summary" \
+  --no-commit
 ```
 
-Use the work-commit hashes produced in Phase 3.4 (visible in Step 1's `Recent commits` list, or via `git log --oneline`) for `--commit`. Do not include the archive commit hashes from Step 3. This produces a `chore: record journal` commit.
+Use the work-commit hashes produced in Phase 3.4 (visible in Step 1's `Recent commits` list, or via `git log --oneline`) for `--commit`. Do not include bookkeeping commit hashes. `--no-commit` leaves the journal/index changes unstaged for Step 5.
 
-Final git log order: `<work commits from 3.4>` → `chore(task): archive ...` (one or more) → `chore: record journal`.
+## Step 5: Single bookkeeping commit
+
+Stage the archived task dir(s) and the journal/index changes and commit them together — do **not** create a separate `chore: record journal` commit:
+
+```bash
+git add .trellis/tasks/archive .trellis/workspace
+git commit -m "chore(task): archive <task-name> and record journal"
+```
+
+Final git log order: `<work commits from 3.4>` → `chore(task): archive ... and record journal` (single bookkeeping commit).
