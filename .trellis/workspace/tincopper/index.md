@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 606
-- **Last Active**: 2026-12-22
+- **Total Sessions**: 611
+- **Last Active**: 2026-12-23
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1172 | Active |
+| `journal-11.md` | ~1348 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,11 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 611 | 2026-12-23 | chore(task): complete editor external navigation parent integration check | - | `main` |
+| 610 | 2026-12-23 | feat(file): locate current file in External Libraries and unify tab-switch auto-locate | - | `main` |
+| 609 | 2026-12-22 | fix(file): unify workspace/external tab-switch auto-locate ordering | - | `main` |
+| 608 | 2026-12-22 | feat(symbol-nav): workspace symbol search palette + Go to Symbol | - | `main` |
+| 607 | 2026-12-22 | feat(lsp): workspace symbol channel + JDK source URI identity | - | `main` |
 | 606 | 2026-12-22 | Tasks 面板铺满中心区（可最大化/还原）+ 偏好原语与几何判据去重 | `f1c1b88a`, `8d4e1991` | `main` |
 | 605 | 2026-12-22 | Tasks 面板铺满中心区（可最大化/还原） | - | `main` |
 | 604 | 2026-12-21 | 整理 Agent-Chat 改动：抽纯函数、去 store 直连、Rust 共享工具去重 | `9c9747a3` | `main` |

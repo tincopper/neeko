@@ -1170,3 +1170,179 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Status
 
 [OK] **Completed**
+
+
+## Session 607: feat(lsp): workspace symbol channel + JDK source URI identity
+<!-- trellis-session: v=2 fp=f09e321711fa01bb -->
+
+**Date**: 2026-12-22
+**Task**: feat(lsp): workspace symbol channel + JDK source URI identity
+**Branch**: `main`
+
+### Summary
+
+为 Java JDK 外部源码补齐 LSP 文档 URI 身份，并新增 workspace/symbol 专用安全通道（preauth + 2MiB + 64 URI 上限）。
+
+### Main Changes
+
+- 新增 lsp_workspace_symbols 专用命令：workspace/symbol 响应提取、无 range 跳过、不同 URI ≤64、符号数 ≤200、truncated、原始响应 2MiB 预算、preauth 记账
+- 新增 resolveJdtUriForSource：JDK 缓存路径 → jdt FileRef → workspace/symbol 类名查询 → FileRef 精确唯一匹配；零/多义/非 JDK/失败返回 null
+- openExternalReadOnlyFile 支持 virtualUri（新 tab 写入 / 已有 rawless tab 补写）；FileViewer 透传 virtualUri
+- 新增 editor/utils/lspDocumentUri 三态单点；useLspClient 与 useLspNavigation 共用，rawless jdt:/ 不再 acquire client / claim / probe
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib: 4101 passed（lsp::workspace_symbol 8 项）
+- [OK] pnpm test:fe: 10008 passed（新增 jdtUriResolver 5 / lspDocumentUri 4，扩展 openExternalFile / FileViewer / useExternalLibrariesTree）
+- [OK] pnpm check:quick: 30/30 护栏 + eslint/tsc/fmt/clippy 全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验证 jdtls workspace/symbol 对 JDK 类是否返回可精确匹配的 jdt:// URI；若不可匹配，按 implement.md 风险门回到规划复核
+- 子任务 12-22-workspace-symbol-search 依赖本任务的命令/DTO/preauth 契约，可开始
+
+
+## Session 608: feat(symbol-nav): workspace symbol search palette + Go to Symbol
+<!-- trellis-session: v=2 fp=cea256ebe0e9a1bc -->
+
+**Date**: 2026-12-22
+**Task**: feat(symbol-nav): workspace symbol search palette + Go to Symbol
+**Branch**: `main`
+
+### Summary
+
+在编辑器内新增 Go to Symbol（Ctrl+T）跨文件符号搜索，复用 workspace/symbol 专用通道与统一导航链。
+
+### Main Changes
+
+- symbolNavStore 新增 workspaceSymbols 模式：200ms 去抖、空 query 不发 IPC、代次+query 双重货币性丢弃迟到响应、truncated 透传、confirm 统一走注入导航端口
+- SymbolNavPalette 增加搜索占位/空态/截断提示；shortcutRegistry 新增 gotoSymbol（Ctrl+T）+ IDEA 预设；lspKeymapAssembly/useLspNavigation 注入 runGotoSymbol
+- 修复复核问题：缺参早退收 loading、缺导航端口不退回 openProjectFile、keymap 真实按键用例、GLOBAL_ACTION_IDS 回归钉、enforce_response_bytes 文案补 workspace/symbol
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm test:fe: 10023 passed（新增 workspaceSymbols store 7 / palette 2，扩展 shortcut + keymap）
+- [OK] pnpm check:quick: 32/32 护栏 + eslint/tsc/fmt/clippy 全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验证 Java/Go/Rust 真实 workspace-symbol 结果集与外部库覆盖
+- 子任务 12-22-locate-external-current-file 可开始
+
+
+## Session 609: fix(file): unify workspace/external tab-switch auto-locate ordering
+<!-- trellis-session: v=2 fp=fce4ac2151e0aad6 -->
+
+**Date**: 2026-12-22
+**Task**: fix(file): unify workspace/external tab-switch auto-locate ordering
+**Branch**: `main`
+
+### Summary
+
+修复点击编辑器 tab 切换工作区文件时自动定位被面板外点击清选中覆盖的问题，使工作区与外部树切 tab 定位语义一致。
+
+### Main Changes
+
+- usePanelDeselect 的 document 点击监听改为捕获阶段：先清旧选中，再由 React 18 离散事件同步 flush 的自动定位 effect 落下
+- 新增回归：UsePanelDeselect 顺序用例（变异验证退回冒泡必红）；FilesPanelWrapper wiring 切 tab 定位用例改断言 data-selected
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm vitest run src/features/file src/app/dock/wrappers/__tests__/FilesPanelWrapper.wiring.test.tsx: 23 files / 236 tests passed
+- [OK] pnpm check:quick: 32/32 护栏 + eslint/tsc/fmt/clippy 全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验证工作区/外部文件切 tab 自动定位行为一致
+
+
+## Session 610: feat(file): locate current file in External Libraries and unify tab-switch auto-locate
+<!-- trellis-session: v=2 fp=145f420e3903aaa0 -->
+
+**Date**: 2026-12-23
+**Task**: feat(file): locate current file in External Libraries and unify tab-switch auto-locate
+**Branch**: `main`
+
+### Summary
+
+完成 12-22-locate-external-current-file：结构化定位目标（workspace/external-fs/external-archive）、归档 locator 贯穿 tab、外部树 ensureExpanded 定位、工作区/外部统一分派与捕获阶段清选中；独立复核发现 4 项 Block 已修复并补回归。
+
+### Main Changes
+
+- editorStore.mergeTabData file 分支保留/写入 origin 与 externalArchive；openExternalReadOnlyFile 单次 patch 补写
+- externalLibraryTree：archiveNodeId/pathChain/rootContains/languageId 优先/去 meta.has 门控/归档节点锚定可见 archivePath；useExternalLibrariesTree.locate 展开后校验 getMeta
+- useFilesPanelLocate 目标值签名去重 + locateSignal；usePanelDeselect 改捕获阶段解决 React 18 离散事件顺序
+- 重构：useExternalTreeExpansion 单 effect 同步 ref + applyExpanded/cacheChildren；symbolNavStore 收敛 openPaletteState/MAX_VISIBLE_ITEMS/workspace 搜索货币性 helper；SymbolNavPalette MODE_COPY
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 相关 25 文件 / 342 用例通过；全量 related 362 文件 / 3618 用例通过（4 个 worker 启动超时文件单独重跑 33 用例通过）；check:quick 32/32 护栏全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-22-editor-navigation-external-libraries 最终集成检查与归档
+
+
+## Session 611: chore(task): complete editor external navigation parent integration check
+<!-- trellis-session: v=2 fp=3e83b32ad691e2ea -->
+
+**Date**: 2026-12-23
+**Task**: chore(task): complete editor external navigation parent integration check
+**Branch**: `main`
+
+### Summary
+
+父任务 12-22-editor-navigation-external-libraries 集成检查通过（trellis-check 独立复核无阻断项）：三个子任务均已归档，JDK URI 链、workspace symbol 专用 IPC/preauth、Locate 三域分派与红线全部闭合。
+
+### Main Changes
+
+- 更新父 PRD AC 勾选与完成总结（含已知限制与真机待确认项）
+- 补充 state-management.md mergeTabData file 字段登记示例（virtualUri/origin/externalArchive）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib lsp:: 469 passed；定向前端 18 文件 255 passed；check:quick 32/32 护栏 + eslint/tsc/fmt/clippy 全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 无（父任务归档）；真机待确认项：Go/Rust 外部与 JDK/Maven 归档 Locate、真实 LSP server 符号搜索覆盖
