@@ -26,9 +26,12 @@ const CLASSES = [
   'cm-comment-translation',
   'cm-comment-translation--below',
   'cm-comment-translation--inline',
+  'cm-comment-translation--pending',
   'cm-comment-translation__line',
   'cm-comment-translation__reason',
   'cm-comment-translation__hover-anchor',
+  'cm-comment-translation__hover-anchor--pending',
+  'cm-comment-translation__skeleton-line',
 ] as const;
 
 const css = readFileSync(EDITOR_CSS, 'utf8');
@@ -67,5 +70,17 @@ describe('stylesWiring / 注释译文样式', () => {
     const start = selectorIndex('cm-comment-translation__reason');
     expect(start).toBeGreaterThan(-1);
     expect(css.slice(start, start + 400)).toContain('var(--accent-red)');
+  });
+});
+
+describe('stylesWiring / pending 加载动画', () => {
+  it('should define the shimmer keyframes and reference them from the pending rule', () => {
+    const keyframes = /@keyframes\s+cm-comment-translation-shimmer/.exec(css);
+    expect(keyframes).not.toBeNull();
+    const pendingStart = selectorIndex('cm-comment-translation--pending');
+    expect(pendingStart).toBeGreaterThan(-1);
+    // 必须有实际动画，且 reduced-motion 下关闭
+    expect(css.slice(pendingStart, pendingStart + 600)).toContain('animation');
+    expect(css).toMatch(/prefers-reduced-motion[\s\S]*?cm-comment-translation--pending/);
   });
 });

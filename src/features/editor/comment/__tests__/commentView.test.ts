@@ -489,3 +489,75 @@ describe('失败原因必须可见（三种模式）', () => {
     view.destroy();
   });
 });
+
+describe('commentView / pending 加载 widget（渐进翻译）', () => {
+  it('should render a pending skeleton in below mode and remove it when settled', () => {
+    const view = makeView('// hello world\nconst a = 1;\n');
+    view.dispatch({
+      effects: setCommentTranslations.of({
+        mode: 'below',
+        entries: [{ from: 0, to: 14, text: '', groupKey: 1, pending: true }],
+      }),
+    });
+
+    const pendingBlock = view.dom.querySelector('.cm-comment-translation--pending');
+    expect(pendingBlock).not.toBeNull();
+    expect(pendingBlock?.classList.contains('cm-comment-translation--below')).toBe(true);
+    expect(
+      pendingBlock?.querySelectorAll('.cm-comment-translation__skeleton-line').length,
+    ).toBeGreaterThan(0);
+
+    // 组 settled 后替换为译文，pending 消失
+    view.dispatch({
+      effects: setCommentTranslations.of({
+        mode: 'below',
+        entries: [{ from: 0, to: 14, text: '// 你好', groupKey: 1 }],
+      }),
+    });
+    expect(view.dom.querySelector('.cm-comment-translation--pending')).toBeNull();
+    expect(view.dom.querySelector('.cm-comment-translation--below')).not.toBeNull();
+    view.destroy();
+  });
+
+  it('should render a pending skeleton in inline mode', () => {
+    const view = makeView('// hello world');
+    view.dispatch({
+      effects: setCommentTranslations.of({
+        mode: 'inline',
+        entries: [{ from: 0, to: 14, text: '', groupKey: 1, pending: true }],
+      }),
+    });
+    const pending = view.dom.querySelector(
+      '.cm-comment-translation--inline.cm-comment-translation--pending',
+    );
+    expect(pending).not.toBeNull();
+    expect(pending?.querySelector('.cm-comment-translation__skeleton-line')).not.toBeNull();
+    view.destroy();
+  });
+
+  it('should mark the hover anchor pending with a translating title', () => {
+    const view = makeView('// hello world');
+    view.dispatch({
+      effects: setCommentTranslations.of({
+        mode: 'hover',
+        entries: [{ from: 0, to: 14, text: '', groupKey: 1, pending: true }],
+      }),
+    });
+    const anchor = view.dom.querySelector('.cm-comment-translation__hover-anchor--pending');
+    expect(anchor).not.toBeNull();
+    expect(anchor?.getAttribute('title')).toBe('翻译中…');
+    view.destroy();
+  });
+
+  it('should not render pending widgets in off mode', () => {
+    const view = makeView('// hello world');
+    view.dispatch({
+      effects: setCommentTranslations.of({
+        mode: 'off',
+        entries: [{ from: 0, to: 14, text: '', groupKey: 1, pending: true }],
+      }),
+    });
+    expect(view.dom.querySelector('.cm-comment-translation--pending')).toBeNull();
+    view.destroy();
+  });
+});

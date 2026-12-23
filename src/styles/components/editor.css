@@ -23,7 +23,9 @@
   }
 
   /* Cmd+Hover pointer cursor — when cmd-held class is on the editor wrapper */
-  .cmd-held .cm-content { cursor: pointer !important; }
+  .cmd-held .cm-content {
+    cursor: pointer !important;
+  }
 
   /* Thicker caret so the insert point is easy to spot after jumps */
   .cm-editor .cm-cursor,
@@ -42,7 +44,16 @@
 
   /* LSP installing spinner (smaller, fits status bar) */
   /* LSP installing spinner (smaller, fits status bar) */
-  .lsp-spinner { display: inline-block; width: 8px; height: 8px; border: 1.5px solid var(--text-muted); border-top-color: var(--accent-blue); border-radius: 50%; animation: lsp-spin 0.7s linear infinite; flex-shrink: 0; }
+  .lsp-spinner {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border: 1.5px solid var(--text-muted);
+    border-top-color: var(--accent-blue);
+    border-radius: 50%;
+    animation: lsp-spin 0.7s linear infinite;
+    flex-shrink: 0;
+  }
 
   /* ── 页内查找面板（@codemirror/search）── 匹配 Neeko 深色主题
    * CM 通过运行时注入无 layer 样式，@layer 内普通规则会被其覆盖，
@@ -317,6 +328,60 @@
   .cm-comment-translation__hover-anchor {
     cursor: help;
     border-bottom: 1px dashed color-mix(in srgb, var(--accent-blue) 60%, transparent);
+  }
+
+  /* 翻译中占位（pending）：骨架条 + shimmer（只动 background-position，不触发布局） */
+  .cm-comment-translation__skeleton-line {
+    display: block;
+    height: 0.8em;
+    margin: 2px 0;
+    border-radius: 3px;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--text-muted) 18%, transparent) 25%,
+      color-mix(in srgb, var(--text-muted) 32%, transparent) 37%,
+      color-mix(in srgb, var(--text-muted) 18%, transparent) 63%
+    );
+    background-size: 400% 100%;
+  }
+
+  .cm-comment-translation--below .cm-comment-translation__skeleton-line:first-child {
+    width: 70%;
+  }
+
+  .cm-comment-translation--below .cm-comment-translation__skeleton-line:last-child {
+    width: 45%;
+  }
+
+  .cm-comment-translation--inline .cm-comment-translation__skeleton-line {
+    display: inline-block;
+    width: 3em;
+    height: 1em;
+    vertical-align: middle;
+  }
+
+  .cm-editor .cm-comment-translation--pending .cm-comment-translation__skeleton-line {
+    animation: cm-comment-translation-shimmer 1.2s ease-in-out infinite;
+  }
+
+  .cm-comment-translation__hover-anchor--pending {
+    cursor: progress;
+    border-bottom-color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+  }
+
+  @keyframes cm-comment-translation-shimmer {
+    0% {
+      background-position: 100% 0;
+    }
+    100% {
+      background-position: 0 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cm-comment-translation--pending .cm-comment-translation__skeleton-line {
+      animation: none;
+    }
   }
 
   /* ── Git blame 行尾注释（仅当前行，`editor/git-blame` 产出 widget）──

@@ -210,3 +210,44 @@ describe('commentDecorations / groupKey 透传（R6.6 单组重试的定位依�
     expect(Object.prototype.hasOwnProperty.call(result[0], 'groupKey')).toBe(false);
   });
 });
+
+describe('commentDecorations / pending 加载态（渐进翻译）', () => {
+  const pending: CommentTranslationEntry = {
+    from: 0,
+    to: 10,
+    text: '',
+    groupKey: 1,
+    pending: true,
+  };
+
+  it('should emit a pending spec in below mode', () => {
+    const result = build([pending], ranges([0, 100]), 'below');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      kind: 'block-widget',
+      at: 10,
+      pending: true,
+      groupKey: 1,
+    });
+  });
+
+  it('should emit a pending spec in inline mode', () => {
+    const result = build([pending], ranges([0, 100]), 'inline');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ kind: 'inline-widget', at: 10, pending: true });
+  });
+
+  it('should emit a pending spec in hover mode', () => {
+    const result = build([pending], ranges([0, 100]), 'hover');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ kind: 'hover-anchor', at: 0, pending: true });
+  });
+
+  it('should emit nothing for pending entries in off mode', () => {
+    expect(build([pending], ranges([0, 100]), 'off')).toEqual([]);
+  });
+
+  it('should still skip empty non-pending entries without reason', () => {
+    expect(build([entry(0, 10, '')], ranges([0, 100]), 'below')).toEqual([]);
+  });
+});

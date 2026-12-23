@@ -4,7 +4,11 @@ import { EditorView } from '@codemirror/view';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { commentTranslationField } from '@/features/editor/comment/commentTranslations';
+import {
+  commentTranslationField,
+  setCommentTranslations,
+  type CommentTranslationEntry,
+} from '@/features/editor/comment/commentTranslations';
 import { commentTranslationView } from '@/features/editor/comment/commentView';
 import { MemoryCache } from '@/features/editor/comment/translationCache';
 import {
@@ -14,8 +18,12 @@ import {
 
 // turn 由 createTauriTurn 提供（内部走 IPC）；测试替换掉它。
 const runMock = vi.fn();
+const createTurnMock = vi.fn();
 vi.mock('@/features/editor/translation/tauriTurn', () => ({
-  createTauriTurn: () => ({ run: runMock }),
+  createTauriTurn: () => {
+    createTurnMock();
+    return { run: runMock };
+  },
 }));
 
 /**
@@ -65,6 +73,7 @@ function setup(doc: string, extra: Partial<Parameters<typeof useCommentTranslate
 describe('useCommentTranslateActions', () => {
   beforeEach(() => {
     runMock.mockReset();
+    createTurnMock.mockReset();
     __setSharedCommentCacheForTests(new MemoryCache());
   });
 
@@ -227,6 +236,7 @@ describe('useCommentTranslateActions / 单组重试端到端（R6.6）', () => {
   // 与主 describe 同款清理：不清共享缓存会让「重试真的发了请求」变成缓存命中（假绿）
   beforeEach(() => {
     runMock.mockReset();
+    createTurnMock.mockReset();
     __setSharedCommentCacheForTests(new MemoryCache());
   });
 
@@ -336,6 +346,7 @@ describe('useCommentTranslateActions / 单组重试端到端（R6.6）', () => {
 describe('useCommentTranslateActions / 视图晚绑定（注册表存引用而不是视图）', () => {
   beforeEach(() => {
     runMock.mockReset();
+    createTurnMock.mockReset();
     __setSharedCommentCacheForTests(new MemoryCache());
   });
 
@@ -400,5 +411,237 @@ describe('useCommentTranslateActions / 视图晚绑定（注册表存引用而�
     expect(runMock.mock.calls.length).toBeGreaterThan(0);
     const after = view.state.field(commentTranslationField, false)?.entries ?? [];
     expect(after.find((entry) => entry.groupKey === 3)?.reason).toBeUndefined();
+  });
+});
+
+/** 带增量 payload 捕获的视图：验证渐进翻译真的多次推送了 pending → 最终 entries。 */
+function makeViewWithUpdates(doc: string) {
+  const updates: CommentTranslationEntry[][] = [];
+  const parent = document.createElement('div');
+  document.body.appendChild(parent);
+  const view = new EditorView({
+    state: EditorState.create({
+      doc,
+      extensions: [
+        javascriptLanguage,
+        commentTranslationView(),
+        EditorView.updateListener.of((update) => {
+          for (const tr of update.transactions) {
+            for (const effect of tr.effects) {
+              if (effect.is(setCommentTranslations)) {
+                updates.push(effect.value.entries.map((entry) => ({ ...entry })));
+              }
+            }
+          }
+        }),
+      ],
+    }),
+    parent,
+  });
+  return { view, updates };
+}
+
+function multiGroupTurn(): (prompt: string) => Promise<string> {
+  return async (prompt: string) => {
+    const texts = String(prompt)
+      .split('\n')
+      .filter((line) => /^\[\d+\] /.test(line))
+      .map((line) => line.replace(/^\[\d+\] /, ''));
+    return JSON.stringify(texts.map((text) => `译:${text}`));
+  };
+}
+
+describe('useCommentTranslateActions / 渐进、模式与作用域（R1.2/R1.5）', () => {
+  const THREE_GROUPS = [
+    '// first group prose',
+    'const a = 1;',
+    '// second group prose',
+    'const b = 2;',
+    '// third group prose',
+    'const c = 3;',
+  ].join('\n');
+
+  beforeEach(() => {
+    runMock.mockReset();
+    createTurnMock.mockReset();
+    __setSharedCommentCacheForTests(new MemoryCache());
+  });
+
+  it('should push pending entries progressively and finish without pending', async () => {
+    runMock.mockImplementation(multiGroupTurn());
+    const { view, updates } = makeViewWithUpdates(THREE_GROUPS);
+    const ref = { current: view };
+    const rendered = renderHook(() =>
+      useCommentTranslateActions({
+        filePath: 'a.ts',
+        projectId: 'p1',
+        editorViewRef: ref,
+        agentId: 'opencode',
+        content: THREE_GROUPS,
+      }),
+    );
+
+    await act(async () => {
+      await rendered.result.current.start();
+    });
+
+    expect(updates.length).toBeGreaterThanOrEqual(2);
+    expect(updates[0]?.every((entry) => entry.pending === true)).toBe(true);
+    expect(updates[updates.length - 1]?.some((entry) => entry.pending === true)).toBe(false);
+    const final = view.state.field(commentTranslationField, false)?.entries ?? [];
+    expect(final).toHaveLength(3);
+    expect(final.every((entry) => entry.text.includes('译:'))).toBe(true);
+    view.destroy();
+  });
+
+  it('should keep the mode chosen during a running translation (modeRef)', async () => {
+    let resolveTurn!: (value: string) => void;
+    const turnPromise = new Promise<string>((resolve) => {
+      resolveTurn = resolve;
+    });
+    runMock.mockImplementation(() => turnPromise);
+    const doc = '// some prose here\nconst a = 1;\n';
+    const { view } = makeViewWithUpdates(doc);
+    const ref = { current: view };
+    const rendered = renderHook(() =>
+      useCommentTranslateActions({
+        filePath: 'a.ts',
+        projectId: 'p1',
+        editorViewRef: ref,
+        agentId: 'opencode',
+        content: doc,
+      }),
+    );
+
+    let started: Promise<unknown> | undefined;
+    act(() => {
+      started = rendered.result.current.start();
+    });
+    // 等缓存/视图初始化后进入 turn
+    await waitFor(() => {
+      expect(runMock).toHaveBeenCalled();
+    });
+    await act(async () => {
+      rendered.result.current.setMode('inline');
+    });
+    resolveTurn(JSON.stringify(['这里是完整的中文译文内容']));
+    await act(async () => {
+      await started;
+    });
+
+    const field = view.state.field(commentTranslationField, false);
+    expect(field?.mode).toBe('inline');
+    expect(field?.entries[0]?.text).toContain('这里是完整的中文译文内容');
+    view.destroy();
+  });
+
+  it('should translate only the range and keep outside translations (runRange)', async () => {
+    runMock.mockImplementation(multiGroupTurn());
+    const { view } = makeViewWithUpdates(THREE_GROUPS);
+    const ref = { current: view };
+    const rendered = renderHook(() =>
+      useCommentTranslateActions({
+        filePath: 'a.ts',
+        projectId: 'p1',
+        editorViewRef: ref,
+        agentId: 'opencode',
+        content: THREE_GROUPS,
+      }),
+    );
+
+    await act(async () => {
+      await rendered.result.current.start();
+    });
+    const before = view.state.field(commentTranslationField, false)?.entries ?? [];
+    const firstBefore = before.find((entry) => entry.groupKey === 1)?.text;
+    const thirdBefore = before.find((entry) => entry.groupKey === 5)?.text;
+
+    // 清空段缓存，确保选区翻译会真的请求模型（否则命中缓存测不到 prompt 范围）
+    __setSharedCommentCacheForTests(new MemoryCache());
+    runMock.mockClear();
+    runMock.mockImplementation(async (prompt: string) => {
+      const texts = String(prompt)
+        .split('\n')
+        .filter((line) => /^\[\d+\] /.test(line))
+        .map((line) => line.replace(/^\[\d+\] /, ''));
+      return JSON.stringify(texts.map((text) => `新译:${text}`));
+    });
+
+    let result: Awaited<ReturnType<typeof rendered.result.current.runRange>> | undefined;
+    await act(async () => {
+      result = await rendered.result.current.runRange({ startLine: 3, endLine: 3 });
+    });
+
+    expect(result?.requestedSegments).toBe(1);
+    const prompt = runMock.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(prompt).toContain('second group prose');
+    expect(prompt).not.toContain('first group prose');
+    expect(prompt).not.toContain('third group prose');
+
+    const after = view.state.field(commentTranslationField, false)?.entries ?? [];
+    expect(after.find((entry) => entry.groupKey === 1)?.text).toBe(firstBefore);
+    expect(after.find((entry) => entry.groupKey === 5)?.text).toBe(thirdBefore);
+    expect(after.find((entry) => entry.groupKey === 3)?.text).toContain('新译:second group prose');
+    view.destroy();
+  });
+
+  it('should restore from cache without creating or calling a turn (restoreFromCache)', async () => {
+    runMock.mockImplementation(multiGroupTurn());
+    const { view } = makeViewWithUpdates(THREE_GROUPS);
+    const ref = { current: view };
+    const rendered = renderHook(() =>
+      useCommentTranslateActions({
+        filePath: 'a.ts',
+        projectId: 'p1',
+        editorViewRef: ref,
+        agentId: 'opencode',
+        content: THREE_GROUPS,
+      }),
+    );
+
+    await act(async () => {
+      await rendered.result.current.start();
+    });
+    // 清空当前视图里的译文（模拟切 tab 重建视图后的空 StateField）
+    view.dispatch({ effects: setCommentTranslations.of({ mode: 'below', entries: [] }) });
+    runMock.mockClear();
+    createTurnMock.mockClear();
+
+    await act(async () => {
+      await rendered.result.current.restoreFromCache();
+    });
+
+    expect(createTurnMock).not.toHaveBeenCalled();
+    expect(runMock).not.toHaveBeenCalled();
+    const restored = view.state.field(commentTranslationField, false)?.entries ?? [];
+    expect(restored).toHaveLength(3);
+    expect(restored.every((entry) => entry.text.includes('译:'))).toBe(true);
+    expect(rendered.result.current.state.done).toBe(3);
+    expect(rendered.result.current.state.total).toBe(3);
+    view.destroy();
+  });
+
+  it('should clear pending placeholders when the turn fails', async () => {
+    runMock.mockRejectedValue(new Error('agent crashed'));
+    const doc = '// some prose here\nconst a = 1;\n';
+    const { view } = makeViewWithUpdates(doc);
+    const ref = { current: view };
+    const rendered = renderHook(() =>
+      useCommentTranslateActions({
+        filePath: 'a.ts',
+        projectId: 'p1',
+        editorViewRef: ref,
+        agentId: 'opencode',
+        content: doc,
+      }),
+    );
+
+    await act(async () => {
+      await rendered.result.current.start();
+    });
+    const entries = view.state.field(commentTranslationField, false)?.entries ?? [];
+    expect(entries.some((entry) => entry.pending === true)).toBe(false);
+    expect(rendered.result.current.state.running).toBe(false);
+    view.destroy();
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 
+import type { CommentTranslationEntry } from '../commentTranslations';
 import type { TranslateTurn } from '../translateSegments';
 import { MemoryCache } from '../translationCache';
 import { runCommentTranslation } from '../useCommentTranslation';
@@ -752,5 +753,228 @@ describe('useCommentTranslation / 单组重试（R6.6）', () => {
     // 没有 onlyGroups → 整体替换：已不存在的组的旧译文必须消失
     expect(result.entries).toHaveLength(1);
     expect(result.entries.some((entry) => entry.groupKey === 99)).toBe(false);
+  });
+});
+
+describe('useCommentTranslation / 渐进产出（R1.2）', () => {
+  /** 三个独立组的夹具：组起始行分别为 1 / 3 / 5。 */
+  const THREE_GROUPS = [
+    '// first group prose',
+    'const a = 1;',
+    '// second group prose',
+    'const b = 2;',
+    '// third group prose',
+    'const c = 3;',
+  ].join('\n');
+
+  function snapshot(updates: CommentTranslationEntry[][]): Array<Array<boolean | undefined>> {
+    return updates.map((entries) => entries.map((entry) => entry.pending));
+  }
+
+  it('should push pending entries first, replace each group when it settles, and clear pending at the end', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const updates: CommentTranslationEntry[][] = [];
+
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source: THREE_GROUPS,
+      tree: javascriptLanguage.parser.parse(THREE_GROUPS) as never,
+      turn: capturingTurn(),
+      cache: new MemoryCache(),
+      onUpdate: (entries) => updates.push(entries.map((entry) => ({ ...entry }))),
+    });
+
+    // 首次推送必须是「三组都在翻译中」—— 未完成组的加载动画只依赖这一条
+    expect(snapshot(updates)[0]).toEqual([true, true, true]);
+
+    // 至少出现一次「部分组已 settled、其余仍 pending」的中间态（渐进的核心判据）
+    const mixed = updates.some(
+      (entries) =>
+        entries.some((entry) => entry.pending === true) &&
+        entries.some((entry) => entry.pending !== true),
+    );
+    expect(mixed).toBe(true);
+
+    // 结束时（最后一次推送与返回值）无 pending，且三组都有译文
+    const last = result.entries;
+    expect(last).toHaveLength(3);
+    expect(last.every((entry) => entry.pending !== true)).toBe(true);
+    expect(last.every((entry) => entry.text.trim() !== '')).toBe(true);
+    expect(updates[updates.length - 1]?.some((entry) => entry.pending === true)).toBe(false);
+  });
+
+  it('should keep completed groups and drop pending placeholders when stopped', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const signal = { aborted: false };
+    const updates: CommentTranslationEntry[][] = [];
+    const turn: TranslateTurn = {
+      async run(prompt: string) {
+        // 第一批完成后立刻中止：第二批不应产出任何 outcome
+        signal.aborted = true;
+        const lines = prompt.split('\n').filter((line) => /^\[\d+\] /.test(line));
+        return JSON.stringify(lines.map((line) => `译:${line.replace(/^\[\d+\] /, '')}`));
+      },
+    };
+
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source: THREE_GROUPS,
+      tree: javascriptLanguage.parser.parse(THREE_GROUPS) as never,
+      turn,
+      cache: new MemoryCache(),
+      signal,
+      onUpdate: (entries) => updates.push(entries.map((entry) => ({ ...entry }))),
+    });
+
+    expect(result.aborted).toBe(true);
+    // 已完成组保留
+    expect(result.entries.length).toBeGreaterThanOrEqual(1);
+    // 无永久动画：最终结果与最后一次推送都不含 pending
+    expect(result.entries.some((entry) => entry.pending === true)).toBe(false);
+    expect(updates[updates.length - 1]?.some((entry) => entry.pending === true)).toBe(false);
+  });
+});
+
+describe('useCommentTranslation / rangeLines 选区作用域（R1.5）', () => {
+  const SOURCE = [
+    '// first group prose',
+    'const a = 1;',
+    '// second group prose',
+    'const b = 2;',
+    '// third group prose',
+    'const c = 3;',
+  ].join('\n');
+
+  it('should only translate groups intersecting the range and keep outside entries', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const turn = capturingTurn();
+    const previous: CommentTranslationEntry[] = [
+      { from: 0, to: 20, text: '// 旧第一组', groupKey: 1 },
+      { from: 70, to: 90, text: '// 旧第三组', groupKey: 5 },
+    ];
+    const updates: CommentTranslationEntry[][] = [];
+
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source: SOURCE,
+      tree: javascriptLanguage.parser.parse(SOURCE) as never,
+      turn,
+      cache: new MemoryCache(),
+      rangeLines: { startLine: 3, endLine: 3 },
+      previousEntries: previous,
+      onUpdate: (entries) => updates.push(entries.map((entry) => ({ ...entry }))),
+    });
+
+    // 只送选区内的组（其余组不进 prompt）
+    const prompts = turn.prompts.join('\n');
+    expect(prompts).toContain('second group prose');
+    expect(prompts).not.toContain('first group prose');
+    expect(prompts).not.toContain('third group prose');
+
+    // pending 只出现在选区内的组（选区外不显示加载动画）
+    expect(updates[0]?.filter((entry) => entry.pending === true)).toHaveLength(1);
+
+    // 作用域外 previous entries 原样保留
+    const keptFirst = result.entries.find((entry) => entry.groupKey === 1);
+    const keptThird = result.entries.find((entry) => entry.groupKey === 5);
+    expect(keptFirst?.text).toBe('// 旧第一组');
+    expect(keptThird?.text).toBe('// 旧第三组');
+
+    // 选区内组已替换为译文
+    const scoped = result.entries.find((entry) => entry.groupKey === 3);
+    expect(scoped?.pending).toBeUndefined();
+    expect(scoped?.text).toContain('译:second group prose');
+  });
+
+  it('should not call the model and should keep previous entries when the range hits no group', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const turn = capturingTurn();
+    const previous: CommentTranslationEntry[] = [
+      { from: 0, to: 20, text: '// 旧第一组', groupKey: 1 },
+    ];
+
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source: SOURCE,
+      tree: javascriptLanguage.parser.parse(SOURCE) as never,
+      turn,
+      cache: new MemoryCache(),
+      rangeLines: { startLine: 100, endLine: 120 },
+      previousEntries: previous,
+    });
+
+    expect(turn.prompts).toHaveLength(0);
+    expect(result.requestedSegments).toBe(0);
+    // scoped 合并：选区外（此处是全部）previous entries 不得被清空
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]?.text).toBe('// 旧第一组');
+  });
+});
+
+describe('useCommentTranslation / cacheOnly（R1.5）', () => {
+  it('should return cached entries without calling the model', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const source = '// cached prose here\nconst a = 1;\n';
+    const tree = javascriptLanguage.parser.parse(source) as never;
+    const cache = new MemoryCache();
+
+    // 先正常翻译一次，把段写入缓存
+    await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source,
+      tree,
+      turn: capturingTurn(),
+      cache,
+    });
+
+    const turn = capturingTurn();
+    const updates: CommentTranslationEntry[][] = [];
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source,
+      tree,
+      turn,
+      cache,
+      cacheOnly: true,
+      onUpdate: (entries) => updates.push(entries.map((entry) => ({ ...entry }))),
+    });
+
+    // 零模型调用
+    expect(turn.prompts).toHaveLength(0);
+    // 只返回缓存命中
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]?.text).toContain('译:cached prose here');
+    expect(result.entries.every((entry) => entry.pending !== true)).toBe(true);
+    // 计数口径：可翻段数 / 命中段数 / cacheHits
+    expect(result.requestedSegments).toBe(1);
+    expect(result.translatedSegments).toBe(1);
+    expect(result.cacheHits).toBe(1);
+    // 恢复路径不产出 pending 动画
+    expect(updates.every((entries) => entries.every((entry) => entry.pending !== true))).toBe(true);
+  });
+
+  it('should work without a turn and return nothing when the cache is cold', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const source = '// never translated\nconst a = 1;\n';
+
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source,
+      tree: javascriptLanguage.parser.parse(source) as never,
+      cache: new MemoryCache(),
+      cacheOnly: true,
+    });
+
+    expect(result.entries).toEqual([]);
+    expect(result.cacheHits).toBe(0);
+    expect(result.requestedSegments).toBe(1);
+    expect(result.translatedSegments).toBe(0);
   });
 });

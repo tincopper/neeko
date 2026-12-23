@@ -1,137 +1,81 @@
 /**
- * 注释译文引擎（编排层）—— 去重 → 查缓存 → 补漏 → 校验 → 回写 → 进度。
+ * 注释译文引擎（编排层）：去重 → 查缓存 → 补漏（按组凑批 + 有界并发）→ 校验 → 回写缓存。
  *
- * ## 为什么引擎不直接调 `invoke`
- *
- * 传输由注入的 {@link TranslateTurn} 承担。好处有三：
- * 1. 引擎层零 IPC 依赖（符合前端导入防火墙）；
- * 2. 测试注入脚本桩，不发网络、不启子进程，跑得快且确定；
- * 3. 换传输（本地小模型 / 批量 API）只换实现，引擎零改动。
- *
- * ## 流程为什么是这个顺序
- *
- * | 步骤 | 为什么必须在这一步 |
- * | --- | --- |
- * | 去重 | 在**查缓存之前**：同文段只需查一次缓存，且跨文件去重能省 20-40% 请求 |
- * | 查缓存 | 在**凑批之前**：命中越多，批数越少 |
- * | 校验 | 在**回写缓存之前**：坏译文绝不能进缓存（否则永久污染） |
- * | 回写 | 在**校验之后**：只有通过校验的才值得存 |
- *
- * ## abort 语义
- *
- * 批间检测中止；**已完成成果保留**（延续「停止不清成果」共识），未处理的段保持未译。
- *
- * ## `onlyAddresses`：作用域而不是重试策略
- *
- * 单组重试（PRD R6.6）需要「只处理这一组的段」。这里用**入口处收窄作用域**实现，
- * 而不是在去重 / 缓存 / 凑批 / 校验四处各加一次判断 —— 后者任何一处漏写都表现为
- * 「别的组也被重译」（静默，只是变慢）或「被过滤的段又出现在结果里」（错误）。
+ * 传输由注入的 TranslateTurn 承担，引擎不直接调用 IPC；单段失败只影响自身，永远返回结果。
+ * 校验在回写缓存之前：坏译文不能进缓存。中止按批间检测，已完成成果保留。
  */
 import { planTranslationBatches } from '../translation/batches';
+import type { SourceBlock } from '../translation/blocks';
 import { parseTranslationResponse } from '../translation/prompt';
 
+import type { FailureKind } from './commentTypes';
 import { cacheKey, COMMENT_TRANSLATION_PROFILE, type TranslationCache } from './translationCache';
 import { verifyComment, type VerifyRule } from './verifyComment';
 
-/** 与 `AbortSignal` 兼容的最小接口（便于测试注入普通对象）。 */
+export type { FailureKind } from './commentTypes';
+
 export interface AbortSignalLike {
   aborted: boolean;
 }
 
-/** 一次模型往返（生产实现包 agent 会话 + 事件流）。 */
 export interface TranslateTurn {
   run(prompt: string, signal?: AbortSignalLike): Promise<string>;
 }
 
-/** 待翻译的段（引擎视角）。 */
 export interface EngineSegment {
-  /** 内容地址（`commentAddress` 产出）。 */
   address: string;
-  /** 送翻译的文本。 */
   text: string;
-  /**
-   * 禁止出现在译文里的文本（同组内 code / fence 段的原文）。
-   *
-   * 这些内容根本没进请求，出现即模型幻觉复述（AC9）。
-   */
+  /** 同组内 code/fence 原文；出现即模型幻觉复述。 */
   forbiddenTexts?: readonly string[];
+  /** 所属注释组（`CommentGroup.startLine`）—— 有它时不同组不混批。 */
+  groupKey?: number;
 }
 
-/** 进度快照。 */
+/** 一段的最终结果；strict 重试结束后才产出，避免组提前 settled。 */
+export type SegmentOutcome =
+  | { address: string; status: 'translated'; text: string }
+  | {
+      address: string;
+      status: 'failed';
+      reason?: string;
+      failureKind?: FailureKind;
+      attempts: number;
+    };
+
 export interface Progress {
   total: number;
   done: number;
   failed: number;
-  /** 缓存命中数 —— 用来证明「增量真的生效」。 */
   cached: number;
 }
 
-/** 引擎结果。 */
 export interface TranslateSegmentsResult {
-  /** address → 译文（跨文件共享，渲染层按各自段取用）。 */
   translations: Record<string, string>;
-  /** 未通过的 address。 */
   failedAddresses: string[];
-  /** address → 失败原因（进 UI）。 */
   failureReasons: Record<string, string>;
-  /**
-   * address → 失败**类型**。
-   *
-   * 两类的处置不同，所以必须在产生处区分（事后从 reason 字符串反推不可靠 ——
-   * 模型的报错文案是自由文本，可能恰好包含 `too short` 之类的校验词）：
-   * - `validation`：译文回来了但没过校验（占位符丢失、代码被译…）→ 在失败位置重试
-   * - `transport`：压根没拿到译文（断网 / Agent 崩溃 / 超时）→ 全局故障，走通知中心
-   */
   failureKinds: Record<string, FailureKind>;
-  /** 缓存命中数。 */
   cacheHits: number;
   aborted: boolean;
 }
 
-/** 失败类型（见 {@link TranslateSegmentsResult.failureKinds}）。 */
-export type FailureKind = 'validation' | 'transport';
-
-/** 引擎选项。 */
 export interface TranslateSegmentsOptions {
   segments: readonly EngineSegment[];
   targetLanguage: string;
-  turn: TranslateTurn;
+  /** cacheOnly 模式可省略；非 cacheOnly 缺它是编程错误（显式抛错）。 */
+  turn?: TranslateTurn;
   cache: TranslationCache;
-  /** prompt / 校验策略版本（进缓存键）。默认 {@link COMMENT_TRANSLATION_PROFILE}。 */
   profileVersion?: string;
-  /** 单批 token 预算。 */
   tokenBudget?: number;
-  /** 有界并发批数（每批 = 一次 agent 子进程）。 */
   concurrency?: number;
   signal?: AbortSignalLike;
-  /**
-   * 校验失败后是否用 strict prompt 重试一次。
-   *
-   * **与 {@link onlyAddresses} 是两个独立概念**：本选项回答「失败后要不要再试一轮」，
-   * `onlyAddresses` 回答「这一轮处理哪些段」。单组重试会同时用到两者（只处理该组的段，
-   * 且该组内失败仍走 strict 重试）。
-   */
   retryFailed?: boolean;
-  /**
-   * 只处理这些 address 的段（R6.6 单组重试的引擎入口）。
-   *
-   * 提供时，**其余段完全不进入本函数**：不进 prompt、不出现在 `translations`、
-   * 不计入 `failedAddresses` 与 `total`。与「去重」无冲突：去重只在这批命中段内进行。
-   */
   onlyAddresses?: readonly string[];
-  /** 自定义规则集（默认 `DEFAULT_COMMENT_RULES`）。 */
   rules?: readonly VerifyRule[];
   onProgress?: (progress: Progress) => void;
+  onOutcomes?: (outcomes: readonly SegmentOutcome[]) => void;
+  cacheOnly?: boolean;
 }
 
-/**
- * 去重用的归一化口径。
- *
- * 与 `commentAddress.normalizeSegmentText` **同口径**（折叠空白），但刻意独立实现：
- * 引擎不 import 纯函数层之外的模块，且去重是「同文」判定、地址是「身份」判定 ——
- * 两者未来可能分叉（例如去重要求忽略大小写以合并 `Note:` / `note:`）。
- * 若分叉，只需改这一处。
- */
 function normalizeForDedup(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
@@ -139,12 +83,6 @@ function normalizeForDedup(text: string): string {
 const DEFAULT_TOKEN_BUDGET = 3000;
 const DEFAULT_CONCURRENCY = 2;
 
-/**
- * 组装 prompt。
- *
- * 输出契约：**JSON 字符串数组**，第 i 项对应第 i 段 —— 与 `parseTranslationResponse`
- * 的期望一致（索引对齐是唯一低成本的保序通道）。解析直接复用后者，不写副本。
- */
 function buildPrompt(
   batch: readonly EngineSegment[],
   targetLanguage: string,
@@ -171,19 +109,8 @@ function buildPrompt(
   return [...rules, '', 'Segments:', '', segments].join('\n');
 }
 
-/**
- * 解析模型输出为按序译文数组。
- *
- * **直接复用文档翻译的 `parseTranslationResponse`，不写第二份**（R8.2）。
- * 两边的输出契约完全相同：「JSON 字符串数组，第 i 项对应第 i 段」，容错口径（剥围栏、
- * 取首个 `[` 到末个 `]`、非字符串/空串 → `null`）也必须相同 —— 一旦分家，同一模型输出
- * 会在两处得到不同结果，而这种漂移**无任何报错**。
- *
- * 唯一差异在**解析外的后续处理**（引擎把 `null` 当失败、走重试），不在本函数里。
- */
 export const parseTranslationArray = parseTranslationResponse;
 
-/** 有界并发执行器（顺序保持，单个失败不影响其它）。 */
 async function runWithConcurrency<T>(
   items: readonly T[],
   limit: number,
@@ -202,12 +129,31 @@ async function runWithConcurrency<T>(
   await Promise.all(runners);
 }
 
-/**
- * 主流程。
- *
- * 契约：**永远返回结果**（除编程错误外不抛穿）—— 单批失败只标记该批，
- * 其余批继续；调用方拿到的是「尽可能多」的译文 + 明确的失败清单。
- */
+/** 有 groupKey 时组内按 token 预算合批，不同组不混批（批是渐进可见的最小单位）。 */
+function planBatches(pending: readonly EngineSegment[], tokenBudget: number): EngineSegment[][] {
+  const byAddress = new Map(pending.map((segment) => [segment.address, segment]));
+  const toBlocks = (segments: readonly EngineSegment[]): SourceBlock[] =>
+    segments.map((segment) => ({ id: segment.address, kind: 'paragraph', text: segment.text }));
+  const mapBack = (batch: readonly SourceBlock[]): EngineSegment[] =>
+    batch
+      .map((item) => byAddress.get(item.id))
+      .filter((segment): segment is EngineSegment => segment !== undefined);
+
+  if (!pending.some((segment) => segment.groupKey !== undefined)) {
+    return planTranslationBatches(toBlocks(pending), tokenBudget).map(mapBack);
+  }
+
+  const groups = new Map<number | undefined, EngineSegment[]>();
+  for (const segment of pending) {
+    const list = groups.get(segment.groupKey);
+    if (list) list.push(segment);
+    else groups.set(segment.groupKey, [segment]);
+  }
+  return [...groups.values()].flatMap((group) =>
+    planTranslationBatches(toBlocks(group), tokenBudget).map(mapBack),
+  );
+}
+
 export async function translateSegments(
   options: TranslateSegmentsOptions,
 ): Promise<TranslateSegmentsResult> {
@@ -224,10 +170,10 @@ export async function translateSegments(
     onlyAddresses,
     rules,
     onProgress,
+    onOutcomes,
+    cacheOnly = false,
   } = options;
 
-  // 作用域收窄放在**最前面**：后续去重 / 缓存 / 凑批 / 校验全部只看这批段，
-  // 于是「未命中的段」天然不进 prompt、不进结果，也不需要任何分支再判断一次。
   const scope = onlyAddresses === undefined ? null : new Set(onlyAddresses);
   const scopedSegments =
     scope === null ? segments : segments.filter((segment) => scope.has(segment.address));
@@ -237,14 +183,6 @@ export async function translateSegments(
   const failureKinds: Record<string, FailureKind> = {};
   const failedSet = new Set<string>();
 
-  // ── 1. 去重 ──────────────────────────────────────────
-  //
-  // **按归一化文本去重，而不是按 address**：`commentAddress` 是内容哈希，理论上同文必同
-  // address；但不同文件里同一句话可能只差空白（归一化后相同、address 相同）或调用方传入
-  // 自造 address。按文本去重能兜住这两种情况，也让「跨文件同文只送一次」（AC13）与
-  // address 的产出方式解耦 —— 去重是引擎的职责，不该依赖调用方算对地址。
-  //
-  // 代表段选「首次出现」那条：它的 `forbiddenTexts` 用于校验，同文本的禁用集合一致。
   const uniqueByText = new Map<string, EngineSegment>();
   for (const segment of scopedSegments) {
     if (!segment.text.trim()) continue;
@@ -254,7 +192,6 @@ export async function translateSegments(
   const pending0 = [...uniqueByText.values()];
   const total = pending0.length;
 
-  // 结果按 **address** 展开：同文本的多条 address 都要拿到译文
   const aliases = new Map<string, string[]>();
   for (const segment of scopedSegments) {
     if (!segment.text.trim()) continue;
@@ -269,17 +206,17 @@ export async function translateSegments(
     keys.set(segment.address, cacheKey(profileVersion, targetLanguage, segment.address));
   }
 
-  // ── 2. 查缓存 ──────────────────────────────────────────
   const hits = await cache.getMany([...keys.values()]);
   const pending: EngineSegment[] = [];
+  const hitOutcomes: SegmentOutcome[] = [];
   for (const segment of pending0) {
     const key = keys.get(segment.address);
     const hit = key ? hits.get(key) : undefined;
-    // 碰撞 / 过期兜底：source 必须逐字节一致
     if (hit && hit.source === segment.text) {
       const canonical = normalizeForDedup(segment.text);
       for (const address of aliases.get(canonical) ?? [segment.address]) {
         translations[address] = hit.text;
+        hitOutcomes.push({ address, status: 'translated', text: hit.text });
       }
     } else {
       pending.push(segment);
@@ -289,12 +226,28 @@ export async function translateSegments(
   let done = cacheHits;
 
   onProgress?.({ total, done, failed: 0, cached: cacheHits });
+  if (hitOutcomes.length > 0) onOutcomes?.(hitOutcomes);
+
+  if (cacheOnly) {
+    return {
+      translations,
+      failedAddresses: [],
+      failureReasons: {},
+      failureKinds: {},
+      cacheHits,
+      aborted: signal.aborted,
+    };
+  }
+
+  if (!turn) {
+    throw new Error('translateSegments: `turn` is required unless `cacheOnly` is true');
+  }
+  const activeTurn = turn;
 
   const emitProgress = () => {
     onProgress?.({ total, done, failed: failedSet.size, cached: cacheHits });
   };
 
-  /** 校验 + 回填 + 回写缓存。返回该批未通过的段（供重试）。 */
   const acceptBatch = async (
     batch: readonly EngineSegment[],
     parsed: ReadonlyArray<string | null>,
@@ -322,7 +275,6 @@ export async function translateSegments(
         failureKinds[segment.address] = 'validation';
         return;
       }
-      // 展开到所有同文 address（跨文件同文都要拿到译文）
       const canonical = normalizeForDedup(segment.text);
       for (const address of aliases.get(canonical) ?? [segment.address]) {
         translations[address] = candidate;
@@ -340,44 +292,41 @@ export async function translateSegments(
     return rejected;
   };
 
-  /** 跑一批：组装 prompt → turn → 解析 → 校验回填。 */
   const runBatch = async (
     batch: readonly EngineSegment[],
     strict: boolean,
   ): Promise<EngineSegment[]> => {
-    const raw = await turn.run(buildPrompt(batch, targetLanguage, strict), signal);
-    const parsed = parseTranslationArray(raw, batch.length);
-    return acceptBatch(batch, parsed);
+    const raw = await activeTurn.run(buildPrompt(batch, targetLanguage, strict), signal);
+    return acceptBatch(batch, parseTranslationArray(raw, batch.length));
   };
 
-  // ── 3. 补漏（凑批 + 有界并发）────────────────────────────
-  let aborted = signal.aborted;
-  const batches = planTranslationBatches(
-    pending.map((segment) => ({
-      id: segment.address,
-      kind: 'paragraph' as const,
-      text: segment.text,
-    })),
-    tokenBudget,
-  );
+  const emitOutcomes = (batch: readonly EngineSegment[], attempts: number): void => {
+    if (!onOutcomes) return;
+    const outcomes: SegmentOutcome[] = batch.map((segment) => {
+      const text = translations[segment.address];
+      if (text !== undefined) return { address: segment.address, status: 'translated', text };
+      const reason = failureReasons[segment.address];
+      const failureKind = failureKinds[segment.address];
+      return {
+        address: segment.address,
+        status: 'failed',
+        attempts,
+        ...(reason === undefined ? {} : { reason }),
+        ...(failureKind === undefined ? {} : { failureKind }),
+      };
+    });
+    onOutcomes(outcomes);
+  };
 
-  const byAddress = new Map(pending.map((segment) => [segment.address, segment]));
+  const batches = planBatches(pending, tokenBudget);
 
-  await runWithConcurrency(batches, concurrency, async (batch) => {
-    if (signal.aborted) {
-      aborted = true;
-      return;
-    }
-    const engineBatch = batch
-      .map((item) => byAddress.get(item.id))
-      .filter((segment): segment is EngineSegment => segment !== undefined);
-    if (engineBatch.length === 0) return;
+  await runWithConcurrency(batches, concurrency, async (engineBatch) => {
+    if (signal.aborted || engineBatch.length === 0) return;
 
     let rejected: EngineSegment[];
     try {
       rejected = await runBatch(engineBatch, false);
     } catch (error) {
-      // 单批失败隔离：不牵连其它批，也不抛出（引擎永远返回结果）
       const reason = error instanceof Error ? error.message : String(error);
       for (const segment of engineBatch) {
         failureReasons[segment.address] = reason;
@@ -385,19 +334,21 @@ export async function translateSegments(
         failedSet.add(segment.address);
       }
       emitProgress();
+      emitOutcomes(engineBatch, 1);
       return;
     }
     emitProgress();
 
-    // ── 4. 失败重试一次（strict prompt，带原因提示提高收敛率）──
-    if (retryFailed && rejected.length > 0 && !signal.aborted) {
+    const retried = retryFailed && rejected.length > 0 && !signal.aborted;
+    if (retried) {
       try {
         await runBatch(rejected, true);
       } catch {
-        // 重试仍失败 → 保持 failed，交由 UI 单段重试
+        // 重试仍失败：保留首轮失败信息交由 UI 单组重试。
       }
       emitProgress();
     }
+    emitOutcomes(engineBatch, retried ? 2 : 1);
   });
 
   return {
@@ -406,6 +357,6 @@ export async function translateSegments(
     failureReasons,
     failureKinds,
     cacheHits,
-    aborted: aborted || signal.aborted,
+    aborted: signal.aborted,
   };
 }
