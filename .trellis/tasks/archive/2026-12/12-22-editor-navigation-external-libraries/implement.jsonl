@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"后端 LSP 分层、命令边界与导航域规范入口"}
+{"file":".trellis/spec/frontend/index.md","reason":"前端导航、编辑器和状态管理规范索引"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"跨文件导航目标、tab 复用与 NavigateGoal 契约"}
+{"file":".trellis/spec/frontend/editor-document-model.md","reason":"FileTabData、virtualUri 与编辑器文档同步契约"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/java-jdk-external-navigation.md","reason":"JDK 归档叶子、jdt URI 和编辑器 LSP 断点证据"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/README.md","reason":"workspace/symbol 统一协议及外部符号搜索结论"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/files-locate-external-libraries.md","reason":"Files Locate 对外部文件系统和归档叶子的断链证据"}

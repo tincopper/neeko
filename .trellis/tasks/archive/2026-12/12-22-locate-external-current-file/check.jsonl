@@ -1,0 +1,6 @@
+{"file":".trellis/spec/frontend/index.md","reason":"审查文件树/状态管理/导航规范入口与边界"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"审查活动 tab 目标按 FileRef/结构化 locator 分派"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"审查定位工作流只由一个 hook 编排且加载幂等"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"审查 workspace、外部、archive 与接线回归覆盖"}
+{"file":".trellis/spec/guides/invariant-enforcement.md","reason":"复核 locator/active-selection 不变量有唯一执行点"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/files-locate-external-libraries.md","reason":"核验 Archive locator 不从展示路径或 basename 反推"}

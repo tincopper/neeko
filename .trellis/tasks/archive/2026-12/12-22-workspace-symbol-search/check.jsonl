@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"审查通用请求未被扩大为自动授权并确认预算遵守"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"审查项目内/外/JDT 结果统一导航语义"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"审查 debounce、迟到响应与 React 生命周期实现"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"审查 query 时序、无 range 和用户交互覆盖"}
+{"file":".trellis/spec/unit-test/backend-testing.md","reason":"审查协议响应过滤与 preauth 集合测试"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/symbol-protocol-and-current-surface.md","reason":"核验结果类型和协议返回形态边界"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/external-library-preauth-and-readonly-navigation.md","reason":"核验外部结果点击读取授权链"}

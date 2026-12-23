@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"复核 workspace symbol preauth、响应预算、能力声明一致性规范入口"}
+{"file":".trellis/spec/frontend/index.md","reason":"复核跨 feature 导航、路径身份与状态管理规范入口"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"复核所有符号结果打开路径与导航目标契约一致"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"复核前端测试层级、独立性与生产接线覆盖"}
+{"file":".trellis/spec/unit-test/backend-testing.md","reason":"复核 Rust LSP 纯逻辑与命令测试边界"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/external-library-preauth-and-readonly-navigation.md","reason":"核验外部结果只读打开与 preauth 安全边界"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/command-shortcut-and-performance-constraints.md","reason":"复核快捷键、IPC、超时、preauth 容量约束"}

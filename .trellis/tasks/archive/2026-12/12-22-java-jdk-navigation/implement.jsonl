@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"后端 LSP 命令与 manager 分层规范入口"}
+{"file":".trellis/spec/frontend/editor-document-model.md","reason":"FileTabData.virtualUri 与 FileViewer 文档身份传递"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"jdt 目标的 FileRef、tab 复用和跨文件导航"}
+{"file":".trellis/spec/security/index.md","reason":"外部 URI 读取授权和路径安全规范入口"}
+{"file":".trellis/spec/unit-test/backend-testing.md","reason":"LSP response extraction、preauth 和纯函数测试策略"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/java-jdk-external-navigation.md","reason":"JDK archive leaf 与 jdtls 原始 URI 的完整证据链"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/external-library-preauth-and-readonly-navigation.md","reason":"workspace symbol 外部结果授权及只读打开策略"}

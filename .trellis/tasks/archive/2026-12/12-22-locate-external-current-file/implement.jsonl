@@ -1,0 +1,6 @@
+{"file":".trellis/spec/frontend/index.md","reason":"文件树、状态管理和导航契约规范入口"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"活动 tab 的导航目标和文件身份使用规则"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"FilesPanel hook 分层与加载编排约定"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"tab → file tree 跨域接线和责任边界分析"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"文件树 locator 与 production wiring 测试要求"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/files-locate-external-libraries.md","reason":"外部 filesystem 与 archive locator 断链证据和接线方向"}

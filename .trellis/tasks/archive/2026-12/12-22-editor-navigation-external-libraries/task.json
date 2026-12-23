@@ -1,0 +1,30 @@
+{
+  "id": "editor-navigation-external-libraries",
+  "name": "editor-navigation-external-libraries",
+  "title": "优化代码编辑器的外部库导航与符号跳转",
+  "description": "完善 Java JDK、Go、Rust 外部库中的代码跳转、符号搜索和当前文件定位能力。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-22",
+  "completedAt": "2026-12-23",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-22-java-jdk-navigation",
+    "12-22-workspace-symbol-search",
+    "12-22-locate-external-current-file"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

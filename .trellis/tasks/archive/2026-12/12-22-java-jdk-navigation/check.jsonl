@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"审查新命令预算、preauth 记账和能力声明规范"}
+{"file":".trellis/spec/frontend/editor-document-model.md","reason":"审查 virtualUri 是否贯穿 tab 投影且不污染内容版本"}
+{"file":".trellis/spec/frontend/navigation-goal.md","reason":"审查 JDT 跳转仍使用原始 URI 和 FileRef identity"}
+{"file":".trellis/spec/security/index.md","reason":"审查未扩大任意外部路径读取权限"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"审查伪 URI 防护与 FileViewer 生产接线测试"}
+{"file":".trellis/spec/unit-test/backend-testing.md","reason":"审查 workspace symbol 解析、预算、授权测试"}
+{"file":".trellis/tasks/12-22-editor-navigation-external-libraries/research/java-jdk-external-navigation.md","reason":"核验 JDK URI mapping 和 client 生命周期断点"}
