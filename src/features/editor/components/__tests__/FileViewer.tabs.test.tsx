@@ -52,7 +52,9 @@ vi.mock('../../FileActionsContext', () => ({
 }));
 
 vi.mock('../FileEditor', () => ({
-  default: (props: { tabId: string }) => <div data-testid={`editor-${props.tabId}`} />,
+  default: (props: { tabId: string; tab?: { virtualUri?: string } }) => (
+    <div data-testid={`editor-${props.tabId}`} data-virtual-uri={props.tab?.virtualUri} />
+  ),
 }));
 
 import FileViewer from '../FileViewer';
@@ -117,5 +119,19 @@ describe('FileViewer — T4 非活动 tab 不常驻 EditorView', () => {
     rerender(<FileViewer />);
     expect(peekEditorState('p1', 't1')).toBeDefined();
     expect(peekEditorState('p1', 't2')).toBeUndefined();
+  });
+
+  it('透传 FileTabData.virtualUri 给 FileEditor（JDT 原始文档 uri 不丢）', () => {
+    const tab = makeFileTab('t1');
+    tab.data.virtualUri = 'jdt://contents/java.base/java.lang/String.class?=q';
+    setTabs([tab]);
+    activeTabRef.current = 't1';
+
+    render(<FileViewer />);
+
+    expect(screen.getByTestId('editor-t1')).toHaveAttribute(
+      'data-virtual-uri',
+      'jdt://contents/java.base/java.lang/String.class?=q',
+    );
   });
 });

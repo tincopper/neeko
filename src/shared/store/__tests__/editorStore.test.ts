@@ -341,6 +341,45 @@ describe('editorStore.updateTab — file tab 只读字段透传（mergeTabData�
     const data = useEditorStore.getState().tabs[SPACE]!.tabs.find((t) => t.id === 'tf2')!.data;
     expect(data.kind === 'file' && data.readOnly).toBe(true);
   });
+
+  it('仅携带 origin / externalArchive 的 partial 能落地，后续更新不剥离，显式 undefined 可清除', () => {
+    useEditorStore.getState().addTab({
+      id: 'tf3',
+      scope: { kind: 'workspace', session: mkSession('p1') },
+      title: 'Baz.java',
+      data: {
+        kind: 'file',
+        filePath: 'src/Baz.java',
+        fileName: 'Baz.java',
+        content: '',
+        isDirty: false,
+      },
+    });
+    const origin = {
+      kind: 'archive' as const,
+      label: 'JDK Sources',
+      rootPath: '/jdk/lib/src.zip',
+    };
+    const externalArchive = {
+      archivePath: '/jdk/lib/src.zip',
+      entryPath: 'java.base/java/lang/Baz.java',
+    };
+    useEditorStore.getState().updateTab(SPACE, 'tf3', { origin, externalArchive });
+
+    const dataOf = () =>
+      useEditorStore.getState().tabs[SPACE]!.tabs.find((t) => t.id === 'tf3')!.data;
+    expect(dataOf()).toMatchObject({ origin, externalArchive });
+
+    // 其它字段更新不剥离 origin / externalArchive
+    useEditorStore.getState().updateTab(SPACE, 'tf3', { readOnly: true });
+    expect(dataOf()).toMatchObject({ readOnly: true, origin, externalArchive });
+
+    // 显式 undefined 是清除语义
+    useEditorStore.getState().updateTab(SPACE, 'tf3', { externalArchive: undefined });
+    const cleared = dataOf();
+    expect(cleared.kind === 'file' && cleared.externalArchive).toBeUndefined();
+    expect(cleared).toMatchObject({ origin });
+  });
 });
 
 /**

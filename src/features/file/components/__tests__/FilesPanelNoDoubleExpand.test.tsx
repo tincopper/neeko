@@ -59,7 +59,7 @@ describe('FilesPanel — 展开目标只走一条链路（不重复 IPC）', () 
         owner={OWNER}
         makeDirLoader={makeDirLoader}
         activeFilePath="src/deep/a.ts"
-        locateTargetPath="src/deep/a.ts"
+        locateTarget={{ kind: 'workspace', path: 'src/deep/a.ts' }}
         canLocateFile
         autoLocateFileOnTabSwitch
         onSelectFile={vi.fn()}

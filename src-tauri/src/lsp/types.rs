@@ -71,7 +71,8 @@ pub(crate) fn enforce_response_bytes(method: &str, bytes: usize) -> Result<(), A
     Err(AppError::Lsp(format!(
         "LSP response for {method} is {bytes} bytes, over the {budget}-byte \
          IPC budget; narrow the request (references: scope the query to fewer files or a \
-         smaller range; documentSymbol: query a single file). The payload was not truncated."
+         smaller range; documentSymbol: query a single file; workspace/symbol: use a more \
+         specific query). The payload was not truncated."
     )))
 }
 

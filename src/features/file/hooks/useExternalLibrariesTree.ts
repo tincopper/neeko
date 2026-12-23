@@ -1,5 +1,5 @@
 /**
- * External Libraries 合成子树（子任务 4）：快照分组 + 逐层懒加载 + 只读打开。
+ * External Libraries 合成子树：快照分组 + 逐层懒加载 + 只读打开。
  *
  * 与工作区文件树解耦（不写 `useFileStore` 的 dirs/expandedDirs，不注册 watcher、
  * 不进工作区文件索引）：工作区行仍由既有 `buildFileTreeView` 组装，本 hook 只产
@@ -11,6 +11,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 
+import { resolveJdtUriForSource } from '@/features/lsp/api/jdtUriResolver';
 import {
   lspDownloadArchiveSources,
   lspListExternalRootFiles,
@@ -26,9 +27,11 @@ import {
 } from '@/shared/utils/fileTree';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import { isExternalLocateTarget, type FileTreeLocateTarget } from '../types';
 import {
   deriveLanguagesFromDirs,
   EXTERNAL_LIBRARIES_ROOT_ID,
+  planExternalLocate,
   type ExternalNodeMeta,
 } from '../utils/externalLibraryTree';
 
@@ -43,12 +46,14 @@ export interface UseExternalLibrariesTreeParams {
 }
 
 export interface ExternalLibrariesTree {
-  /** 外部行（顶层 External Libraries + 已展开的库根/目录/文件/归档模块）。 */
+  /** 外部行（顶层 External Libraries + 已展开的库根/目录/文件/归档内节点）。 */
   rows: FlatFileTreeRow[];
   /** 路径是否属于外部子树（拦截点击/菜单分流用；身份稳定）。 */
   hasExternal: (path: string) => boolean;
   /** 读取外部节点元数据（身份稳定；无则 undefined）。 */
   getMeta: (path: string) => ExternalNodeMeta | undefined;
+  /** 外部树当前选中的节点 id（定位/点击后）。 */
+  selectedPath: string | null;
   select: (path: string) => void;
   clearSelection: () => void;
   /** 展开/折叠外部节点（禁用节点 no-op；未缓存子项时按目录懒加载）。 */
@@ -63,6 +68,11 @@ export interface ExternalLibrariesTree {
   rescanAll: () => Promise<void>;
   /** 只读打开外部文件（带 origin）。 */
   openFile: (path: string) => Promise<void>;
+  /**
+   * 定位外部目标（fs / 归档）：逐级确保展开祖先链并选中叶子。
+   * 返回是否命中（未命中不修改任何状态）。
+   */
+  locate: (target: FileTreeLocateTarget) => Promise<boolean>;
   /**
    * 下载该节点的源码包（IDEA 的 Download Sources）：成功后重新列举父节点，
    * 让源码条目立即可见。失败走通知（不静默）。
@@ -106,6 +116,7 @@ export function useExternalLibrariesTree({
     select,
     clearSelection,
     toggle,
+    ensureExpanded,
     retry,
     reload,
   } = useExternalTreeExpansion({
@@ -143,16 +154,43 @@ export function useExternalLibrariesTree({
           entry.archive.archivePath,
           entry.archive.entryPath,
         );
+        // JDK 归档叶子：解析 jdtls 的原始 `jdt://` 文档 URI，使该只读页仍可继续
+        // 定义跳转 / 引用 / 当前文件符号。非 JDK（Maven 源码缓存）自然返回 null，
+        // 保持只读查看页 —— 不得从缓存路径猜造 URI。
+        const virtualUri = await resolveJdtUriForSource({
+          projectPath,
+          languageId: entry.languageId,
+          sourcePath: result.path,
+        });
         await openExternalReadOnlyFile({
           projectId,
           filePath: result.path,
           origin: entry.origin,
+          virtualUri: virtualUri ?? undefined,
+          // 归档定位地址：Locate Current File 按此展开归档与父目录。
+          externalArchive: entry.archive,
         });
         return;
       }
       await openExternalReadOnlyFile({ projectId, filePath: path, origin: entry.origin });
     },
     [meta, projectId, projectPath],
+  );
+
+  const locate = useCallback(
+    async (target: FileTreeLocateTarget): Promise<boolean> => {
+      if (!isExternalLocateTarget(target)) return false;
+      const plan = planExternalLocate(target, model);
+      if (!plan) return false;
+      for (const id of plan.expand) {
+        await ensureExpanded(id);
+      }
+      // 叶子必须真的加载进 meta：未命中 / 祖先列举失败时不得假成功或修改选中。
+      if (!getMeta(plan.leafId)) return false;
+      select(plan.leafId);
+      return true;
+    },
+    [model, ensureExpanded, getMeta, select],
   );
 
   const downloadSources = useCallback(
@@ -185,7 +223,7 @@ export function useExternalLibrariesTree({
     [meta, projectPath, downloadingPath, reload, expanded, toggle],
   );
 
-  // 顶层合成节点 `extlib:root` 不在 meta 侧车表（meta 只收录库根/目录/文件/归档模块），
+  // 顶层合成节点 `extlib:root` 不在 meta 侧车表（meta 只收录库根/目录/文件/归档内节点），
   // 必须显式纳入外部判定；否则点击会被误分流到工作区树的 toggleDir（无反应）。
   const hasExternal = useCallback(
     (path: string) => path === EXTERNAL_LIBRARIES_ROOT_ID || meta.has(path),
@@ -222,6 +260,7 @@ export function useExternalLibrariesTree({
     rows,
     hasExternal,
     getMeta,
+    selectedPath,
     select,
     clearSelection,
     toggle,
@@ -230,6 +269,7 @@ export function useExternalLibrariesTree({
     rescan,
     rescanAll,
     openFile,
+    locate,
     downloadSources,
     downloadingPath,
   };

@@ -1,7 +1,7 @@
 // ─── Tab Types ──────────────────────────────────────────────────────────────
 import type { ProjectId, WorkspaceSession } from '@/shared/utils/workspaceRef';
 
-import type { FileContent, FileOrigin } from './file';
+import type { ExternalArchiveLocator, FileContent, FileOrigin } from './file';
 import type { DiffSource, ViewMode, CommitFileChange } from './git';
 import type { ConversationMeta } from './session';
 
@@ -143,6 +143,12 @@ export interface FileTabData {
    * completion）必须携带此原始 uri，jdtls 才能定位其模型中的 IClassFile。
    */
   virtualUri?: string;
+  /**
+   * 归档源码定位地址（External Libraries 树定位用）：`archivePath` 是树上可见的归档
+   * 节点（JDK `src.zip` / Maven binary jar），`entryPath` 是相对归档根的条目路径。
+   * 与 `origin` 分工：`origin` 只做展示/分类，本字段只做树定位。
+   */
+  externalArchive?: ExternalArchiveLocator;
 }
 
 export interface DiffTabData {

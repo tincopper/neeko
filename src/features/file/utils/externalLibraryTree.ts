@@ -1,12 +1,12 @@
 /**
- * External Libraries 合成树模型（子任务 4，纯函数）。
+ * External Libraries 合成树模型（纯函数）。
  *
  * 从注册表快照构建「External Libraries」顶层节点与其下的库根/依赖条目分组；
  * 展开时的子项由 `buildExternalChildren` 把门控列目录结果转为视图节点。
  * 节点 id 规则：
  * - 顶层合成节点：`extlib:root`；
  * - 库根 / 目录 / 文件：目标环境内绝对路径（与工作区相对路径不相交）；
- * - 归档模块：`extlib:archive:<rootPath>:<module>` 合成 id（不是真实目录）。
+ * - 归档内节点：`extlib:archive:<archivePath>:<entryPath>` 合成 id（不是真实目录）。
  * 文件身份不靠该前缀（打开时仍传绝对 fs 路径），前缀只用于区分合成节点。
  */
 import { getLspLanguageId } from '@/features/lsp/api/languageMap';
@@ -16,20 +16,27 @@ import type {
   LspExternalRootSnapshotDto,
 } from '@/features/lsp/api/lspApiTypes';
 import type { FileNode, FileOrigin, FileTreeExternalBadge, FileTreeViewNode } from '@/shared/types';
-import { relativeToRootOrNull } from '@/shared/utils/fileRef';
+import { relativeToRootOrNull, sameFileAt } from '@/shared/utils/fileRef';
 import { getFileName } from '@/shared/utils/fileTree';
+
+import type { ExternalLocateTarget } from '../types';
 
 /** External Libraries 顶层合成节点 id。 */
 export const EXTERNAL_LIBRARIES_ROOT_ID = 'extlib:root';
 
-export type ExternalNodeKind = 'library' | 'dir' | 'file' | 'archiveModule';
+/** 归档内节点的合成 id：`extlib:archive:<archivePath>:<entryPath>`。 */
+function archiveNodeId(archivePath: string, entryPath: string): string {
+  return `extlib:archive:${archivePath}:${entryPath}`;
+}
+
+export type ExternalNodeKind = 'library' | 'dir' | 'file';
 
 /** 外部节点元数据（侧车表：节点 id → 列举门控/打开参数）。 */
 export interface ExternalNodeMeta {
   languageId: string;
   /** 列举门控用的根路径（库根或依赖条目路径）。 */
   rootPath: string;
-  /** 节点 id（库根/目录/文件为绝对路径；归档模块为合成 id）。 */
+  /** 节点 id（库根/目录/文件为绝对路径；归档内节点为合成 id）。 */
   id: string;
   /** 打开文件时写入 tab 的 origin（最长前缀语义：条目内文件用条目 origin）。 */
   origin: FileOrigin;
@@ -59,7 +66,7 @@ export interface ExternalNodeMeta {
 export interface ExternalTreeModel {
   /** 顶层合成节点（无任何根时 null → 不渲染节点）。 */
   topNode: FileTreeViewNode | null;
-  /** 节点 id → 元数据（库根 / 目录 / 文件 / 归档模块）。 */
+  /** 节点 id → 元数据（库根 / 目录 / 文件 / 归档内节点）。 */
   meta: Map<string, ExternalNodeMeta>;
   /** 顶层节点 children：各语言库根（不可用根也在内，禁用态带 hint）。 */
   libraryNodes: FileTreeViewNode[];
@@ -206,9 +213,139 @@ export function buildExternalTreeModel(
 }
 
 /**
+ * 外部树定位计划：按顺序确保展开的节点 id + 最终要选中的叶子 id。
+ *
+ * `expand` 只含**祖先**（不含叶子）：叶子是文件时展开无意义，且 `ensureExpanded` 会跳过。
+ */
+export interface ExternalLocatePlan {
+  expand: string[];
+  leafId: string;
+}
+
+/** 库根 / 依赖条目候选（最长前缀匹配的输入；携带 languageId 供同语言优先）。 */
+interface RootCandidate {
+  path: string;
+  languageId: string | null;
+}
+
+/** 收集模型里所有「库根 / 依赖条目」候选（携带 languageId 供同语言优先）。 */
+function rootCandidatesOf(model: ExternalTreeModel): RootCandidate[] {
+  const candidates: RootCandidate[] = [];
+  const add = (path: string) => {
+    candidates.push({ path, languageId: model.meta.get(path)?.languageId ?? null });
+  };
+  for (const node of model.libraryNodes) add(node.path);
+  for (const children of model.presetChildren.values()) {
+    for (const child of children) add(child.path);
+  }
+  return candidates;
+}
+
+/** 路径是否位于根下（含根自身）；同文件判定走 FileRef 边界函数。 */
+function rootContains(root: string, targetPath: string): boolean {
+  return sameFileAt('', root, targetPath) || relativeToRootOrNull(root, targetPath) !== null;
+}
+
+/** 最长前缀命中的根/条目（含根自身）；无命中返回 null。 */
+function longestContainingRoot(
+  roots: readonly RootCandidate[],
+  targetPath: string,
+  languageId: string | null,
+): string | null {
+  const pickLongest = (candidates: readonly RootCandidate[]): string | null => {
+    let best: RootCandidate | null = null;
+    for (const root of candidates) {
+      if (!rootContains(root.path, targetPath)) continue;
+      if (!best || root.path.length > best.path.length) best = root;
+    }
+    return best?.path ?? null;
+  };
+  // 同语言根优先（同名/嵌套根按 tab 语言区分）；同语言无命中再回退全部根。
+  if (languageId) {
+    const preferred = pickLongest(roots.filter((root) => root.languageId === languageId));
+    if (preferred) return preferred;
+  }
+  return pickLongest(roots);
+}
+
+/** 依赖条目所属的父库根（presetChildren 的嵌套关系；非嵌套条目返回空）。 */
+function rootAncestorsOf(model: ExternalTreeModel, root: string): string[] {
+  for (const [parentPath, children] of model.presetChildren) {
+    if (children.some((child) => child.path === root)) return [parentPath];
+  }
+  return [];
+}
+
+/** 定位展开链的公共头部：顶层合成节点 + 父库根 + 命中根。 */
+function rootExpansion(model: ExternalTreeModel, root: string): string[] {
+  return [EXTERNAL_LIBRARIES_ROOT_ID, ...rootAncestorsOf(model, root), root];
+}
+
+/** `root → target` 的节点 id 链（含 target 自身；target 等于 root 时为空）。 */
+function pathChain(root: string, targetPath: string): string[] {
+  const rel = relativeToRootOrNull(root, targetPath);
+  if (!rel) return [];
+  // 节点 id 跟随根的路径分隔符形态（Windows 后端节点 id 为反斜杠）。
+  const sep = root.includes('\\') ? '\\' : '/';
+  const chain: string[] = [];
+  let current = root;
+  for (const segment of rel.split('/').filter(Boolean)) {
+    current = `${current}${sep}${segment}`;
+    chain.push(current);
+  }
+  return chain;
+}
+
+/**
+ * 计算外部树定位计划（纯函数）。
+ *
+ * - `external-fs`：按最长包含根/条目剥出相对路径，逐级前缀即祖先链；
+ * - `external-archive`：先定位**可见**归档节点的祖先链，再按 `entryPath` 段生成归档内
+ *   节点 id。
+ *
+ * 找不到（目标不在任何已注册根下）返回 null。归档容器可以是冷启动后才由列举发现的
+ * 节点（如 Maven jar），命中校验由调用方在逐级展开后完成。
+ */
+export function planExternalLocate(
+  target: ExternalLocateTarget,
+  model: ExternalTreeModel,
+): ExternalLocatePlan | null {
+  const roots = rootCandidatesOf(model);
+
+  if (target.kind === 'external-fs') {
+    const root = longestContainingRoot(roots, target.path, target.languageId);
+    if (!root) return null;
+    const chain = pathChain(root, target.path);
+    return {
+      expand: [...new Set([...rootExpansion(model, root), ...chain.slice(0, -1)])],
+      leafId: chain[chain.length - 1] ?? root,
+    };
+  }
+
+  const { archivePath, entryPath, languageId } = target;
+  const root = longestContainingRoot(roots, archivePath, languageId);
+  if (!root) return null;
+
+  const segments = entryPath.split('/').filter(Boolean);
+  const archiveNodes = segments.map((_, i) =>
+    archiveNodeId(archivePath, segments.slice(0, i + 1).join('/')),
+  );
+  const expand = [
+    ...new Set([
+      ...rootExpansion(model, root),
+      ...pathChain(root, archivePath),
+      ...archiveNodes.slice(0, -1),
+    ]),
+  ];
+  const leafId = archiveNodes[archiveNodes.length - 1] ?? archivePath;
+  return { expand, leafId };
+}
+
+/**
  * 把门控列目录结果转为外部子节点（纯函数）。
  *
- * 目录在前、文件在后、归档模块最后；文件带只读标记；归档模块为不可展开合成行。
+ * 目录在前、文件在后；文件带只读标记，归档容器（`.jar`）为可展开文件行，
+ * 缺源码归档为下载入口行。
  */
 export function buildExternalChildren(
   parent: ExternalNodeMeta,
@@ -256,11 +393,12 @@ export function buildExternalChildren(
   // 归档根（JDK src.zip / -sources.jar）：条目是**相对归档根的路径串**，不是文件系统
   // 路径；节点 id 用合成前缀（`extlib:archive:<archivePath>:<entry>`），元数据携带
   // 「归档路径 + 条目前缀」供下一层列举与叶子读取（IDEA 式包目录逐层展开）。
-  // 条目来自哪个归档：有 sibling `-sources.jar` 时是它（二进制 jar 里没有 `.java`）。
-  // 子节点必须继承**同一个**归档上下文，否则读取会回到二进制 jar 而读不到源码。
-  const archivePath = listing.archiveSourcePath ?? parent.archive?.archivePath ?? parent.rootPath;
+  // 归档上下文锚定**树上可见的归档节点**：`listing.archiveSourcePath` 是后端
+  // `effective_archive` 选出的物理读取归档（如 Maven 隐藏的 `-sources.jar`），
+  // 不可见、不得写进节点 id 或 tab locator；读取仍由后端按 effective_archive 选源。
+  const archivePath = parent.archive?.archivePath ?? parent.rootPath;
   const pushArchiveNode = (entryPath: string, isDir: boolean) => {
-    const id = `extlib:archive:${archivePath}:${entryPath}`;
+    const id = archiveNodeId(archivePath, entryPath);
     pushNode(
       id,
       getFileName(entryPath),

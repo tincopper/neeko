@@ -1,5 +1,6 @@
 import { fireEvent, render as renderRTL, screen, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -33,6 +34,7 @@ vi.mock('@/features/file/hooks/useFileDrop', () => ({
 import { FilesPanelWrapper } from '@/app/dock/wrappers/FilesPanelWrapper';
 import { FileActionsProvider } from '@/features/editor/FileActionsContext';
 import { useFileStore } from '@/features/file/store';
+import { useExternalRootsStore } from '@/features/lsp/store/externalRootsStore';
 import { panelView } from '@/shared/dock';
 import { useDockStore } from '@/shared/store/dockStore';
 import { useEditorStore } from '@/shared/store/editorStore';
@@ -67,25 +69,49 @@ const DEEP: DirTreeResult = {
   truncated: false,
 };
 
-const DEEP_FILE_ABS = `${ROOT_PATH}/src/deep/a.ts`;
-
 /** 一个真实的 file tab（scope 必须是 workspace，文件 tab 恒为 canonical 绝对路径） */
-function makeFileTab(): Tab {
+function makeFileTab(relPath = 'src/deep/a.ts'): Tab {
   const workspace = WorkspaceSession.of('p1', null);
+  const absPath = `${ROOT_PATH}/${relPath}`;
+  const name = relPath.split('/').pop() ?? relPath;
   return {
-    id: `${TAB_KEY}:${DEEP_FILE_ABS}`,
+    id: `${TAB_KEY}:${absPath}`,
     scope: { kind: 'workspace', session: workspace },
-    title: 'a.ts',
+    title: name,
     data: {
       kind: 'file',
-      filePath: DEEP_FILE_ABS,
-      fileName: 'a.ts',
+      filePath: absPath,
+      fileName: name,
       content: {
         content: 'export const a = 1;',
         language: 'typescript',
         is_binary: false,
       } as never,
       isDirty: false,
+    },
+  } as Tab;
+}
+
+/** 工作区外只读文件 tab（External Libraries 打开的文件） */
+function makeExternalFileTab(filePath: string): Tab {
+  const workspace = WorkspaceSession.of('p1', null);
+  const name = filePath.split('/').pop() ?? filePath;
+  return {
+    id: `${TAB_KEY}:${filePath}`,
+    scope: { kind: 'workspace', session: workspace },
+    title: name,
+    data: {
+      kind: 'file',
+      filePath,
+      fileName: name,
+      content: {
+        content: 'package fmt\n',
+        language: 'go',
+        is_binary: false,
+      } as never,
+      isDirty: false,
+      readOnly: true,
+      origin: { kind: 'sdkStdlib', label: 'GOROOT', rootPath: '/usr/local/go/src' },
     },
   } as Tab;
 }
@@ -115,7 +141,7 @@ class ResizeObserverStub {
 }
 
 /** 生产接线：Wrapper 依赖 FileActionsContext（dock 面板在 App 中就这么挂载） */
-function renderWrapper() {
+function renderWrapper(extra?: ReactNode) {
   const value = {
     onFileSelect: vi.fn().mockResolvedValue(true),
     onFileCloseTab: vi.fn(),
@@ -123,12 +149,12 @@ function renderWrapper() {
     onFileSave: vi.fn().mockResolvedValue(true),
     onFileSaveTab: vi.fn().mockResolvedValue(true),
   };
-  const view = renderRTL(
-    createElement(FileActionsProvider, { value }, createElement(FilesPanelWrapper)),
-    {
-      wrapper: createAppProviderWrapper(),
-    },
-  );
+  const child = extra
+    ? createElement('div', null, createElement(FilesPanelWrapper), extra)
+    : createElement(FilesPanelWrapper);
+  const view = renderRTL(createElement(FileActionsProvider, { value }, child), {
+    wrapper: createAppProviderWrapper(),
+  });
   return { ...view, onFileSelect: value.onFileSelect };
 }
 
@@ -150,6 +176,7 @@ beforeEach(() => {
   });
 
   useFileStore.getState().reset();
+  useExternalRootsStore.getState().reset();
   useEditorStore.setState({ tabs: {}, editorLayout: {} });
   useProjectStore.setState({ activeProject: PROJECT, activeProjectId: 'p1' as never, entries: {} });
   useWorkspaceStore.setState({ byProject: {} });
@@ -238,6 +265,51 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
       expect(row).not.toHaveAttribute('data-active');
     });
   });
+
+  it('点击面板外的 tab 按钮切换工作区 tab 时，也自动定位到新文件', async () => {
+    const tabA = makeFileTab('src/deep/a.ts');
+    const tabB = makeFileTab('src/deep/b.ts');
+    invokeSpy.mockImplementation((cmd: string, args?: { subPath?: string | null }) => {
+      if (cmd === 'read_dir_tree') {
+        const sub = args?.subPath ?? null;
+        if (sub === null) return Promise.resolve(ROOT);
+        if (sub === 'src') return Promise.resolve(SRC);
+        if (sub === 'src/deep') {
+          return Promise.resolve({
+            nodes: [fileNode('a.ts', 'src/deep/a.ts'), fileNode('b.ts', 'src/deep/b.ts')],
+            truncated: false,
+          });
+        }
+        return Promise.resolve({ nodes: [], truncated: false } as DirTreeResult);
+      }
+      return Promise.resolve(null);
+    });
+
+    // 面板外的按钮模拟编辑器 tab：点击时激活 tabA（同时点击冒泡到 document）
+    renderWrapper(
+      createElement(
+        'button',
+        {
+          type: 'button',
+          'data-testid': 'activate-tab-a',
+          onClick: () => useEditorStore.getState().activateTab(TAB_KEY, tabA.id),
+        },
+        'A',
+      ),
+    );
+    expect(await screen.findByText('src')).toBeInTheDocument();
+
+    useEditorStore.getState().addTab(tabA);
+    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-selected', 'true'));
+
+    useEditorStore.getState().addTab(tabB);
+    await waitFor(() => expect(findRow('b.ts')).toHaveAttribute('data-selected', 'true'));
+
+    fireEvent.click(screen.getByTestId('activate-tab-a'));
+
+    // data-selected 才是定位选中态（aria-selected 含 is_active，恒真，不作判据）。
+    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-selected', 'true'));
+  });
 });
 
 describe('FilesPanel 生产接线：新建后自动在编辑器打开', () => {
@@ -294,5 +366,89 @@ describe('FilesPanel 生产接线：目录交互仍正常（确保接线改造�
       const list = within(screen.getByTestId('scroll-list'));
       expect(list.getByText('deep')).toBeInTheDocument();
     });
+  });
+});
+
+describe('FilesPanel 生产接线：外部库当前文件定位', () => {
+  it('打开 Go 外部 tab：自动展开 External Libraries 并选中叶子，工作区 loader 不接收外部绝对路径', async () => {
+    const GO_ROOT = '/usr/local/go/src';
+    const GO_FILE = `${GO_ROOT}/fmt/print.go`;
+    const goWorkspaceRoot: DirTreeResult = {
+      nodes: [dirNode('src', 'src', [dirNode('deep', 'src/deep')]), fileNode('main.go', 'main.go')],
+      truncated: false,
+    };
+    const emptyListing = {
+      files: [] as string[],
+      dirs: [] as string[],
+      archiveDirs: [] as string[],
+      archiveFiles: [] as string[],
+      archiveContainers: [] as string[],
+      archiveHasSources: true,
+      truncated: false,
+    };
+
+    invokeSpy.mockImplementation((cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === 'read_dir_tree') {
+        const sub = (args?.subPath as string | null | undefined) ?? null;
+        if (sub === null) return Promise.resolve(goWorkspaceRoot);
+        if (sub === 'src') return Promise.resolve(SRC);
+        if (sub === 'src/deep') return Promise.resolve(DEEP);
+        return Promise.resolve({ nodes: [], truncated: false } as DirTreeResult);
+      }
+      if (cmd === 'lsp_external_roots') {
+        return Promise.resolve({
+          projectPath: ROOT_PATH,
+          languageId: 'go',
+          roots: [
+            {
+              kind: 'sdkStdlib',
+              label: 'GOROOT',
+              path: GO_ROOT,
+              languageId: 'go',
+              available: true,
+            },
+          ],
+          entries: [],
+        });
+      }
+      if (cmd === 'lsp_list_external_root_files') {
+        const rootPath = args?.rootPath as string;
+        const subpath = args?.subpath as string | undefined;
+        if (rootPath !== GO_ROOT) return Promise.resolve(emptyListing);
+        if (subpath === 'fmt') {
+          return Promise.resolve({ ...emptyListing, files: [GO_FILE] });
+        }
+        return Promise.resolve({
+          ...emptyListing,
+          dirs: [`${GO_ROOT}/fmt`],
+          files: [`${GO_ROOT}/main.go`],
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    renderWrapper();
+    expect(await screen.findByText('src')).toBeInTheDocument();
+    // 外部根快照到达后渲染 External Libraries 顶层节点
+    expect(await screen.findByText('External Libraries')).toBeInTheDocument();
+
+    useEditorStore.getState().addTab(makeExternalFileTab(GO_FILE));
+
+    // 自动定位：展开 External Libraries → GOROOT → fmt → print.go 并选中
+    await waitFor(() => expect(findRow('print.go')).toHaveAttribute('data-selected', 'true'), {
+      timeout: 3000,
+    });
+    expect(invokeSpy).toHaveBeenCalledWith(
+      'lsp_list_external_root_files',
+      expect.objectContaining({ rootPath: GO_ROOT, subpath: 'fmt' }),
+    );
+
+    // 工作区 loader 从未接收外部绝对路径
+    const dirCalls = invokeSpy.mock.calls.filter(([cmd]) => cmd === 'read_dir_tree');
+    for (const [, rawArgs] of dirCalls) {
+      const sub = (rawArgs as { subPath?: string | null } | undefined)?.subPath;
+      expect(sub ?? '').not.toContain('/usr/local/go');
+      if (sub) expect(sub.startsWith('/')).toBe(false);
+    }
   });
 });

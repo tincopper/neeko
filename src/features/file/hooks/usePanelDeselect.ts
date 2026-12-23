@@ -40,15 +40,21 @@ export function usePanelDeselect({ handleSelectNode, clearSelection }: UsePanelD
     [onSelectRoot],
   );
 
-  // 全局取消选中：点击面板外任意处清除节点选中
+  // 全局取消选中：点击面板外任意处清除节点选中。
+  //
+  // **捕获阶段**（`true`）：点编辑器 tab 切换文件时，这次点击也在面板外。若在冒泡阶段
+  // 清选中，React 18 对离散事件会在事件冒泡到 document 前同步 flush passive effect
+  // （自动定位的 `locateFile` 刚选中新文件），随后 document 监听把它清空 → 工作区
+  // 文件切 tab 后不会定位。捕获阶段先清旧选中，随后 tab 激活驱动的自动定位才落得下
+  // （与外部树一致：外部选中态不受面板外点击影响）。
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         onClear();
       }
     };
-    document.addEventListener('click', handler);
-    return () => document.removeEventListener('click', handler);
+    document.addEventListener('click', handler, true);
+    return () => document.removeEventListener('click', handler, true);
   }, [onClear]);
 
   return { panelRef, handlePanelBackgroundClick };

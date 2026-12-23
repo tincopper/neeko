@@ -6,6 +6,8 @@
  * 所有权命令」语义无关 —— 归入通用类型文件，避免 ownership 文件职责被打糊。
  */
 
+import type { LspRange } from '../types';
+
 /**
  * 实现 → 接口/trait 的反向定位策略（后端 `ImplementationReverse` 逐字镜像）。
  *
@@ -84,8 +86,8 @@ export interface LspExternalRootListingDto {
   /**
    * 条目实际来源的归档路径（有 sibling `-sources.jar` 时是它，否则同请求路径）。
    *
-   * 树里只显示二进制 jar（IDEA 的交互），展开内容来自这里 —— 子节点必须继承它，
-   * 否则读取会回到二进制 jar（那里面没有 `.java`）。
+   * 仅作元数据（后端 `effective_archive` 的回报）；**不得**用于生成树节点 id 或 tab
+   * 的 archive locator —— locator 必须锚定树上可见的二进制 jar / src.zip。
    */
   archiveSourcePath?: string | null;
   /**
@@ -118,4 +120,24 @@ export interface LspArchiveEntryContentDto {
   content: string;
   size: number;
   isBinary: boolean;
+}
+
+/** 一个可定位的 workspace 符号（后端已归一，只含有 uri + range 的项）。 */
+export interface LspWorkspaceSymbolDto {
+  name: string;
+  /** LSP `SymbolKind`（缺失按 0 处理）。 */
+  kind: number;
+  /** 容器名（类 / 模块 / 命名空间），用于区分同名符号。 */
+  containerName?: string;
+  /** 目标文档 URI（`file://` 或 `jdt://`，原样保留）。 */
+  uri: string;
+  /** 符号范围（0-based）。 */
+  range: LspRange;
+}
+
+/** `lsp_workspace_symbols` 载荷。 */
+export interface LspWorkspaceSymbolResultDto {
+  symbols: LspWorkspaceSymbolDto[];
+  /** 有结果因不同 URI / 符号数上限被丢弃 ⇒ 应提示收窄 query。 */
+  truncated: boolean;
 }

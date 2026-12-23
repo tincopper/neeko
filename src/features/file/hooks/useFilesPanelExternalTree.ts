@@ -1,5 +1,5 @@
 /**
- * FilesPanel 的外部库接线（薄封装，子任务 4）：组合工作区行与外部行，并把点击/
+ * FilesPanel 的外部库接线（薄封装）：组合工作区行与外部行，并把点击/
  * 重试/菜单回调按「是否外部路径」分流。回调经 ref 读取最新实现 → 身份稳定，
  * 不击穿 FileTreeRow 的 memo 比较器。
  */
@@ -40,11 +40,16 @@ export function useFilesPanelExternalTree(params: {
   const projectRootPath =
     useProjectStore((s) => s.projects.find((p) => p.id === projectId)?.path ?? null) ?? projectPath;
   const external = useExternalLibrariesTree({ projectId, projectPath: projectRootPath, dirs });
+  // 四个 ref 在同一个 effect 同步（前端架构约定 3），使下方回调保持身份稳定。
   const externalRef = useRef(external);
   const handlersRef = useRef(handlers);
+  const revealRef = useRef(onRevealInExplorer);
+  const projectTypeRef = useRef(projectType);
   useEffect(() => {
     externalRef.current = external;
     handlersRef.current = handlers;
+    revealRef.current = onRevealInExplorer;
+    projectTypeRef.current = projectType;
   });
 
   const onSelectFile = useCallback((filePath: string) => {
@@ -88,12 +93,6 @@ export function useFilesPanelExternalTree(params: {
     position: { x: number; y: number };
     items: ContextMenuItem[];
   } | null>(null);
-  const revealRef = useRef(onRevealInExplorer);
-  const projectTypeRef = useRef(projectType);
-  useEffect(() => {
-    revealRef.current = onRevealInExplorer;
-    projectTypeRef.current = projectType;
-  });
 
   const onContextMenu = useCallback(
     (position: { x: number; y: number }, node: FileNode) => {
@@ -135,5 +134,7 @@ export function useFilesPanelExternalTree(params: {
     onContextMenu,
     externalMenu,
     closeExternalMenu,
+    locate: external.locate,
+    selectedPath: external.selectedPath,
   };
 }

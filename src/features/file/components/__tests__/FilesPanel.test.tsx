@@ -507,14 +507,24 @@ describe('FilesPanel 文件管理', () => {
 
   it('切换 file tab（locateTargetPath 变化）时自动定位：展开父目录并选中目标文件', () => {
     const { rerender } = render(
-      <FilesPanel {...baseProps} locateTargetPath="src/a.ts" canLocateFile />,
+      <FilesPanel
+        {...baseProps}
+        locateTarget={{ kind: 'workspace', path: 'src/a.ts' }}
+        canLocateFile
+      />,
     );
 
     // 无需点击定位按钮：locateTargetPath 变化即自动执行定位（复用选中逻辑）
     expect(screen.getByRole('treeitem', { selected: true })).toHaveTextContent('a.ts');
 
     // 切换到另一个文件 tab → 自动定位到新目标
-    rerender(<FilesPanel {...baseProps} locateTargetPath="b.ts" canLocateFile />);
+    rerender(
+      <FilesPanel
+        {...baseProps}
+        locateTarget={{ kind: 'workspace', path: 'b.ts' }}
+        canLocateFile
+      />,
+    );
     expect(screen.getByRole('treeitem', { selected: true })).toHaveTextContent('b.ts');
   });
 
@@ -522,7 +532,7 @@ describe('FilesPanel 文件管理', () => {
     const { rerender } = render(
       <FilesPanel
         {...baseProps}
-        locateTargetPath="src/a.ts"
+        locateTarget={{ kind: 'workspace', path: 'src/a.ts' }}
         canLocateFile
         autoLocateFileOnTabSwitch={false}
       />,
@@ -535,7 +545,7 @@ describe('FilesPanel 文件管理', () => {
     rerender(
       <FilesPanel
         {...baseProps}
-        locateTargetPath="src/a.ts"
+        locateTarget={{ kind: 'workspace', path: 'src/a.ts' }}
         canLocateFile
         autoLocateFileOnTabSwitch={false}
       />,
@@ -573,7 +583,7 @@ describe('FilesPanel 文件管理', () => {
         <FilesPanel
           {...baseProps}
           makeDirLoader={makeDirLoader}
-          locateTargetPath="src/deep/foo.ts"
+          locateTarget={{ kind: 'workspace', path: 'src/deep/foo.ts' }}
           canLocateFile
           autoLocateFileOnTabSwitch={false}
         />,
@@ -918,7 +928,7 @@ describe('locate scroll via explicit locateSignal channel', () => {
     render(
       <FilesPanel
         {...baseProps}
-        locateTargetPath="src/a.ts"
+        locateTarget={{ kind: 'workspace', path: 'src/a.ts' }}
         canLocateFile
         autoLocateFileOnTabSwitch={false}
       />,
@@ -968,7 +978,7 @@ describe('locate scroll via explicit locateSignal channel', () => {
       <FilesPanel
         {...baseProps}
         makeDirLoader={makeDirLoader}
-        locateTargetPath="src/deep/foo.ts"
+        locateTarget={{ kind: 'workspace', path: 'src/deep/foo.ts' }}
         canLocateFile
         autoLocateFileOnTabSwitch={false}
       />,
@@ -1010,7 +1020,7 @@ describe('locate scroll via explicit locateSignal channel', () => {
     render(
       <FilesPanel
         {...baseProps}
-        locateTargetPath="src/a.ts"
+        locateTarget={{ kind: 'workspace', path: 'src/a.ts' }}
         canLocateFile
         autoLocateFileOnTabSwitch={false}
       />,

@@ -5,7 +5,9 @@ import {
   claimDocumentOwnership,
   releaseDocumentOwnership,
 } from '@/features/lsp/api/documentOwnership';
-import { getLspLanguageId, resolveLspLanguageId, toFileUri } from '@/features/lsp/api/languageMap';
+import { getLspLanguageId, resolveLspLanguageId } from '@/features/lsp/api/languageMap';
+
+import { resolveLspDocumentUri } from '../utils/lspDocumentUri';
 
 interface UseLspClientParams {
   projectPath: string | null;
@@ -34,9 +36,11 @@ export function useLspClient({
   virtualUri,
   onOpenJdtLink,
 }: UseLspClientParams) {
-  // Build file URI (used by keybindings, Cmd+Click handler, and LSP client)
+  // Build file URI (used by keybindings, Cmd+Click handler, and LSP client).
+  // 三态解析单点：虚拟 URI 优先 / `jdt:/` 展示身份无原始 URI 时返回 null /
+  // 普通路径转 `file://`。null → 不 acquire client、不 claim、不建 link probe。
   const fileUri = useMemo(
-    () => (virtualUri ? virtualUri : projectPath ? toFileUri(projectPath, filePath) : ''),
+    () => resolveLspDocumentUri({ projectPath, filePath, virtualUri }) ?? '',
     [projectPath, filePath, virtualUri],
   );
 
@@ -89,10 +93,11 @@ export function useLspClient({
   }, [projectPath, lspLanguageId, fileUri, onOpenJdtLink]);
 
   // LSP link highlight (Cmd/Ctrl+hover underline) — visual cue only, does not affect navigation
+  // 与主 client 共用同一份有效文档 URI：rawless `jdt:/` 展示页不建 probe。
   const linkHighlightExt = useLspLinkHighlightExtension(
     projectPath,
-    projectPath ? lspLanguageId : null,
-    projectPath ? toFileUri(projectPath, filePath) : '',
+    fileUri ? lspLanguageId : null,
+    fileUri,
   );
 
   // `lspLanguageId`（值）与 `lspLanguageIdRef`（ref）都返回：ref 给「晚绑定的回调」

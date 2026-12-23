@@ -2,16 +2,16 @@ import type { EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useMemo } from 'react';
 
 import { useLspDefinition } from '@/features/lsp';
-import { toFileUri } from '@/features/lsp/api/languageMap';
 import { useExternalRootsStore } from '@/features/lsp/store/externalRootsStore';
 import type { LspLocation } from '@/features/lsp/types';
 import { useSymbolNavStore } from '@/features/symbol-nav/store/symbolNavStore';
 import { useCodeMirrorBinding } from '@/shared/hooks/useResolvedShortcuts';
 import type { FileTab } from '@/shared/types';
 import { preloadLanguageExtension } from '@/shared/utils/codemirror';
-import { isJdtDisplayPath, jdtDisplayPath, tabLspDocumentUri } from '@/shared/utils/jdt';
+import { jdtDisplayPath, tabLspDocumentUri } from '@/shared/utils/jdt';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import { resolveLspDocumentUri as resolveEditorLspDocumentUri } from '../utils/lspDocumentUri';
 import { navigateToLspLocation } from '../utils/navigateToLspLocation';
 
 import { buildLspKeymap } from './lspKeymapAssembly';
@@ -28,21 +28,17 @@ interface UseLspNavigationParams {
 
 /**
  * 编辑器 tab 的 LSP 文档 uri；无法确定返回 null（调用方跳过该 LSP 功能）。
- *
- * 三态来源：tab 自带的原始 `jdt://…?<query>` → 派生的 jdt 文档 uri → 常规文件 uri。
- * **守卫**：`jdt:/…` 展示身份（如调试停点打开的 JDK 源码 —— 只有解压缓存内容、
- * 没有原始 uri）不存在对应 jdtls 文档，必须返回 null，不得退回 `file://jdt:/…`
- * 这种 jdtls 认不出的伪造 uri。
+ * 三态判据单点在 `utils/lspDocumentUri.ts`；`jdt:/` 展示身份无原始 URI 时不得伪造 `file://`。
  */
 export function resolveLspDocumentUri(
   tab: { filePath: string; virtualUri?: string; content?: { path: string } },
   projectPath: string,
 ): string | null {
-  if (tab.virtualUri) return tab.virtualUri;
-  const derived = tabLspDocumentUri(tab);
-  if (derived) return derived;
-  if (isJdtDisplayPath(tab.filePath)) return null;
-  return projectPath ? toFileUri(projectPath, tab.filePath) : null;
+  return resolveEditorLspDocumentUri({
+    projectPath,
+    filePath: tab.filePath,
+    virtualUri: tab.virtualUri ?? tabLspDocumentUri(tab),
+  });
 }
 
 export function useLspNavigation({
@@ -108,56 +104,56 @@ export function useLspNavigation({
   const findRefsCmKey = useCodeMirrorBinding('findReferences');
   const findRefsAltCmKey = useCodeMirrorBinding('findReferencesAlt');
   const fileStructureCmKey = useCodeMirrorBinding('fileStructure');
+  const gotoSymbolCmKey = useCodeMirrorBinding('gotoSymbol');
   /* eslint-disable react-hooks/refs */
   const lspKeymap = useMemo(() => {
     if (!projectPath) return [];
-    const runGotoDef = (view: EditorView): boolean => {
-      const lid = lspLanguageIdRef.current;
-      if (!lid) return false;
 
+    // 定义 / 引用共用：当前语言、文档 URI 与光标位置（0-based 行号 + 列）。
+    const requestContext = (view: EditorView) => {
+      const lid = lspLanguageIdRef.current;
+      const uri = lspDocumentUri;
+      if (!lid || !uri) return null;
       const pos = view.state.selection.main.head;
       const lineObj = view.state.doc.lineAt(pos);
-      const line = lineObj.number - 1;
-      const character = pos - lineObj.from;
-      const uri = lspDocumentUri;
-      if (!uri) return false;
+      return { lid, uri, pos, line: lineObj.number - 1, character: pos - lineObj.from };
+    };
+
+    const runGotoDef = (view: EditorView): boolean => {
+      const ctx = requestContext(view);
+      if (!ctx) return false;
 
       // eslint-disable-next-line react-hooks/purity -- performance.now() in callback, not during render
-      definition.goToDefinitionWithContent(lid, uri, line, character).then((result) => {
-        if (!result) return;
-        preloadLanguageExtension(jdtDisplayPath(result.location.uri));
-        navigateToLocation(
-          result.location,
-          projectPath,
-          tabKey,
-          tab.workspace.projectId,
-          tab.filePath,
-          result.fileContent,
-        );
-      });
+      definition
+        .goToDefinitionWithContent(ctx.lid, ctx.uri, ctx.line, ctx.character)
+        .then((result) => {
+          if (!result) return;
+          preloadLanguageExtension(jdtDisplayPath(result.location.uri));
+          navigateToLocation(
+            result.location,
+            projectPath,
+            tabKey,
+            tab.workspace.projectId,
+            tab.filePath,
+            result.fileContent,
+          );
+        });
 
       return true;
     };
 
     const runFindRefs = (view: EditorView): boolean => {
-      const lid = lspLanguageIdRef.current;
-      if (!lid) return false;
-
-      const pos = view.state.selection.main.head;
-      const lineObj = view.state.doc.lineAt(pos);
-      const line = lineObj.number - 1;
-      const character = pos - lineObj.from;
-      const uri = lspDocumentUri;
-      if (!uri) return false;
+      const ctx = requestContext(view);
+      if (!ctx) return false;
 
       // Best-effort symbol name for the palette title
-      const word = view.state.wordAt(pos);
+      const word = view.state.wordAt(ctx.pos);
       const symbolHint = word ? view.state.sliceDoc(word.from, word.to) : undefined;
 
-      definition.findReferences(lid, uri, line, character).then((results) => {
+      definition.findReferences(ctx.lid, ctx.uri, ctx.line, ctx.character).then((results) => {
         useSymbolNavStore.getState().openFindUsages({
           projectId: tab.workspace.projectId,
-          languageId: lid,
+          languageId: ctx.lid,
           locations: results,
           symbolHint,
           // 跳转端口：外部 / jdt 目标由 editor 域的 navigateToLocation 统一打开
@@ -190,6 +186,21 @@ export function useLspNavigation({
       return true;
     };
 
+    // Go to Symbol：跨文件 / 外部库符号名称搜索（workspace/symbol）。
+    // 不依赖当前光标位置，只需当前项目 + 语言；目标统一走 editor 导航端口。
+    const runGotoSymbol = (): boolean => {
+      const lid = lspLanguageIdRef.current;
+      if (!lid) return false;
+      useSymbolNavStore.getState().openWorkspaceSymbols({
+        projectId: tab.workspace.projectId,
+        projectPath,
+        languageId: lid,
+        navigate: (location) =>
+          navigateToLocation(location, projectPath, tabKey, tab.workspace.projectId, tab.filePath),
+      });
+      return true;
+    };
+
     return buildLspKeymap({
       gotoDefinitionKeys: [gotoDefCmKey, gotoDefAltCmKey],
       gotoDefinition: runGotoDef,
@@ -197,6 +208,8 @@ export function useLspNavigation({
       findReferences: runFindRefs,
       fileStructureKey: fileStructureCmKey,
       fileStructure: runFileStructure,
+      gotoSymbolKey: gotoSymbolCmKey,
+      gotoSymbol: runGotoSymbol,
       extraBindings: hierarchyBindings,
     });
   }, [
@@ -212,6 +225,7 @@ export function useLspNavigation({
     gotoDefAltCmKey,
     findRefsCmKey,
     findRefsAltCmKey,
+    gotoSymbolCmKey,
     fileStructureCmKey,
     lspLanguageIdRef,
   ]);

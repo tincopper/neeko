@@ -781,6 +781,60 @@ pub async fn lsp_go_to_implementation(
     navigation_response("textDocument/implementation", lsp_result, file_content)
 }
 
+/// Search workspace symbols (`workspace/symbol`) and pre-authorize every locatable target.
+///
+/// 为什么必须是专用命令：通用 `lsp_request` 不记账 preauth（lsp-domain.md 契约 2），
+/// 外部结果（标准库 / 依赖源码 / `jdt://`）点击后会被路径校验拒绝。本命令与
+/// definition / implementation / references 同族：发请求后把**响应实际给出的**目标 URI
+/// 记账，项目外结果才可读。
+///
+/// 返回 `{ symbols, truncated }`：只含可定位（有 uri + range）的符号，且不同 URI 数
+/// 不超过 preauth 每会话容量（64），使 palette 中可见项仍可打开。无 range 的
+/// `WorkspaceSymbol` 不是可跳转目标（未声明 `workspace.symbol.resolveSupport`），跳过。
+#[tauri::command]
+pub async fn lsp_workspace_symbols(
+    project_path: String,
+    language_id: String,
+    query: String,
+    state: State<'_, AppStateWrapper>,
+) -> Result<Value, AppError> {
+    let trimmed = crate::lsp::workspace_symbol::normalize_query(&query)
+        .map_err(|reason| AppError::InvalidInput(reason.to_string()))?;
+
+    // 只有 { query }，没有 textDocument/uri：不代开任何文档（workspace/symbol 是工作区级）。
+    ensure_session_async(&state, &project_path, &language_id, None).await?;
+
+    let lsp_result = state
+        .lsp_manager
+        .send_request_async(
+            &project_path,
+            &language_id,
+            "workspace/symbol",
+            serde_json::json!({ "query": trimmed }),
+            false,
+        )
+        .await?;
+
+    // 红线 4：先对**原始**响应量长（超限 fail closed），再做可控筛选 —— 筛选不是截断。
+    enforce_raw_response_bytes("workspace/symbol", &lsp_result)?;
+
+    let extracted = crate::lsp::workspace_symbol::extract_workspace_symbols(&lsp_result);
+    // 只记账返回结果中实际出现的不同 URI（≤ MAX_WORKSPACE_SYMBOL_URIS，与 preauth FIFO 容量一致）。
+    // 判据单点在 `ExtractedWorkspaceSymbols::distinct_uris`，命令层不另写一份去重。
+    let uris = extracted.distinct_uris();
+    state
+        .lsp_manager
+        .record_navigation_targets(&project_path, &language_id, &uris);
+
+    let response = serde_json::json!({
+        "symbols": extracted.symbols,
+        "truncated": extracted.truncated,
+    });
+    let bytes = serde_json::to_vec(&response).map_or(usize::MAX, |encoded| encoded.len());
+    enforce_response_bytes("workspace/symbol", bytes)?;
+    Ok(response)
+}
+
 /// Go to the references of the symbol at a position (`textDocument/references`).
 ///
 /// 与 definition / implementation 同构的专用跳转命令：发请求后把响应中全部目标 uri

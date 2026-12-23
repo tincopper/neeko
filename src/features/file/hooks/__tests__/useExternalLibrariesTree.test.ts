@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   refresh: vi.fn(),
   listRootFiles: vi.fn(),
   readArchiveEntry: vi.fn(),
+  workspaceSymbols: vi.fn(),
   openExternalReadOnlyFile: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock('@/features/lsp/api/lspApi', () => ({
   lspListExternalRootFiles: h.listRootFiles,
   lspReadExternalArchiveEntry: h.readArchiveEntry,
   lspDownloadArchiveSources: h.downloadSources,
+  lspWorkspaceSymbols: h.workspaceSymbols,
 }));
 
 vi.mock('@/features/quick-open', () => ({
@@ -97,6 +99,8 @@ describe('useExternalLibrariesTree', () => {
     h.ensure.mockResolvedValue(SNAPSHOT);
     h.refresh.mockResolvedValue(SNAPSHOT);
     h.downloadSources.mockResolvedValue({ path: '/m2/demo-sources.jar', reused: false });
+    // 默认：workspace/symbol 无匹配（JDK 叶子保持 rawless 只读页）
+    h.workspaceSymbols.mockResolvedValue({ symbols: [], truncated: false });
     h.listRootFiles.mockImplementation(
       async (_p: string, _l: string, rootPath: string, opts?: { subpath?: string }) => {
         if (rootPath !== '/usr/local/go/src') {
@@ -371,7 +375,119 @@ describe('useExternalLibrariesTree', () => {
       projectId: PROJECT_ID,
       filePath: '/home/u/.neeko/java-src-cache/jdk-src-21/java.base/java/lang/String.java',
       origin: { kind: 'archive', label: 'JDK Sources', rootPath: '/jdk/lib/src.zip' },
+      virtualUri: undefined,
+      externalArchive: {
+        archivePath: '/jdk/lib/src.zip',
+        entryPath: 'java.base/java/lang/String.java',
+      },
     });
+  });
+
+  it('JDK 归档叶子：workspace/symbol 唯一命中时把原始 jdt uri 写入 virtualUri', async () => {
+    h.ensure.mockResolvedValue({
+      projectPath: '/repo',
+      languageId: 'java',
+      roots: [
+        {
+          kind: 'archive',
+          label: 'JDK Sources',
+          path: '/jdk/lib/src.zip',
+          languageId: 'java',
+          available: true,
+        },
+      ],
+      entries: [],
+    } satisfies LspExternalRootSnapshotDto);
+    h.listRootFiles.mockImplementation(
+      async (_p: string, _l: string, rootPath: string, opts?: { subpath?: string }) => {
+        if (rootPath !== '/jdk/lib/src.zip') {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: [],
+            archiveFiles: [],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        if (opts?.subpath === 'java.base/java') {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: [],
+            archiveFiles: ['java.base/java/lang/String.java'],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        if (opts?.subpath === 'java.base') {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: ['java.base/java'],
+            archiveFiles: [],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        return {
+          files: [],
+          dirs: [],
+          archiveDirs: ['java.base'],
+          archiveFiles: [],
+          archiveHasSources: true,
+          truncated: false,
+        };
+      },
+    );
+    h.readArchiveEntry.mockResolvedValue({
+      path: '/home/u/.neeko/java-src-cache/jdk-src-21/java.base/java/lang/String.java',
+      content: 'class String {}',
+      size: 16,
+      isBinary: false,
+    });
+    h.workspaceSymbols.mockResolvedValue({
+      symbols: [
+        {
+          name: 'String',
+          kind: 5,
+          uri: 'jdt://contents/java.base/java.lang/String.class?=q',
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+        },
+      ],
+      truncated: false,
+    });
+
+    const { result } = await setup({
+      '': [{ name: 'Main.java', path: 'Main.java', is_dir: false, children: [] }],
+    });
+    await act(async () => {
+      await result.current.toggle(EXTERNAL_LIBRARIES_ROOT_ID);
+    });
+    await act(async () => {
+      await result.current.toggle('/jdk/lib/src.zip');
+    });
+    await act(async () => {
+      await result.current.toggle(
+        result.current.rows.find((r) => r.node.name === 'java.base')!.node.path,
+      );
+    });
+    await act(async () => {
+      await result.current.toggle(
+        result.current.rows.find((r) => r.node.name === 'java')!.node.path,
+      );
+    });
+    const leaf = result.current.rows.find((r) => r.node.name === 'String.java')?.node;
+    await act(async () => {
+      await result.current.openFile(leaf?.path as string);
+    });
+
+    expect(h.workspaceSymbols).toHaveBeenCalledWith('/repo', 'java', 'String');
+    expect(h.openExternalReadOnlyFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        virtualUri: 'jdt://contents/java.base/java.lang/String.class?=q',
+      }),
+    );
   });
 
   it('rescan 重探该节点语言并保留展开态（重探不该让面板折叠）', async () => {
@@ -485,6 +601,7 @@ describe('useExternalLibrariesTree', () => {
 
   it('Maven 仓库根下 .jar 可展开（IDEA jar 模型），打开 jar 内 .java 时门控传归档路径', async () => {
     const JAR = '/home/u/.m2/repository/com/example/demo-1.0.jar';
+    const SRC = '/home/u/.m2/repository/com/example/demo-1.0-sources.jar';
     h.ensure.mockResolvedValue({
       projectPath: '/repo',
       languageId: 'java',
@@ -519,6 +636,7 @@ describe('useExternalLibrariesTree', () => {
             dirs: [],
             archiveDirs: ['com/example'],
             archiveFiles: [],
+            archiveSourcePath: SRC,
             archiveHasSources: true,
             archiveContainers: [],
             truncated: false,
@@ -529,6 +647,7 @@ describe('useExternalLibrariesTree', () => {
           dirs: [],
           archiveDirs: [],
           archiveFiles: ['com/example/Demo.java'],
+          archiveSourcePath: SRC,
           archiveHasSources: true,
           archiveContainers: [],
           truncated: false,
@@ -569,11 +688,14 @@ describe('useExternalLibrariesTree', () => {
 
     const pkg = result.current.rows.find((r) => r.node.name === 'example')?.node;
     expect(pkg).toBeDefined();
+    // 归档节点 id 锚定可见 binary jar（忽略不可见的 -sources.jar 回报）
+    expect(pkg?.path).toBe(`extlib:archive:${JAR}:com/example`);
     await act(async () => {
       await result.current.toggle(pkg?.path as string);
     });
     const leaf = result.current.rows.find((r) => r.node.name === 'Demo.java')?.node;
     expect(leaf).toBeDefined();
+    expect(leaf?.path).toBe(`extlib:archive:${JAR}:com/example/Demo.java`);
 
     await act(async () => {
       await result.current.openFile(leaf?.path as string);
@@ -587,6 +709,7 @@ describe('useExternalLibrariesTree', () => {
         label: 'Maven Repository',
         rootPath: '/home/u/.m2/repository',
       },
+      externalArchive: { archivePath: JAR, entryPath: 'com/example/Demo.java' },
     });
   });
 
@@ -856,5 +979,279 @@ describe('useExternalLibrariesTree', () => {
       '/usr/local/go/src',
       expect.objectContaining({ filterExtensions: false }),
     );
+  });
+
+  it('locate external-fs：逐级展开祖先链并选中叶子', async () => {
+    const { result } = await setup();
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.locate({
+        kind: 'external-fs',
+        path: '/usr/local/go/src/main.go',
+        languageId: 'go',
+      });
+    });
+
+    expect(ok).toBe(true);
+    expect(result.current.rows.some((r) => r.node.path === '/usr/local/go/src/main.go')).toBe(true);
+    expect(result.current.selectedPath).toBe('/usr/local/go/src/main.go');
+  });
+
+  it('locate 未命中（不在任何注册根下）→ false 且不改选中', async () => {
+    const { result } = await setup();
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.locate({
+        kind: 'external-fs',
+        path: '/not/a/registered/root/x.go',
+        languageId: 'go',
+      });
+    });
+
+    expect(ok).toBe(false);
+    expect(result.current.selectedPath).toBeNull();
+  });
+
+  it('locate external-archive（已预展开路径）：按 locator 展开归档并选中叶子', async () => {
+    h.ensure.mockResolvedValue({
+      projectPath: '/repo',
+      languageId: 'java',
+      roots: [
+        {
+          kind: 'archive',
+          label: 'JDK Sources',
+          path: '/jdk/lib/src.zip',
+          languageId: 'java',
+          available: true,
+        },
+      ],
+      entries: [],
+    } satisfies LspExternalRootSnapshotDto);
+    h.listRootFiles.mockImplementation(
+      async (_p: string, _l: string, rootPath: string, opts?: { subpath?: string }) => {
+        if (rootPath !== '/jdk/lib/src.zip') {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: [],
+            archiveFiles: [],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        if (!opts?.subpath) {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: ['java.base'],
+            archiveFiles: [],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        if (opts.subpath === 'java.base') {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: ['java.base/java'],
+            archiveFiles: [],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        if (opts.subpath === 'java.base/java') {
+          return {
+            files: [],
+            dirs: [],
+            archiveDirs: ['java.base/java/lang'],
+            archiveFiles: [],
+            archiveHasSources: true,
+            truncated: false,
+          };
+        }
+        return {
+          files: [],
+          dirs: [],
+          archiveDirs: [],
+          archiveFiles: ['java.base/java/lang/String.java'],
+          archiveHasSources: true,
+          truncated: false,
+        };
+      },
+    );
+
+    const { result } = await setup({
+      '': [{ name: 'Main.java', path: 'Main.java', is_dir: false, children: [] }],
+    });
+    // 模拟用户先从树里展开到归档根（meta 里才有该节点）
+    await act(async () => {
+      await result.current.toggle(EXTERNAL_LIBRARIES_ROOT_ID);
+    });
+    await act(async () => {
+      await result.current.toggle('/jdk/lib/src.zip');
+    });
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.locate({
+        kind: 'external-archive',
+        archivePath: '/jdk/lib/src.zip',
+        entryPath: 'java.base/java/lang/String.java',
+        languageId: 'java',
+      });
+    });
+
+    const leafId = 'extlib:archive:/jdk/lib/src.zip:java.base/java/lang/String.java';
+    expect(ok).toBe(true);
+    expect(result.current.rows.some((r) => r.node.path === leafId)).toBe(true);
+    expect(result.current.selectedPath).toBe(leafId);
+  });
+
+  it('locate external-archive（Maven 冷启动）：不预展开，逐级展开依赖条目→jar→归档并选中叶子', async () => {
+    const ROOT = '/home/u/.m2/repository';
+    const ENTRY = `${ROOT}/com/example/demo/1.0`;
+    const JAR = `${ENTRY}/demo-1.0.jar`;
+    const SRC = `${ENTRY}/demo-1.0-sources.jar`;
+    const LEAF_ID = `extlib:archive:${JAR}:com/example/Demo.java`;
+    h.ensure.mockResolvedValue({
+      projectPath: '/repo',
+      languageId: 'java',
+      roots: [
+        {
+          kind: 'dependencyCache',
+          label: 'Maven Repository',
+          path: ROOT,
+          languageId: 'java',
+          available: true,
+        },
+      ],
+      entries: [
+        {
+          kind: 'dependencyCache',
+          label: 'demo-1.0',
+          path: ENTRY,
+          languageId: 'java',
+          available: true,
+        },
+      ],
+    } satisfies LspExternalRootSnapshotDto);
+    const emptyListing = {
+      files: [],
+      dirs: [],
+      archiveDirs: [],
+      archiveFiles: [],
+      archiveContainers: [],
+      archiveHasSources: true,
+      truncated: false,
+    };
+    h.listRootFiles.mockImplementation(
+      async (_p: string, _l: string, rootPath: string, opts?: { subpath?: string }) => {
+        if (rootPath === ENTRY && !opts?.subpath) {
+          return { ...emptyListing, archiveContainers: [JAR] };
+        }
+        if (rootPath === JAR && !opts?.subpath) {
+          return { ...emptyListing, archiveDirs: ['com/example'], archiveSourcePath: SRC };
+        }
+        if (rootPath === JAR && opts?.subpath === 'com/example') {
+          return {
+            ...emptyListing,
+            archiveFiles: ['com/example/Demo.java'],
+            archiveSourcePath: SRC,
+          };
+        }
+        return emptyListing;
+      },
+    );
+
+    const { result } = await setup({
+      '': [{ name: 'Main.java', path: 'Main.java', is_dir: false, children: [] }],
+    });
+    // 冷启动：未预展开任何外部节点
+    expect(h.listRootFiles).not.toHaveBeenCalled();
+
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.locate({
+        kind: 'external-archive',
+        archivePath: JAR,
+        entryPath: 'com/example/Demo.java',
+        languageId: 'java',
+      });
+    });
+
+    expect(ok).toBe(true);
+    expect(result.current.selectedPath).toBe(LEAF_ID);
+    expect(result.current.rows.some((r) => r.node.path === LEAF_ID)).toBe(true);
+    expect(h.listRootFiles).toHaveBeenCalledWith('/repo', 'java', ENTRY, {
+      subpath: undefined,
+      maxDepth: 1,
+      filterExtensions: false,
+    });
+    expect(h.listRootFiles).toHaveBeenCalledWith('/repo', 'java', JAR, {
+      subpath: 'com/example',
+      maxDepth: 1,
+      filterExtensions: false,
+    });
+    // 可见 jar 节点与叶子 id 锚定 binary jar，不写隐藏的 -sources.jar
+    expect(result.current.rows.some((r) => r.node.path === JAR)).toBe(true);
+    expect(result.current.rows.some((r) => r.node.path.includes(SRC))).toBe(false);
+  });
+
+  it('locate external-archive：列举失败返回 false 且不修改选中', async () => {
+    h.ensure.mockResolvedValue({
+      projectPath: '/repo',
+      languageId: 'java',
+      roots: [
+        {
+          kind: 'archive',
+          label: 'JDK Sources',
+          path: '/jdk/lib/src.zip',
+          languageId: 'java',
+          available: true,
+        },
+      ],
+      entries: [],
+    } satisfies LspExternalRootSnapshotDto);
+    h.listRootFiles.mockRejectedValue(new Error('denied'));
+
+    const { result } = await setup({
+      '': [{ name: 'Main.java', path: 'Main.java', is_dir: false, children: [] }],
+    });
+    act(() => {
+      result.current.select('previous-selection');
+    });
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.locate({
+        kind: 'external-archive',
+        archivePath: '/jdk/lib/src.zip',
+        entryPath: 'java.base/java/lang/String.java',
+        languageId: 'java',
+      });
+    });
+
+    expect(ok).toBe(false);
+    expect(result.current.selectedPath).toBe('previous-selection');
+  });
+
+  it('locate 归档未命中（不在任何注册根下）→ false 且不改选中', async () => {
+    const { result } = await setup();
+    act(() => {
+      result.current.select('/usr/local/go/src');
+    });
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.locate({
+        kind: 'external-archive',
+        archivePath: '/not/registered/src.zip',
+        entryPath: 'a/B.java',
+        languageId: 'java',
+      });
+    });
+
+    expect(ok).toBe(false);
+    expect(result.current.selectedPath).toBe('/usr/local/go/src');
   });
 });

@@ -46,6 +46,8 @@ pub mod symbol;
 pub mod transport;
 /// Serializable types for LSP IPC with the frontend.
 pub mod types;
+/// `workspace/symbol` 响应归一与可定位结果上限。
+pub mod workspace_symbol;
 
 pub use external_root_list::ExternalRootListing;
 pub use external_roots::{ExternalRootDto, ExternalRootSnapshot};

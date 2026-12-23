@@ -7,7 +7,7 @@ import { useAppContext } from '@/shared/contexts/AppContext';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useActiveCheckoutPath, useActiveWorkspaceKey } from '@/shared/store/workspaceStore';
-import type { Tab, FileTabData } from '@/shared/types';
+import type { FileTab, Tab, FileTabData } from '@/shared/types';
 import { isFileTab } from '@/shared/utils/fileTree';
 import { requireTabWorkspaceSession } from '@/shared/utils/tabIdentity';
 
@@ -17,7 +17,7 @@ import { editorStateCacheKey, pruneEditorStateCache } from '../utils/editorState
 import FileEditor from './FileEditor';
 
 /** Convert a unified Tab (file kind) to legacy FileTab for FileEditor */
-function tabToFileTab(tab: Tab & { data: FileTabData }): import('@/shared/types').FileTab {
+function tabToFileTab(tab: Tab & { data: FileTabData }): FileTab {
   const session = requireTabWorkspaceSession(tab);
   return {
     id: tab.id,
@@ -33,6 +33,8 @@ function tabToFileTab(tab: Tab & { data: FileTabData }): import('@/shared/types'
     untitledName: tab.data.untitledName,
     readOnly: tab.data.readOnly,
     origin: tab.data.origin,
+    virtualUri: tab.data.virtualUri,
+    externalArchive: tab.data.externalArchive,
   };
 }
 

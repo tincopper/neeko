@@ -19,6 +19,7 @@ import type {
   LspExternalRootListingDto,
   LspExternalRootSnapshotDto,
   LspServerNavigationCapabilitiesDto,
+  LspWorkspaceSymbolResultDto,
 } from './lspApiTypes';
 
 export type { LspExternalRootDto, LspExternalRootSnapshotDto } from './lspApiTypes';
@@ -212,6 +213,27 @@ export function lspFindReferences(
 }
 
 /**
+ * 搜索工作区符号（`workspace/symbol`），专用命令（与 definition/implementation/references 同构）。
+ *
+ * 后端发请求后把响应中的目标 URI 记入 preauth 表（至多 64 个不同 URI），项目外结果
+ * （标准库 / 依赖源码 / `jdt://`）才能经 `loadDefinitionTargetContent` 的外部只读通道打开。
+ * **不得**用通用 `lspRequest` 代替：那条通道不记账，外部结果点击后会被静默拒绝。
+ *
+ * `truncated=true` 表示有结果因不同 URI / 符号数上限被丢弃，消费侧应提示收窄 query。
+ */
+export function lspWorkspaceSymbols(
+  projectPath: string,
+  languageId: string,
+  query: string,
+): Promise<LspWorkspaceSymbolResultDto> {
+  return lspInvoke<LspWorkspaceSymbolResultDto>('lsp_workspace_symbols', {
+    projectPath,
+    languageId,
+    query,
+  });
+}
+
+/**
  * 服务器自述的导航能力（布尔投影）。
  *
  * 无会话 / 缺字段时后端返回 `{ implementation: false, typeHierarchy: false }` 而**不抛错**：
@@ -256,7 +278,7 @@ export function lspResolveLanguage(filePath: string): Promise<string | null> {
 }
 
 /**
- * 外部根快照（子任务 1）：探针在项目目标环境执行，结果按 (project, language) 缓存。
+ * 外部根快照：探针在项目目标环境执行，结果按 (project, language) 缓存。
  *
  * `force=true` 时后端重探并刷新缓存；缺省走缓存。未声明探针的语言回空快照。
  */

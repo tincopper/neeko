@@ -15,7 +15,7 @@ import { readExternalFileContent, readFileContent } from '@/features/file/api/fi
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
-import type { FileOrigin, Tab } from '@/shared/types';
+import type { ExternalArchiveLocator, FileOrigin, Tab } from '@/shared/types';
 import { getLanguageExtension } from '@/shared/utils/codemirror';
 import { canonicalFsPath, sourceIdentityOf } from '@/shared/utils/fileRef';
 import { createFileTabId, findFileTabByPath } from '@/shared/utils/fileTabIdentity';
@@ -94,6 +94,13 @@ export async function openExternalReadOnlyFile(opts: {
   column?: number;
   /** 外部文件来源标识（仅展示：页签徽标 / 头部 chip；缺省不显示）。 */
   origin?: FileOrigin;
+  /**
+   * LSP 虚拟文档 URI（如 jdtls 的 `jdt://...` 类文件）。存在时取代 `file://` 文档地址，
+   * 使该 tab 可继续 LSP 导航；缺省 = 无虚拟 URI（rawless `jdt:/` 展示页）。
+   */
+  virtualUri?: string;
+  /** 归档源码定位地址（External Libraries 树定位用；仅归档叶子有）。 */
+  externalArchive?: ExternalArchiveLocator;
 }): Promise<void> {
   const { projectId, filePath: rawPath } = opts;
   const line = Math.max(1, opts.line ?? 1);
@@ -113,6 +120,21 @@ export async function openExternalReadOnlyFile(opts: {
   const existing = space ? findFileTabByPath(space.tabs, root, filePath) : undefined;
 
   if (existing) {
+    // 已有 tab 且本次解析出虚拟 URI / 归档定位地址而它还没有：只补写缺失字段
+    // （不替换内容、不递增 content revision），避免重复打开后仍停留在 rawless 展示页。
+    if (existing.data.kind === 'file') {
+      const patch: {
+        virtualUri?: string;
+        externalArchive?: ExternalArchiveLocator;
+      } = {};
+      if (opts.virtualUri && !existing.data.virtualUri) patch.virtualUri = opts.virtualUri;
+      if (opts.externalArchive && !existing.data.externalArchive) {
+        patch.externalArchive = opts.externalArchive;
+      }
+      if (patch.virtualUri || patch.externalArchive) {
+        store.updateTab(tabKey, existing.id, { kind: 'file', ...patch });
+      }
+    }
     store.setNavigateGoal({ tabKey, tabId: existing.id, line, col });
     store.activateTab(tabKey, existing.id);
     return;
@@ -133,6 +155,8 @@ export async function openExternalReadOnlyFile(opts: {
       isDirty: false,
       readOnly: true,
       origin: opts.origin,
+      virtualUri: opts.virtualUri,
+      externalArchive: opts.externalArchive,
     },
   };
   store.setNavigateGoal({ tabKey, tabId, line, col });

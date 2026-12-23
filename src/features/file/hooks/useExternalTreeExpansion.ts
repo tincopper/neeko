@@ -55,6 +55,8 @@ export interface ExternalTreeExpansion {
   select: (id: string) => void;
   clearSelection: () => void;
   toggle: (id: string) => Promise<void>;
+  /** 确保展开（幂等；已展开不收起）。供定位流程逐级展开祖先链。 */
+  ensureExpanded: (id: string) => Promise<void>;
   retry: (id: string) => Promise<void>;
   /** 丢弃子项缓存并重新列举。 */
   reload: (id: string) => Promise<void>;
@@ -93,15 +95,48 @@ export function useExternalTreeExpansion({
   const expandedRef = useRef(expanded);
   const childrenRef = useRef(children);
   const metaRef = useRef(meta);
+  // 三个 ref 在同一个 effect 同步（前端架构约定 3）；loadChildren 内部另行同步写入，
+  // 使 locate 的连续展开无需等待下一次渲染。
   useEffect(() => {
     metaRef.current = meta;
-  }, [meta]);
-  useEffect(() => {
     expandedRef.current = expanded;
-  }, [expanded]);
-  useEffect(() => {
     childrenRef.current = children;
-  }, [children]);
+  }, [meta, expanded, children]);
+
+  const applyExpanded = useCallback(
+    (next: Set<string>) => {
+      expandedRef.current = next;
+      setExpanded(() => next);
+    },
+    [setExpanded],
+  );
+
+  const expandId = useCallback(
+    (id: string) => {
+      if (expandedRef.current.has(id)) return;
+      applyExpanded(new Set(expandedRef.current).add(id));
+    },
+    [applyExpanded],
+  );
+
+  const collapseId = useCallback(
+    (id: string) => {
+      if (!expandedRef.current.has(id)) return;
+      const next = new Set(expandedRef.current);
+      next.delete(id);
+      applyExpanded(next);
+    },
+    [applyExpanded],
+  );
+
+  const cacheChildren = useCallback(
+    (id: string, nodes: FileTreeViewNode[]) => {
+      const next = new Map(childrenRef.current).set(id, nodes);
+      childrenRef.current = next;
+      setChildren(() => next);
+    },
+    [setChildren],
+  );
 
   const loadChildren = useCallback(
     async (id: string) => {
@@ -109,7 +144,7 @@ export function useExternalTreeExpansion({
       if (!entry || entry.disabled || !projectPath) return;
       const preset = model.presetChildren.get(id);
       if (preset) {
-        setChildren((prev) => new Map(prev).set(id, preset));
+        cacheChildren(id, preset);
         return;
       }
       setLoadStates((prev) => new Map(prev).set(id, 'loading'));
@@ -129,47 +164,59 @@ export function useExternalTreeExpansion({
           subpath,
         );
         const built = buildExternalChildren(entry, listing);
-        setChildren((prev) => new Map(prev).set(id, built.nodes));
+        // 同步更新 meta ref：locate 的连续展开需要立即读到子项 meta。
+        const nextMeta = new Map(metaRef.current);
+        for (const m of built.meta) nextMeta.set(m.id, m);
+        metaRef.current = nextMeta;
+        cacheChildren(id, built.nodes);
         setExtraMeta((prev) => {
-          const next = new Map(prev);
-          for (const m of built.meta) next.set(m.id, m);
-          return next;
+          const merged = new Map(prev);
+          for (const m of built.meta) merged.set(m.id, m);
+          return merged;
         });
         setLoadStates((prev) => new Map(prev).set(id, 'loaded'));
       } catch {
         setLoadStates((prev) => new Map(prev).set(id, 'error'));
       }
     },
-    [projectPath, model.presetChildren, listChildren, setChildren, setExtraMeta, setLoadStates],
+    [projectPath, model.presetChildren, listChildren, cacheChildren, setExtraMeta, setLoadStates],
   );
 
   const toggle = useCallback(
     async (id: string) => {
       if (id === EXTERNAL_LIBRARIES_ROOT_ID) {
-        setExpanded((prev) => {
-          const next = new Set(prev);
-          if (next.has(id)) next.delete(id);
-          else next.add(id);
-          return next;
-        });
+        if (expandedRef.current.has(id)) collapseId(id);
+        else expandId(id);
         return;
       }
       const entry = metaRef.current.get(id);
       if (!entry || entry.disabled) return;
       if (expandedRef.current.has(id)) {
-        setExpanded((prev) => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
+        collapseId(id);
         return;
       }
-      setExpanded((prev) => new Set(prev).add(id));
+      expandId(id);
       if (!childrenRef.current.has(id)) {
         await loadChildren(id);
       }
     },
-    [loadChildren, setExpanded],
+    [collapseId, expandId, loadChildren],
+  );
+
+  const ensureExpanded = useCallback(
+    async (id: string) => {
+      if (id !== EXTERNAL_LIBRARIES_ROOT_ID) {
+        const entry = metaRef.current.get(id);
+        if (!entry || entry.disabled) return;
+        // 只有目录 / 库根 / 可展开归档才需要展开；文件叶子跳过。
+        if (entry.kind !== 'dir' && entry.kind !== 'library' && !entry.expandableArchive) return;
+      }
+      expandId(id);
+      if (id !== EXTERNAL_LIBRARIES_ROOT_ID && !childrenRef.current.has(id)) {
+        await loadChildren(id);
+      }
+    },
+    [expandId, loadChildren],
   );
 
   const retry = useCallback(
@@ -179,22 +226,20 @@ export function useExternalTreeExpansion({
         next.delete(id);
         return next;
       });
-      if (!expandedRef.current.has(id)) {
-        setExpanded((prev) => new Set(prev).add(id));
-      }
+      expandId(id);
       await loadChildren(id);
     },
-    [loadChildren, setExpanded, setLoadStates],
+    [expandId, loadChildren, setLoadStates],
   );
 
   const reload = useCallback(
     async (id: string) => {
-      setChildren((prev) => {
-        if (!prev.has(id)) return prev;
-        const next = new Map(prev);
+      if (childrenRef.current.has(id)) {
+        const next = new Map(childrenRef.current);
         next.delete(id);
-        return next;
-      });
+        childrenRef.current = next;
+        setChildren(() => next);
+      }
       setLoadStates((prev) => {
         const next = new Map(prev);
         next.delete(id);
@@ -228,6 +273,7 @@ export function useExternalTreeExpansion({
     select,
     clearSelection,
     toggle,
+    ensureExpanded,
     retry,
     reload,
   };

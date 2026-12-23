@@ -33,8 +33,6 @@ const FILES_VIEW = panelView('files');
  * 目录加载/刷新/展开/事件刷新编排由 useFileTreeSync 承担（feature hook），
  * 本层只做 dock 适配（isActive）与文件 CRUD / 浏览器打开等展示侧动作。
  */
-/** 空忽略列表常量：保证引用稳定，避免下游 effect/callback 依赖抖动 */
-
 const FilesPanelWrapper: React.FC = React.memo(() => {
   const { onFileSelect } = useFileActionsContext();
   const { project, worktreePath } = useActiveProject();
@@ -44,15 +42,15 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
   const activeProjectId = useProjectStore((s) => s.activeProjectId);
   const activeWorkspaceKey = useActiveWorkspaceKey(project?.id ?? null);
   const projectPath = fileRootPath;
-  // 变更条目按**Workspace**取：文件树在 worktree 视图下渲染的是该单元的工作树，
-  // 用主仓的条目着色会把别的文件标成已修改（同一相对路径在两个工作树里不同义）。
+  // 变更条目按 Workspace 取（worktree 视图渲染的是该单元工作树，主仓条目会误着色）；
+  // 同一 Workspace 键也是 tab 空间键，着色 / 定位 / 改名迁移共用。
   const workspaceKey = project ? activeWorkspaceKey : null;
   const changedFiles = useProjectStore((s) =>
     workspaceKey ? selectEntries(s, workspaceKey) : undefined,
   );
-  // 定位当前编辑器 file tab 到文件树（复用面板内「点击选中」逻辑）
-  const tabKey = project ? activeWorkspaceKey : null;
-  const { canLocateFile, filePath: locateTargetPath } = useLocateFileInTree(tabKey, fileRootPath);
+  const { canLocateFile, target: locateTarget } = useLocateFileInTree(workspaceKey, fileRootPath);
+  // 工作区高亮只认工作区目标；外部目标由外部树自己盖 active。
+  const workspaceActivePath = locateTarget?.kind === 'workspace' ? locateTarget.path : null;
 
   // 面板在 dock 中激活（任一 zone 激活且展开）才发起首次加载
   const isActive = useUiStateStore((s) =>
@@ -165,8 +163,8 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       //    造出「同一文件两条 tab」。判定只走 `findFileTabByPath`（红线 12），不比字符串。
       //    目录改名的目标是一个目录，不可能是 file tab 地址；其后代冲突由 store 的
       //    FileRef 预检在写入前整体拒绝（不产生半迁移）。
-      if (!isDir && tabKey && fileRootPath) {
-        const openTabs = useEditorStore.getState().tabs[tabKey]?.tabs ?? [];
+      if (!isDir && workspaceKey && fileRootPath) {
+        const openTabs = useEditorStore.getState().tabs[workspaceKey]?.tabs ?? [];
         if (findFileTabByPath(openTabs, fileRootPath, targetPath)) {
           throw new Error(`"${newName}" is already open in the editor. Choose a different name.`);
         }
@@ -180,8 +178,8 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       //    tab 实例 id 与布局引用不动 —— 它们才是 React key、视图快照与回写登记的键，
       //    改 id 会卸载重建非受控编辑器（丢未保存文本 / 选区 / 滚动）。
       //    迁移范围取后端回报的 `was_dir`（文件系统事实），而不是前端猜的类型。
-      if (tabKey && fileRootPath) {
-        const migration = useEditorStore.getState().migrateFileTabPaths(tabKey, {
+      if (workspaceKey && fileRootPath) {
+        const migration = useEditorStore.getState().migrateFileTabPaths(workspaceKey, {
           root: fileRootPath,
           oldPath: result.old_path,
           newPath: result.new_path,
@@ -207,7 +205,7 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       handleRefresh();
       if (workspaceKey) void refreshWorkspaceStatus(workspaceKey);
     },
-    [treeProjectId, tabKey, fileRootPath, handleRefresh, workspaceKey],
+    [treeProjectId, workspaceKey, fileRootPath, handleRefresh],
   );
 
   return (
@@ -215,7 +213,7 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       projectName={projectName}
       projectPath={projectPath}
       projectId={treeProjectId}
-      activeFilePath={locateTargetPath}
+      activeFilePath={workspaceActivePath}
       onSelectFile={onFileSelect}
       onRefresh={handleRefresh}
       refreshing={refreshing}
@@ -230,7 +228,7 @@ const FilesPanelWrapper: React.FC = React.memo(() => {
       onDeletePath={handleDeletePath}
       onRenamePath={handleRenamePath}
       changedFiles={changedFiles}
-      locateTargetPath={locateTargetPath}
+      locateTarget={locateTarget}
       canLocateFile={canLocateFile}
       autoLocateFileOnTabSwitch={config.autoLocateFileOnTabSwitch}
     />

@@ -28,6 +28,9 @@ export interface LspKeymapBindings {
   findReferences: (view: EditorView) => boolean;
   fileStructureKey?: string | null;
   fileStructure: () => boolean;
+  /** Go to Symbol（workspace/symbol 搜索 palette）键位；无键位则不注册。 */
+  gotoSymbolKey?: string | null;
+  gotoSymbol: () => boolean;
   /** 已装配好的附加键位（层级导航等），原样并入。 */
   extraBindings?: readonly KeyBinding[];
 }
@@ -43,31 +46,20 @@ export function buildLspKeymap({
   findReferences,
   fileStructureKey,
   fileStructure,
+  gotoSymbolKey,
+  gotoSymbol,
   extraBindings = [],
 }: LspKeymapBindings): Extension {
   const bindings: KeyBinding[] = [];
-  for (const key of gotoDefinitionKeys) {
-    if (key) {
-      bindings.push({
-        key,
-        run: (view) => runLspCommandAfterComposition(view, () => gotoDefinition(view)),
-      });
-    }
-  }
-  for (const key of findReferencesKeys) {
-    if (key) {
-      bindings.push({
-        key,
-        run: (view) => runLspCommandAfterComposition(view, () => findReferences(view)),
-      });
-    }
-  }
-  if (fileStructureKey) {
-    bindings.push({
-      key: fileStructureKey,
-      run: (view) => runLspCommandAfterComposition(view, fileStructure),
-    });
-  }
+  const addBinding = (key: string | null | undefined, run: (view: EditorView) => boolean) => {
+    if (!key) return;
+    bindings.push({ key, run: (view) => runLspCommandAfterComposition(view, () => run(view)) });
+  };
+
+  for (const key of gotoDefinitionKeys) addBinding(key, gotoDefinition);
+  for (const key of findReferencesKeys) addBinding(key, findReferences);
+  addBinding(fileStructureKey, fileStructure);
+  addBinding(gotoSymbolKey, gotoSymbol);
   bindings.push(...extraBindings);
 
   return bindings.length > 0 ? Prec.high(keymap.of(bindings)) : [];

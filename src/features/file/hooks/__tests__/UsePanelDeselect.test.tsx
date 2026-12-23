@@ -63,4 +63,24 @@ describe('usePanelDeselect', () => {
     fireEvent.click(document.body);
     expect(clearSelection).not.toHaveBeenCalled();
   });
+
+  it('点击面板外元素时：先清选中，再执行该元素自己的点击处理（捕获阶段）', () => {
+    // 回归：点击编辑器 tab 切换文件时，这次点击在面板外。若在冒泡阶段清选中，
+    // 会晚于 React 离散事件同步 flush 的自动定位 effect（定位刚选中就被清空）——
+    // 表现为工作区文件切 tab 后不自动定位，而外部树（选中态不受本回调影响）正常。
+    const order: string[] = [];
+    const clearSelection = vi.fn(() => order.push('clear'));
+    render(
+      <>
+        <Harness handleSelectNode={vi.fn()} clearSelection={clearSelection} />
+        <button type="button" data-testid="outside" onClick={() => order.push('onClick')}>
+          Out
+        </button>
+      </>,
+    );
+
+    fireEvent.click(screen.getByTestId('outside'));
+
+    expect(order).toEqual(['clear', 'onClick']);
+  });
 });

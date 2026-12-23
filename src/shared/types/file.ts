@@ -124,6 +124,18 @@ export interface FileOrigin {
   rootPath: string;
 }
 
+/**
+ * 归档源码的定位地址（External Libraries 树定位用，**不是**文件身份）。
+ *
+ * `archivePath` 是树上**用户可见**的归档节点路径（JDK `src.zip` 或 Maven binary jar）；
+ * `entryPath` 是相对该归档根的条目路径。读取时后端仍用 `effective_archive` 选择同目录
+ * `-sources.jar`，因此 locator 不得指向隐藏的 source jar。
+ */
+export interface ExternalArchiveLocator {
+  archivePath: string;
+  entryPath: string;
+}
+
 export interface FileContent {
   path: string;
   content: string;
@@ -157,6 +169,8 @@ export interface FileTab {
   virtualUri?: string;
   /** 外部文件来源标识（仅展示；项目内文件无此字段）。 */
   origin?: FileOrigin;
+  /** 归档源码定位地址（External Libraries 树定位用；仅归档叶子有）。 */
+  externalArchive?: ExternalArchiveLocator;
 }
 
 export interface FileChangedEvent {

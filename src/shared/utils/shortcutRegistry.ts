@@ -174,6 +174,13 @@ export const SHORTCUT_ACTIONS: ShortcutAction[] = [
     category: 'editor',
     allowInEditable: true,
   },
+  {
+    id: 'gotoSymbol',
+    label: 'Go to Symbol',
+    defaultBinding: 'Ctrl+T',
+    category: 'editor',
+    allowInEditable: true,
+  },
   // 接口 ↔ 实现互跳（IDEA 同键）：默认键位与 IDEA 一致，仅编辑器内生效
   // （由 CodeMirror keymap 承担，不进 GLOBAL_ACTION_IDS）。
   // 反向策略是插件数据（Go: 反向 implementation；Rust: impl 头 trait 名 + definition）。
@@ -357,6 +364,7 @@ export const IDEA_SHORTCUT_PRESET: Record<string, string> = {
   gotoFile: 'Ctrl+Shift+N',
   recentFiles: 'Ctrl+E',
   fileStructure: 'Ctrl+F12',
+  gotoSymbol: 'Ctrl+T',
   splitRight: 'Ctrl+\\',
   unsplitEditor: 'Ctrl+Shift+\\',
   cycleWorktree: 'Ctrl+N',

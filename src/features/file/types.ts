@@ -1,11 +1,39 @@
 export { DEFAULT_TREE_DEPTH } from '@/shared/types/file';
 export type {
+  ExternalArchiveLocator,
   FileNode,
   FileContent,
   FileTab,
   FileChangedEvent,
   FileTreeChangedEvent,
 } from '@/shared/types/file';
+
+import type { ExternalArchiveLocator } from '@/shared/types/file';
+
+/**
+ * 文件树定位目标（结构化，按寻址域分流）。
+ *
+ * 不同寻址域不能用一个字符串混表：工作区是**相对当前树根**的路径，外部 fs 是目标环境
+ * **绝对路径**，归档叶子是 `{ archivePath, entryPath }`。消费侧按 `kind` 分派，禁止
+ * 按 basename / 字符串前缀猜域。
+ */
+export type FileTreeLocateTarget =
+  | { kind: 'workspace'; path: string }
+  | { kind: 'external-fs'; path: string; languageId: string | null }
+  | ({ kind: 'external-archive'; languageId: string | null } & ExternalArchiveLocator)
+  | null;
+
+/** 外部树可寻址的定位目标（fs / 归档）。 */
+export type ExternalLocateTarget = Extract<
+  FileTreeLocateTarget,
+  { kind: 'external-fs' | 'external-archive' }
+>;
+
+export function isExternalLocateTarget(
+  target: FileTreeLocateTarget,
+): target is ExternalLocateTarget {
+  return target !== null && target.kind !== 'workspace';
+}
 
 /**
  * 文件树内联重命名的**结构化请求**。

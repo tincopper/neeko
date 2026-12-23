@@ -514,6 +514,7 @@ macro_rules! neeko_invoke_handler {
             $crate::lsp::commands::lsp_read_external_archive_entry,
             $crate::lsp::commands::lsp_download_archive_sources,
             $crate::lsp::commands::lsp_find_references,
+            $crate::lsp::commands::lsp_workspace_symbols,
             // ── dap ──────────────────────────────────────────────────────────
             $crate::dap::commands::dap_list_configs,
             $crate::dap::commands::dap_save_configs,

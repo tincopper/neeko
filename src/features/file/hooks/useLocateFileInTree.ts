@@ -1,22 +1,28 @@
 import { useCallback, useMemo } from 'react';
 
+import { getLspLanguageId } from '@/features/lsp/api/languageMap';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { selectActiveTab } from '@/shared/store/editorTabSelectors';
-import { relativeToRoot } from '@/shared/utils/fileRef';
+import { canonicalFsPath, relativeToRootOrNull } from '@/shared/utils/fileRef';
+import { isJdtDisplayPath } from '@/shared/utils/jdt';
+
+import type { FileTreeLocateTarget } from '../types';
 
 /**
  * useLocateFileInTree — "locate current file in the file tree" wiring.
  *
- * Reads the currently active editor tab for `tabKey`; when it is a file tab,
- * returns its path so the Files panel can run the SAME selection flow as a
- * manual click (`handleSelectNode` + parent expansion). Locating is therefore
- * just "auto-finding" the file — everything after (highlight, scroll) reuses
- * the click-selection path instead of a separate active-file highlight.
+ * 读取当前前台 file tab，产出**结构化**定位目标（按寻址域分流）：
+ * - 工作区内 → `{ kind: 'workspace', path }`（相对当前树根）；
+ * - 归档叶子 → `{ kind: 'external-archive', archivePath, entryPath }`（显式 locator）；
+ * - 工作区外普通文件 → `{ kind: 'external-fs', path }`（目标环境绝对路径）。
  *
- * tab 的 filePath 恒为 canonical 绝对路径，而树节点路径相对树根
- * （worktree ?? 项目根）：`rootPath` 传入树根，路径在其下时剥根转相对再匹配。
+ * 禁止把不同寻址域压成一个字符串：消费侧按 `kind` 分派，绝不按 basename / 前缀猜域。
+ * 归档来源只认 tab 上的显式 locator（不从 `jdt:/` 展示身份或缓存路径反解）。
  */
-export function useLocateFileInTree(tabKey: string | null, rootPath?: string | null) {
+export function useLocateFileInTree(
+  tabKey: string | null,
+  rootPath?: string | null,
+): { canLocateFile: boolean; target: FileTreeLocateTarget } {
   const activeTab = useEditorStore(
     useCallback(
       (s) => {
@@ -29,18 +35,31 @@ export function useLocateFileInTree(tabKey: string | null, rootPath?: string | n
     ),
   );
 
-  const filePath = useMemo(
-    () =>
-      activeTab?.data.kind === 'file'
-        ? relativeToRoot(rootPath ?? '', activeTab.data.filePath)
-        : null,
-    [activeTab, rootPath],
-  );
+  const fileData = activeTab?.data.kind === 'file' ? activeTab.data : null;
+  const filePath = fileData?.filePath ?? null;
+  const archivePath = fileData?.externalArchive?.archivePath ?? null;
+  const entryPath = fileData?.externalArchive?.entryPath ?? '';
 
-  return {
-    /** True when the active tab is a file tab (locate button enabled). */
-    canLocateFile: filePath !== null,
-    /** 当前激活 file tab 的树相对路径；非 file tab 时为 null */
-    filePath,
-  };
+  // 依赖只取原语字段：tab 内容 / isDirty 变化不重建 target，避免自动定位被误触发。
+  const target = useMemo<FileTreeLocateTarget>(() => {
+    if (!filePath) return null;
+    const languageId = getLspLanguageId(filePath);
+
+    // 归档叶子：显式 locator 优先。无 locator 的 `jdt:/` 展示页（如调试停点打开的
+    // JDK 源码）无法定位到归档树，返回 null（不猜）。
+    if (archivePath) {
+      return { kind: 'external-archive', archivePath, entryPath, languageId };
+    }
+    if (isJdtDisplayPath(filePath)) return null;
+
+    // 相对/绝对形态都先锚定到树根再判包含（相对 tab 不得被误判为外部）。
+    const canonical = canonicalFsPath(rootPath ?? '', filePath);
+    const relative = relativeToRootOrNull(rootPath ?? '', canonical);
+    if (relative !== null) {
+      return { kind: 'workspace', path: relative };
+    }
+    return { kind: 'external-fs', path: canonical, languageId };
+  }, [filePath, archivePath, entryPath, rootPath]);
+
+  return { canLocateFile: target !== null, target };
 }

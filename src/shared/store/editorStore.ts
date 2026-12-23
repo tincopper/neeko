@@ -11,7 +11,6 @@ import type {
 } from '@/shared/types';
 import { createDefaultEditorLayout, emptyEditorGroup } from '@/shared/types/editorGroup';
 import type { FileContent } from '@/shared/types/file';
-import type { DiffSource, ViewMode } from '@/shared/types/git';
 import type {
   FileTabData,
   TerminalTabData,
@@ -122,9 +121,6 @@ type MergeRule = 'keep' | 'clear';
  * **静默 no-op**（`updateTab` 看起来成功、读回来还是旧值），而漏登记一个字段的数组是
  * 合法的 TypeScript，编译器一声不响。写成 `Record<…>` 之后，类型会强制这张表描述**整个**
  * data 形状 —— 「加字段忘登记」从运行时缺陷变成编译错误。
- *
- * 只登记规则**一致**的 kind。`file` 混用两种规则（必填字段 `keep`、可选字段 `clear`），
- * 需要逐字段 rule，尚未纳入。
  */
 const TERMINAL_DATA_FIELDS: Record<Exclude<keyof TerminalTabData, 'kind'>, MergeRule> = {
   agentId: 'keep',
@@ -140,6 +136,35 @@ const TERMINAL_DATA_FIELDS: Record<Exclude<keyof TerminalTabData, 'kind'>, Merge
   // 一次性消费：TUI 起来后由 `TerminalViewBase` 打出这段文本并清空。留着它会让 tab
   // 重挂载时把同一条指令再发一次（对话里就是一条重复指令）。
   initialPrompt: 'clear',
+};
+
+const FILE_DATA_FIELDS: Record<Exclude<keyof FileTabData, 'kind'>, MergeRule> = {
+  // 必填内容 / 身份字段：undefined 读作「这次不更新」。
+  filePath: 'keep',
+  fileName: 'keep',
+  content: 'keep',
+  isDirty: 'keep',
+  savedContent: 'keep',
+  contentRevision: 'keep',
+  // 可选元数据：显式 undefined 也是写入（清除语义）。
+  externallyModified: 'clear',
+  initialPreviewMode: 'clear',
+  isUntitled: 'clear',
+  untitledName: 'clear',
+  readOnly: 'clear',
+  origin: 'clear',
+  virtualUri: 'clear',
+  externalArchive: 'clear',
+};
+
+const DIFF_DATA_FIELDS: Record<Exclude<keyof DiffTabData, 'kind'>, MergeRule> = {
+  filePath: 'keep',
+  fileName: 'keep',
+  diffSource: 'keep',
+  initialMode: 'keep',
+  combined: 'keep',
+  combinedFiles: 'keep',
+  scrollToPath: 'keep',
 };
 
 const AGENT_CHAT_DATA_FIELDS: Record<Exclude<keyof AgentChatTabData, 'kind'>, MergeRule> = {
@@ -235,64 +260,18 @@ function mergeTabData(data: TabData, partial: Partial<TabData>): TabData {
       );
     }
     case 'file': {
-      const p = partial as Record<string, unknown>;
-      const isFilePartial =
-        'content' in p ||
-        'isDirty' in p ||
-        'filePath' in p ||
-        'fileName' in p ||
-        'externallyModified' in p ||
-        'isUntitled' in p ||
-        'untitledName' in p ||
-        'initialPreviewMode' in p ||
-        'readOnly' in p ||
-        'virtualUri' in p ||
-        'savedContent' in p ||
-        'contentRevision' in p;
-      if (!isFilePartial) return data;
-      const d = data as FileTabData;
-      return {
-        kind: 'file' as const,
-        filePath: p.filePath !== undefined ? (p.filePath as string) : d.filePath,
-        fileName: p.fileName !== undefined ? (p.fileName as string) : d.fileName,
-        content: p.content !== undefined ? (p.content as FileContent) : d.content,
-        isDirty: p.isDirty !== undefined ? (p.isDirty as boolean) : d.isDirty,
-        externallyModified:
-          'externallyModified' in p
-            ? (p.externallyModified as boolean | undefined)
-            : d.externallyModified,
-        isUntitled: 'isUntitled' in p ? (p.isUntitled as boolean | undefined) : d.isUntitled,
-        untitledName: 'untitledName' in p ? (p.untitledName as string | undefined) : d.untitledName,
-        initialPreviewMode:
-          'initialPreviewMode' in p
-            ? (p.initialPreviewMode as 'preview' | 'source' | undefined)
-            : d.initialPreviewMode,
-        readOnly: 'readOnly' in p ? (p.readOnly as boolean | undefined) : d.readOnly,
-        virtualUri: 'virtualUri' in p ? (p.virtualUri as string | undefined) : d.virtualUri,
-        savedContent: p.savedContent !== undefined ? (p.savedContent as string) : d.savedContent,
-        contentRevision:
-          p.contentRevision !== undefined ? (p.contentRevision as number) : d.contentRevision,
-      };
+      return mergeByFields(
+        data as FileTabData,
+        partial as Record<string, unknown>,
+        FILE_DATA_FIELDS,
+      );
     }
     case 'diff': {
-      const p = partial as Record<string, unknown>;
-      if (!('diffSource' in p) && !('combined' in p) && !('scrollToPath' in p)) return data;
-      const d = data as DiffTabData;
-      return {
-        kind: 'diff' as const,
-        filePath: p.filePath !== undefined ? (p.filePath as string) : d.filePath,
-        fileName: p.fileName !== undefined ? (p.fileName as string) : d.fileName,
-        diffSource: p.diffSource !== undefined ? (p.diffSource as DiffSource) : d.diffSource,
-        initialMode:
-          p.initialMode !== undefined ? (p.initialMode as ViewMode | undefined) : d.initialMode,
-        combined: p.combined !== undefined ? (p.combined as boolean) : d.combined,
-        combinedFiles:
-          p.combinedFiles !== undefined
-            ? (p.combinedFiles as import('@/features/git/components/diff/types').CommitFileChange[])
-            : d.combinedFiles,
-        scrollToPath:
-          p.scrollToPath !== undefined ? (p.scrollToPath as string | undefined) : d.scrollToPath,
-      };
+      return mergeByFields(
+        data as DiffTabData,
+        partial as Record<string, unknown>,
+        DIFF_DATA_FIELDS,
+      );
     }
     case 'html-preview': {
       const p = partial as Record<string, unknown>;

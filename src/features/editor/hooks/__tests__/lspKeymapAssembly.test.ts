@@ -68,7 +68,37 @@ describe('buildLspKeymap', () => {
         findReferencesKeys: [],
         findReferences: () => true,
         fileStructure: () => true,
+        gotoSymbol: () => true,
       }),
     ).toEqual([]);
+  });
+
+  it('gotoSymbol 键位触发 handler（Go to Symbol 入口）', () => {
+    const run = vi.fn(() => true);
+    const view = new EditorView({
+      state: EditorState.create({
+        doc: '',
+        extensions: [
+          editorCompositionGate,
+          buildLspKeymap({
+            gotoDefinitionKeys: [],
+            gotoDefinition: () => true,
+            findReferencesKeys: [],
+            findReferences: () => true,
+            fileStructure: () => true,
+            gotoSymbolKey: 'Mod-t',
+            gotoSymbol: run,
+          }),
+        ],
+      }),
+    });
+    document.body.appendChild(view.dom);
+    views.push(view);
+
+    view.contentDOM.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }),
+    );
+
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

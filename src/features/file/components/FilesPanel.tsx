@@ -7,10 +7,11 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useFilePanelState } from '../hooks/useFilePanelState';
 import { useFilesPanelExternalTree } from '../hooks/useFilesPanelExternalTree';
+import { useFilesPanelLocate } from '../hooks/useFilesPanelLocate';
 import { useGitDecorationProjection } from '../hooks/useGitDecorationProjection';
 import { usePanelDeselect } from '../hooks/usePanelDeselect';
 import { useFileStore } from '../store';
-import type { RenamePathRequest } from '../types';
+import type { FileTreeLocateTarget, RenamePathRequest } from '../types';
 import { displayHomePath } from '../utils/fileTreeUtils';
 import { compactJavaPackages } from '../utils/javaPackageTree';
 
@@ -55,8 +56,8 @@ interface FilesPanelProps {
   onDeletePath?: (path: string, isDir: boolean) => Promise<void> | void;
   /** 重命名文件或目录（同目录内改名） */
   onRenamePath?: (request: RenamePathRequest) => Promise<void> | void;
-  /** 定位目标：当前激活 file tab 的路径（null 表示无 file tab） */
-  locateTargetPath?: string | null;
+  /** 定位目标：当前激活 file tab 的结构化目标（null 表示无 file tab） */
+  locateTarget?: FileTreeLocateTarget;
   /** 当前是否有 file tab 打开（无则按钮置灰） */
   canLocateFile?: boolean;
   /** 切换 file tab 时是否自动定位（默认开启；关闭后仅按钮可手动定位） */
@@ -82,7 +83,7 @@ function FilesPanel({
   onDeletePath,
   onRenamePath,
   changedFiles,
-  locateTargetPath,
+  locateTarget = null,
   canLocateFile,
   autoLocateFileOnTabSwitch = true,
 }: FilesPanelProps) {
@@ -168,34 +169,25 @@ function FilesPanel({
     onRevealInExplorer,
     projectType,
   });
-  const selectedPath = state.selectedNode?.path ?? null;
   // 首次加载（根无内容且 loading）显示 Loading；失败且无内容显示重试
   const isLoading = loadStates[''] === 'loading' && !dirs[''];
   const loadFailed = loadStates[''] === 'error' && !dirs[''];
 
-  // 定位：复用「点击选中」同一流程（selectedNode → isSelected 高亮 + 展开父目录）。
+  // 定位：工作区走既有 locateFile；外部目标走外部树 locate。
   // 与手动点击文件的选中/滚动完全一致，不单独维护一套高亮。
-  // locateSignal：显式定位信号，透传给 FileTreeList 驱动「目标已选中」的重复定位滚动。
-  const { locateFile, locateSignal } = state;
-  const handleLocateFile = useCallback(() => {
-    if (locateTargetPath) {
-      void locateFile(locateTargetPath);
-    }
-  }, [locateTargetPath, locateFile]);
-  // 切换 file tab（locateTargetPath 变化）时自动定位 —— 与点击定位按钮走同一
-  // 选中流程。用 ref 记住上一次目标，避免每次渲染重复定位。
-  // 关闭 autoLocateFileOnTabSwitch 后不做自动定位（按钮仍可手动定位）。
-  const prevLocateTargetRef = useRef<string | null | undefined>(null);
-  useEffect(() => {
-    if (
-      autoLocateFileOnTabSwitch &&
-      locateTargetPath &&
-      locateTargetPath !== prevLocateTargetRef.current
-    ) {
-      void locateFile(locateTargetPath);
-    }
-    prevLocateTargetRef.current = locateTargetPath;
-  }, [autoLocateFileOnTabSwitch, locateTargetPath, locateFile]);
+  const { locateFile, locateSignal: workspaceLocateSignal } = state;
+  const {
+    handleLocate,
+    selectedPath,
+    locateSignal: externalLocateSignal,
+  } = useFilesPanelLocate({
+    target: locateTarget,
+    locateWorkspace: locateFile,
+    locateExternal: externalTree.locate,
+    autoLocate: autoLocateFileOnTabSwitch,
+    workspaceSelectedPath: state.selectedNode?.path ?? null,
+    externalSelectedPath: externalTree.selectedPath,
+  });
   // 面板空白选根 + 面板外点击全局取消选中（数据流收口见 usePanelDeselect）
   const { panelRef, handlePanelBackgroundClick } = usePanelDeselect({
     handleSelectNode: state.handleSelectNode,
@@ -233,7 +225,7 @@ function FilesPanel({
         canCollapse={state.canCollapse}
         onRefresh={state.handleRefresh}
         refreshing={refreshing}
-        onLocateFile={handleLocateFile}
+        onLocateFile={handleLocate}
         canLocateFile={canLocateFile}
       />
 
@@ -252,7 +244,7 @@ function FilesPanel({
       <FileTreeList
         rows={externalTree.rows}
         selectedPath={selectedPath}
-        locateSignal={locateSignal}
+        locateSignal={workspaceLocateSignal + externalLocateSignal}
         isLoading={isLoading}
         loadFailed={loadFailed}
         projectId={projectId}
