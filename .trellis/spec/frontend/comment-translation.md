@@ -77,12 +77,38 @@
 - `StateEffect` 是唯一推送入口
 - `commentTranslationView()` **自包含 field**（`[dataField, blockDecorationField, plugin]`）—— 让调用方不可能忘挂其中一半
 
+### 渐进翻译与加载态（2026-12-23 新增）
+
+- **按组凑批**：`translateSegments` 收到带 `groupKey` 的段时，先在组内按 tokenBudget 合批，
+  **不同组不混批**（批是结果可见的最小单位，混批会让先完成的组等同批慢组）。无 `groupKey`
+  （文档翻译/旧调用方）保持原整段凑批行为。
+- **outcome 只在最终结果产出**：缓存命中在 `getMany` 后立即回调；模型批必须等 strict 重试结束
+  才回调最终 `SegmentOutcome`。先报失败再报成功会让控制器把组提前 settled，失败 chip 闪一下消失。
+- **控制器 `onUpdate` + `pending`**：普通翻译开始时为作用域内每组推送
+  `{ text: '', groupKey, pending: true }`；组内所有 address settled 才 `rebuildBlock` 成最终 entry
+  并替换 pending。结束/abort/异常时清除所有未 settled 的 pending（不残留永久动画）。
+  `cacheOnly` 恢复路径不推送 pending；`onlyGroups`（单组重试）与 `rangeLines`（选区）都是
+  scoped run：作用域外 `previousEntries` 保留（`mergeCommentEntries(previous, current, keepPrevious=true)`）。
+  共享失败类型 / 行范围 / 默认值收敛在 `comment/commentTypes.ts`，状态迁移纯函数在
+  `hooks/commentTranslationState.ts`。
+- **pending 渲染**：`CommentTranslationEntry.pending` → `CommentDecoration.pending` →
+  `commentView.ts` 的 `PendingWidget`（below/inline 骨架条，类名
+  `cm-comment-translation--pending` + `__skeleton-line`）与 `HoverAnchorWidget` pending 标题
+  「翻译中…」。`off` 模式不渲染。CSS 动画只改 `background-position`（`@keyframes
+  cm-comment-translation-shimmer`），`prefers-reduced-motion` 关闭动画。
+- **hook 拆分（300 行 ratchet）**：`useCommentTranslateActions` 只做动作门面/重试桥接；
+  状态机与执行编排在 `useCommentTranslationRunner`（≤300 行）与
+  `commentTranslationExecute`。`execute` 是唯一入口（start / retryGroup / runRange /
+  restoreFromCache），`runningRef` 同步守卫防并发，`modeRef` 防渐进回调覆盖运行中切换的模式，
+  `generationRef` 让过期（恢复等后台）结果/回调被丢弃；`cacheOnly` 不创建/调用 turn。
+
 ### 装饰来源按种类分开（硬约束）
 
 | 装饰种类 | 提供者 | 理由 |
 | --- | --- | --- |
 | `block-widget`（`below`） | **`StateField`** | CM 硬性禁止插件提供 block 装饰（见 §6 表最后一行） |
-| `inline-widget` / `hover-anchor` | `ViewPlugin` | 需要 `visibleRanges` 裁剪；`StateField` 拿不到 view |
+| `inline-widget` / `hover-anchor`（含 pending 骨架） | `ViewPlugin` | 需要 `visibleRanges` 裁剪；`StateField` 拿不到 view |
+| `pending`（below 块级骨架） | `StateField`（与 below 同路径） | block 装饰禁止由插件提供 |
 
 ### 必须按 `visibleRanges` 裁剪
 
