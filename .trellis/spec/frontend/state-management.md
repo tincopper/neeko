@@ -2300,30 +2300,32 @@ useProjectStore.setState({ activeProjectId: projectId, activeProject: targetProj
 
 ### 7. 向 `FileTabData` 新增字段后忘记同步 `mergeTabData`
 
-**问题**：`editorStore.ts` 中的 `mergeTabData` 函数（`src/shared/store/editorStore.ts:68`）为 `'file'` case 维护了一份硬编码字段列表。新增 `FileTabData` 字段（如 `isUntitled`、`untitledName`、`initialPreviewMode`）后，如果不同步更新 `mergeTabData`，`updateTab` 调用时会剥离新字段，导致字段永久丢失。`isUntitled` 丢失后 `saveAs` 流程静默失效。
+**问题**：`editorStore.ts` 中的 `mergeTabData` 函数为 `'file'` / `'diff'` 维护字段表。新增 `FileTabData` 字段（如 `isUntitled`、`virtualUri`、`externalArchive`）后，如果不同步登记，`updateTab` 会静默剥离新字段（历史症状：`isUntitled` 丢失后 `saveAs` 失效；`externalArchive` 丢失后 Locate 失效）。
 
-**正确模式**：同步修改 `mergeTabData` 的 `'file'` case：
-1. 在 `isFilePartial` 守卫中添加 `'fieldName' in p`
-2. 在返回对象中添加 `fieldName: ... in p ? ... : d.fieldName`
+**正确模式**：字段表是唯一登记点（`Record<Exclude<keyof X, 'kind'>, MergeRule>`），漏登记字段是 **tsc 编译错误**，无需再手改 `isFilePartial` 与返回对象：
 
 ```ts
-// isFilePartial 守卫
-const isFilePartial =
-  'content' in p || 'isDirty' in p || 'filePath' in p ||
-  'fileName' in p || 'externallyModified' in p ||
-  'isUntitled' in p || 'untitledName' in p || 'initialPreviewMode' in p;
-
-// 返回对象
-return {
-  kind: 'file' as const,
-  ... existing fields ...,
-  isUntitled: 'isUntitled' in p ? (p.isUntitled as boolean | undefined) : d.isUntitled,
-  untitledName: 'untitledName' in p ? (p.untitledName as string | undefined) : d.untitledName,
-  initialPreviewMode: 'initialPreviewMode' in p
-    ? (p.initialPreviewMode as 'preview' | 'source' | undefined)
-    : d.initialPreviewMode,
+const FILE_DATA_FIELDS: Record<Exclude<keyof FileTabData, 'kind'>, MergeRule> = {
+  // keep：undefined 读作「这次不更新」
+  filePath: 'keep',
+  fileName: 'keep',
+  content: 'keep',
+  isDirty: 'keep',
+  savedContent: 'keep',
+  contentRevision: 'keep',
+  // clear：显式 undefined 也是写入（清除）
+  externallyModified: 'clear',
+  initialPreviewMode: 'clear',
+  isUntitled: 'clear',
+  untitledName: 'clear',
+  readOnly: 'clear',
+  origin: 'clear',
+  virtualUri: 'clear',
+  externalArchive: 'clear',
 };
 ```
+
+> 2026-12-22 实例：`virtualUri` / `origin` / `externalArchive` 必须按上述规则登记（`clear` 语义，未携带时由 `mergeByFields` 保留 `d.*`）；回归见 `editorStore.test.ts` 与 `openExternalFile.test.ts`。
 
 ### 8. Save As 请求使用 `tabKey` 而非 `projectId`
 
@@ -2984,10 +2986,8 @@ useStagePlan(): { plan; loading }
 
 | 规则 | 语义 | 使用者 |
 | --- | --- | --- |
-| `keep` | `undefined` 读作「这次不更新」 | `terminal`（挂载键 / 恢复标记）；`agent-chat` 的**持久来源** `conversationId` / `sourceSessionId` |
-| `clear` | 显式 `undefined` 也是写入（清除） | `agent-chat`（切 agent 丢模型、`resume*` 恢复标记一次性消费） |
-
-`file` 混用两种规则（必填字段 keep、可选字段 clear），尚未纳入字段表 —— 改它要逐字段给 rule。
+| `keep` | `undefined` 读作「这次不更新」 | `file` 必填内容字段；`diff` 全部字段；`terminal`（挂载键 / 恢复标记）；`agent-chat` 的**持久来源** `conversationId` / `sourceSessionId` |
+| `clear` | 显式 `undefined` 也是写入（清除） | `file` 可选元数据（`origin` / `virtualUri` / `externalArchive` / `readOnly` 等）；`agent-chat`（切 agent 丢模型、`resume*` 恢复标记一次性消费） |
 
 ### 5. Tests Required
 

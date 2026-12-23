@@ -73,6 +73,17 @@
 handler；反向策略是插件字段（`implementation_reverse`），不在前端按语言分支。跳转一律走
 `NavigateGoal`（项目外 / `jdt://` 目标由后端 preauth 记账保证可读）。
 
+### 跨文件符号搜索（LSP，编辑器内）
+
+| 动作 | 绑定 | 行为 |
+| --- | --- | --- |
+| Go to Symbol | `⌘T` / `Ctrl+T`（`gotoSymbol`） | 输入符号名（Java 类、Go struct、Rust trait 等）→ `workspace/symbol` 搜索 → 选中跳转；覆盖当前项目与服务器能索引到的外部库 |
+
+- 空 query 不发请求；输入停顿 200ms 后查询，旧结果不会覆盖新 query。
+- 结果最多展示 200 项；后端因不同目标 URI 上限截断时提示「refine your query」。
+- 项目内结果走普通编辑；外部库结果只读打开（后端 preauth 记账）；Java `jdt://` 目标经 `java/classFileContents` 打开。
+- 该键位由 CodeMirror keymap 承担，不进全局 handler。
+
 ## Debug 面板快捷键（面板级，非全局）
 
 | 动作 | 绑定 |

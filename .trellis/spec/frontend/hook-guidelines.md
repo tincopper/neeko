@@ -325,6 +325,27 @@ if (project.type === 'Local') onLoadFileTree(pid, root);
 else useFileStore.getState().loadDir(owner, '', loader);
 ```
 
+## 外部库当前文件定位（Locate Current File）
+
+**契约**：
+
+1. **目标结构化**：`FileTreeLocateTarget` 按寻址域分派（`workspace` 相对路径 / `external-fs` 绝对路径 /
+   `external-archive` `{ archivePath, entryPath }` / `null`）；禁止把不同域压成一个字符串或用
+   basename / 前缀猜域。归档来源只认 `FileTabData.externalArchive`（不从 `jdt:/` 展示身份、
+   cache path 或 `FileOrigin` 反推）。
+2. **唯一分派点 `useFilesPanelLocate`**：手动按钮与 tab 切换自动定位共用同一分派；
+   自动定位按**目标值签名**去重（不用对象身份）；`useLocateFileInTree` 的 target memo 依赖
+   只取 tab 的原语字段，避免内容 / `isDirty` 变化重建 target 误触发定位。
+3. **外部树幂等展开**：`useExternalTreeExpansion.ensureExpanded`（已展开不收起）供 locate
+   逐级展开；外部目标绝不进入工作区 `expandPathParents` / `makeDirLoader`。
+4. **面板外点击必须用捕获阶段**：`usePanelDeselect` 的 document click 监听必须
+   `addEventListener('click', handler, true)`。React 18 对离散事件会在事件冒泡到 document 前
+   同步 flush passive effect；冒泡阶段清选中会晚于 tab 切换触发的自动定位，把刚选中的
+   工作区文件清空（外部树选中态不受影响，表现为「外部自动定位、工作区不定位」）。
+
+**回归**：`UsePanelDeselect.test.tsx` 固定「面板外点击：先清选中、再执行元素 onClick」顺序；
+`FilesPanelWrapper.wiring.test.tsx` 走真实接线断言切 tab 后工作区行 `data-selected`。
+
 ## 数据获取
 
 ### 所有数据通过 Tauri IPC 传输

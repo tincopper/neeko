@@ -1353,6 +1353,40 @@ Rust 的可行路径是把 `definition` 打在 `impl X for Y` 的 trait 名上�
 `navigation_response_rejects_payloads_over_the_ipc_budget`、
 `custom_plugin_implementation_reverse_is_data_not_code`。
 
+## 工作区符号搜索与 JDK URI 身份（12-22-java-jdk-navigation）
+
+> 代码：`lsp/workspace_symbol.rs`（响应归一 + 上限）、`lsp/commands.rs`
+> （`lsp_workspace_symbols`）、`src/features/lsp/api/{lspApi,lspApiTypes,jdtUriResolver}.ts`、
+> `src/features/editor/utils/lspDocumentUri.ts`。
+
+### 契约
+
+1. **专用命令，不扩通用通道**：`lsp_workspace_symbols(project_path, language_id, query)` 与
+   definition / implementation / references 同族：确保 session（**无** `textDocument/uri`，
+   不代开任何文档）→ `workspace/symbol` → 原始响应过 `enforce_raw_response_bytes`（红线 4）
+   → 提取 → `record_navigation_targets` 记账 → 返回 `{ symbols, truncated }` 再过一次预算。
+   通用 `lsp_request` **仍不记账**（契约 2 不变）。
+2. **可定位结果与上限**：只收同时有 `uri` + `range` 的 `SymbolInformation` / `WorkspaceSymbol`；
+   无 `range` 的 `WorkspaceSymbol` 不是可跳转目标（未声明 `workspace.symbol.resolveSupport`），
+   **跳过且不伪造 `0:0`**。不同 URI 数 ≤ `MAX_WORKSPACE_SYMBOL_URIS`（= preauth 每会话容量 64），
+   符号数 ≤ `MAX_WORKSPACE_SYMBOLS`（200）；超限 `truncated=true`，消费侧提示收窄 query。
+   先量原始响应再筛选（筛选不是截断）。空 query 由 `normalize_query` 拒绝。
+3. **JDK 源码 URI 只能来自 jdtls 响应**：External Libraries 的 JDK 叶子物化后只有 `jdt:/...`
+   展示身份，没有 jdtls 文档 URI。`resolveJdtUriForSource` 用类名查询 `workspace/symbol`，
+   以 `sourceIdentityOf` 归一目标、`fileRefFromLspUri` + `sameFile` 精确匹配；**零/多义/非 JDK/
+   查询失败一律返回 `null`**，绝不从展示路径、缓存路径或 `src.zip` 条目猜造 `jdt://` handle。
+4. **文档 URI 三态单点**：`resolveLspDocumentUri`（`editor/utils/lspDocumentUri.ts`）是
+   `useLspClient` / `useLspNavigation` / link probe 的唯一判据：原始虚拟 URI 优先 → rawless
+   `jdt:/` 返回 `null`（不得拼 `file://`）→ 普通路径转 `file://`。`null`/空串时**不** acquire
+   client、不 claim ownership、不建 link probe。`FileViewer` 必须透传 `FileTabData.virtualUri`。
+
+### 护栏
+
+`lsp::workspace_symbol` 纯函数测试（无 range / URI 上限截断 / 符号数上限 / 空 query）、
+`jdtUriResolver.test.ts`（唯一匹配 / 零匹配 / 多义 / 非 JDK / 查询失败）、
+`lspDocumentUri.test.ts`（三态）、`openExternalFile.test.ts`（virtualUri 写入与补写）、
+`FileViewer.tabs.test.tsx`（透传）。
+
 ## 外部根注册表（12-17 子任务 1）
 
 > 代码：`lsp/external_roots.rs`（注册表与 runner）、`lsp/plugin/types.rs`（探针字段与
@@ -1448,8 +1482,16 @@ Local 端到端 `local_snapshot_registers_env_or_home_roots_without_posix_tools`
 - 前端 `features/file/utils/externalLibraryTree.ts`（纯模型）：快照 → `External Libraries`
   顶层合成节点（`extlib:root`，计数为库根数）；库根一级（label + kind 徽标，不可用根
   disabled + hint）；`DependencyCache` 条目按根路径包含判定嵌套在根下（`presetChildren`，
-  展开无需 IPC）；孤儿条目直挂顶层。节点 id：库根/目录/文件用目标环境绝对路径，归档模块用
-  `extlib:archive:<rootPath>:<module>` 合成 id。
+  展开无需 IPC）；孤儿条目直挂顶层。节点 id：库根/目录/文件用目标环境绝对路径，归档内节点用
+  `extlib:archive:<archivePath>:<entryPath>` 合成 id（`archiveNodeId` 唯一生成点）。
+- **当前文件定位（Locate Current File）**：定位目标是按寻址域分派的联合类型
+  `FileTreeLocateTarget = workspace | external-fs | external-archive | null`，禁止压成一个
+  字符串；`external-archive` 只认 `FileTabData.externalArchive`（`{ archivePath, entryPath }`，
+  `archivePath` 必须是树上可见节点，读取仍由后端 `effective_archive` 选 sibling `-sources.jar`），
+  不从 `jdt:/` 展示身份、cache path、basename 或 `FileOrigin` 反推。外部树 `locate` 先用
+  `planExternalLocate` 算祖先链（最长包含根 / 归档 entry 逐级前缀），逐级 `ensureExpanded`
+  （幂等）后选中叶子；外部目标绝不进入工作区 `expandPathParents` / `makeDirLoader`。
+  手动按钮与 tab 切换自动定位共用 `useFilesPanelLocate`，自动定位按目标值签名去重。
 - `features/file/hooks/useExternalLibrariesTree.ts`：从 `useFileStore` 的已加载目录缓存经
   `getLspLanguageId` 推导语言集合 → `externalRootsStore.ensure` 取快照；逐层展开调
   `lspListExternalRootFiles(projectPath, languageId, rootPath, { subpath, maxDepth: 1 })`
@@ -1459,4 +1501,5 @@ Local 端到端 `local_snapshot_registers_env_or_home_roots_without_posix_tools`
 - `FileTreeRow.tsx`：外部行渲染 kind 徽标 / 计数 / 只读标记 / 禁用 hint；禁用行不响应点击；
   外部行 `draggable=false`（不可拖入工作区）；`computeSubtreeFingerprint` 纳入 `external` 字段。
 - Archive 根：后端 `list_root_files` 分支 `list_archive_modules`（Local 读 zip 中央目录，
-  条目名第一段去重为模块名；远程与 subpath 浏览返回 InvalidInput）；前端归档模块行为禁用合成行。
+  条目名第一段去重为模块名；远程与 subpath 浏览返回 InvalidInput）；前端归档容器（`.jar`）
+  为可展开文件行（展开内容来自后端 `effective_archive` 选出的源码归档），缺源码归档为下载入口行。
