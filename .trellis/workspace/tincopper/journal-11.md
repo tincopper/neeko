@@ -1346,3 +1346,42 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 无（父任务归档）；真机待确认项：Go/Rust 外部与 JDK/Maven 归档 Locate、真实 LSP server 符号搜索覆盖
+
+
+## Session 612: 注释翻译渐进式分段产出与翻译中占位收尾
+<!-- trellis-session: v=2 fp=d815a75463d18d41 -->
+
+**Date**: 2026-12-23
+**Task**: 注释翻译渐进式分段产出与翻译中占位收尾
+**Branch**: `main`
+
+### Summary
+
+完成子任务 12-23-01：注释翻译从整文件一次性返回改为按注释组渐进产出，未完成组在编辑器内显示骨架加载动画；pnpm check:quick 通过后归档任务并同步 spec。
+
+### Main Changes
+
+- 引擎 translateSegments 支持 groupKey 组内凑批、缓存命中先产出、strict 重试后只产出最终 SegmentOutcome、cacheOnly 零 turn 调用
+- 控制器 runCommentTranslation 增加 onUpdate 渐进推送、pending 条目生成/替换/清理、onlyGroups 与 rangeLines 的 scoped 合并（保留作用域外 entries）
+- 渲染层新增 PendingWidget（below/inline 骨架条）与 hover「翻译中…」提示，editor.css 增加 shimmer 关键帧并尊重 prefers-reduced-motion
+- hook 拆分：useCommentTranslationRunner（状态机/并发与代次守卫）+ commentTranslationExecute（执行编排）+ commentTranslationState（纯状态迁移），useCommentTranslateActions 降为动作门面
+- 共享类型与默认值收敛到 comment/commentTypes.ts；详细「为什么」注释迁入 .trellis/spec/frontend/comment-translation.md
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a0c550f9` | feat(editor): stream comment translations per group with pending placeholders |
+| `a73a6712` | docs(spec): record progressive comment translation contracts |
+
+### Testing
+
+- [OK] pnpm check:quick 全绿：21 条护栏 0 违规 + 改动文件单测通过（translateSegments / useCommentTranslation / commentDecorations / commentView / stylesWiring / useCommentTranslateActions / commentTranslationState）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-23-comment-translation-ux 剩余 3 个子任务：02 译文缓存恢复、03 失败诊断详情、04 选区弹窗入口

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "注释翻译现有架构与契约"}
+{"file": ".trellis/spec/frontend/editor-performance.md", "reason": "编辑器性能契约"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试约定"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "变异验证：证明断言真的能红"}
