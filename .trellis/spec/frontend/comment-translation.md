@@ -186,6 +186,36 @@ failureKinds` 与 entry `reason/failureKind` 保持不变，类型永不由 reas
   `FailureDetailCard` 纯展示组件（上下文 + L 范围/类型/attempts/原因/原文/原始响应/
   错误栈；复制全部/单条诊断走 `useCopyToClipboard`，成功显示「已复制」、失败显示「复制失败」）。
 
+### 块级译文挂点与高度模型（2026-12-24 新增）
+
+- **块挂点契约（R1）**：`below` 块装饰的 range 位置必须是
+  `blockWidgetAnchorAt(doc, entry.to)`（先把 `entry.to` 钳制到 `[0, doc.length]`，
+  再取 `doc.lineAt(clamped).to` —— 吸附到文档真实行尾，编辑映射后落在行中间也不劈行），
+  且 `Decoration.widget({ block: true, side: 1 })`（`WidgetAfter`）。
+  **禁止**直接用 `entry.to` / 默认 `side: 0`：`side: 0` 会把 widget 插在行尾 `\n` 之前，
+  CM 额外生成只含 `\n` 的空 `.cm-line`，并让 `coordsAtPos(line.to, ±1)` 返回 `null`
+  （光标消失、`scrollIntoView` 失效、点击落点错位）。
+- **DOM 两层结构（R2）**：`BelowWidget` 与 `PendingWidget('below')` 都是
+  外层 `cm-comment-translation--below [--pending]`（只承载间距，`margin: 0`，
+  `padding: 2px 0 4px`）+ 内层 `cm-comment-translation__body`（背景/左边框/圆角/
+  内容 padding/`font-size: 0.92em`）。外层**严禁非零垂直 margin**：CM `HeightMap`
+  用外层 `getBoundingClientRect` 测量，margin 不计入 box 会导致高度模型失真。
+- **高度模型与测量（R3）**：`BelowWidget.estimatedHeight = 行数 * 18 + 12`、
+  `lineBreaks = 行数 - 1`（reason 分支按 1 行）；`PendingWidget('below')` 同样声明
+  `estimatedHeight`（默认 2 行）且 `lineBreaks = 0`；`InlineWidget` 为单行
+  `estimatedHeight = 0 / lineBreaks = 0`。`commentDecorationsPlugin.update` 在
+  payload 引用变化（或 `docChanged`）时统一调 `view.requestMeasure()`（覆盖所有
+  `setCommentTranslations` 推送入口，禁止在各 dispatch 调用处手写；不用 `setTimeout`）。
+- **inline 单行化（R4）**：`flattenInlineText` 把连续换行/空白折叠成单个空格并 trim，
+  展示 `→ 单行预览`；完整原文放 `title`（悬停可见），失败 reason 分支的 `⚠`/title/
+  重试标记语义不变。`HoverAnchorWidget` 不变。
+- **文件分工（R6）**：`commentWidgets.ts` 承载 widget 类、DOM 结构与高度模型
+  （`toDecoration` 含块 `side: 1`，`createBelowWidgetForTest` 测试钩子同处）；
+  `commentView.ts` 只管 StateField / ViewPlugin 装配与装饰集构造（`decorationSetOf`
+  统一「空集 → `Decoration.none` + `toDecoration(...).range(pos)`」）。测试直接从
+  `commentWidgets` 导入 widget 与测试钩子 —— **不经 `commentView` 再导出**
+  （同一文件的导出不得劈成两条导入路径）。
+
 ### 装饰来源按种类分开（硬约束）
 
 | 装饰种类                                            | 提供者                          | 理由                                                |
@@ -214,12 +244,13 @@ failureKinds` 与 entry `reason/failureKind` 保持不变，类型永不由 reas
 | `//go:build` 被送去翻译                       | TS/Go/Java 的 `lineMarkers` 只有 `//`，`///` 剥出 `/ @ts-expect-error`                                                                                           | 标记表加 `///`（长度降序）                                                                                                                                                            |
 | `// doc\n\n\nfunc A()` 被判 doc               | 空行计算差一：`to` 取了「下一行起始」，把换行算进组之后                                                                                                          | `to` = 下一行起始 − 1；空行数 = 换行数 − 1                                                                                                                                            |
 | 跨文件同文重复请求                            | 去重按 address，而不同文件的 address 不同                                                                                                                        | 按**归一化文本**去重，结果按 alias 展开回所有地址                                                                                                                                     |
-| below 模式 widget 完全不渲染                  | `Decoration.widget({ block: true, side: 1 })` —— block widget **不能带 side**                                                                                    | 去掉 `side`                                                                                                                                                                           |
+| below 模式 widget 完全不渲染                  | （历史误判）曾以为 block widget 不能带 `side` 而去掉 side                                                                                                        | 实测 CM 6.43.11 支持 block widget 的 `side`；below 必须 `side: 1`（WidgetAfter）且挂点吸附行尾，见本表最后一行                                                                        |
 | **below 模式 dispatch 直接抛错**              | `Decoration.widget({ block: true })` 由 `ViewPlugin.decorations` 提供 —— CM 6.43.11 硬性禁止（`RangeError: Block decorations may not be specified via plugins`） | block 装饰由 `StateField` + `EditorView.decorations.from(f)` 提供；`ViewPlugin` 只留 inline / hover（唯一理由是它需要 `visibleRanges` 裁剪，而 field 拿不到 view）                    |
 | **注释里的代码行凭空消失**                    | entry 是**段级**的（`entries.push({ text: translated })`），`code` 段没有 entry → 渲染时整行不见，还丢 `//` 前缀与原缩进（违反 U2 / R6.4）                       | entry 必须是**组级**：按组聚合，经 `rebuildBlock` 重建完整行（逐行带 `// ` / `*` / docstring 引号与缩进）；`requestedSegments` 是段级计数，`entries.length` 是组级计数，两者不可互换  |
 | **块注释重建出重复的 `/**`/`\*/`\*\*          | 组把开闭标记行也当 `blank` 段收进来，而 `rebuildBlock` 对 `shape === 'block'` 自己补出标记                                                                       | 喂给 `rebuildBlock` 前去掉首/尾的标记段（判据：`blank` 段的所有行 `trim()` 后等于 `blockOpen` / `blockClose`）                                                                        |
 | **译文块与原文视觉上无法区分**                | `commentView.ts` 产出六个类名，但 `src/styles/` 里**一条规则都没有**；300+ 测试全绿                                                                              | `editor.css` 补 `cm-comment-translation*` 六条规则；`stylesWiring.test.ts` 静态断言「类名作为选择器 token 存在」（`includes` 会被 `__reason-xxx` 变体命中，必须用 `\.name(?![\w-])`） |
 | **`commentAutoWarm` 开关不生效**              | 字段在 `settings.ts` 定义、`appConfigNormalize.ts` 归一化，但全仓**零读取方**                                                                                    | `CommentTranslationBar` 里唯一读取点 + `useRef` 防重入（记录**文件路径**，切文件自然重置）；`start` 身份随状态变化，无 ref guard 时每次重渲都重发请求                                 |
+| **注释译文块劈行 / 幽灵空行 / 光标消失与跳动** | below 块挂在 `entry.to`（`\n` 前）且默认 `side: 0`（WidgetBefore）→ CM 在 widget 后补空 `.cm-line`，`coordsAtPos(entry.to, ±1) === null`；外层 `margin: 2px 0 4px` 使 HeightMap 测量失真；widget 无 `estimatedHeight` 且推送后未 `requestMeasure` → scroll-anchor 视口跳动 | 挂点走 `blockWidgetAnchorAt(doc, entry.to)`（钳制 `[0, doc.length]` + `doc.lineAt(...).to`）并传 `side: 1`；块根 `margin: 0`、间距/视觉移到 `__body`（外层 padding + 内层视觉容器）；`BelowWidget`/`PendingWidget('below')` 声明 `estimatedHeight`/`lineBreaks`；`commentDecorationsPlugin.update` 统一 `view.requestMeasure()`；inline 展示文本单行化（完整原文入 `title`） |
 
 ---
 
@@ -384,3 +415,69 @@ chip = 重试**这一组**。两者走不同到达路径（React 节点 vs widge
 >
 > `ignoreEvent` 那条是**已有实现本就正确**（行内 widget 一直返回 `false`），本轮补上用例
 > 把这份正确性钉住 —— 它是「chip 可点」能成立的前提，而此前无任何断言保护它。
+
+
+---
+
+## 10. 无会话执行与 hook 静音（2026-12-24 新增）
+
+> 任务 `12-24-comment-translation-headless`：翻译不再每批建 agent 会话、不产生会话记录、
+> 不触发 Neeko hook 通知。`TranslationTurn.run(prompt, signal)` 前端接口保持不变。
+
+### 后端入口与生命周期
+
+- 命令：`translation_run_once(req, runId) -> String` 与 `translation_cancel(runId)`（幂等）。
+  `TRANSLATION_EVENT` / `translation_stream` 已双端删除（红线 5 镜像数保持一致）。
+- 在途表 `RUNS`（同步 `Mutex`，不跨 `.await`）按 `runId` 注册 `oneshot::Sender`；重复 `runId`
+  拒绝，未知 cancel 幂等成功。前端 `tauriTurn.ts` 用 `crypto.randomUUID()` 作 `runId`，
+  `signal.aborted` 时调用 `translation_cancel(runId)` 并立刻 reject（200ms 轮询；
+  `resolve` / `reject` / `abort` 各 settle 分支统一 `cleanup()` 清轮询定时器；**不订阅事件**）。
+  取消导致的 turn reject 不计失败（pipeline / `translateSegments` 在 `signal.aborted` 时跳过
+  失败登记，不会弹 transport 失败）。
+
+### 路径选择（`agent/chat/translation/service.rs`）
+
+| 条件 | 路径 |
+| --- | --- |
+| `command` basename 为 `claude`/`pi`/`codex`（含 `.exe`/`.cmd`）或 id 为 `claude-code`/`codex`/`pi` | headless 一次性执行（优先于 chat；`chat_enabled:false` 不禁掉） |
+| `chat` 是 `Serve`（OpenCode）且未禁 chat | 临时会话：`ephemeral:true` → 固定 title `[neeko-translate]` + 会话级 deny 权限；登记 native id 静音；结束必 `cancel` + `DELETE` session |
+| 其它可用 `chat`（自定义 ACP / mockAgent） | 回退 `adapter_for(...).create` 跑单 turn（不经 `AgentChatBridge`/live-sessions），登记 native id 静音，结束后 `cancel` |
+| 其它 | `Unsupported` |
+
+- Headless argv（prompt 一律 **stdin**，不拼 shell，避免 Windows 32K argv 上限）：
+  - claude：`-p --no-session-persistence --output-format text --permission-mode dontAsk --disallowedTools ...`
+    （**禁止 `--bare`**——会禁用 OAuth/keychain）；
+  - pi：`-p --no-session --no-tools`；
+  - codex：`exec --ephemeral --skip-git-repo-check --sandbox read-only --color never --json -c notify=[] ... -`
+    （解析 stdout JSONL 的 `item.completed[item.type=agent_message].text`，`turn.failed` 报错）。
+  - `modelId` 非空追加 `--model` / `-m`；用户 env 经 `resolved_chat_env()` 解析 `!VAR`；
+    过滤全部 `AMBIENT_KEYS` 并注入 `NEEKO_HOOK_SILENT=1`、**不注入** `NEEKO_SESSION_ID`。
+  - 取消/120s 超时走 `core::exec::run_stdin_cancellable`（强制 `kill_tree`）杀进程树。
+- OpenCode 扫描过滤：`v1`/`v2` 列表与单条 meta 查询都按
+  `common::agent::translation::is_opencode_translate_title`（仅前缀 `[neeko-translate]`）过滤，
+  旧会话或来不及 DELETE 的残留不进 History；标题中段含该串的普通会话不受影响。
+
+### Hook 静音双保险
+
+1. **源头**：`common::identity_env::NEEKO_HOOK_SILENT`（加入 `AMBIENT_KEYS`，默认子进程剥离）；
+   headless 显式传 `=1`。5 个自家模板在 HTTP 出口顶部检查 `=== "1"` 直接返回
+   （`neeko-report.mjs` 在读 stdin 前返回；pi/omp 的 `post` 与 `syncSessionName` 两处都有）。
+2. **服务端兜底**：`translation/mute.rs` 的有界 FIFO `MuteRegistry`（上限 2048）登记临时会话
+   native id；`hooks/ingest/dispatch.rs::via_blocking_pool` 在进阻塞池前丢弃
+   「`hints.neeko_session_id` 以 `tr_` 开头」或「`agent_session_id` 在静音集合」的事件 ——
+   对未更新的旧 shim 与共享 `opencode serve` 插件同样生效。
+
+### 可选 agent 判据（前端）
+
+`isTranslatableAgent` = `enabled !== false && (headlessProfile || (chat && chat_enabled !== false))`。
+`command` basename 命中 `claude`/`pi`/`codex` 或 id 为 `claude-code`/`codex`/`pi` 即具备 headless
+profile；`gemini`/`qoder` 等既无 profile 又无 chat 的 agent 仍不显示。
+
+### 变异验证（本轮实测，改坏 → 红 → 还原）
+
+| 变异 | 变红用例 |
+| --- | --- |
+| Claude `base_args` 去掉 `--no-session-persistence` | `profile::tests::claude_args_are_sessionless_and_never_bare` |
+| `is_suppressed_hook` 去掉 `tr_` 前缀分支 | `mute::tests::production_gate_suppresses_tr_prefix_hooks` |
+| OpenCode v1 / v2 扫描过滤删掉 | 各自 `hides_neeko_translate_sessions_from_history` |
+| `tauriTurn.ts` abort 不调用 `cancelTranslationRun` | `tauriTurn.test.ts`「signal.aborted 时调用 translation_cancel」 |

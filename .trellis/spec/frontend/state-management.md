@@ -2895,7 +2895,7 @@ conversation 缓存的 provider title、chat 注册的真实 prompt —— 都�
 
 **跨栈常量**：`SESSIONS_EVENT` 前端值必须与 `src-tauri/src/live_sessions/events.rs` 的声明
 **逐字相等**（`shared/__tests__/sessionsEventConstant.test.ts` 读后端源码取声明值比较，
-不是断言子串出现过），且不得与 `AGENT_CHAT_EVENT` / `TRANSLATION_EVENT` 撞名 ——
+不是断言子串出现过），且不得与 `AGENT_CHAT_EVENT` 撞名 ——
 值相等挡不住「两端一起抄错」。
 
 **hook 未生效：侧栏不再提示（2026-11-03 定案）**：会话标题的权威来源是 CLI hook 上报，

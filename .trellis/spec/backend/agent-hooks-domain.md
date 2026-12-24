@@ -1381,3 +1381,46 @@ impl AgentManager {
   重装恢复旧模板。
 - **T3（`--standalone` 探测注入）可独立回滚**：回退探测/注入只恢复原启动命令；不影响多 tab
   聚合（无归属时新事件仍被丢弃，退化为既有行为）。
+
+
+---
+
+## 场景：无会话翻译的 hook 静音（`NEEKO_HOOK_SILENT` + 服务端闸门，2026-12-24）
+
+### 1. Scope / Trigger
+
+- **Trigger**：注释翻译改为无会话一次性执行后，headless 进程若触发 CLI hook（或 OpenCode 共享
+  serve 会话发 `permission.asked` / `turn_completed`），会按 cwd 归因成外部会话并弹系统通知。
+- **Scope**：`common/identity_env.rs`、`agent/hooks/templates/*`、
+  `agent/hooks/ingest/dispatch.rs::via_blocking_pool`、`agent/chat/translation/mute.rs`。
+
+### 2. Signatures
+
+```rust
+// common/identity_env.rs
+pub const NEEKO_HOOK_SILENT: &str = "NEEKO_HOOK_SILENT"; // 语义 "1" = 静音；在 AMBIENT_KEYS 中
+
+// agent/chat/translation/mute.rs
+pub(crate) fn mute_native_session(id: &str);          // 有界 FIFO（2048）
+pub(crate) fn is_suppressed_hook(event: &HookEvent) -> bool; // tr_ 前缀 || 静音 native id
+```
+
+### 3. Contracts
+
+1. **默认清洗 + 显式注入**：`AMBIENT_KEYS` 先剥离 `NEEKO_HOOK_SILENT`，只有 headless 翻译 spawn
+   显式写 `=1`；普通会话不得携带它。
+2. **模板源头早退**：5 个模板（`neeko-report.mjs`、`neeko-pi-status.ts`、`neeko-omp-status.ts`、
+   `neeko-opencode-status.js`、`neeko-opencode-status-v2.js`）在 HTTP 出口顶部检查
+   `process.env.NEEKO_HOOK_SILENT === "1"` 直接返回；`neeko-report.mjs` 在读 stdin 前返回；
+   pi/omp 的 `post` 与 `syncSessionName` **两处**都有守卫。
+3. **服务端兜底（`via_blocking_pool`）**：闭包在 `runtime.spawn_blocking` 之前调用
+   `is_suppressed_hook(&event)` 丢弃事件 —— 一处拦截同时挡住通知与 live-sessions；不改变
+   折 `204` fail-open 语义（零副作用返回）。
+4. `tr_` 判据只看 `hints.neeko_session_id` 的**前缀**（中部出现 `tr_` 不得误杀普通会话）。
+
+### 4. Tests Required
+
+- `identity_env::tests::ambient_keys_cover_every_identity_key`（计数 7 + 遍历含 `NEEKO_HOOK_SILENT`）。
+- `templates::tests::every_hook_template_guards_silent_env_at_http_egress`（5 模板 + pi/omp 双出口）。
+- `translation::mute::tests`：FIFO 上限淘汰、FIFO 幂等、前缀判据、生产闸门 `is_suppressed_hook`、
+  静音 native session 命中/未命中。
