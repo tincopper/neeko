@@ -102,6 +102,28 @@
   restoreFromCache），`runningRef` 同步守卫防并发，`modeRef` 防渐进回调覆盖运行中切换的模式，
   `generationRef` 让过期（恢复等后台）结果/回调被丢弃；`cacheOnly` 不创建/调用 turn。
 
+### 译文缓存恢复（2026-12-23 新增）
+
+- **视图就绪通知**：`editorViews.ts` 导出 `subscribeEditorViewCreated` / `notifyEditorViewCreated`
+  （轻量生命周期事件，不是资源态镜像，红线 17）。通知只在 `useEditorViewSnapshot.handleCreateEditor`
+  末尾发出；**不得**挂到 `registerEditorView`（Rename 重绑也会调用 → 误触发恢复）。
+- **每个视图只触发一次**：`useCommentCacheRestore` 持 `restoredViewRef`（同 view 跳过，重复通知 /
+  StrictMode 重挂载幂等）；触发条件 `enabled && editorViewRef.current === view &&
+  !isViewDestroyed(view) && !isBusy()`。覆盖「挂载时视图已就绪」与「按钮先挂载、视图后创建」。
+- **恢复 = cache-only**：走 `execute({ cacheOnly: true })` 重新提取/分组/分段并查
+  `getSharedCommentCache()`；**零模型调用**（不创建/调用 turn），不设置 `state.running`，
+  不持久化 entries（段级 SQLite 缓存是唯一事实源）。恢复不经过 `onUpdate` 渐进推送，
+  只在最终校验通过后整体推送一次 entries；空命中（`entries.length === 0`）不 dispatch，
+  保留既有 entries。
+- **过期丢弃（`isCurrent` 守卫）**：generation（与 start / retry / range 共用，代次失效丢弃）、
+  `editorViewRef.current === view`、`!isViewDestroyed(view)`；cacheOnly 另加
+  `view.state.doc === doc`（恢复在途文档被改 → 丢弃）。迟到结果不得覆盖新翻译，
+  卸载 / 销毁后的结果不得 dispatch。
+- **统计与内容变化**：恢复后 `total = requestedSegments`、`done = translatedSegments`、
+  `failed`（entries 带 reason 数）、`cacheHits`、`codeSegments`、`skippedGroups` 与
+  `applyTranslateResult` 同口径。内容变化清空译文的语义与 `autoWarm` 行为不变；
+  部分命中时点击翻译仍只请求缺失段（缓存命中组立即显示）。
+
 ### 装饰来源按种类分开（硬约束）
 
 | 装饰种类 | 提供者 | 理由 |
