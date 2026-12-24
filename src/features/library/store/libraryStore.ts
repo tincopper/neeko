@@ -2,7 +2,13 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
 import { useOverlayStore } from '@/shared/store/overlayStore';
-import type { ResourceKind, ViewMode, ScopeFilter, PromptResource } from '@/shared/types/library';
+import type {
+  PromptResource,
+  PromptVariable,
+  ResourceKind,
+  ScopeFilter,
+  ViewMode,
+} from '@/shared/types/library';
 
 import { listPrompts, deletePrompt as deletePromptApi, recordPromptUsage } from '../api/libraryApi';
 
@@ -17,12 +23,15 @@ export type SortMode = 'recent' | 'frequent' | 'alphabetical';
 /** Which editor is open — lets the shared editorOpen flag drive the right dialog. */
 export type EditorKind = 'prompt' | 'mcp';
 
-/** Variable context for resolving `{{var}}` placeholders. */
-export interface VariableContext {
-  branch?: string | null;
-  projectName?: string | null;
-  filePath?: string | null;
-  projectPath?: string | null;
+/**
+ * 一次变量填写请求：待填原文 + 该 prompt 的变量定义。
+ *
+ * `variables` 是 `default` 的唯一来源 —— 弹窗不回头去 `prompts` 列表里查，
+ * 否则同一次请求的“原文”与“定义”会来自两个可能不同步的地方。
+ */
+export interface VariableRequest {
+  content: string;
+  variables: PromptVariable[];
 }
 
 // ─── State ──────────────────────────────────────────────────────────────────
@@ -61,8 +70,8 @@ interface LibraryState {
 
   /** Insert dialog state. */
   insertOpen: boolean;
-  /** 待填变量的原始内容；null = 变量弹窗关闭。渲染点见 `PromptDialogHost`。 */
-  variableRequest: string | null;
+  /** 待填变量的请求（原文 + 变量定义）；null = 变量弹窗关闭。渲染点见 `PromptDialogHost`。 */
+  variableRequest: VariableRequest | null;
 }
 
 // ─── Actions ────────────────────────────────────────────────────────────────
@@ -95,10 +104,11 @@ interface LibraryActions {
   /**
    * 请求用户为 `{{var}}` 占位符填值。
    *
+   * @param variables 该 prompt 的变量定义（`default` 预填值的来源）；缺省按无定义处理。
    * @returns 渲染后的内容；**取消 / 关闭 / 宿主未挂载时为 `null`** —— 调用方据此既不插入也不计
    *   使用次数。契约与 `confirmStore.request` 同构：Promise 必然结算，绝不悬挂。
    */
-  openVariableDialog: (content: string) => Promise<string | null>;
+  openVariableDialog: (content: string, variables?: PromptVariable[]) => Promise<string | null>;
   /** 唯一的变量弹窗关闭 + 结算入口（`rendered === null` 表示未获得内容）。 */
   settleVariableDialog: (rendered: string | null) => void;
 }
@@ -223,13 +233,13 @@ export const useLibraryStore = create<LibraryState & LibraryActions>()(
         useOverlayStore.getState().setOverlayOpen(PROMPT_INSERT_OVERLAY_ID, false);
         set({ insertOpen: false });
       },
-      openVariableDialog: (content) => {
+      openVariableDialog: (content, variables) => {
         // 并发请求：旧请求按「未获得内容」结算 —— 用户已转向新的填写，旧的不再插入。
         variableResolver?.(null);
         variableResolver = null;
         if (!hostMounted) return Promise.resolve(null);
         useOverlayStore.getState().setOverlayOpen(PROMPT_VARIABLES_OVERLAY_ID, true);
-        set({ variableRequest: content });
+        set({ variableRequest: { content, variables: variables ?? [] } });
         return new Promise<string | null>((resolve) => {
           variableResolver = resolve;
         });

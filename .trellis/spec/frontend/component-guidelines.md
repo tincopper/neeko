@@ -413,6 +413,16 @@ Library 子树虽已改为启动即常驻，但仍属于「会被 settings 分�
 async 作用域且永不收敛 ⇒ 后续渲染全部丢失（表现为「明明状态已写入，DOM 里什么都没有」）。
 必须写块级 body：`act(() => { store.openXDialog(...); })`。
 
+### Prompt 变量预填（`default`）契约
+
+- `variableRequest` 是 `VariableRequest = { content, variables }`：一次填值请求把**原文**与
+  **该 prompt 的变量定义**放在同一个对象里 —— `variables` 是 `default` 的唯一来源，弹窗不得
+  回去查 `prompts` 列表（两个来源会不同步）。
+- 预填优先级：项目上下文活值（`projectName` / `projectPath` / `branch`）> `PromptVariable.default` > 空。
+- **空值不入 values 表**：确认时 `resolveVariables` 对没出现的名字保留 `{{name}}` 原样，
+  而不是渲染成空串（`PromptDialogHost.test.tsx` 的选择器插入用例守卫这条）。
+- 未接线字段：`description` / `required` 目前不参与渲染与校验，只在编辑器中存取。
+
 ---
 
 ## 面板内分栏（统一标准）

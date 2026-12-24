@@ -7,7 +7,9 @@ import {
   useLibraryStore,
 } from '@/features/library/store/libraryStore';
 import { useOverlayStore } from '@/shared/store/overlayStore';
-import type { PromptResource } from '@/shared/types/library';
+import { useProjectStore } from '@/shared/store/projectStore';
+import type { PromptResource, PromptVariable } from '@/shared/types/library';
+import { createProject } from '@/testing/factories';
 
 const hoisted = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -56,6 +58,25 @@ function promptFixture(over: Partial<PromptResource> & { id: string }): PromptRe
 }
 
 /**
+ * 渲染宿主并打开变量弹窗，返回「确认 / 取消后结算的渲染文本」Promise 与 `unmount`。
+ *
+ * `openVariableDialog` 必须包在 `act` 里（store 写入会同步触发渲染），且要等
+ * `Fill Variables` 出现后才能查询输入框 —— 这两个约束在 6 个用例里逐字重复过。
+ */
+async function openVariableForm(
+  content: string,
+  variables?: PromptVariable[],
+): Promise<{ rendered: Promise<string | null>; unmount: () => void }> {
+  const { unmount } = render(<PromptDialogHost />);
+  let rendered!: Promise<string | null>;
+  act(() => {
+    rendered = useLibraryStore.getState().openVariableDialog(content, variables);
+  });
+  await screen.findByText('Fill Variables');
+  return { rendered, unmount };
+}
+
+/**
  * 宿主存在的理由：三个 prompt 弹窗的开关是**全局 store 状态**，触发点却不只在 Library 视图
  * （状态栏 Prompts chip、命令面板）。渲染点一旦落在中心视图子树里（settings 视图整体卸载、
  * 历史上 Library 还要等首进才挂载），flag 翻起时没有消费者 ⇒ 弹窗不出现、
@@ -67,27 +88,61 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
     resetLibraryState();
     setPromptDialogHostMounted(false);
     useOverlayStore.getState().reset();
+    useProjectStore.setState({ activeProject: null, activeProjectId: null });
     hoisted.api.current = {};
     hoisted.toast.mockClear();
   });
 
   it('仅凭变量请求即渲染 Fill Variables 表单，确认后回传渲染文本', async () => {
-    render(<PromptDialogHost />);
+    const { rendered } = await openVariableForm('hi {{name}}');
 
-    let rendered!: Promise<string | null>;
-    act(() => {
-      rendered = useLibraryStore.getState().openVariableDialog('hi {{name}}');
-    });
-
-    const form = await screen.findByText('Fill Variables');
-    expect(form).toBeInTheDocument();
-    expect(screen.getByLabelText('name')).toBeInTheDocument();
+    expect(screen.getByLabelText('name')).toHaveValue('');
 
     fireEvent.change(screen.getByLabelText('name'), { target: { value: 'tom' } });
     fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     await expect(rendered).resolves.toBe('hi tom');
     expect(useLibraryStore.getState().variableRequest).toBeNull();
+  });
+
+  it('变量定义里的 default 预填到输入框，确认后按预填值渲染', async () => {
+    const { rendered } = await openVariableForm('hi {{name}}', [{ name: 'name', default: 'tom' }]);
+
+    expect(screen.getByLabelText('name')).toHaveValue('tom');
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+
+    await expect(rendered).resolves.toBe('hi tom');
+  });
+
+  it('用户改写 default 后以输入框内容为准', async () => {
+    const { rendered } = await openVariableForm('hi {{name}}', [{ name: 'name', default: 'tom' }]);
+
+    fireEvent.change(screen.getByLabelText('name'), { target: { value: 'jerry' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+
+    await expect(rendered).resolves.toBe('hi jerry');
+  });
+
+  it('项目上下文能提供的变量优先于 default', async () => {
+    useProjectStore.setState({
+      activeProjectId: null,
+      activeProject: createProject({
+        git_info: {
+          current_branch: 'feat/live',
+          branches: [],
+          worktrees: [],
+          git_provider: 'github',
+        },
+      }),
+    });
+    const { rendered } = await openVariableForm('branch={{branch}}', [
+      { name: 'branch', default: 'main' },
+    ]);
+
+    expect(screen.getByLabelText('branch')).toHaveValue('feat/live');
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+
+    await expect(rendered).resolves.toBe('branch=feat/live');
   });
 
   it('仅凭 editorOpen 即渲染 prompt 编辑表单', () => {
@@ -145,13 +200,7 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
   });
 
   it('取消变量表单结算为 null 并清空请求', async () => {
-    render(<PromptDialogHost />);
-
-    let rendered!: Promise<string | null>;
-    act(() => {
-      rendered = useLibraryStore.getState().openVariableDialog('hi {{name}}');
-    });
-    await screen.findByText('Fill Variables');
+    const { rendered } = await openVariableForm('hi {{name}}');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -167,13 +216,11 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
   });
 
   it('宿主卸载时在途请求按 null 结算（await 方不得永久挂起）', async () => {
-    const { unmount } = render(<PromptDialogHost />);
-
-    let rendered!: Promise<string | null>;
-    act(() => {
-      rendered = useLibraryStore.getState().openVariableDialog('hi {{name}}');
+    const { rendered, unmount } = await openVariableForm('hi {{name}}');
+    expect(useLibraryStore.getState().variableRequest).toEqual({
+      content: 'hi {{name}}',
+      variables: [],
     });
-    expect(useLibraryStore.getState().variableRequest).toBe('hi {{name}}');
 
     unmount();
 

@@ -45,7 +45,8 @@ const PromptDialogHost: React.FC = () => {
       <PromptInsertDialog onInsert={insert} />
       {variableRequest !== null && (
         <VariableDialog
-          content={variableRequest}
+          content={variableRequest.content}
+          variables={variableRequest.variables}
           onConfirm={settleVariableDialog}
           onCancel={handleVariableCancel}
         />

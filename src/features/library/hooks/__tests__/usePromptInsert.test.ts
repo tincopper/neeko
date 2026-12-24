@@ -62,7 +62,10 @@ describe('usePromptInsert', () => {
       result.current({ ...prompt, content: 'hi {{name}}' }, 'agent');
     });
 
-    expect(useLibraryStore.getState().variableRequest).toBe('hi {{name}}');
+    expect(useLibraryStore.getState().variableRequest).toEqual({
+      content: 'hi {{name}}',
+      variables: [],
+    });
     expect(onInsert).not.toHaveBeenCalled();
     expect(recordUsage).not.toHaveBeenCalled();
   });
@@ -93,7 +96,10 @@ describe('usePromptInsert', () => {
     act(() => {
       result.current({ ...prompt, content: 'hi {{name}}' }, 'terminal');
     });
-    expect(useLibraryStore.getState().variableRequest).toBe('hi {{name}}');
+    expect(useLibraryStore.getState().variableRequest).toEqual({
+      content: 'hi {{name}}',
+      variables: [],
+    });
 
     await act(async () => {
       useLibraryStore.getState().settleVariableDialog(null);
@@ -131,7 +137,10 @@ describe('usePromptInsert', () => {
       result.current({ ...prompt, content: 'hi {{name}}' }, 'terminal');
     });
 
-    expect(useLibraryStore.getState().variableRequest).toBe('hi {{name}}');
+    expect(useLibraryStore.getState().variableRequest).toEqual({
+      content: 'hi {{name}}',
+      variables: [],
+    });
     expect(onInsert).not.toHaveBeenCalled();
     expect(recordUsage).not.toHaveBeenCalled();
   });
@@ -144,5 +153,21 @@ describe('usePromptInsert', () => {
 
     expect(useLibraryStore.getState().variableRequest).toBeNull();
     expect(onInsert).toHaveBeenCalledWith(prompt, 'terminal');
+  });
+
+  it('把 prompt.variables 定义随请求传给变量弹窗（default 的来源）', () => {
+    stubRecordUsage();
+    const onInsert = vi.fn();
+    const { result } = renderHook(() => usePromptInsert(onInsert));
+    const variables = [{ name: 'name', default: 'tom' }];
+
+    act(() => {
+      result.current({ ...prompt, content: 'hi {{name}}', variables }, 'agent');
+    });
+
+    expect(useLibraryStore.getState().variableRequest).toEqual({
+      content: 'hi {{name}}',
+      variables,
+    });
   });
 });

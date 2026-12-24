@@ -23,7 +23,7 @@ export function usePromptInsert(
         if (variables.length > 0) {
           void useLibraryStore
             .getState()
-            .openVariableDialog(prompt.content)
+            .openVariableDialog(prompt.content, prompt.variables)
             .then((rendered) => {
               // null = 取消 / 关闭 / 无宿主：没有拿到可用文本，不插入也不计次数。
               if (rendered === null) return;
