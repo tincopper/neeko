@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "核对注释翻译契约与禁止回归项"}
+{"file": ".trellis/spec/backend/command-execution.md", "reason": "统一命令执行接口 core::exec 与 Local/WSL/SSH 约束（红线 1/2）"}
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "hook ingest/模板契约与静音改动边界"}
+{"file": ".trellis/spec/backend/command-guidelines.md", "reason": "Command 层极薄与错误处理（红线 6）"}
+{"file": ".trellis/spec/backend/conversation-adapter.md", "reason": "History 会话扫描适配器契约（OpenCode 过滤位置）"}
+{"file": ".trellis/spec/backend/agent-chat-transports.md", "reason": "AgentSession / ServeAdapter 生命周期与取消语义"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "后端测试规范与平台无关路径夹具（红线 13）"}
+{"file": ".trellis/spec/backend/concurrency-guidelines.md", "reason": "异步锁不跨 await、阻塞隔离（红线 3）"}

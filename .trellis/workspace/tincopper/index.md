@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 616
+- **Total Sessions**: 617
 - **Last Active**: 2026-12-24
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1532 | Active |
+| `journal-11.md` | ~1571 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 617 | 2026-12-24 | 无会话注释翻译与 hook 静音 | - | `main` |
 | 616 | 2026-12-24 | 归档父任务：注释翻译体验优化（渐进/缓存/诊断/选区） | - | `main` |
 | 615 | 2026-12-24 | 选区弹窗新增选区注释翻译 | - | `main` |
 | 614 | 2026-12-24 | 注释翻译失败诊断详情 | `49a7fce`, `4cc4307` | `main` |

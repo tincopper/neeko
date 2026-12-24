@@ -1530,3 +1530,42 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 新建注释翻译后续优化任务：① 无 session 翻译与 hook 静音；② 译文块光标定位修复
+
+
+## Session 617: 无会话注释翻译与 hook 静音
+<!-- trellis-session: v=2 fp=b7a537403febafaf -->
+
+**Date**: 2026-12-24
+**Task**: 无会话注释翻译与 hook 静音
+**Branch**: `main`
+
+### Summary
+
+完成子任务 12-24-comment-translation-headless：Claude/Pi/Codex 改走 core::exec 原生无会话 headless 一次性执行（prompt 走 stdin），OpenCode 走 Serve 临时会话（[neeko-translate] 标题 + 权限 deny + 静音登记 + 用完 cancel/DELETE + 扫描过滤），5 个 hook 模板与 ingest 服务端按 NEEKO_HOOK_SILENT/tr_/静音集合丢弃上报；前端 tauriTurn 改为 translation_run_once/translation_cancel 一次性请求并同步清理 TRANSLATION_EVENT。
+
+### Main Changes
+
+- 新增 collect_child_output_stdin_cancellable 与 core::exec::run_stdin_cancellable（强制 kill_tree）；identity_env 新增 NEEKO_HOOK_SILENT 加入 AMBIENT_KEYS
+- translation 迁为目录模块：profile（claude/pi/codex argv 与输出解析）、process_once、mute（有界静音集合与 tr_ 判据）、session_once（单 turn 驱动与清理端口）、service（带 token 的在途 RUNS、translation_run_once / translation_cancel）
+- OpenCode：AgentContext.ephemeral、serve 会话 title [neeko-translate] 与权限 deny、早期静音登记、delete_serve_session、OpenCodeAdapter v1/v2 扫描过滤；ACP ephemeral 暴露 native id
+- 5 个 hook 模板 HTTP 出口静音守卫 + ingest via_blocking_pool 进阻塞池前丢弃静音事件；templates 测试补齐
+- 前端 translationApi/tauriTurn 改一次性调用 + runId abort 取消；isTranslatableAgent 支持 claude/pi/codex headless；TranslationView/tauriTurn/pipeline/translateSegments 测试迁移与补充
+- 同步 comment-translation.md / agent-hooks-domain.md / state-management.md spec；移除 TRANSLATION_EVENT 双端常量与 translation_stream
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib 全量 4147 passed, 11 ignored；定向 translation 43 / templates 19
+- [OK] pnpm check:quick 32 条护栏全绿；前端相关 vitest 95 passed
+- [OK] 变异验证 9 项均改坏→红→还原通过（无会话参数、tr_ 判据、v1/v2 扫描过滤、tauriTurn abort、parse_codex_jsonl failed 优先、token 代际、清理端口、HTML 回落、ACP native id、早期静音登记）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 执行子任务 12-24-comment-translation-cursor（译文块光标定位修复）
