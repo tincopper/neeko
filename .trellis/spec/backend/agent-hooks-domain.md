@@ -22,7 +22,7 @@
   多开 ⇒ 单实例假设被证伪。
 - **Scope**：`agent/hooks/endpoint.rs`（发布）、`agent/hooks/server.rs`（spawn + 迁移）、
   `agent/hooks/templates/*`（读取 + fan-out）、`platform/private_file/{unix,default}.rs`（私有目录/文件）、
-  `agent/hooks/writers.rs`（模板锚点测试）。
+  `agent/hooks/templates/tests.rs`（模板锚点测试）。
 
 ### 2. Signatures
 
@@ -103,7 +103,7 @@ const ENDPOINTS_DIR = process.env.NEEKO_AGENT_HOOK_ENDPOINTS_DIR
   - `publish_overwrites_own_file_atomically`：同实例幂等、无 tmp 残留。
   - `remove_legacy_endpoint_is_idempotent_and_keeps_new_coords`：旧文件删、新坐标留、二次调用成功。
   - `publish_sets_owner_only_permissions_on_unix` / `endpoints_dir_is_owner_only_on_unix`：0600 / 0700。
-- `writers.rs::embedded_templates_keep_contract_anchors`：模板必须含坐标目录扫描锚点
+- `templates/tests.rs::embedded_templates_keep_contract_anchors`：模板必须含坐标目录扫描锚点
   （`endpoint::ENDPOINTS_DIR_NAME` + `readdirSync` + `Promise.allSettled`）与单文件覆盖的
   **读取形态**（`"NEEKO_AGENT_HOOK_ENDPOINT ||"`）。**锚点必须承重** —— 裸键名是 plural 目录键
   （`NEEKO_AGENT_HOOK_ENDPOINTS_DIR`）的子串，会被替身通过。
@@ -153,7 +153,7 @@ await Promise.allSettled(coords().map(async (c) => {
   早期标记键 = `v{CARGO_PKG_VERSION}`（**发布版本**）—— 把「发布版本」与「已装文件是否过期」
   两个生命周期不同的东西绑在一起：只改模板必须手碰发布版本（→ 三处版本漂移），忘了碰
   则已装机器**静默不更新**。
-- **Scope**：`agent/hooks/writers.rs`（`content_token` / `render` / `ownership_of`）。
+- **Scope**：`agent/hooks/install/shim/`（`content_token` / `render` / `ownership_of`）。
 
 ### 2. Signatures
 
@@ -193,8 +193,8 @@ fn ownership_of(path: &Path, expected_token: &str) -> Ownership; // 三条路径
 
 ### 6. Tests Required
 
-- `writers.rs`：`content_token_is_stable_and_content_addressed`（同内容稳定 / 内容变则变 /
-  带版本前缀）、`template_body_change_marks_install_stale_without_version_bump`（**反证钉子**：
+- `install/shim/ownership.rs`：`content_token_is_stable_and_content_addressed`（同内容稳定 / 内容变则变 /
+  带版本前缀）；`template_body_change_marks_install_stale_without_version_bump`（`install/shape/standalone.rs`，**反证钉子**：
   把 `content_token` 退回 `v{CARGO_PKG_VERSION}` 本用例必红）、`legacy_version_marker_triggers_reinstall`
   （旧纯版本标记判过期）、`fnv1a(b"") == 0xcbf2_9ce4_8422_2325`（钉死算法向量）、
   `install_is_idempotent` / `foreign_file_is_never_touched`（既有不变量不回归）。
@@ -338,14 +338,14 @@ GET /hook/{source}/session-name?session=<neeko_session_id>
 
 - **Trigger**：要接入的 CLI 把 hook 面放在**用户既有配置文件**里（`~/.claude/settings.json` 的
   `hooks` 键），而不是「一个独立文件就是全部」。此时「只写自己的文件」这条客人义务不够用了。
-- **Scope**：`agent/hooks/targets.rs`（形态数据）、`agent/hooks/merger.rs`（JSON 纯函数）、
-  `agent/hooks/writers.rs`（按形态分派）、`agent/hooks/templates.rs`（模板门面）、
+- **Scope**：`agent/hooks/targets/`（`shape.rs` 形态数据）、`agent/hooks/install/config/json.rs`（JSON 纯函数）、
+  `agent/hooks/install/`（`selection.rs` 选择 + `dispatch.rs` 分派 + `shape/*` 按形态写）、`agent/hooks/templates.rs`（模板门面）、
   `platform/hook_command/`（命令渲染）、`agent/hooks/settings.rs`（逐 CLI 开关）。
 
 ### 2. Signatures
 
 ```rust
-// targets.rs —— 接入形态是**数据**，不是通用模块里的 CLI 分支
+// targets/shape.rs —— 接入形态是**数据**，不是通用模块里的 CLI 分支
 pub enum InstallShape {
     /// 独立文件即插拔：只写一个受管文件，绝不碰用户既有配置（opencode / pi / omp）。
     Standalone,
@@ -362,13 +362,13 @@ pub struct HookEntry {
     pub event_key: &'static str,
 }
 
-// merger.rs —— 纯 JSON 变换，零 IO（IO / 原子写 / 权限在 writers 外层）
+// install/config/json.rs —— 纯 JSON 变换，零 IO（IO / 原子写 / 权限在 install/shim 外层）
 pub enum MergeAction { Insert, Remove }
 pub enum MergeOutcome { Changed, Unchanged, Removed, Noop }
 pub fn apply(config: &mut serde_json::Value, native_event: &str,
              matcher: Option<&str>, command: &str, action: MergeAction) -> MergeOutcome;
 
-// writers.rs —— 按形态分派
+// install/selection.rs + dispatch.rs —— 按形态分派
 pub fn install_selected(enabled: impl Fn(&str) -> bool) -> Vec<HookApplyOutcome>;
 pub fn uninstall_selected(enabled: impl Fn(&str) -> bool) -> Vec<HookApplyOutcome>;
 
@@ -399,7 +399,7 @@ env:   NEEKO_AGENT_HOOK_ENDPOINT / NEEKO_AGENT_HOOK_ENDPOINTS_DIR（调试/夹�
 **关键不变量：shim 不得认识任何 CLI 原生事件名** —— `(原生名 → event_key)` 的翻译
 全部落在 `HookEntry` 数据表。护栏：`report_shim_keeps_contract_anchors_and_knows_no_native_events`。
 
-**结构化合并的四条不变量**（`merger.rs`，各一个单测）：
+**结构化合并的四条不变量**（`install/config/json.rs`，各一个单测）：
 
 1. **他人条目逐字保留**（同事件下 orca / clawd / superset 的条目不受影响，含 `http` 型）；
 2. **fail-safe**：配置非对象 / `hooks` 非对象 / 事件值非数组 → `Noop` 且原样保留，
@@ -449,14 +449,14 @@ env:   NEEKO_AGENT_HOOK_ENDPOINT / NEEKO_AGENT_HOOK_ENDPOINTS_DIR（调试/夹�
 
 ### 6. Tests Required
 
-- `merger.rs`：四条不变量各一（`insert_preserves_foreign_entries_verbatim` /
+- `install/config/json.rs`：四条不变量各一（`insert_preserves_foreign_entries_verbatim` /
   `malformed_config_is_never_destroyed` / `insert_is_idempotent` + `insert_converges_duplicate_own_entries` /
   `remove_prunes_event_key_when_only_ours`）+ `ownership_detection_covers_both_shapes`（路径段判据）。
-- `writers.rs`：`structured_install_writes_shim_and_entry_preserving_others` /
+- `install/shape/structured.rs`：`structured_install_writes_shim_and_entry_preserving_others` /
   `structured_install_leaves_everything_untouched_on_malformed_config`（**反证钉子**：先写 shim 再 merge 本用例必红）/
   `structured_install_preserves_settings_permissions`（Unix）/ `structured_status_requires_both_shim_and_entry` /
   `structured_uninstall_removes_entry_and_shim` / `report_shim_keeps_contract_anchors_and_knows_no_native_events`。
-- `targets.rs`：`claude_compat_sources_share_one_entries_table`（**指针相等**，防复制三份漂移）/
+- `targets/tests.rs`：`claude_compat_sources_share_one_entries_table`（**指针相等**，防复制三份漂移）/
   `claude_compat_entries_never_map_notification`（U4 反证钉子）/
   `omp_variant_omits_ui_prompt_and_keeps_other_legs`（U1 反证钉子）。
 - `platform/hook_command/`：`unsafe_tokens_are_rejected` / `quote_handles_spaces_and_single_quotes`。
@@ -518,17 +518,17 @@ match &target.shape {
 - **Trigger**：要接入的 CLI 有「一条命令 + 一串 argv」形态的**通知钩子**（Codex 的 `notify`），
   而不是「按事件名分组的 hook 对象」。它既不是 `Standalone`（不是独立文件即插拔），
   也不是 `Structured`（不是嵌套对象 + matcher），故需要第三种形态。
-- **Scope**：`agent/hooks/targets.rs`（形态数据）、`agent/hooks/toml_merger.rs`（TOML 纯函数）、
-  `agent/hooks/writers.rs`（第三分支）、`platform/hook_command`（argv 形态渲染）、
+- **Scope**：`agent/hooks/targets/`（形态数据）、`agent/hooks/install/config/toml.rs`（TOML 纯函数）、
+  `agent/hooks/install/shape/notify_argv.rs`（第三分支）、`platform/hook_command`（argv 形态渲染）、
   `agent/hooks/templates/neeko-report.mjs`（双来源载荷）。
 
 ### 2. Signatures
 
 ```rust
-// targets.rs
+// targets/shape.rs
 NotifyArgv { config_file: &'static str, key: &'static str }   // codex: ("config.toml", "notify")
 
-// toml_merger.rs —— 纯字符串变换，零 IO
+// install/config/toml.rs —— 纯字符串变换，零 IO
 pub enum TomlMergeAction { Insert, Remove }
 pub enum TomlMergeOutcome { Changed, Unchanged, Removed, Noop }
 pub fn apply_notify(text: &str, key: &str, entry: &[String], action: TomlMergeAction)
@@ -635,14 +635,14 @@ notify before tables → 顶层有 notify? True
 
 ### 6. Tests Required
 
-- `toml_merger.rs`（19 条）：`insert_lands_at_top_level_even_when_file_ends_with_a_table`
+- `install/config/toml.rs`（19 条）：`insert_lands_at_top_level_even_when_file_ends_with_a_table`
   （**关键回归钉子** —— 反证：退回「追加末尾」必红）、`inserted_key_sits_before_the_first_table_header`、
   `insert_into_flat_file_without_tables`、`insert_skips_when_user_has_own_notify`、
   `insert_is_idempotent`、`insert_converges_stale_own_entry`、`non_array_value_is_untouched`、
   `unsupported_shapes_are_untouched`、`comments_and_similar_keys_are_not_matched`、
   `remove_prunes_the_whole_line`、`escape_round_trips_backslashes_and_quotes`、
   `append_handles_missing_trailing_newline`、`inline_comment_after_array_is_tolerated`。
-- `writers.rs`（**两个面都要断言**）：
+- `install/shape/notify_argv.rs`（**两个面都要断言**）：
   `notify_install_writes_both_shim_file_and_config_entry`（**反证钉子**：删掉 shim 写入必红）、
   `notify_install_repairs_missing_shim_when_config_already_correct`（**反证钉子**：
   只在 merge `Changed` 时写盘必红）、`notify_status_requires_shim_file_too`、
@@ -652,7 +652,7 @@ notify before tables → 顶层有 notify? True
   `notify_install_skips_when_user_has_own_notify` / `notify_install_preserves_config_permissions`（Unix）/
   `notify_status_tracks_entry_presence_and_argv` / `notify_uninstall_removes_own_entry_only` /
   `notify_uninstall_leaves_user_own_notify`。
-- `targets.rs`：`codex_has_both_notify_and_hooks_json_faces`（**AC1 反证钉子**：缺任一面必红）
+- `targets/tests.rs`：`codex_has_both_notify_and_hooks_json_faces`（**AC1 反证钉子**：缺任一面必红）
   / `codex_dir_honors_codex_home_env`。
 - `platform/hook_command`：`report_argv_shapes_plain_array_without_quoting` /
   `report_argv_rejects_unsafe_tokens`（两形态共用白名单）。
@@ -747,8 +747,8 @@ assert!(parsed.get("notify").is_some(), "必须在顶层");
 
   只接其一会**功能性缺失**：只接 (1) 拿不到审批通知；只接 (2) 在用户未确认信任时
   **一条都收不到**（连完成通知都没有）。
-- **Scope**：`agent/hooks/targets.rs`（`HookTarget::shapes`）、`agent/hooks/writers.rs`
-  （`shape_status` / `install_at` / `uninstall_at` / `combine_outcomes` / `trust_probe`）。
+- **Scope**：`agent/hooks/targets/shape.rs`（`HookTarget::shapes`）、`agent/hooks/install/status.rs`
+  （`shape_status`）、`agent/hooks/install/dispatch.rs`（`install_at` / `uninstall_at` / `combine_outcomes`）。
 
 ### 2. Signatures
 
@@ -762,7 +762,7 @@ pub struct HookTarget {
     pub shapes: &'static [InstallShape],
 }
 
-// writers.rs —— 面聚合
+// install/dispatch.rs —— 面聚合
 fn shape_status(target, dir) -> (bool, bool);          // installed = 所有面都在位
 fn install_at(target, dir) -> HookApplyOutcome;        // 遍历面 → combine_outcomes
 fn uninstall_at(target, dir) -> Option<HookApplyOutcome>;
@@ -843,14 +843,14 @@ pub trusted: Option<bool>,   // None = 该 CLI 无信任概念；false = 已装�
 
 ### 6. Tests Required
 
-- `writers.rs`：`dual_face_install_writes_every_face`（**反证**：只处理第一个面必红）、
+- `install/dispatch.rs`：`dual_face_install_writes_every_face`（**反证**：只处理第一个面必红）、
   `dual_face_uninstall_clears_every_face`、`partial_faces_report_not_installed`、
   `combine_outcomes_uses_strictest_status`、
   `trust_probe_requires_our_own_entry_keys`（**反证钉子**：只判路径前缀必红）、
   `camel_to_snake_matches_codex_key_format`、
   `structured_install_creates_missing_settings_file_when_dir_exists`（**反证**：缺失即 Skipped 必红）、
   `structured_install_never_overwrites_unparseable_existing_file`（**反证**：不区分三态必红）。
-- `targets.rs`：`codex_has_both_notify_and_hooks_json_faces`（**反证**：缺任一面必红）。
+- `targets/tests.rs`：`codex_has_both_notify_and_hooks_json_faces`（**反证**：缺任一面必红）。
 - 前端：`describeHookStatus`（`trusted: false` → 必须显示「needs confirmation」）。
 
 ### 7. Wrong vs Correct
@@ -942,7 +942,7 @@ pub(crate) fn deliver_notification(app: &AppHandle, source: &str, event: &HookEv
   `body→413` 不经过组内归一化，fail-open 组会向 CLI 漏出 5xx（违背 B1）。
   洋葱序（外→内）：`access_log → gate(403) → concurrency(503) → [normalize → catch-panic →
   timeout(408) → body-limit(413) → routes]`。
-- **`axum` 的 `.layer()` 后加者在外**（`docs/routing/layer.md`：middleware executes bottom to top）
+- **`axum` 的 `.layer()` 后加者在外**（axum 文档：middleware executes bottom to top）
   —— 写反即静默失效。
 - **门在并发限制之外**：未鉴权请求在门处即 403、**不占并发槽位**；403 同时在组归一化之外，
   不被 fail-open 改写（错 token 必须见 403）。

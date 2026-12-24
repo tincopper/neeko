@@ -175,19 +175,9 @@ import { TitleBar } from "@/layout";
 
 ### 5. 在 API wrapper 目录外直接使用 `invoke`
 
-`invoke` 调用必须封装在 `src/features/<domain>/api/<domain>Api.ts` 中，禁止在其他文件中直接导入 `@tauri-apps/api/core`：
-
-```typescript
-// 错误 —— 在 hook 中直接调用 invoke
-import { invoke } from "@tauri-apps/api/core";
-const projects = await invoke<Project[]>("list_projects");
-
-// 正确 —— 通过 API wrapper
-import { listProjects } from "../api/projectApi";
-const projects = await listProjects();
-```
-
-ESLint 的 `no-restricted-imports` 规则会检测并报 error 拦截违反此约定的导入。
+`invoke` 只允许出现在 `src/features/<domain>/api/<domain>Api.ts`，其他文件不得 import
+`@tauri-apps/api/core`（ESLint `no-restricted-imports` 报 error）。正/反例见
+[`api-layer.md`](./api-layer.md)「常见错误 1」。
 
 ### 6. 异步竞态测试依赖微任务顺序（假 GREEN）
 
@@ -510,11 +500,20 @@ try {
 
 ---
 
+## 注释（前端）
+
+非必要不写 —— 规则全文见 [通用工程实践 §7 · 注释：非必要不写](../../../docs/best-practices/general.md)。
+TS 侧额外禁止：JSDoc 复述签名、`// eslint-disable-next-line` 不给理由、
+分段标题注释（`// ─── xxx ───`）。
+
+---
+
 ## 代码审查清单
 
 提交代码前，验证以下项目：
 
 - [ ] `pnpm check:quick` 通过（它的 lint 档就是 eslint + `tsc --noEmit`，**不要**再单独跑 `pnpm lint:fe`）
+- [ ] 没有非必要注释（复述代码 / 分段标题 / ASCII 框线分隔）
 - [ ] 没有引入新的无理由 `any` 类型
 - [ ] 新组件使用 `React.memo` 导出
 - [ ] 作为 Props 传递的回调使用了 `useCallback`
@@ -689,29 +688,12 @@ pnpm check:quick    # 开发循环的默认检查（纯业务改动 ~12s，见�
 
 ## TDD 要求（前端）
 
-### 开发流程
-
-1. **定义接口**：先写 props 类型 / hook 签名。
-2. **编写测试**：覆盖正常渲染、用户交互、边界情况、错误状态。
-3. **确认失败**：运行测试，确认红色（测试失败）。
-4. **实现功能**：写最少代码让测试通过。
-5. **重构优化**：消除重复，提升可读性，保持测试绿色。
-
-### 测试规范
+流程、覆盖率与合入门槛见根 `AGENTS.md`「TDD 开发模式」。前端落地形态：
 
 - 测试文件：`*.test.ts` / `*.test.tsx`，与源文件同目录
-- Hook 测试：`renderHook` + `act` / `waitFor`
-- 组件测试：`render` + `screen` 查询
+- Hook 测试：`renderHook` + `act` / `waitFor`；组件测试：`render` + `screen` 查询
 - 每个测试只验证一个行为
 - 测试描述使用 `it('should <预期行为> when <条件>')` 格式
-
-### 覆盖率要求
-
-| 类型 | 最低要求 |
-|------|---------|
-| 纯函数 / utils | 100% |
-| 自定义 Hooks | 关键行为 100% |
-| 业务组件 | 关键交互路径 |
 
 ---
 

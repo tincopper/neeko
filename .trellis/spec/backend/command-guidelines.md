@@ -103,24 +103,8 @@ fn some_command(state: State<AppStateWrapper>) -> Result<(), AppError> {
 
 ## 命令组织
 
-命令按领域拆分到各模块的 `commands.rs` 中：
-
-| 领域模块 | 命令文件 | 数量 | 主要领域 |
-|----------|----------|------|----------|
-| `project/` | `commands.rs` | ~15 | 项目 CRUD、视图模式、project color |
-| `project/commands_ide.rs` | `commands_ide.rs` | ~3 | IDE 启动（三端） |
-| `git/` | `commands.rs` | ~40 | stage/unstage、commit、branch、worktree、PR、file ops |
-| `terminal/` | `commands.rs` | ~7 | 本地/WSL/SSH 终端 create/close/resize |
-| `connection/` | `commands.rs` | ~5 | WSL 枚举、SSH 测试/目录列表 |
-| `agent/` | `commands.rs` + `commands_commit.rs` | ~6 | Agent CRUD、commit message |
-| `session/` | `commands.rs` | ~8 | save/load 会话、配置、VCS 设置 |
-| `browser/` | `commands.rs` | ~12 | WebView 创建、导航、元素选择器 |
-| `task/` | `commands.rs` | ~5 | Task CRUD、run/stop |
-| `file/` | `commands.rs` | ~1 | `reveal_in_file_manager` |
-| `settings/` | `commands.rs` | ~1 | `get_system_fonts` |
-| `theme/` | `commands.rs` | ~1 | `sync_agent_theme` |
-| `skill/` | `commands.rs` | ~25 | Skill CRUD、tag 管理、安装、同步 |
-| `skill/` | `commands.rs` | ~8 | **Prompt CRUD**（`list_prompts` / `get_prompt` / `save_prompt` / `update_prompt_cmd` / `delete_prompt_cmd` / `use_prompt_cmd` / `resolve_slash_prompt` / `get_all_prompt_tags_cmd`） |
+命令按领域拆分到各模块的 `commands.rs`（或 `commands/` 目录）里，**完整清单的唯一来源**是
+`src-tauri/src/lib.rs` 的 `neeko_invoke_handler!` 宏 —— 勿在文档维护带数量的副本（必然漂移）。
 
 ### commands.rs → services.rs 委派模式
 
@@ -187,13 +171,7 @@ fn some_command(state: State<AppStateWrapper>) -> Result<Project, AppError> {
 }
 ```
 
-对于业务逻辑错误，使用显式 `AppError` 变体：
-
-```rust
-.ok_or_else(|| AppError::NotFound(format!("Project not found: {}", project_id)))?
-```
-
-详见[错误处理](./error-handling.md)。
+对于业务逻辑错误，使用显式 `AppError` 变体（例子见[错误处理](./error-handling.md)）。
 
 ---
 

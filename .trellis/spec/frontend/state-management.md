@@ -1028,7 +1028,7 @@ serde_json::json!({ "label": &label, "url": &url_str })
 3. **Store 隔离契约**：`states` 按 `projectId`（面板）或 `tabId`（tab）索引，`setPanelState` / `setTabState` 只 patch 目标，互不影响。
    - **禁止部分写入残缺状态**：`set{Panel,Tab}State(id, patch)` 在 `states[id]` 不存在时必须先用 `default{Panel,Tab}State(label)` 完整初始化再合并 patch。若直接 `{ ...states[id], ...patch }`（对 undefined 展开），会生成缺 `history`/`label`/`url` 的残缺状态，渲染时 `canGoBack(browserState.history)` → `undefined is not an object (stack.index)` 整个应用崩溃（2025 实测）。
    - 调用方若在无状态时写 store（如 panel 的 `navigate` 直接 `setPanelState`），也必须依赖此完整初始化语义，不得假设状态已由 `getPanelState` 创建。
-4. **项目切换契约**：切换项目时隐藏旧项目 webview；新项目浏览器已开启（`isCreated`）则恢复其 webview 可见并激活 dock 浏览器面板（保持布局），未开启则把右侧 dock 从浏览器面板切到默认面板或收起——不展示空浏览器面板。决策逻辑收敛在 `decideProjectSwitchDock` 纯函数（`src/features/browser/utils/projectSwitchDock.ts`）。
+4. **项目切换契约**：切换项目时隐藏旧项目 webview；新项目浏览器已开启（`isCreated`）则恢复其 webview 可见并激活 dock 浏览器面板（保持布局），未开启则把右侧 dock 从浏览器面板切到默认面板或收起——不展示空浏览器面板。该决策已随「右 zone 前台按项目记忆」收束为同一条规则，实现见 `features/browser/hooks/useBrowserPanelSession.ts`（旧的 `decideProjectSwitchDock` 已删除，见 §7）。
 5. **URL 持久化**：仅内存（当前会话），不落盘。
 6. **浮层 z-order 契约**（`overlayStore`）：DOM 浮层（action 菜单 / quick-open / 右键菜单 / 确认对话框）打开时 `setOverlayOpen(id, true)`，关闭时 `setOverlayOpen(id, false)`，`useBrowserTab` 据此在浮层期间隐藏悬浮 webview。**浮层所属组件必须在 unmount 时兜底清除自身 overlay id**（`useEffect(() => () => setOverlayOpen(id, false), [])`）：否则 pane 在浮层打开状态下被卸载（切项目/关 pane）会让 `count` 永久 >0，Browser webview 一直隐藏直到其他浮层开关。
 
@@ -3463,7 +3463,7 @@ DAP 输出到达这类**可能属于非当前项目**的事件，用 `record.inf
 
 | 层 | 文件 | 覆盖 |
 | --- | --- | --- |
-| store 契约 | `src/shared/store/__tests__/bottomPanelStore.test.ts` | 幂等 / 互斥 / id 守卫 / toggle / 项目隔离 / null 项目 |
+| store 契约 | `src/app/panels/__tests__/bottomPanelExclusivity.test.ts` | 幂等 / 互斥 / id 守卫 / toggle / 项目隔离 / null 项目 |
 | 渲染闸门 | `src/app/panels/__tests__/PanelHost.test.tsx` | 同时只挂载一个面板、切项目不继承、切回恢复 |
 | 互斥矩阵 | `src/app/panels/__tests__/bottomPanelExclusivity.test.ts` | 三种两两组合 + 轮转（每轮恰好一个可见） |
 | 自动打开 | `taskStore.console.test.ts` / `useRunActions.test.ts` / `debugStore.test.ts` / `debugConsole.test.ts` / `nativeDebug.test.ts` / `useGitActions.test.ts` | 命令式流程落到**该项目**槽位；关 tab 的按项目联动 |

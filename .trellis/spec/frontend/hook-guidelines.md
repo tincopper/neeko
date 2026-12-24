@@ -169,9 +169,8 @@ export function useFileView(
 
 1. `useFileView` 不持有文件树/tab 的本地 `useState`：树进 `@/features/file/store`（`dirs` /
    `loadStates` / `owner`），tab 进 `editorStore`（`tabs[tabKey]` / `activeTabId`）。
-2. **tab 空间按复合 `tabKey` 分槽**：`tabKey = resolveTabKey(projectId, worktreePath)`
-   （`src/shared/utils/tabKey.ts`），主仓单元的 key 就是 `projectId`。worktree 因此有独立 tab 空间，
-   不再靠 `${projectId}:${filePath}` 这类自造身份。
+2. **tab 空间按 `tabKey` 分槽**：`tabKey` 就是 workspace 身份键（`WorkspaceSession#key` / 后端
+   `workspace_key`），主仓单元即 `projectId`。worktree 因此有独立 tab 空间，不再靠自造复合身份。
 3. `activeFilePath` 是**派生值**（由当前 `tabKey` 的激活 file tab 推出），在 hook 内 `useMemo`
    计算，禁止在组件层重复推导、也不要为它另建一份 store 状态。
 4. `FilesPanel` / `FileViewer` 只经 selector 读 store，动作通过 `FileActionsContext` 下发。
@@ -350,32 +349,10 @@ else useFileStore.getState().loadDir(owner, '', loader);
 
 ### 所有数据通过 Tauri IPC 传输
 
-没有 HTTP 客户端、REST API 或 GraphQL。所有后端通信使用 Tauri 的 `invoke`，通过 **Feature API Wrapper** 封装：
+没有 HTTP 客户端、REST API 或 GraphQL：所有后端通信经 `invoke`，并一律通过 **Feature API Wrapper**
+（`src/features/<domain>/api/<domain>Api.ts`）封装 —— 写法、目录与命名见 [`api-layer.md`](./api-layer.md)。
 
-```tsx
-import { listProjects } from "@/features/project/api/projectApi";
-
-// 带类型的 API wrapper 调用
-const projects = await listProjects();
-```
-
-API wrapper 文件位于 `src/features/<domain>/api/<domain>Api.ts`，集中封装 `invoke` 调用：
-
-```typescript
-// src/features/project/api/projectApi.ts
-import { invoke } from '@tauri-apps/api/core';
-import type { Project } from '../types';
-
-export function listProjects(): Promise<Project[]> {
-  return invoke<Project[]>('list_projects');
-}
-
-export function addProject(path: string, agentId?: string | null): Promise<Project> {
-  return invoke<Project>('add_project', { path, agentId });
-}
-```
-
-> ⚠️ Hooks 和组件**禁止**直接 import `invoke`，必须通过 API wrapper。ESLint 的 `no-restricted-imports` 规则强制执行此约束。
+> ⚠️ Hooks 和组件**禁止**直接 import `invoke`（ESLint `no-restricted-imports` 强制）。
 
 ### 事件监听
 
@@ -400,7 +377,7 @@ useTauriEvent<GitChangedEvent>(
 
 ### 配置持久化模式
 
-参见 `useAppConfig.ts` 了解标准的加载/保存模式：
+参见 `app/hooks/useAppConfigOwner.ts` 了解标准的加载/保存模式：
 
 ```tsx
 export function useAppConfig() {
@@ -466,7 +443,7 @@ const saveWorktreeState = useCallback((projectId: string, wtPath: string | null)
 
 | 约定 | 示例 |
 |------|------|
-| 文件名：`use<Domain>.ts` | `useAppConfig.ts`、`useLocalProjects.ts` |
+| 文件名：`use<Domain>.ts` | `useAppConfigOwner.ts`、`useLocalProjects.ts` |
 | 文件名（编排）：`use<Domain>Actions.ts` / `use*ToStore.ts` | `useAgentActions.ts`、`useWorktreeActions.ts`、`useAppStoreSync.ts` |
 | 导出：命名函数 | `export function useAppConfig()` |
 | 返回值：带命名字段的对象 | `{ config, saveConfig, settingsOpen }` |
@@ -597,14 +574,7 @@ const handler = useCallback(() => {
 
 ### 3. 没有清理 Tauri 监听器
 
-使用 `listen` 时务必在 `useEffect` 中返回清理函数：
-
-```tsx
-useEffect(() => {
-  const unlisten = listen("event", handler);
-  return () => { unlisten.then(fn => fn()); };
-}, []);
-```
+使用 `listen` 时务必在 `useEffect` 中返回清理函数（写法见 [`api-layer.md`](./api-layer.md)「常见错误 5」）。
 
 ### 4. 编排 Hook 缺少 `useCallback` 包裹返回的回调
 

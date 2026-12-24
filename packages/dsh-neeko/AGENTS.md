@@ -265,6 +265,10 @@ pnpm run build && node scripts/sync-profiles.mjs   # 改完必须两步一起
 
 ## 已知陷阱
 
+- **发包产物**：bundler（tsdown/rolldown）会把多入口共享模块拆成 hash 命名的 chunk；若 `package.json` 的
+  `files` 是逐文件白名单，chunk 不在其中 → 消费方 `import` 直接 `Cannot find module`。二选一：`files`
+  收整个目录（`"lib"`），或关 chunk 拆分（`splitting: false`，发布面扁平可预测）。判据：`npm pack --dry-run`
+  检查产物完整性。
 - `file:` 依赖 + `lib/` 产物 → 不 `sync-profiles` 就是在跑旧代码（见铁律一）。
   **`sync-profiles` 只 copy 不 delete**，profile 里会残留 `lib/` 已删的 chunk；
   它不会被引用，所以无害，但 `ls` profile 的 `lib/` 会看到幽灵文件。

@@ -699,7 +699,7 @@ const { tasksOwnsCenter, tasksInSplit, canMaximizeTasks } = centerGeometryOf({
 | 岛内 header / footer | **不自刷背景**，只写 `border-b` / `border-t` | `LibraryToolbar`、`GitControlPanel`、`PaneTabBar`、`McpProjectContent`、`TasksPanelHeader`、`WorkItemDetail` |
 
 > **为什么卡片有两种合法 token**：判据不是「等于某个具体 token」，而是
-> **「与它所在的分区不同色」**（对比 ≥ 1.05，见 `surfaceContrast.test.ts`）。
+> **「与它所在的分区不同色」**（对比 ≥ 1.05，见 `SurfaceContrast.test.tsx`）。
 > 看板卡片与列表行取 `bg-bg-secondary`（实测在每个主题里都比 `bg-bg-tertiary` 亮）；
 > `ui/Card` 等通用控件沿用 `bg-bg-primary`。两者都成立 —— 写死 token 名会让
 > 「换一套表面阶梯」这种正当改动变成改测试。
@@ -718,7 +718,7 @@ const { tasksOwnsCenter, tasksInSplit, canMaximizeTasks } = centerGeometryOf({
 
 | 层 | 文件 | 断言 |
 | --- | --- | --- |
-| 数值（跨主题） | `features/work-items/components/__tests__/surfaceContrast.test.ts` | 相邻两层对比 ≥ 1.05（五个主题逐个过）；含「同色 = 1.00」反证 |
+| 数值（跨主题） | `features/work-items/components/__tests__/SurfaceContrast.test.tsx` | 相邻两层对比 ≥ 1.05（五个主题逐个过）；含「同色 = 1.00」反证 |
 | DOM（token 不同） | `BoardView.test.tsx`「卡片与所在列是**不同表面**」 | 卡片与列**不共享**表面 token（不是断言等于某个具体 token） |
 | DOM（不自刷表面） | `TasksPanel.test.tsx`「岛内 header 只靠 border 划界」、`UndoBar.test.tsx`、`WorkItemDetail.test.tsx` | header / footer / 底条不含任何 `bg-bg-*` |
 
@@ -1013,7 +1013,7 @@ button，不管它叫什么。
 `secondary` 在五个主题里对比度恒为 **1.00**，行只剩一个 `border` 方框。
 看板侧天然是对的（列自带 `bg-tertiary`），列表侧缺的正是这一层。
 
-**这层缺失在数值判据上曾经完全隐身**：`surfaceContrast.test.ts` 首版只钉
+**这层缺失在数值判据上曾经完全隐身**：`SurfaceContrast.test.tsx` 首版只钉
 `['--bg-primary', '--bg-tertiary']` 这一对 —— 而本域的卡片/行已改用 `--bg-secondary`，
 于是它断言的是一个**本域不再使用的组合**（数值全绿），真实的那一对没人钉。现在两对都钉
 （`CARD_ON_REGION_PAIRS`），另加一条「行与岛同色必须被判为不可分辨」的反证。
@@ -1300,7 +1300,7 @@ xterm 6 已移除 `overviewRuler` 选项（见 `shared/utils/terminal.ts` 注释
 与选区）。极性刻意是**「无类 = 可见」**：接线缺失时退回 xterm 原行为。两个 xterm 宿主
 （`TerminalViewBase` / `TaskConsoleOutput`）都必须接。
 
-护栏：`scrollbarGutter.test.ts`（测量 / 安装 / 读取纯函数）+ 四个内容容器各一条
+护栏：`src/styles/__tests__/gutterLayout.test.ts`（测量 / 安装 / 读取纯函数）+ 四个内容容器各一条
 `toHaveClass` 断言 + `TerminalViewBase.fitScheduler.test.tsx` 里一条「壳层只许 `pl-2`、
 不许 `pr-2`/`px-2`」断言。
 
@@ -1364,28 +1364,7 @@ import { cn } from '@/lib/utils';
 </DndContext>
 ```
 
-```tsx
-// 可排序卡片（ProjectItem / ConnectionProjectCard）
-const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-  useSortable({ id: item.id });
-
-const style = {
-  transform: CSS.Transform.toString(transform),
-  transition: transition ?? undefined,
-};
-
-return (
-  <div ref={setNodeRef} style={style} {...attributes} {...listeners}
-    className={cn(
-      "relative mb-0.5 rounded-md overflow-visible",
-      isDragging && "opacity-50 scale-[1.02] shadow-lg shadow-black/20 z-50",
-      !isDragging && "cursor-grab",
-    )}
-  >
-    {children}
-  </div>
-);
-```
+可排序卡片的 `useSortable` 写法见 [`interaction-patterns.md`](./interaction-patterns.md)「拖拽排序」。
 
 **设计原则**：
 1. **DndContext 按独立列表分布**：每个可排序区域独立，不支持跨区域拖拽

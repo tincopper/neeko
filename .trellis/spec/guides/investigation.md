@@ -145,6 +145,6 @@ agent-browser --cdp 9222 screenshot
 
 ## 相关文档
 
-- [agent-browser SKILL 完整文档](file:///Users/akm/Documents/agent-browser/skills/agent-browser/SKILL.md)（完整命令、语义定位符、多会话等）
+- agent-browser 技能自带的 `SKILL.md`（完整命令、语义定位符、多会话等）
 - [跨层思维指南](./cross-layer-thinking-guide.md)
 - [代码复用思维指南](./code-reuse-thinking-guide.md)

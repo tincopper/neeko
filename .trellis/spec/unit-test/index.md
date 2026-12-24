@@ -16,32 +16,8 @@
 
 ## TDD 开发流程
 
-> 所有新功能开发和 Bug 修复必须遵循 Red-Green-Refactor 循环。
-
-### Red-Green-Refactor
-
-1. **Red（写测试）**：先写测试定义预期行为，确认测试失败。
-2. **Green（写实现）**：写最少代码让测试通过，不追求完美。
-3. **Refactor（重构）**：在保持测试通过的前提下，消除重复、提升可读性。
-
-### 新功能开发
-
-```
-定义接口 → 写测试 → 确认失败(Red) → 实现功能(Green) → 重构(Refactor) → 补充集成测试
-```
-
-### Bug 修复
-
-```
-写复现测试 → 确认失败(Red) → 修复代码(Green) → 确认通过 → 扩展测试覆盖
-```
-
-### 测试优先原则
-
-- 没有测试的新代码不允许合入
-- 修改已有代码前，先确认已有测试通过
-- 测试必须独立（不依赖执行顺序）
-- 测试必须快速（单个 < 100ms）
+流程与硬约束（Red-Green-Refactor、覆盖率、合入门槛）单一事实源在根 `AGENTS.md`「TDD 开发模式」。
+本目录只放各侧的测试落地形态（前端 / 后端分别见下表）。
 
 ---
 
@@ -90,27 +66,6 @@
    [真实源测试的确定性契约](./real-source-determinism.md)。
 3. **在边界处 mock** —— 前端 mock Tauri IPC（`invoke`/`listen`），不 mock React 内部逻辑
 4. **每个测试聚焦一个断言** —— 每个测试验证一个行为
-
----
-
-## 推荐的测试优先顺序
-
-向项目（当前零测试）添加测试时，按此顺序获得最大收益：
-
-### 后端（Rust）
-
-1. `common/git/parsers/` —— 纯函数（`parse_unified_diff` 等），零依赖，简单易测
-2. `common/types.rs` + `*/types.rs` —— serde 往返测试，捕获序列化 bug
-3. `core/project.rs` / `project/` —— 核心领域逻辑，需要 `tempfile`
-4. `common/git/` 操作层 —— 真实临时仓库
-5. `session/manager.rs` —— 使用临时目录的文件持久化
-
-### 前端（TypeScript）
-
-1. `utils/*.ts` —— 纯函数（平台检测、图标查找）
-2. `useToast` / `useWorkspaceState` —— 没有 Tauri 依赖的 Hooks
-3. `useAppConfig` —— 简单的 Tauri invoke 模式
-4. `useLocalProjects` —— 复杂 Hook，价值最高
 
 ---
 

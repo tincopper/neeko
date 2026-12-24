@@ -71,9 +71,8 @@ useNavigateGoal({ tabKey, tabId, editorViewRef, viewEpoch }): {
 useEditorStore.getState().setNavigateGoal({ tabKey, tabId, line, col });
 ```
 
-- tab 键空间必须与 tab 实际所在空间同源（`resolveTabKey`，红线 12）；
-  **禁止**直接用 projectId 当 tabKey（历史教训：`consoleLinks.ts` 任务链接——
-  2026-09-17 已修，`openFileInEditor` 收敛为单派生点 `resolveTabKey`）。
+- tab 键空间必须与 tab 实际所在空间同源（workspace 身份键 `WorkspaceSession#key` / `workspace_key`，红线 12）；
+  **禁止**直接用 projectId 当 tabKey（历史教训：任务链接曾直接拿 projectId 当键）。
 - 生产方失败路径（读取失败 / 会话失效）→ 凭 `setNavigateGoal` 返回的 seq 调
   `clearNavigateGoal(goalSeq)` 货币性清除（不误伤并发新目标；useLspNavigation /
   navigationHistoryStore 均如此）。

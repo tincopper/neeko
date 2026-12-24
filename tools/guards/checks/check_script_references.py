@@ -9,9 +9,9 @@
 判据：扫描有限的**实时面**（hook / CI / 仓库级文档 / spec 树），把每处 `pnpm <name>` 的
 name 与 package.json 的 scripts 键比对。
 
-为什么不是「全仓 md」：`.trellis/workspace/` 的 journal、`.trellis/tasks/` 的归档、
-`docs/superpowers/` 的历史计划、`.qoder/worktrees/` 的旧副本里**必然**留着旧名 —— 那是历史
-记录，改它们等于篡改历史。实时面是可枚举的，所以清单写在这里，而不是撒一张会误伤历史的大网。
+为什么不是「全仓 md」：`.trellis/workspace/` 的 journal、`.trellis/tasks/` 的归档里
+**必然**留着旧名 —— 那是历史记录，改它们等于篡改历史。实时面是可枚举的，所以清单写在这里，
+而不是撒一张会误伤历史的大网。
 
 `pnpm <x>` 里 x 不一定是脚本名，三类例外：
 - pnpm 自己的子命令（`install` / `add` / `run` / `exec` / `-C ... run` …）：`-C` 这类以 `-` 开头

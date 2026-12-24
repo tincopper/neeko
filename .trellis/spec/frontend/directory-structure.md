@@ -177,38 +177,7 @@ src-tauri/
 
 ## 模块组织
 
-### 目录变更 2026-04-21 / 2026-05-26 / 2026-05-31 / 2026-07-24
-
-2026-04-21：`ProjectStateContext` 已移除，文件视图状态进入当时的 `appStore`（后续去向见下一条）。
-
-2026-05-26（appStore 拆分）：`src/store/appStore.ts` 单文件拆为域 store。
-**`shared/store/appStore.ts` 从未落地** —— 旧文档里的这一格是未实现的目标路径，不要照抄。
-
-| 旧字段域 | 现在的 store |
-|------|------|
-| projects / activeProject / IDE 动作 | `shared/store/projectStore.ts` |
-| WSL + Remote 条目 / 认证 | `shared/store/connectionStore.ts` |
-| worktree 激活态 | `shared/store/workspaceStore.ts` |
-| tabs / editorLayout / tab CRUD | `shared/store/editorStore.ts` |
-| aheadBehind | `shared/store/gitStore.ts` |
-| leftPanelWidth（运行期像素） | `shared/store/dockStore.ts` |
-| 文件树 / 文件视图 | 后迁到 feature store：`@/features/file/store.ts` |
-
-2026-05-31 (Phase B)：重构目录布局、文件命名合规化、去除 `src/components/` 中间层。
-
-2026-07-24（layout-architecture-cleanup）：将 `layout/` 中对 `@/features/` 的协调逻辑迁入 `app/`，`layout/` 降为纯骨架 + slot。
-
-| 文件 / 目录（旧） | 文件 / 目录（新） | 说明 |
-|------|------|------|
-| `layout/MainContent.tsx` | `app/components/ProjectView.tsx` | app 层项目工作区协调器 |
-| `layout/dock-layout/DockPanelWrappers.tsx` | `app/dock/wrappers/`（每面板一文件） | feature store/context 注入到 panel |
-| `layout/OpenIdeButton.tsx` | `app/components/OpenIdeButton.tsx` | 业务按钮 |
-| `layout/dock-layout/DockBarButton.tsx` | `app/components/DockBarButton.tsx` | 依赖 feature store 的 Dock 按钮 |
-| `AppLayout` 直接 import settings/skill | `AppLayout` 仅 `children` + slots | 视图路由收敛到 `app/components/AppCenter.tsx`（单一数据源 appViewStore） |
-| `TitleBar` 硬编码 Task/Debug 按钮 | `TitleBar.actions` slot | 由 `app/App.tsx` 注入 |
-| `DockBar` 内部构造按钮 | `DockBar.buttons` prop | 由 `app/hooks/UseDockBarButtons` 装配 `DockBarButton` 列表 |
-
-依赖方向（目标）：
+### 布局依赖方向
 
 ```
 ui/          ← layout/     (纯骨架：DockLayout、TitleBar slot)
@@ -217,42 +186,8 @@ features/    ← app/        (协调层：ProjectView、app/dock/wrappers/、slo
 layout/      ← app/        (app 组装骨架并填充 slot)
 ```
 
-2026-07-24（dock-registry-architecture）：进一步拆分注册表，消除 shared↔layout 环与 layout lazy 例外：
-- `shared/dock/panelMeta.ts` — store 用纯 meta
-- `app/dock/registry.ts` — UI + lazy 绑定
-- `layout/DockRegistryContext` — app 注入，layout 只消费
-- 删除 `layout/dockPanels.ts` 与对应 ESLint 例外
-
-| 文件 / 目录（旧） | 文件 / 目录（新） | 说明 |
-|------|------|------|
-| `components/layout/` | `layout/` | layout 提升到顶层 |
-| `components/DockLayout/` | `layout/dock-layout/` | Docker 布局 → kebab-case dir |
-| `context/app-context.tsx` | `shared/contexts/AppContext.tsx` | Context 统一到 shared |
-| `context/sidebar-context.tsx` | `shared/contexts/SidebarContext.tsx` | PascalCase 文件名 |
-| `hooks/useFileView.ts` | `features/editor/hooks/useFileView.ts` | Hook 下沉到 editor 域 |
-| `contexts/file-actions-context.tsx` | `features/editor/FileActionsContext.tsx` | PascalCase 文件名 |
-| ~~`stores/appStore.ts`~~ | 未落地（见 2026-05-26：实际拆为域 store，`shared/store/appStore.ts` 从未存在） | ~~统一到 shared~~ |
-| `utils/` | `shared/utils/` | 统一到 shared |
-| `components/panels/` | 分散到 `features/*/components/` | 按 feature 域分布 |
-| `components/connections/` | `features/connection/components/` | 按 feature 域分布 |
-| `components/diff/` | `features/git/components/diff/` | 按 feature 域分布 |
-| `components/terminal/` | `features/terminal/components/` | 按 feature 域分布 |
-| `components/settings/` | `features/settings/components/` | 按 feature 域分布 |
-
-2026-08-29（layout-dead-code-cleanup）：清除 Phase 3 侧栏迁移残留，统一布局常量单源。
-
-| 文件 / 目录（旧） | 文件 / 目录（新） | 说明 |
-|------|------|------|
-| `layout/ActivityBar.tsx`、`layout/PanelArea.tsx`、`layout/RightPanel.tsx` | 删除 | Phase 3 后零外部消费的死代码集群 |
-| `shared/contexts/SidebarContext.tsx` | 删除 | 仅被上述死组件消费；AppProviders 同步移除 SidebarProvider 槽位 |
-| `ui/Sidebar.tsx` | 删除 | shadcn Sidebar 全家桶，仅被上述死组件消费 |
-| `ui/ResizablePanel.tsx` | `ui/OverlayPanel.tsx` | 消除与 `ui/Resizable` 分栏基元 `ResizablePanel` 的同名陷阱；4 个 skill 对话框同步更新 |
-| `DockLayout` 局部 `MIN_RIGHT_ZONE_SIZE` + JSX `"12%"` + store clamp 魔法数 | `shared/dock/panelMeta.ts` 的 `MIN_ZONE_SIZE_PERCENT` | zone 最小尺寸单源 |
-| `shared/dock` 的 `DockPanelId` 手工联合类型 | 删除 | 零使用且与 `DOCK_VIEW_META` keys 重复 |
-| `dockStore.leftPanelWidth` + DockLayout ResizeObserver effect | 删除 | 注释宣称 TitleBar 消费，实际无人读取 |
-| `layout/AppLayout.tsx`（近纯透传层，内含 ToolbarFooter） | 删除；`ToolbarFooter`/`AddProjectMenu` 迁 `app/components/` | AppShell 直用 DockLayout，挂载树少一层；视图状态由叶子组件自订阅（ToolbarFooter 读 appViewStore 高亮 Settings），AppShell 零 store 订阅 |
-| `layout/hooks/useAppLayoutProps.ts` | `app/hooks/useToolbarFooterProps.ts` | appView 路由决策归 app 层 |
-| `dockStore.movePanel` + stringly `zones: Record<string, DockZoneState>` | 删除 movePanel；`ZoneId = 'left' \| 'right'` 联合类型 | movePanel 零调用（useDragToReDock 已删除）；非法 zone 编译期拦截 |
+Dock 注册表三分：`shared/dock/panelMeta.ts`（store 用纯 meta）、`app/dock/registry.ts`（UI + lazy 绑定）、
+`layout/DockRegistryContext`（app 注入、layout 只消费）。改名 / 搬迁历史见 git，不在本文维护。
 
 ### 组件子目录按领域/功能组织
 
@@ -334,8 +269,7 @@ src/shared/hooks/           跨域共享 hook（useToast / useTauriEvent / useKe
 src/app/hooks/              应用编排 hook（useAppShell / useAppShellData / useAppStoreSync …）
 ```
 
-`src/context/`、`src/contexts/`、`src/store/`、`src/hooks/` 这四个扁平目录**都已不存在**；
-`appStore.ts` 也已拆分（见「目录变更 2026-05-26」）。
+`src/context/`、`src/contexts/`、`src/store/`、`src/hooks/` 这四个扁平目录**都已不存在**（拆为域 store，见上表）。
 
 ### 3. Contracts
 
@@ -394,7 +328,7 @@ const projectTabs = useEditorStore((s) => s.tabs[tabKey]);
 | 项目 | 约定 | 示例 |
 |------|------|------|
 | 组件文件 | PascalCase | `TitleBar.tsx`、`AgentIcon.tsx` |
-| Hook 文件 | camelCase 带 `use` 前缀 | `useAppConfig.ts`、`useToast.ts` |
+| Hook 文件 | camelCase 带 `use` 前缀 | `useToast.ts`、`useTauriEvent.ts` |
 | 工具文件 | camelCase | `platform.ts`、`fileIcons.ts` |
 | 桶文件 | `index.ts` 或 `index.tsx` | `layout/index.ts` |
 | 资源目录 | 小写复数 | `agents/`、`distros/`、`icons/` |

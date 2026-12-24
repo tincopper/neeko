@@ -445,7 +445,7 @@ export function stripImeSegmentationSpaces(data: string): string;
 > **本节为何重写**：原版（2026-08-17）描述的「焦点在文本元素 ⇒ 判定为 agent 输入」这条启发式
 > 已被实测证伪并删除，且 `INSERT_TO_AGENT_INPUT_EVENT` 已整体退出（决议 Q5=A）。
 > 留着它 = 文档与实现相反，读者会照抄一个静默失效的形态。旧组件名也写错了
-> （`FileTreeNode.tsx` 不存在，实为 `FileTreeRow.tsx`）。
+> （组件实为 `features/file/components/FileTreeRow.tsx`）。
 
 ### 2. 核心架构
 

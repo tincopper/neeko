@@ -16,7 +16,7 @@
 |------|------|------|
 | [React 最佳实践](./react.md) | 类型安全、组件边界、数据流、Hook 规范、渲染性能、key、受控组件 | 初始 |
 | [Rust 最佳实践](./rust.md) | 错误处理、所有权与借用、命名与文档、并发、类型驱动 | 初始 |
-| [通用工程实践](./general.md) | 可读性、魔法数字、DRY/KISS/YAGNI、无死代码、失败可解释、**全仓搜索排除构建产物** | 初始 |
+| [通用工程实践](./general.md) | 可读性、魔法数字、DRY/KISS/YAGNI、无死代码、失败可解释、全仓搜索排除构建产物、**注释非必要不写** | 初始 |
 
 ---
 
@@ -41,7 +41,7 @@
 
 | 主题 | 说明 |
 |------|------|
-| [前端开发](../.trellis/spec/frontend/index.md) | React/TypeScript 前端指南（Neeko 特有） |
-| [后端开发](../.trellis/spec/backend/index.md) | Rust/Tauri 后端指南（Neeko 特有） |
-| [安全配置](../.trellis/spec/security/index.md) | Tauri v2 权限配置 |
-| [单元测试](../.trellis/spec/unit-test/index.md) | 前后端测试指南 |
+| [前端开发](../../.trellis/spec/frontend/index.md) | React/TypeScript 前端指南（Neeko 特有） |
+| [后端开发](../../.trellis/spec/backend/index.md) | Rust/Tauri 后端指南（Neeko 特有） |
+| [安全配置](../../.trellis/spec/security/index.md) | Tauri v2 权限配置 |
+| [单元测试](../../.trellis/spec/unit-test/index.md) | 前后端测试指南 |

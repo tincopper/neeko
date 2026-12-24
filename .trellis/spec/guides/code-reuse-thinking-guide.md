@@ -131,8 +131,8 @@ const handleGetWorktreeChangedFiles = useCallback(
 
 | 漂移的两份 | 后果 | 收敛为 |
 |---|---|---|
-| `RUST_FN_LINE`（含 `async`）与 `RUST_MAIN_LINE`（要求裸 `fn`） | `#[tokio::main] async fn main` 解析不到 → **线上 bug：gutter 不出现 Run/Debug 按钮** | `features/editor/utils/languageSyntax.ts` |
-| 「文件是否属于本语言」散落 4 处（`runContribution.when`、`testStatusContribution.when`、gutter 进列门控、main 后缀判断） | 其中一处漏 `.go` → 该语言测试状态图标不显示 | `utils/runLanguages.ts` 注册表（各贡献只查表） |
+| `RUST_FN_LINE`（含 `async`）与 `RUST_MAIN_LINE`（要求裸 `fn`） | `#[tokio::main] async fn main` 解析不到 → **线上 bug：gutter 不出现 Run/Debug 按钮** | `features/runner/languages/rust/discover.ts` |
+| 「文件是否属于本语言」散落 4 处（`runContribution.when`、`testStatusContribution.when`、gutter 进列门控、main 后缀判断） | 其中一处漏 `.go` → 该语言测试状态图标不显示 | `features/runner/languages/registry.ts`（各贡献只查表） |
 | Go `-run` 与 delve `-test.run` 各自拼锚定模式 | 极易只改一处（例如只给 `-run` 加 `\Q…\E` 引用） | `goTestRunPattern()` 共用 |
 
 **触发清单**：

@@ -107,7 +107,7 @@ enum GitBranchRef {
   `useOpenStashDiff` → `addTab` + `activateTab`，diffSource 为 stash 变体），tab 标题 `stash@{n}: <message>`；
   Apply / Pop 在底部操作栏（列表视图），操作中 loading 禁用，成功后刷新列表 + 触发 Git 面板刷新。
 
-## 5. Diff 缓存正确性契约（`common/git/cache.rs`）
+## 5. Diff 缓存正确性契约（`common/git/cache/`）
 
 **原则**：diff 是派生值 `f(HEAD, index, 工作区文件)`，缓存正确性靠**输入指纹自洽**，
 不依赖任何事件失效（notify 会丢事件；事件只影响前端"何时重拉"的新鲜度，不影响正确性）。
@@ -344,7 +344,7 @@ rename/rename 与 binary/Regions → 报错；部分/未知 region id → 报错
 - `parse_stash_list`：selector/hash/message/branch/timestamp 解析；空输出。
 - 集成：临时仓库含孤立 `refs/synara/checkpoints` 提交时，`get_commit_log`（HEAD）不包含该提交；
   decorate 含 tool refs 的提交其 `refs`/`refs_list` 不含 tool 项；stash list/files roundtrip。
-- 缓存（`cache.rs` tests）：未变命中（fetch 仅一次）；文件修改/删除后重算；collapse 键隔离；
+- 缓存（`common/git/cache/` tests）：未变命中（fetch 仅一次）；文件修改/删除后重算；collapse 键隔离；
   **HEAD 位移（空 commit）与 index 变化后必须重算**（全输入指纹）。
 
 ## 7. 换行边界契约（git 归一化视图 vs 工作区字节）
@@ -659,7 +659,7 @@ golden 测试钉住（`golden_key_format_matches_frontend_contract` ↔ `workspa
 单元」，返回 `(created, released)`。它替代了 C2 的 `ensure_mounted`（只增不减 —— 那个形态已在
 C4 删除）与更早的 `mount_only`（释放除目标外的全部挂载 + 挂载目标）。
 生产代码里 `WatcherManager::watch` 的调用点由护栏第 5 类判据限定（管理器自身与
-`git/services/status.rs` 之外一律违规；实测破过一次：`app.rs` 启动恢复与 `set_active_project`
+`git/services/status.rs` 之外一律违规；实测破过一次：`app/boot.rs` 启动恢复与 `set_active_project`
 各按项目预挂主仓单元 ⇒ 每次启动两个发起点、日志报 `already watched`）。
 
 命令面与结局（serde tag = `state`）：

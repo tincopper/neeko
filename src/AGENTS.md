@@ -1,8 +1,8 @@
 # Neeko 前端（`src/`）开发规则
 
-> **根文件硬指令：改 `src/**` 前必须读本文件**（工具不会总是自动注入）。跨栈规则在仓库根
-> `AGENTS.md`（红线表列出各自落点）；后端规则在 `src-tauri/AGENTS.md`。红线编号与根文件
-> 索引一一对应。细则与样例在 `.trellis/spec/frontend/`，本文只保留祈使句与判据。
+> **根文件硬指令：改 `src/**` 前必须读本文件**（工具不保证自动注入）。跨栈规则在仓库根 `AGENTS.md`，
+> 后端规则在 `src-tauri/AGENTS.md`；红线编号与根文件索引一一对应。细则与样例在
+> `.trellis/spec/frontend/`，本文只保留祈使句与判据。
 
 ## 模块布局
 
@@ -16,8 +16,7 @@ Feature-Based 架构，`src/` 顶层：
   （子目录清单以 `ls src/shared` 为准）
 - `layout/` `lib/` `ui/` `styles/` `testing/`
 
-完整树状与职责：`docs/project-frontend-struct-spec.md`、
-`.trellis/spec/frontend/directory-structure.md`、`docs/neeko-development-spec.md`。
+完整树状与职责：`.trellis/spec/frontend/directory-structure.md`、`docs/neeko-development-spec.md`。
 
 ## 主链路
 
@@ -40,25 +39,23 @@ Feature-Based 架构，`src/` 顶层：
 
 ### React 性能优化
 
+通用原则（`React.memo` / `useMemo` / `useCallback` / 避免 JSX 内联对象）见
+`docs/best-practices/react.md` §5；本仓补充：
+
 | 模式 | 规则 |
 | --- | --- |
-| `React.memo` | 列表项组件、大型布局组件、复用组件 |
-| `useMemo` | 昂贵计算（`buildTree`、字体列表、分支过滤） |
-| `useCallback` | 跨组件回调、hooks 返回的函数 |
-| 内联对象 | 避免 JSX 中 `style={{...}}` 常量对象，提取到模块级 |
 | 条件渲染 | 用三元而非 `&&`（避免 falsy 值渲染） |
 | Ref 模式 | 频繁变化的值用 ref 跟踪，在 effect 中同步 |
 
 ### 状态管理原则
 
-1. **就近管理**：状态放在最近的共同祖先。局部状态 `useState`，feature 域状态 feature store，全局状态 `shared/store`
+1. **就近管理**：状态放最近的共同祖先。局部 `useState`，feature 域状态 feature store，全局状态 `shared/store`
 2. **禁止冗余状态**：能派生计算的状态不单独存储（用 `useMemo` 替代）
-3. **单向数据流**：数据自上而下流动，事件自下向上传递，禁止子组件直接修改父组件状态
-4. **同一事实只有一个表示/派生点**：跨 feature 消费同一份事实时，身份与「当前值」必须来自唯一产出点 ——
-   激活Workspace的 key 走 `selectActiveWorkspaceKey` / `activeWorkspaceKeyOf` 与 `WorkspaceSession#key`，事件相对路径的归一
-   基准走 `workspaceRootOf(workspace_key, projectRoot)`，事件名/载荷类型走 `shared/events.ts` + `shared/types`。
-   禁止消费侧各自重算「等价」值（前缀拼接、自造复合键、按裸 `projectId` 查按单元存的表）。契约全文见
-   `.trellis/spec/frontend/state-management.md`「Workspace分槽 + 激活态单源」。
+3. **同一事实只有一个表示/派生点**：跨 feature 消费同一份事实时，身份与「当前值」必须来自唯一产出点 ——
+   激活 workspace key 走 `selectActiveWorkspaceKey` / `activeWorkspaceKeyOf` 与 `WorkspaceSession#key`，
+   相对路径归一基准走 `workspaceRootOf(workspace_key, projectRoot)`，事件名/载荷类型走 `shared/events.ts` +
+   `shared/types`。禁止消费侧各自重算「等价」值（前缀拼接、自造复合键、按裸 `projectId` 查按单元存的表）。
+   契约全文见 `.trellis/spec/frontend/state-management.md`。
 
 ## 模块导入/导出规范（Import/Export Firewall）
 
@@ -66,12 +63,10 @@ Feature-Based 架构，`src/` 顶层：
 
 1. **禁止全局 barrel**：严禁 `@/components/index.ts`、`@/stores/index.ts` 之类的根级聚合导出 ——
    破坏 tree-shaking、引发循环依赖。
-2. **store 目录化直导**：跨 feature 使用 store 一律直接导入具体文件（如
-   `import { useFileStore } from '@/features/file/store'`），禁止经 feature `index.ts` re-export store。
-   zustand store 是 feature 的公开状态接口，不是门面内容。**store 文件统一放在 `store/` 目录（或根级
-   `store.ts`）**，与防火墙白名单（`./store` / `./store.ts`）对齐 —— 这是「约定式公开面」：跨 feature
-   能直导的只有 `store/`、`types/`、`api/`，其余路径一律视为内部实现。禁止把 store 散落在 feature
-   根级命名（如 `quickOpenStore.ts`），否则直导会被防火墙拦截、又只能退回门面导入，陷入规范自相矛盾。
+2. **store 目录化直导**：跨 feature 用 store 一律直导具体文件（`import { useFileStore } from
+   '@/features/file/store'`），禁止经 feature `index.ts` re-export store。**store 文件统一放在 `store/`
+   目录（或根级 `store.ts`）**，与防火墙白名单对齐 —— 跨 feature 能直导的只有 `store/`、`types/`、`api/`，
+   其余路径一律视为内部实现；禁止把 store 散落在 feature 根级（如 `quickOpenStore.ts`）。
 3. **类型直导或豁免**：`export type` 编译期擦除、无 tree-shaking 影响；共享类型统一放
    `src/shared/types/`，feature 内类型就近定义并直接导入。
 4. **feature `index.ts` 仅为门面**：只允许 re-export 公开组件与公开 hooks（如 `FilesPanel`、
@@ -86,34 +81,25 @@ Feature-Based 架构，`src/` 顶层：
 **12. 路径身份唯一化（Single Path Identity）** —— 所有「这是不是同一个文件」的判定必须落在 `FileRef`
 身份上（`src/shared/utils/fileRef.ts`：`sameFile` / `sameIdentity` / `pathsContainFile` /
 `sourceIdentityOf`），**禁止消费侧自造字符串归一或别名匹配**（裸路径等值、`endsWith('/' + p)`、
-`` `${root}/${rel}` `` 拼接）。
+`` `${root}/${rel}` `` 拼接）。同一份源码出现两种表示会让断点 key 分叉、黄线与光标各认一个、变更事件漏配。
 
-同一份源码出现两种表示会让断点 key 分叉、黄线与光标各认一个、变更事件漏配导致视图不刷新（issue #13）。
+展示 / URL / 树结构 / 命令入参派生的归一是合法的，但**出现点必须登记分类**：以
+`tools/guards/ledger/path_identity_scope.json` 为机读台账，护栏 `check_path_identity_scope` 对未登记命中 /
+登记失效 / 计数漂移 / 扫描集为空四种情况均判失败。**改代码前先 `pnpm guards list check_path_identity_scope`
+看全量台账**；细则见 `.trellis/spec/frontend/state-management.md`。
 
-展示 / URL / 树结构 / 命令入参派生的归一是合法的，但**出现点必须登记分类**：护栏
-`tools/guards/checks/check_path_identity_scope.py`（已接 `pnpm lint` 与 CI）以
-`tools/guards/ledger/path_identity_scope.json` 为机读台账，未登记命中 / 登记失效 / 计数漂移 /
-扫描集为空四种情况均判失败；**改代码前先跑 `pnpm guards list check_path_identity_scope` 看全量台账**。
-细则见 `.trellis/spec/frontend/state-management.md`。
+同一判据在 **terminal 寻址域**的对应物：投递 / 刷新 / 销毁的目标身份只能由 `WorkspaceSession` 派生
+（地址唯一 mint = `terminalAddress.ts::terminalAddress`，物理键内不编环境），禁止消费侧手拼 `wt:` / `wsl:` /
+`remote:` 形态的键或从键串反解身份；护栏 `check_terminal_key_mint`，契约见 `docs/domain-model.md` 的
+terminal 小节。
 
-同一判据在 **terminal 寻址域**的对应物：投递/刷新/销毁的目标身份只能由 `WorkspaceSession` 派生
-（地址唯一 mint = `terminalAddress.ts::terminalAddress`，物理键内不编环境），禁止消费侧手
-`wt:` / `wsl:` / `remote:` 形态的键或从键串反解身份；护栏
-`tools/guards/checks/check_terminal_key_mint.py`（已接 `pnpm lint` 与 CI），契约全文见
-`docs/domain-model.md` 的 terminal 小节。
+**17. 禁止影子副本** —— 禁止一方维护另一方**资源态 / 状态**的镜像。要判断「对方做了什么」，只能问对方的
+**读接口**，或读自己数据里**由对方写入的字段**；本地记账的等价信息（「我请求过什么」「后端挂了谁」
+「谁被作废了」）一律视为影子副本。
 
-**17. 禁止影子副本** —— 禁止一方维护另一方**资源态 / 状态**的镜像。要判断「对方做了什么」，
-只能问对方的**读接口**，或读自己那份数据里**由对方写入的字段**；本地记账的等价信息（「我请求过
-什么」「后端挂了谁」「谁被作废了」）一律视为影子副本。
-
-反例（2026-11，两处同族）：前端用 `requestedIntent` / `inflightIntent` / `reportedGiveUp` 自己
-记「后端已接管谁」，再用重试预算补偿记账误差 —— 记账一旦与后端错位就变成打后端的自激环；
-后端侧的同族物是用「是否挂载」推断数据新鲜度。两处都在「读路径与挂载解耦」后消失。
-
-判据：`tools/guards/checks/check_frontend_resource_mirror.py`（已接 `pnpm lint` 与 CI）——
-影子标识符，以及「渲染期裸调 `getWorkspaceStatus` / `refreshWorkspaceStatus`」均判违规。
-契约全文见 `.trellis/spec/frontend/state-management.md` 与
-`.trellis/spec/backend/git-domain.md` §12。
+判据：`check_frontend_resource_mirror` —— 影子标识符（`requestedIntent` / `inflightIntent` /
+`reportedGiveUp` 一类），以及「渲染期裸调 `getWorkspaceStatus` / `refreshWorkspaceStatus`」均判违规。
+契约全文见 `.trellis/spec/frontend/state-management.md` 与 `.trellis/spec/backend/git-domain.md` §12。
 
 ## 测试
 

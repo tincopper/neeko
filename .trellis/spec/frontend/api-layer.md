@@ -210,76 +210,9 @@ export function getGitInfo(transport: GitTransportKind): Promise<GitInfo> {
 
 ---
 
-## 调用分布（当前状态）
+## 调用分布
 
-> 以下列出各 layer 使用的 API wrapper，而非直接调用的 Rust 命令名。
-
-### Feature hooks 使用的 API
-
-| Hook 文件 | 使用的 API |
-|---|---|
-| `features/project/hooks/useLocalProjects.ts` | `projectApi`、`agentApi`、`sessionApi`、`gitApi` |
-| `features/settings/hooks/useAppConfig.ts` | `settingsApi` |
-| `features/session/hooks/useSessionBootstrap.ts` | `sessionApi`、`projectApi`、`gitApi` |
-| `features/session/hooks/useSessionPersistence.ts` | `sessionApi` |
-| `features/connection/hooks/useWslActions.ts` | `projectApi`、`gitApi` |
-| `features/connection/hooks/useRemoteActions.ts` | `projectApi` |
-| `features/editor/hooks/useFileView.ts` | `fileApi` |
-| `features/editor/hooks/useFileTabRefresh.ts` | `fileApi` |
-| `features/agent/hooks/useAgentActions.ts` | `projectApi` |
-| `features/agent/hooks/useAgentClickHandler.ts` | `agentApi` |
-| `features/browser/hooks/useBrowserPicker.ts` | `browserApi` |
-| `features/browser/hooks/useBrowserPanel.ts` | `browserApi` |
-| `features/skill/hooks/useMarketplace.ts` | `skillApi` |
-| `features/project/hooks/useWorktreeActions.ts` | `projectApi` |
-| `features/project/hooks/useProjectSelection.ts` | `projectApi` |
-
-### Feature components 使用的 API
-
-| 组件 | 使用的 API |
-|---|---|
-| `features/settings/components/SettingsView.tsx` | `agentApi` |
-| `features/settings/components/SettingsPanel.tsx` | `agentApi` |
-| `features/settings/components/ProjectPanel.tsx` | `projectApi`、`agentApi` |
-| `features/settings/components/useSettingsPanelState.ts` | `agentApi`、`settingsApi` |
-| `features/terminal/components/terminalCache.ts` | `agentApi`、`terminalApi` |
-| `features/terminal/components/terminalFactory.ts` | `terminalApi`、`agentApi` |
-| `features/terminal/components/terminalCommands.ts` | `terminalApi`、`agentApi` |
-| `features/terminal/strategies/local.ts` | `terminalApi` |
-| `features/terminal/strategies/wsl.ts` | `terminalApi` |
-| `features/terminal/strategies/remote.ts` | `terminalApi` |
-| `features/git/components/GitDialog.tsx` | `gitApi`、`connectionApi` |
-| `features/git/components/CommitDialog.tsx` | `gitApi` |
-| `features/git/components/PullRequestsPanel.tsx` | `gitApi`、`sessionApi` |
-| `features/git/components/diff/useDiffData.ts` | `gitApi` |
-| `features/connection/components/WSLDialog.tsx` | `connectionApi` |
-| `features/connection/components/RemoteDialog.tsx` | `connectionApi` |
-| `features/connection/components/RemoteAuthDialog.tsx` | `connectionApi` |
-| `features/connection/components/ConnectionProjectCard.tsx` | `gitApi`、`agentApi`、`projectApi`（后两者仅用于向 shared 弹窗注入保存回调） |
-| `features/project/components/ProjectsPanel.tsx` | `gitApi` |
-| `features/project/components/ProjectSettingsDialog.tsx` | 无（已注入化：`renderAgentIcon` / `onSaveAgents` / `onSaveIde` 由调用方传入） |
-| `features/project/components/ProjectItem.tsx` | `projectApi`、`agentApi`（后者仅用于向 shared 弹窗注入保存回调） |
-| `features/project/components/WorktreeList.tsx` | `gitApi`、`terminalApi` |
-| `features/editor/components/FileViewer.tsx` | `fileApi` |
-| `features/editor/components/HtmlPreview.tsx` | `fileApi` |
-| `features/editor/components/EditorGroupPane.tsx` | `agentApi` |
-| `features/agent/components/AgentBar.tsx` | `agentApi` |
-| `features/agent/components/AgentSelector.tsx` | `agentApi`、`sessionApi` |
-| `features/editor/hooks/useFileTabRefresh.ts` | `fileApi` |
-| `features/task/store.ts` | `taskApi`、`terminalApi` |
-| `features/skill/store.ts` | `skillApi`、`fileApi` |
-| `features/library/store/libraryStore.ts` | `libraryApi` |
-| `features/library/components/PromptListSection.tsx` | `libraryApi` |
-| `features/library/components/PromptEditorDialog.tsx` | `libraryApi` |
-| `features/terminal/components/terminalLinks.ts` | `fileApi` |
-
-### App 协调层使用的 API
-
-| 组件 | 使用的 API |
-|---|---|
-| `app/components/ProjectView.tsx` | `agentApi`、`libraryApi`（openLibrary + insertToAgentInput） |
-| `app/components/OpenIdeButton.tsx` | `sessionApi` |
-| `app/dock/wrappers/FilesPanelWrapper.tsx` | `fileApi` |
+不在文档维护「谁调谁」清单（快照必然漂移）—— `ls src/features/*/api` 与 `rg "from '@/features/[a-z-]*/api" src/` 就是当前答案。
 
 ---
 
@@ -290,18 +223,8 @@ listen/unlisten）。这部分不经过 API wrapper（事件是 Tauri `@tauri-ap
 但**事件名与载荷类型必须来自单一事实源** —— 名字取 `src/shared/events.ts` 的常量，类型取
 `src/shared/types/`：
 
-```typescript
-import { GIT_CHANGED_EVENT } from "@/shared/events";
-import { useTauriEvent } from "@/shared/hooks/useTauriEvent";
-import type { GitChangedEvent } from "@/shared/types";
-
-useTauriEvent<GitChangedEvent>(GIT_CHANGED_EVENT, (payload) => {
-  console.log("[Git] Changed:", payload.workspace_key);
-});
-```
-
-> 需要 `unlisten` 精确控制时用 `listen<T>(常量, handler)` 并在 cleanup 里调用返回的 `unlisten`；
-> 事件名与类型仍必须来自单一事实源（见下）。
+> 写法示例（`useTauriEvent` / `listen<T>` + cleanup）见
+> [`hook-guidelines.md`](./hook-guidelines.md)「事件监听」。
 
 > ⚠️ **禁止手写事件名与载荷类型**（红线 5）。`listen<string>("git-changed")` 这类裸写法不仅绕过了
 > 常量源，还会在载荷形状演进时**静默死亡**：`git-changed` 已从裸 `project_id` 字符串改为
@@ -315,21 +238,10 @@ useTauriEvent<GitChangedEvent>(GIT_CHANGED_EVENT, (payload) => {
 > `runner/store/debug/eventsSlice.ts`（DAP：`sessionId`）。
 > 判据：全仓 `EVENT_PREFIX` 应为 0（护栏 `check_event_constants` A4）。
 
-### 项目中使用的事件
+### 事件清单
 
-| 事件名 | 用途 | 负载类型 |
-|--------|------|----------|
-| `terminal-input-{id}` | 终端输入（前端 emit） | `number[]` (UTF-8 bytes) |
-| `terminal-output-{id}` | 终端输出 | `number[]` |
-| `terminal-closed-{id}` | 终端关闭通知 | `null` |
-| `git-changed` | Git 状态变更（HEAD 外部变化等主动刷新 fallback） | `GitChangedEvent`（`workspace_key` + `project_id`） |
-| `git-status-snapshot` | 单元 status 权威全量快照（按 `workspace_key` 覆盖对应槽） | `GitStatusSnapshot` |
-| `file-changed` | 文件内容变更批次（已去抖） | `FileChangedEvent`（`workspace_key` + `project_id` + `paths`） |
-| `file-tree-changed` | 文件树结构变更（Create/Remove/Rename） | `FileTreeChangedEvent`（`workspace_key` + `project_id` + `dirs?`） |
-| `lsp-diagnostics` | LSP 诊断推送（**载荷** `projectPath` 路由） | `LspDiagnosticsEvent`（`projectPath` + `uri` + `diagnostics` + `version`） |
-| `lsp-progress` | LSP work-done 进度 | `{ projectPath, languageId, token, kind, message, percentage }` |
-| `lsp-session` | LSP 会话生命周期（starting/ready/error…） | `{ projectPath, languageId, status, message, progressPct }` |
-| `lsp-apply-edit` | 服务端 `workspace/applyEdit` 转发 | `{ projectPath, languageId, edit }` |
+不在本文维护事件表 —— 事件名与载荷类型的单源是 `src/shared/events.ts` 与 Rust 常量
+（`check_event_constants` 双端互锁），`rg "EVENT" src/shared/events.ts` 即得全量。
 
 **事件名是地址，身份是数据（红线 5）**：上表带 `{id}` 的只有终端（opaque UUID，高频流需要
 per-session 频道）。**项目路径、用户名、任何用户可控文本一律不得拼进事件名** —— Tauri 2 只接受
@@ -389,7 +301,7 @@ LSP 客户端（`@codemirror/lsp-client`）对每个请求起超时计时器，`
 
 ### 1. Scope / Trigger
 - Trigger: 终端输入链路属于跨层契约（xterm.js DOM 输入层 -> 前端 IPC 层 -> Rust PTY 写入层），且本次修复涉及输入行为与事件负载约束。
-- Scope: `terminalFactory.ts`、`WSLTerminalView.tsx`、`RemoteTerminalView.tsx` 的输入转发路径统一到 `terminalInput.ts`。
+- Scope: `terminalCache.ts`、`terminalEmulator.ts`、`TerminalViewBase.tsx` 的输入转发路径统一到 `shared/utils/terminalInput.ts`。
 
 ### 2. Signatures
 - Frontend helper signature:
@@ -558,19 +470,6 @@ useEffect(() => {
 
 ---
 
-## 变更记录
-
-| 日期 | 变更 |
-|------|------|
-| 2026-10-30 | 补原则 6：能力/策略门面放 `features/<domain>/utils/`，不住 `api/`（实例 `chatResumeSupport`） |
-| 2026-07-29 | 新增 `libraryApi.ts`（Prompts + Actions IPC） |
-| 2026-05-30 | 重写为 Feature API Wrapper 模式文档（从直接调用迁移） |
-| 2026-05-06 | `src/adapters/` 移除记录 |
-| 2026-04-17 | 终端分屏 IPC 契约添加 |
-| 2026-04-14 | 初始文档 |
-
----
-
 ## 相关文档
 
 - [目录结构](../frontend/directory-structure.md)
@@ -582,59 +481,15 @@ useEffect(() => {
 
 ---
 
-## 终端分屏 IPC 契约 2026-04-17
+## 终端分屏 IPC 契约
 
-### 变更文件
-
-> 路径已按当前目录更新（该契约写于 2026-04-17，此后 `components/` → `features/`、`types.ts` → `shared/types/`）。
-> `RemoteProjectView.tsx` 已不存在（远程项目视图并入统一工作区）。
-
-- `src/features/terminal/components/TerminalView.tsx`
-- `src/features/terminal/components/WSLTerminalView.tsx`
-- `src/features/terminal/components/RemoteTerminalView.tsx`
-- `src/app/components/ProjectView.tsx`
-- `src/shared/types/`
-
-### 会话键契约
-
-分屏后每个 pane 对应独立会话键：
-
-| 终端类型 | 键格式 |
-|------|------|
-| Local | `${projectId}:${tabId}:${paneId}` |
-| WSL | `wsl:${distro}:${projectId}${cacheKeySuffix}:${paneId}` |
-| Remote | `remote:${entryId}:${projectId}${cacheKeySuffix}:${paneId}` |
-
-### 命令调用契约
-
-- Local 新建会话：`create_terminal_session`
-  - 参数：`projectId`、`cols`、`rows`、`shell`、`workingDir`
-- WSL 新建会话：`create_wsl_terminal_session`
-  - 参数：`distro`、`projectPath`、`cols`、`rows`
-- Remote 新建会话：`create_remote_terminal_session`
-  - 参数：`host`、`port`、`username`、`auth`、`projectPath`、`cols`、`rows`
-
-### 校验与错误矩阵
-
-| 场景 | 输入 | 期望行为 | 错误处理 |
-|------|------|----------|----------|
-| Good | pane 初次创建 | 显示 `Connecting...`，会话建立后挂载 xterm | 无 |
-| Base | 切换 tab 或重新挂载 | 复用缓存并重新 `fit + resize` | 无 |
-| Bad | `invoke` 创建会话失败 | 保持 pane 可见并显示失败消息 | 终端输出 `Failed to connect` |
-| Bad | 分屏超上限 4 | split 按钮禁用 | 前端阻断操作 |
-
-### Good/Base/Bad 用例
-
-- Good：`src/features/editor/hooks/__tests__/useSplitLayout.test.ts::splitPane 创建新 pane 并设置为 active`
-- Base：`src/features/editor/hooks/__tests__/useSplitLayout.test.ts::layoutId 变化会重置布局`
-- Bad：`src/features/editor/hooks/__tests__/useSplitLayout.test.ts::达到上限后 canSplit=false`
-
-### 必测断言点
-
-- pane 数量上限为 4，`canSplit=false` 时按钮禁用
-- pane 关闭后 active pane 正确回退
-- 缓存前缀清理会删除同项目同 tab 的所有 pane 会话
-- `save_session` 不再发送 `side_terminal_width`
+- **会话键**：每 pane 一个独立会话键，格式的单源是 `features/terminal/components/terminalCache.ts`。
+- **命令**：新建会话走 `create_terminal_session` / `create_wsl_terminal_session` /
+  `create_remote_terminal_session`，参数以 Rust 侧签名为准（命令清单见 `lib.rs`）。
+- **判据**：pane 数上限 4（`canSplit=false` 时 split 按钮禁用）；pane 关闭后 active pane 回退；
+  缓存前缀清理删掉同项目同 tab 的全部 pane 会话；创建失败时保持 pane 可见并显示失败消息；
+  `save_session` 不再发送 `side_terminal_width`。回归在
+  `features/editor/hooks/__tests__/useSplitLayout.test.ts`。
 
 ### fit / resize 去重的两条正交不变量（2026-09 根因修复）
 

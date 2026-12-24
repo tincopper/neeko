@@ -14,7 +14,7 @@
 质量门禁配置：
 - Clippy lint 级别在 `src-tauri/Cargo.toml` 的 `[lints.clippy]` 和 `[lints.rust]` 段定义
 - Strict deny lints 在 `src-tauri/src/lib.rs` 的 `#![deny(...)]` 属性中声明
-- Rust 代码格式通过 `src-tauri/.rustfmt.toml` 控制（如存在）或使用默认配置
+- Rust 代码格式走默认 `rustfmt` 配置（仓内无 `.rustfmt.toml`）
 
 平台特定代码使用条件编译。
 
@@ -353,32 +353,13 @@ if (action.kind === 'prompt') { onSubmit(text); return }
 
 ## 代码风格
 
-### 注释风格 —— 中文为主
+### 注释 —— 非必要不写
 
-分段标题使用中文：
+规则全文见 [通用工程实践 §7 · 注释：非必要不写](../../../docs/best-practices/general.md)。后端要点：
 
-```rust
-// 项目管理命令
-// 终端命令 - 使用 Tauri Events 实现双向通信
-// Git 命令
-// 持久化命令
-```
-
-分段分隔符使用 ASCII 框线：
-
-```rust
-// ─── WSL Git 命令 (Windows only) ──────────────────────────────────────────────
-// ─── SSH Git 命令 ────────────────────────────────────────────────────────────
-```
-
-内联注释以中文为主：
-
-```rust
-// 为新项目启动文件监听
-// 800ms 去抖，保存时往往触发多次写事件
-```
-
-错误消息和日志字符串使用英文：
+- **默认不写**。分段标题（`// 项目管理命令`）与 ASCII 框线分隔（`// ─── WSL Git 命令 ───`）一律不加 —— 分区用模块 / 文件 / 函数切分表达。
+- 只在「为什么 / 代码表达不了的约束 / 护栏要求的豁免原因」三种情形下写，中文一句说清。
+- 错误消息和日志字符串使用英文：
 
 ```rust
 "Project not found"
@@ -943,7 +924,7 @@ pnpm guards run --stage local   # 只跑护栏
 例外：TDD 红绿反馈可跑**单个**测试（`cargo test <name>`）。
 
 - `check_platform_imports.py`：扫描 `src-tauri/src/**/*.rs`，判据 = **平台 cfg 独占消费者**：无平台门控的 `use` 引入名 / `let` 绑定名，若存在一个平台（linux/macos/windows）使其全部使用点都被编译掉则报错。含 `#[cfg(test)]` 模块内的定义（测试不再是免检区），成对门控（unix + windows 各消费一次）不误报；判不了的条件（`feature` 等）与函数参数、`for` 绑定一律放行（宁可少报）。本地单平台 `clippy` 无法发现这类 `unused_imports` / `unused_variables`，靠此护栏在 macOS 本机提前暴露，需与 CI 三平台矩阵互补。
-- `check_platform_cfg_placement.py`：扫描 `src-tauri/src/**/*.rs`，判据 = **门控粒度 ≥ 作用域粒度**（结构约束）：测试域内平台 `#[cfg]` 只允许附着 item 声明（`fn`/`mod`/`use`/`struct`/`enum`/`impl`/`trait`/`const`/`static`/`type`/`macro_rules`），附着于语句 / 裸块 / 断言 / match arm / 字段 init 即违规 —— 这是 `unused_*` 与平台断言静默消失的共同结构条件。与 `check_platform_imports` 互补：本护栏是**位置判据**（可完备、零误报），后者是**消费者分析**（语义近似、作兜底）。存量迁移期用 `ledger/platform_test_cfg.json` ratchet（按文件 × `{stmt, block}` 只许减小，台账由模块 docstring 的命令生成）；清零后删除台账即进入**零容忍**。生产域（含派生门控：match arm / 字段 init 镜像 cfg-gated 变体/字段）不在其判据内 —— 需类型平台中立化，属 L1 课题。
+- `check_platform_cfg_placement.py`：扫描 `src-tauri/src/**/*.rs`，判据 = **门控粒度 ≥ 作用域粒度**（结构约束）：测试域内平台 `#[cfg]` 只允许附着 item 声明（`fn`/`mod`/`use`/`struct`/`enum`/`impl`/`trait`/`const`/`static`/`type`/`macro_rules`），附着于语句 / 裸块 / 断言 / match arm / 字段 init 即违规 —— 这是 `unused_*` 与平台断言静默消失的共同结构条件。与 `check_platform_imports` 互补：本护栏是**位置判据**（可完备、零误报），后者是**消费者分析**（语义近似、作兜底）。存量已清零：ratchet 台账 `tools/guards/ledger/platform_test_cfg.json` 已删除 ⇒ 现为**零容忍**（台账文件缺失 = 空基线）。生产域（含派生门控：match arm / 字段 init 镜像 cfg-gated 变体/字段）不在其判据内 —— 需类型平台中立化，属 L1 课题。
 
 ### `[lints.clippy]` 配置说明
 
@@ -1085,21 +1066,11 @@ pnpm tauri build       # 生产环境构建，包含打包
 
 ## TDD 要求（后端）
 
-### 开发流程
-
-1. **定义接口**：先写 `pub` 方法签名和返回类型。
-2. **编写测试**：覆盖正常路径 + 边界情况 + 错误处理。
-3. **确认失败**：`cargo test` 确认红色。
-4. **实现功能**：写最少代码让测试通过。
-5. **重构优化**：消除重复，保持测试绿色。
-
-### 测试规范
+流程、覆盖率基线与合入门槛见根 `AGENTS.md`「TDD 开发模式」。后端落地形态：
 
 - 测试模块：`#[cfg(test)] mod tests { ... }`，与源文件同目录
-- 纯函数：直接调用 + 断言
-- Manager 逻辑：使用 `tempfile` 创建真实临时目录
-- 每个测试只验证一个行为
-- 测试命名：`test_<行为>_<条件>_<预期结果>`
+- 纯函数直接调用 + 断言；Manager 逻辑用 `tempfile` 建真实临时目录
+- 每个测试只验证一个行为；命名 `test_<行为>_<条件>_<预期结果>`
 
 ### 覆盖率要求
 
@@ -1118,15 +1089,3 @@ pnpm tauri build       # 生产环境构建，包含打包
 （留 1.75pt，与前端全局地板同理）—— 只防回退，不是目标值。整仓数字被 `theme/*`、多数
 `*/commands.rs`（薄命令层，需 Tauri 运行时）拉低，所以**不要**用它衡量单个模块的质量。
 新增未测试代码把地板打穿时，正解是补测试，而不是下调地板。
-
-### 构建产物的 files 白名单与 chunk 拆分
-
-bundler（tsdown/rolldown）会把多入口共享的模块拆成 hash 命名的 chunk
-（如 `dsh-adapter-YLehbx72.js`）。若 `package.json` 的 `files` 是**逐文件白名单**，
-chunk 不在其中 → 包安装后 `import` 直接炸（`Cannot find module`），且只在
-**消费方加载时**暴露。二选一：
-
-- `files` 收整个目录（`"lib"`）—— 简单，但可能带入非预期产物；
-- bundler 关 chunk 拆分（`splitting: false`）—— 发布面扁平可预测，多入口小包推荐。
-
-判据：发包前 `npm pack --dry-run` 检查产物完整性；或消费方真机 import 一次。

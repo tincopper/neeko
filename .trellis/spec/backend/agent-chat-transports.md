@@ -493,7 +493,7 @@ Claude Code / Codex 会把**任务标题**写进 OSC（`✳ Fix login bug`），
   一次性消费（`TerminalView` 的 `handleSessionCreated` 显式清），否则 PTY 重挂载会拿同一个
   `from` 反复 `adopt`，每次多留一行。
 - **纯 shell 终端恢复回放历史输出**（任务 `11-10-terminal-resume-history-replay`）：
-  `common/terminal/recorder.rs` 把 PTY 输出净化成纯文本（`Sanitizer` 剥 CSI / OSC / DCS /
+  `common/terminal/history/`（`sanitizer.rs` + `writer.rs`）把 PTY 输出净化成纯文本（`Sanitizer` 剥 CSI / OSC / DCS /
   charset，`\r`→`\r\n`），经 mpsc 旁路 + 独立写线程按 `min(256KB, 5000 行)` 取尾，
   tmp+rename 原子写 `db_dir()/terminal_history/<session_id>.log`。**只有 `agent_id` 为空的
   纯 shell 落盘**（`LiveTerminal::is_plain_shell`），agent TUI 输出几乎全是全屏重绘帧，不落盘。
@@ -1062,7 +1062,7 @@ pi 一次用户 prompt 可能发出**多个** `turn_end` / `agent_end`（自动�
 `{provider: m.provider, modelId: m.id}`，**不需要拆 `provider/model` 复合串**。
 
 > 这一点与 opencode serve 相反（它的 id 是 `provider/model`，需要
-> `serve.rs` 的 `model_slug_split`）。**不要把两者混为一谈。**
+> `agent/chat/adapter/opencode/protocol.rs` 的 `model_slug_split`）。**不要把两者混为一谈。**
 
 ### 4.4 档位是**动态**的，与当前模型相关
 
@@ -1238,7 +1238,7 @@ cache 计数（拆分在 draft RFD `end-turn-token-usage`）→ 命中率行降�
 | `pi_rpc/config.rs` | 模型映射（provider 放 `group`）、缺字段降级 |
 | `agent/builtin/tests.rs` | Pi 走 `PiRpc` 传输 + **不得**声明 `model_list_args` |
 | `agent/model_discovery.rs` | 表格解析器已删除的反向护栏 `pi_table_output_is_not_parsed_any_more` |
-| `chatTransportOptions.test.ts` | 前端选项 ↔ 后端字符串三处同步、分支顺序 |
+| `src/shared/types/__tests__/transports.test.ts` | 前端选项 ↔ 后端 `TRANSPORT_RULES` 表同步、分支顺序 |
 
 ## 8. 会话配置项：跨传输的契约 vs 传输专属语义
 

@@ -315,7 +315,7 @@ pub struct AppStateWrapper {
 
 ## services.rs 模式
 
-Phase 2 引入了 `<domain>/services.rs` 的轻量提取模式，用于存放**不影响 State 依赖的纯业务逻辑**。
+`<domain>/services.rs` 是轻量提取层，用于存放**不影响 State 依赖的纯业务逻辑**。
 
 ### 适用条件
 
@@ -336,40 +336,12 @@ Phase 2 引入了 `<domain>/services.rs` 的轻量提取模式，用于存放**�
 
 ### 命名
 
-- 统一使用 **`services.rs`**（复数）—— `theme/service.rs`（单数）是 Phase 1 的遗留命名，新代码都应使用 `services.rs`
-- `agent/services/` 是目录模块（`mod.rs` + `commit.rs`）—— 这是 `services` 作为目录的例外，仅 agent 域使用
+- 统一使用 **`services.rs`**（复数）；`theme/service.rs`（单数）是历史遗留命名，新代码一律用 `services.rs`
 
 ### 委派模式
 
-`commands.rs` → `services.rs` 的委派保持极薄包装层：
-
-```rust
-// connection/commands.rs
-#[tauri::command]
-pub fn get_wsl_distros() -> Result<Vec<String>, AppError> {
-    services::get_wsl_distros()
-}
-```
-
-```rust
-// task/commands.rs —— services 函数通过 re-export 直接调用
-#[tauri::command]
-pub fn get_task_configs(...) -> Result<Vec<TaskConfig>, AppError> {
-    let configs = crate::task::get_all_task_configs(project_path.as_deref());
-    Ok(configs)
-}
-```
-
-### 已使用 services.rs 的领域
-
-| 领域 | 文件 | 内容 | 阶段 |
-|------|------|------|------|
-| `task/services.rs` | 新建 | `TaskConfig` 模型 + JSON I/O | Phase 2 |
-| `connection/services.rs` | 新建 | WSL 枚举函数（从旧 `commands/wsl.rs` 提取） | Phase 2 |
-| `terminal/services.rs` | 新建 | PTY 管线（~553 行，从 `terminal/mod.rs` 提取） | Phase 2 |
-| `file/services.rs` | 已有 | 文件树递归读取、文件读写、二进制检测 | Phase 1 |
-| `theme/service.rs` | 已有 | 主题编排层（singular 命名，Phase 1 遗留） | Phase 1 |
-| `agent/services/` | 已有 | 目录模块（commit 服务，与 flat `services.rs` 不同） | Phase 1 |
+`commands.rs` → `services.rs` 的委派保持极薄包装层（示例与「委派 services / Manager / 命令直接处理」
+的判据表见 [`command-guidelines.md`](./command-guidelines.md)「命令组织」与「委派模式」）。
 
 ### 什么情况下 *不* 用 services.rs
 
@@ -383,7 +355,7 @@ pub fn get_task_configs(...) -> Result<Vec<TaskConfig>, AppError> {
 
 | 项目 | 约定 | 示例 |
 |------|------|------|
-| 模块文件 | snake_case | `terminal.rs`、`remote.rs` |
+| 模块文件 | snake_case | `workspace_ref.rs`、`path_guard.rs` |
 | 结构体/枚举 | PascalCase | `AppStateWrapper`、`TerminalManager`、`GitInfo` |
 | 函数/方法 | snake_case | `create_session`、`get_git_info` |
 | 常量 | SCREAMING_SNAKE_CASE | `GRACEFUL_TIMEOUT_SECS`、`CREATE_NO_WINDOW` |

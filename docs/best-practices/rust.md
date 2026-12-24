@@ -1,6 +1,6 @@
 # Rust 最佳实践
 
-> 业界通用的 Rust 开发最佳实践。项目特有约定见 [后端开发指南](../.trellis/spec/backend/index.md)。
+> 业界通用的 Rust 开发最佳实践。项目特有约定见 [后端开发指南](../../.trellis/spec/backend/index.md)。
 
 ---
 
@@ -16,7 +16,7 @@
 
 ## 3. 命名与文档
 
-- `snake_case` 命名；公开 API 写 `///` 文档注释。
+- `snake_case` 命名；公开 API 的 `///` 文档注释只写契约与不变量，不复述签名；其余注释非必要不写（见 [通用工程实践 §7](./general.md)）。
 
 ## 4. 并发
 
@@ -32,6 +32,6 @@
 
 ## 相关主题
 
-- [后端质量指南](../.trellis/spec/backend/quality-guidelines.md) — Neeko 特有质量门禁与禁止模式
-- [后端错误处理](../.trellis/spec/backend/error-handling.md) — anyhow、Result 模式、命令边界
-- [后端并发指南](../.trellis/spec/backend/concurrency-guidelines.md) — 线程、Mutex、tokio、PTY/SSH I/O
+- [后端质量指南](../../.trellis/spec/backend/quality-guidelines.md) — Neeko 特有质量门禁与禁止模式
+- [后端错误处理](../../.trellis/spec/backend/error-handling.md) — anyhow、Result 模式、命令边界
+- [后端并发指南](../../.trellis/spec/backend/concurrency-guidelines.md) — 线程、Mutex、tokio、PTY/SSH I/O

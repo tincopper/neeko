@@ -9,22 +9,14 @@
 
 ## Module Organization
 
-The Rust backend is organized by domain (not by type). Each domain module owns its types (`types.rs`), business logic (`mod.rs`), and Tauri commands (`commands.rs`):
+The Rust backend is organized by domain (not by type). Each domain module owns its `types.rs`, business
+logic (`services.rs` / `manager.rs`), Tauri commands (`commands.rs`), and a `mod.rs` that only declares
+modules and re-exports (红线 9). Shared infrastructure lives in `common/` and never references a domain.
 
-| Domain | Path | Contents |
-|--------|------|----------|
-| **project** | `project/` | ProjectManager, Project types (GitInfo, FileChange...), IDE commands |
-| **terminal** | `terminal/` | TerminalManager, RemoteTerminalManager, TerminalSession types, PTY/SSH commands |
-| **agent** | `agent/` | AgentManager, AgentConfig types, CLI detection |
-| **git** | `git/` | Git operations, worker, DiffResult types, commands (local/WSL/remote/unified) |
-| **connection** | `connection/` | WSL distro discovery, SSH connection test, AuthMethod types |
-| **task** | `task/` | TaskConfig, task runner lifecycle |
-| **browser** | `browser/` | uri_scheme protocol, webview management |
-| **workspace** | `workspace/` | StorageManager, WatcherManager, session persistence types, config/file/opener commands |
-| **skill** | `skill/` | Skill management (unchanged) |
-| **theme** | `theme/` | Theme management (unchanged) |
-
-`commands/mod.rs` and `models/mod.rs` are compatibility layers that re-export all command functions and types from their domain modules to maintain backward compatibility with the `neeko_invoke_handler!` macro.
+The domain list and per-module layout are single-sourced in
+[`.trellis/spec/backend/directory-structure.md`](.trellis/spec/backend/directory-structure.md) — do not
+maintain a copy here; `ls src-tauri/src` is the live answer. The command registry is the
+`neeko_invoke_handler!` macro in `src-tauri/src/lib.rs`.
 
 ---
 

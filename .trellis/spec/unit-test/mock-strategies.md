@@ -93,17 +93,7 @@ gitChangedHandler?.({
 
 已在 `src/testing/setup.ts` 中配置（参见[前端测试](./frontend-testing.md)）：
 
-```typescript
-vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: vi.fn(() => ({
-    minimize: vi.fn(),
-    toggleMaximize: vi.fn(),
-    close: vi.fn(),
-    isMaximized: vi.fn(() => Promise.resolve(false)),
-    onFocusChanged: vi.fn(() => Promise.resolve(() => {})),
-  })),
-}));
-```
+具体 mock 内容以 `src/testing/setup.ts` 为准，不在本文抄副本。
 
 ### 4. xterm.js —— 终端模拟器
 

@@ -29,7 +29,7 @@ cargo test -- --test-threads=1  # 顺序执行（文件系统测试需要时）
 
 ## 测试纯逻辑（P0）
 
-### `agent.rs` —— AgentManager
+### `agent/manager.rs` —— AgentManager
 
 零外部依赖，纯内存逻辑：
 
@@ -211,7 +211,7 @@ mod tests {
 }
 ```
 
-### `storage.rs` —— StorageManager
+### `session/manager.rs` —— StorageManager
 
 使用临时目录测试持久化：
 
@@ -223,7 +223,7 @@ mod tests {
 
     fn test_storage() -> (TempDir, StorageManager) {
         let tmp = TempDir::new().unwrap();
-        let manager = StorageManager { config_dir: tmp.path().to_path_buf() };
+        let manager = StorageManager::with_dir(tmp.path().to_path_buf()).unwrap();
         (tmp, manager)
     }
 
@@ -256,7 +256,7 @@ mod tests {
 
 ## 测试 Git 操作（P2）
 
-### `git.rs` —— 使用真实临时仓库
+### `common/git/` —— 使用真实临时仓库
 
 **不要 mock git2。** 创建真实的临时 git 仓库——操作快速且测试更准确。
 

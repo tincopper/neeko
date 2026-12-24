@@ -1,6 +1,6 @@
 # React 最佳实践
 
-> 业界通用的 React / TypeScript 开发最佳实践。项目特有约定见 [前端开发指南](../.trellis/spec/frontend/index.md)。
+> 业界通用的 React / TypeScript 开发最佳实践。项目特有约定见 [前端开发指南](../../.trellis/spec/frontend/index.md)。
 
 ---
 
@@ -41,6 +41,6 @@
 
 ## 相关主题
 
-- [前端质量指南](../.trellis/spec/frontend/quality-guidelines.md) — Neeko 特有质量门禁与禁止模式
-- [前端组件指南](../.trellis/spec/frontend/component-guidelines.md) — 组件模式、Props、组合方式
-- [前端 Hook 指南](../.trellis/spec/frontend/hook-guidelines.md) — 自定义 Hooks、数据获取模式
+- [前端质量指南](../../.trellis/spec/frontend/quality-guidelines.md) — Neeko 特有质量门禁与禁止模式
+- [前端组件指南](../../.trellis/spec/frontend/component-guidelines.md) — 组件模式、Props、组合方式
+- [前端 Hook 指南](../../.trellis/spec/frontend/hook-guidelines.md) — 自定义 Hooks、数据获取模式

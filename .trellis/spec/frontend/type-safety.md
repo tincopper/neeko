@@ -117,32 +117,9 @@ status: "Modified" | "Added" | "Deleted" | "Renamed" | "Untracked";
 
 ### 带类型的 API wrapper 调用
 
-所有 IPC 调用通过 `features/<domain>/api/<domain>Api.ts` 封装，每个 API 函数提供明确的返回类型：
-
-```tsx
-// src/features/git/api/gitApi.ts
-export function getGitInfo(transport: GitTransportKind): Promise<GitInfo> {
-  return invoke<GitInfo>('get_git_info', { transport });
-}
-
-// 消费方
-import { getGitInfo } from "../api/gitApi";
-const gitInfo = await getGitInfo(transport);  // 类型自动推导为 GitInfo
-```
-
-API wrapper 内部始终为 `invoke` 提供泛型类型参数：
-
-```typescript
-// 正确 —— 明确返回类型
-export function listProjects(): Promise<Project[]> {
-  return invoke<Project[]>("list_projects");
-}
-
-// 错误 —— 返回 any
-export function listProjects() {
-  return invoke("list_projects");
-}
-```
+IPC 一律经 `features/<domain>/api/<domain>Api.ts` 包装并显式标注返回类型；wrapper 内必须给
+`invoke<T>` 传泛型（漏传即 `any`）。正/反例与目录约定见
+[`api-layer.md`](./api-layer.md)「API 函数设计原则」与「常见错误 2」。
 
 ### Record 类型用于映射型数据
 
