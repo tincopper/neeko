@@ -124,6 +124,44 @@
   `applyTranslateResult` 同口径。内容变化清空译文的语义与 `autoWarm` 行为不变；
   部分命中时点击翻译仍只请求缺失段（缓存命中组立即显示）。
 
+### 失败诊断详情（2026-12-23 新增）
+
+- **类型与截断**：`comment/failureDetails.ts` 定义 `FailureKind` / `FailureDetail` /
+  `CommentFailureDetail` 与 `truncateDiagnosticText`（默认上限 `MAX_RAW_RESPONSE_CHARS=2000`，
+  超长保留头部 + `…[truncated N chars]`）。`FailureKind` 由该文件单点声明，`commentTypes.ts` /
+  `translateSegments.ts` re-export 保持旧 import 路径。
+- **引擎**：`TranslateSegmentsResult.failures: FailureDetail[]`；validation 失败记录
+  `source / kind / reason / rawResponse(截断) / attempts`（strict 重试后仍失败 `attempts=2`，
+  `rawResponse`/`reason` 取第二次）；strict 重试成功必须清除失败记录；strict 重试抛错保留首轮
+  validation 类型、原因与 raw，只置 `attempts=2` 并附 `errorStack`；transport 抛错
+  `kind='transport'` + 错误消息/stack、`attempts=1`。`cacheOnly` 无 failures。
+  `SegmentOutcome` 失败分支携带 `rawResponse? / errorStack? / attempts`。
+  **单一事实源**：引擎内部只维护一张 `failuresByAddress: Map<string, FailureDetail>`；
+  `failedAddresses / failureReasons / failureKinds` 与 `emitOutcomes` 都在返回前由它派生
+  （曾经是三份独立可变 Map，strict 重试成功时必须「四处同删」，漏一处就残留旧分类）。
+- **控制器**：`CommentTranslationResult.failures: CommentFailureDetail[]` 由引擎 failures 按
+  `GroupPlan.addresses` 映射到 `groupKey = group.startLine`、`fromLine/toLine`；同一 address
+  被多组共享时每组各产一条，未命中组丢弃。旧字段 `failedAddresses / failureReasons /
+  failureKinds` 与 entry `reason/failureKind` 保持不变，类型永不由 reason 文本反推。
+- **诊断文本与日志**：`hooks/commentTranslationDiagnostics.ts` 负责 `buildDiagnosticReport`
+  （filePath / targetLanguage / agentId / modelId(nullable) / profile / timestamp / failures）、
+  `formatDiagnosticReport`（JSON pretty，可复制）与 `logDiagnosticReport`
+  （`failures.length === 0` 时直接 return；有失败才 `console.error('[CommentTranslation]
+  翻译失败诊断', report)`）。上报分工不变：`commentTranslationFailures.ts` 只管 transport 通知。
+- **hook 状态**：`CommentTranslateState` 只增 `failureReport: CommentTranslationDiagnosticReport | null`
+  （失败列表只在 `failureReport.failures` 存一份，不再另有 `state.failures`）；`createInitial` /
+  `resetTranslateCounts` 归零，新一次非 cacheOnly 翻译开始时清空旧诊断，结束后构建 report、
+  调用日志并写入（`useCommentTranslationRunner` 里 report 只构造一次，cacheOnly 走同一 setState
+  路径）；`cacheOnly` 恢复不触碰既有 failureReport。异常 catch 不伪造 report。
+- **UI**：`CommentTranslationButton` 只负责翻译/停止；失败入口由同目录
+  `CommentTranslationFailureEntry` 承担（仅在 `failed > 0 && !running` 时渲染
+  `aria-label="查看翻译失败详情"` 按钮 + `CommentTranslationFailureDialog`，对话框打开状态
+  归该组件）。两个入口共用的图标按钮外观在 `commentTranslationIconButton.ts` 单点声明。
+  `CommentTranslationFailureDialog` 只接收 `report`（不再单独收 `failures`），内部把
+  失败类型文案/徽标配色做成 `Record<FailureKind, …>` 配置表，逐条失败渲染为
+  `FailureDetailCard` 纯展示组件（上下文 + L 范围/类型/attempts/原因/原文/原始响应/
+  错误栈；复制全部/单条诊断走 `useCopyToClipboard`，成功显示「已复制」、失败显示「复制失败」）。
+
 ### 装饰来源按种类分开（硬约束）
 
 | 装饰种类 | 提供者 | 理由 |
