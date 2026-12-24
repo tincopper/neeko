@@ -1,3 +1,4 @@
+import type { EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileTab } from '@/shared/types';
@@ -47,13 +48,14 @@ export function editorBasePathOf(
 interface UseFileEditorStateParams {
   tab: FileTab;
   projectPath: string | null;
+  editorViewRef: React.MutableRefObject<EditorView | null>;
 }
 
 /**
  * FileEditor 的基础 UI 状态：preview/source 模式、保存中标记、
  * 语言扩展（同步缓存优先 + 异步加载）、选中文本 AI 工具栏状态。
  */
-export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParams) {
+export function useFileEditorState({ tab, projectPath, editorViewRef }: UseFileEditorStateParams) {
   // JSON 源码优先（配置/代码文件常需编辑，格式化预览为辅助）；MD/HTML/SVG 预览优先
   const isJson = isJsonFile(tab.filePath);
   const [previewMode, setPreviewMode] = useState<PreviewMode>(
@@ -72,7 +74,7 @@ export function useFileEditorState({ tab, projectPath }: UseFileEditorStateParam
     setToolbarPos,
     askSelectionRef,
     selectionAi,
-  } = useSelectionAiController({ tab, projectPath });
+  } = useSelectionAiController({ tab, projectPath, editorViewRef });
 
   const isMd = isMarkdownFile(tab.filePath);
   const isHtml = isHtmlFile(tab.filePath);

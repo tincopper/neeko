@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { useNotificationStore } from '@/shared/store/notificationStore';
 
 import SelectionAiTrigger, { platformShortcutLabel } from '../SelectionAiTrigger';
 
@@ -9,11 +11,17 @@ function setup(overrides: Partial<React.ComponentProps<typeof SelectionAiTrigger
     onAsk: vi.fn(),
     onCopySelection: vi.fn(),
     onClose: vi.fn(),
+    onTranslateSelection: vi.fn(async () => ({ ok: true })),
+    canTranslateSelection: false,
     ...overrides,
   };
   render(<SelectionAiTrigger {...props} />);
   return props;
 }
+
+beforeEach(() => {
+  useNotificationStore.setState({ notifications: [], unreadCount: 0 });
+});
 
 describe('platformShortcutLabel', () => {
   it('macOS 显示 ⌘K', () => {
@@ -60,5 +68,37 @@ describe('SelectionAiTrigger — 紧凑胶囊', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
     expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SelectionAiTrigger — 翻译入口', () => {
+  it('canTranslateSelection=false 时不渲染翻译按钮', () => {
+    setup({ canTranslateSelection: false });
+
+    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+  });
+
+  it('canTranslateSelection=true 时渲染并点击调用 onTranslateSelection', () => {
+    const props = setup({ canTranslateSelection: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+
+    expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
+    expect(props.onAsk).not.toHaveBeenCalled();
+  });
+
+  it('翻译失败时经通知中心提示错误', async () => {
+    setup({
+      canTranslateSelection: true,
+      onTranslateSelection: vi.fn(async () => ({ ok: false, error: '当前文件不支持注释翻译' })),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+
+    await waitFor(() => {
+      const notifications = useNotificationStore.getState().notifications;
+      expect(notifications).toHaveLength(1);
+      expect(notifications[0]).toMatchObject({ type: 'error', message: '当前文件不支持注释翻译' });
+    });
   });
 });

@@ -11,6 +11,7 @@ import {
 } from '@/features/editor/comment/commentTranslations';
 import { commentTranslationView } from '@/features/editor/comment/commentView';
 import { MemoryCache } from '@/features/editor/comment/translationCache';
+import { commentTranslationControllerFor } from '@/features/editor/hooks/commentTranslationControllerRegistry';
 import {
   __setSharedCommentCacheForTests,
   useCommentTranslateActions,
@@ -643,5 +644,173 @@ describe('useCommentTranslateActions / 渐进、模式与作用域（R1.2/R1.5�
     expect(entries.some((entry) => entry.pending === true)).toBe(false);
     expect(rendered.result.current.state.running).toBe(false);
     view.destroy();
+  });
+});
+
+describe('useCommentTranslateActions / 选区翻译控制器注册表（R4）', () => {
+  beforeEach(() => {
+    runMock.mockReset();
+    createTurnMock.mockReset();
+    __setSharedCommentCacheForTests(new MemoryCache());
+  });
+
+  it('应按 view 注册控制器并在卸载时注销', () => {
+    const { view, rendered } = setup('// prose here\nconst a = 1;\n');
+
+    const controller = commentTranslationControllerFor(view);
+    expect(controller).toBeDefined();
+    expect(controller?.supported).toBe(true);
+    expect(controller?.isRunning()).toBe(false);
+
+    rendered.unmount();
+    expect(commentTranslationControllerFor(view)).toBeUndefined();
+    view.destroy();
+  });
+
+  it('选区翻译端到端：仅选区内出现 pending、选区外译文保留、段缓存照常写入', async () => {
+    const doc = [
+      '// first group prose',
+      'const a = 1;',
+      '// second group prose',
+      'const b = 2;',
+      '// third group prose',
+      'const c = 3;',
+    ].join('\n');
+    runMock.mockImplementation(multiGroupTurn());
+    const { view, updates } = makeViewWithUpdates(doc);
+    const ref = { current: view };
+    const rendered = renderHook(() =>
+      useCommentTranslateActions({
+        filePath: 'a.ts',
+        projectId: 'p1',
+        editorViewRef: ref,
+        agentId: 'opencode',
+        content: doc,
+      }),
+    );
+
+    await act(async () => {
+      await rendered.result.current.start();
+    });
+    const before = view.state.field(commentTranslationField, false)?.entries ?? [];
+    const firstBefore = before.find((entry) => entry.groupKey === 1)?.text;
+    const thirdBefore = before.find((entry) => entry.groupKey === 5)?.text;
+
+    // 清空共享段缓存：否则选区翻译命中缓存，测不到真实请求与缓存写入。
+    __setSharedCommentCacheForTests(new MemoryCache());
+    runMock.mockClear();
+    updates.length = 0;
+    runMock.mockImplementation(multiGroupTurn());
+
+    const controller = commentTranslationControllerFor(view)!;
+    let result: Awaited<ReturnType<typeof controller.translateRange>> | undefined;
+    await act(async () => {
+      result = await controller.translateRange({ startLine: 3, endLine: 3 });
+    });
+
+    expect(result?.requestedSegments).toBe(1);
+    const prompt = runMock.mock.calls.map((call) => String(call[0])).join('\n');
+    expect(prompt).toContain('second group prose');
+    expect(prompt).not.toContain('first group prose');
+    expect(prompt).not.toContain('third group prose');
+
+    // pending 只出现在选区内组（选区外不出现加载动画）
+    const pendingUpdates = updates.filter((entries) =>
+      entries.some((entry) => entry.pending === true),
+    );
+    expect(pendingUpdates.length).toBeGreaterThan(0);
+    for (const entries of pendingUpdates) {
+      expect(entries.filter((entry) => entry.pending === true)).toHaveLength(1);
+      expect(entries.find((entry) => entry.pending === true)?.groupKey).toBe(3);
+    }
+
+    const after = view.state.field(commentTranslationField, false)?.entries ?? [];
+    expect(after.find((entry) => entry.groupKey === 1)?.text).toBe(firstBefore);
+    expect(after.find((entry) => entry.groupKey === 5)?.text).toBe(thirdBefore);
+    expect(after.find((entry) => entry.groupKey === 3)?.text).toContain('译:second group prose');
+
+    // 段缓存照常写入：清空缓存后本次选区翻译命中的段可用缓存恢复（零模型调用）
+    runMock.mockClear();
+    view.dispatch({ effects: setCommentTranslations.of({ mode: 'below', entries: [] }) });
+    await act(async () => {
+      await rendered.result.current.restoreFromCache();
+    });
+    expect(runMock).not.toHaveBeenCalled();
+    const restored = view.state.field(commentTranslationField, false)?.entries ?? [];
+    expect(restored).toHaveLength(1);
+    expect(restored[0]?.text).toContain('译:second group prose');
+
+    rendered.unmount();
+    view.destroy();
+  });
+
+  it('选区无注释组时零 prompt 并返回 requestedSegments=0', async () => {
+    const doc = '// first group prose\nconst a = 1;\n';
+    runMock.mockImplementation(multiGroupTurn());
+    const { view, rendered } = setup(doc);
+    const controller = commentTranslationControllerFor(view)!;
+
+    let result: Awaited<ReturnType<typeof controller.translateRange>> | undefined;
+    await act(async () => {
+      result = await controller.translateRange({ startLine: 2, endLine: 2 });
+    });
+
+    expect(result?.requestedSegments).toBe(0);
+    expect(runMock).not.toHaveBeenCalled();
+    rendered.unmount();
+    view.destroy();
+  });
+
+  it('运行中并发调用 translateRange 返回 null 且 isRunning 为 true', async () => {
+    const doc = '// some prose here\nconst a = 1;\n';
+    let releaseTurn: ((value: string) => void) | null = null;
+    runMock.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseTurn = resolve;
+        }),
+    );
+    const { view, rendered } = setup(doc);
+    const controller = commentTranslationControllerFor(view)!;
+
+    let firstPromise: Promise<unknown> | undefined;
+    act(() => {
+      firstPromise = controller.translateRange({ startLine: 1, endLine: 1 });
+    });
+    await waitFor(() => expect(runMock).toHaveBeenCalled());
+    expect(controller.isRunning()).toBe(true);
+
+    let second: Awaited<ReturnType<typeof controller.translateRange>> | undefined;
+    await act(async () => {
+      second = await controller.translateRange({ startLine: 1, endLine: 1 });
+    });
+    expect(second).toBeNull();
+
+    await act(async () => {
+      releaseTurn?.(JSON.stringify(['译:some prose here']));
+      await firstPromise;
+    });
+    expect(controller.isRunning()).toBe(false);
+    rendered.unmount();
+    view.destroy();
+  });
+
+  it('分屏多编辑器：控制器按 EditorView 区分，注销只影响自身', () => {
+    const a = setup('// prose a\nconst a = 1;\n');
+    const b = setup('// prose b\nconst b = 2;\n');
+    const controllerA = commentTranslationControllerFor(a.view);
+    const controllerB = commentTranslationControllerFor(b.view);
+
+    expect(controllerA).toBeDefined();
+    expect(controllerB).toBeDefined();
+    expect(controllerA).not.toBe(controllerB);
+
+    a.rendered.unmount();
+    expect(commentTranslationControllerFor(a.view)).toBeUndefined();
+    expect(commentTranslationControllerFor(b.view)).toBe(controllerB);
+
+    b.rendered.unmount();
+    a.view.destroy();
+    b.view.destroy();
   });
 });

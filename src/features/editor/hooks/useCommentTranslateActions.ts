@@ -5,7 +5,7 @@
  * 选区翻译 / 缓存恢复）并接上失败 chip 的重试桥。全程只推送装饰，不触碰文档。
  */
 import type { EditorView } from '@codemirror/view';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
@@ -17,6 +17,7 @@ import {
 } from '../comment/commentTypes';
 import { isTranslatableCommentFile } from '../comment/isTranslatableCommentFile';
 
+import { registerCommentTranslationController } from './commentTranslationControllerRegistry';
 import { useCommentCacheRestore } from './useCommentCacheRestore';
 import { useCommentRetryChipBridge } from './useCommentRetryChipBridge';
 import { useCommentTranslationRunner } from './useCommentTranslationRunner';
@@ -86,6 +87,15 @@ export function useCommentTranslateActions(params: UseCommentTranslateActionsPar
   useCommentRetryChipBridge(editorViewRef, (groupKey) => {
     void retryGroup(groupKey);
   });
+
+  // 选区工具条共享本实例的状态机：每次提交重注册最新闭包，cleanup 自动注销。
+  useEffect(() =>
+    registerCommentTranslationController(editorViewRef, {
+      supported: translatable,
+      isRunning: isBusy,
+      translateRange: runRange,
+    }),
+  );
 
   const retryFailed = useCallback(() => {
     void start();

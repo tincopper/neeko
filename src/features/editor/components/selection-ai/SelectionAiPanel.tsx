@@ -3,20 +3,15 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { CloseIcon } from '@/shared/components/icons';
 import { Switch, Textarea } from '@/ui';
 
-import type {
-  DispatchSelectionAiResult,
-  SelectionAiQuickAction,
-} from '../../selection-ai/dispatchSelectionAi';
 import type { AiDispatchTarget } from '../../selection-ai/dispatchTarget';
 
 import CopyActionButton from './CopyActionButton';
 import DispatchTargetPicker from './DispatchTargetPicker';
+import SelectionTranslateButton from './SelectionTranslateButton';
+import ToolbarDivider from './ToolbarDivider';
+import type { SelectionAiQuickAction, SelectionAiResult } from './types';
+import { useBusyAction } from './useBusyAction';
 import { useClampedAnchorPosition } from './useClampedAnchorPosition';
-
-/** 派发结果 = 宿主端口的结果类型，**不另立同形接口**（两份必然漂移）。 */
-export type SelectionAiResult = DispatchSelectionAiResult;
-
-export type { SelectionAiQuickAction };
 
 /** textarea 自动增高的上限（约 6 行）。 */
 const MAX_TEXTAREA_HEIGHT = 144;
@@ -51,6 +46,8 @@ export interface SelectionAiPanelProps {
     target: AiDispatchTarget,
     autoSend: boolean,
   ) => Promise<SelectionAiResult>;
+  onTranslateSelection: () => Promise<SelectionAiResult>;
+  canTranslateSelection: boolean;
   /** Esc 第一级：收起回胶囊（保留选区）。 */
   onCollapse: () => void;
   /** ✕ / 关闭：清掉选区。 */
@@ -91,6 +88,8 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
   labelOf,
   onAsk,
   onQuickAction,
+  onTranslateSelection,
+  canTranslateSelection,
   onCollapse,
   onClose,
   onCopySelection,
@@ -99,10 +98,9 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
   const [target, setTarget] = useState<AiDispatchTarget>(defaultTarget);
   const [autoSend, setAutoSend] = useState(defaultAutoSend);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  /** 成功派发后宿主会卸载面板；异步回来时不再触碰已卸载组件。 */
-  const mountedRef = useRef(true);
+  /** 防重入 / 卸载守卫 / 失败兜底：与胶囊共用同一实现，失败落点在这里是内联错误条。 */
+  const { busy, run } = useBusyAction();
 
   const {
     measureRef,
@@ -116,13 +114,9 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
     fallbackSize: PANEL_FALLBACK_SIZE,
   });
 
+  // 打开即聚焦输入框（R2）；卸载守卫在 useBusyAction 内。
   useEffect(() => {
-    mountedRef.current = true;
-    // 打开即聚焦输入框（R2）。
     textareaRef.current?.focus();
-    return () => {
-      mountedRef.current = false;
-    };
   }, []);
 
   // 自动增高：先复位再按 scrollHeight 撑开，最多 6 行。
@@ -138,26 +132,22 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
     setError(null);
   }, []);
 
-  const submitQuestion = useCallback(async () => {
+  /** 提问与快捷动作的差别只在「带不带问题」；失败一律落内联错误条。 */
+  const submitQuestion = useCallback(() => {
     const text = question.trim();
-    if (!text || busy) return;
-    setBusy(true);
-    const result = await onAsk(target, text, autoSend);
-    if (!mountedRef.current) return;
-    setBusy(false);
-    if (!result.ok) setError(result.error ?? '发送失败');
-  }, [question, busy, onAsk, target, autoSend]);
+    if (text === '') return;
+    return run(() => onAsk(target, text, autoSend), setError, '发送失败');
+  }, [run, onAsk, target, question, autoSend]);
 
   const runQuickAction = useCallback(
-    async (action: SelectionAiQuickAction) => {
-      if (busy) return;
-      setBusy(true);
-      const result = await onQuickAction(action, target, autoSend);
-      if (!mountedRef.current) return;
-      setBusy(false);
-      if (!result.ok) setError(result.error ?? '发送失败');
-    },
-    [busy, onQuickAction, target, autoSend],
+    (action: SelectionAiQuickAction) =>
+      run(() => onQuickAction(action, target, autoSend), setError, '发送失败'),
+    [run, onQuickAction, target, autoSend],
+  );
+
+  const runTranslateSelection = useCallback(
+    () => run(onTranslateSelection, setError, '翻译失败'),
+    [run, onTranslateSelection],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -215,7 +205,13 @@ const SelectionAiPanel: React.FC<SelectionAiPanelProps> = ({
             {QUICK_ACTION_LABELS[action]}
           </button>
         ))}
-        <span className="w-px h-4 bg-border mx-1" />
+        <ToolbarDivider />
+        {canTranslateSelection && (
+          <>
+            <SelectionTranslateButton onClick={runTranslateSelection} disabled={busy} />
+            <ToolbarDivider />
+          </>
+        )}
         <CopyActionButton onCopySelection={onCopySelection} />
       </div>
 

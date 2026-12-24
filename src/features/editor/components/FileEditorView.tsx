@@ -5,6 +5,7 @@ import React, { useCallback, useMemo, useRef } from 'react';
 import type { AppTheme, FileTab } from '@/shared/types';
 import { MarkdownPreview } from '@/ui';
 
+import { isTranslatableCommentFile } from '../comment/isTranslatableCommentFile';
 import type { SelectionAiPanelBinding } from '../hooks/useSelectionAiController';
 import { isTranslatableFile } from '../translation/useDocumentTranslation';
 import type { PreviewMode } from '../types';
@@ -111,6 +112,7 @@ function FileEditorView({
   const showPreview = (isMd || isHtml || isSvg || isJson) && previewMode === 'preview';
   const translatable = isTranslatableFile(tab.filePath);
   const showTranslate = previewMode === 'translate' && translatable;
+  const canTranslateSelection = canEdit && !showPreview && isTranslatableCommentFile(tab.filePath);
 
   /**
    * 注释翻译入口的位置信息（`null` = 不显示按钮）。
@@ -251,6 +253,7 @@ function FileEditorView({
         containerRef={editorContainerRef}
         onCopySelection={onCopySelection}
         {...selectionAi}
+        canTranslateSelection={canTranslateSelection}
         onRequestEditorFocus={handleRequestEditorFocus}
       />
     </div>

@@ -5,11 +5,9 @@ import { isEditableKeyboardTarget } from '@/shared/hooks/useKeyboardShortcuts';
 import type { AiDispatchTarget } from '../selection-ai/dispatchTarget';
 
 import { COPIED_FEEDBACK_MS } from './selection-ai/CopyActionButton';
-import SelectionAiPanel, {
-  type SelectionAiQuickAction,
-  type SelectionAiResult,
-} from './selection-ai/SelectionAiPanel';
+import SelectionAiPanel from './selection-ai/SelectionAiPanel';
 import SelectionAiTrigger from './selection-ai/SelectionAiTrigger';
+import type { SelectionAiQuickAction, SelectionAiResult } from './selection-ai/types';
 import { useClampedAnchorPosition } from './selection-ai/useClampedAnchorPosition';
 
 export { COPIED_FEEDBACK_MS };
@@ -59,6 +57,9 @@ export interface SelectionToolbarProps {
     target: AiDispatchTarget,
     autoSend: boolean,
   ) => Promise<SelectionAiResult>;
+  /** 选区注释翻译（共享控制器；门控由视图层算好）。 */
+  onTranslateSelection: () => Promise<SelectionAiResult>;
+  canTranslateSelection: boolean;
 }
 
 /**
@@ -92,6 +93,8 @@ const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
   onCopySelection,
   onAsk,
   onQuickAction,
+  onTranslateSelection,
+  canTranslateSelection,
 }) => {
   /** 当前渲染的根（胶囊或面板）：Esc 判据用它区分「焦点在工具条内」。 */
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -190,6 +193,8 @@ const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
           labelOf={labelOf}
           onAsk={onAsk}
           onQuickAction={onQuickAction}
+          onTranslateSelection={onTranslateSelection}
+          canTranslateSelection={canTranslateSelection}
           onCollapse={collapse}
           onClose={close}
           onCopySelection={onCopySelection}
@@ -212,7 +217,13 @@ const SelectionToolbar: React.FC<SelectionToolbarProps> = ({
         visibility: capsuleMounted ? 'visible' : 'hidden',
       }}
     >
-      <SelectionAiTrigger onAsk={onOpenPanel} onCopySelection={onCopySelection} onClose={close} />
+      <SelectionAiTrigger
+        onAsk={onOpenPanel}
+        onCopySelection={onCopySelection}
+        onClose={close}
+        onTranslateSelection={onTranslateSelection}
+        canTranslateSelection={canTranslateSelection}
+      />
     </div>
   );
 };

@@ -92,7 +92,7 @@ function FileEditor({
     basePath,
     askSelectionRef,
     selectionAi,
-  } = useFileEditorState({ tab, projectPath });
+  } = useFileEditorState({ tab, projectPath, editorViewRef });
 
   // 二进制图片仅本地项目可预览（asset 协议无法访问 SSH/WSL 远程文件）——环境查询收在 hook 内
   const isBinaryImage = useBinaryImagePreview(tab);

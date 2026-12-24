@@ -1,6 +1,8 @@
+import type { EditorView } from '@codemirror/view';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useEditorStore } from '@/shared/store/editorStore';
+import { notify } from '@/shared/store/notificationStore';
 import type { FileTab } from '@/shared/types';
 import type { EditorAction } from '@/shared/utils/agentPrompt';
 import { relativeToRoot } from '@/shared/utils/fileRef';
@@ -18,6 +20,8 @@ import {
   selectionAiPrefOf,
   useSelectionAiPrefsStore,
 } from '../store/selectionAiPrefs';
+
+import { commentTranslationControllerFor } from './commentTranslationControllerRegistry';
 
 /** FileEditorView → SelectionToolbar 的面板绑定（几何与复制回调由视图追加）。 */
 export interface SelectionAiPanelBinding {
@@ -40,6 +44,7 @@ export interface SelectionAiPanelBinding {
     target: AiDispatchTarget,
     autoSend: boolean,
   ) => Promise<DispatchSelectionAiResult>;
+  onTranslateSelection: () => Promise<DispatchSelectionAiResult>;
 }
 
 /**
@@ -55,9 +60,11 @@ export interface SelectionAiPanelBinding {
 export function useSelectionAiController({
   tab,
   projectPath,
+  editorViewRef,
 }: {
   tab: FileTab;
   projectPath: string | null;
+  editorViewRef: React.MutableRefObject<EditorView | null>;
 }) {
   const [selectionLines, setSelectionLinesState] = useState<{
     startLine: number;
@@ -181,6 +188,33 @@ export function useSelectionAiController({
     [runDispatch],
   );
 
+  /**
+   * 选区注释翻译：复用头部按钮的共享控制器（注册表按 EditorView 匹配），
+   * 只翻译与选区行范围相交的注释组。同步可判定的错误就地返回（面板内联展示），
+   * 延迟到扫描才知道的结果（零注释 / 竞争到运行中）经通知中心提示。
+   */
+  const onTranslateSelection = useCallback(async (): Promise<DispatchSelectionAiResult> => {
+    if (!selectionLines) return { ok: false, error: '当前没有选中代码' };
+    const view = editorViewRef.current;
+    if (!view) return { ok: false, error: '编辑器尚未就绪' };
+    const controller = commentTranslationControllerFor(view);
+    if (!controller || !controller.supported) {
+      return { ok: false, error: '当前文件不支持注释翻译' };
+    }
+    if (controller.isRunning()) return { ok: false, error: '翻译正在进行中' };
+
+    const pending = controller.translateRange(selectionLines);
+    finishDispatch();
+    editorViewRef.current?.focus();
+    void pending
+      .then((result) => {
+        if (result === null) notify('翻译正在进行中', 'error');
+        else if (result.requestedSegments === 0) notify('选区没有可翻译的注释', 'error');
+      })
+      .catch(() => notify('注释翻译失败', 'error'));
+    return { ok: true };
+  }, [selectionLines, editorViewRef, finishDispatch]);
+
   const onOpenPanel = useCallback(() => setAiPanelOpen(true), []);
   const onCollapsePanel = useCallback(() => setAiPanelOpen(false), []);
   const onClose = useCallback(() => {
@@ -213,6 +247,7 @@ export function useSelectionAiController({
       onClose,
       onAsk,
       onQuickAction,
+      onTranslateSelection,
     }),
     [
       selectionLabel,
@@ -226,6 +261,7 @@ export function useSelectionAiController({
       onClose,
       onAsk,
       onQuickAction,
+      onTranslateSelection,
     ],
   );
 

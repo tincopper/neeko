@@ -41,6 +41,8 @@ const baseProps = {
   onCopySelection: vi.fn(),
   onAsk: vi.fn(async () => ({ ok: true })),
   onQuickAction: vi.fn(async () => ({ ok: true })),
+  onTranslateSelection: vi.fn(async () => ({ ok: true })),
+  canTranslateSelection: false,
 };
 
 function renderToolbar(patch: Partial<SelectionToolbarProps> = {}) {
@@ -325,5 +327,36 @@ describe('SelectionToolbar — 胶囊 ⇄ 面板', () => {
     renderToolbar({ panelOpen: true });
 
     expect(screen.getByLabelText('Question')).toBeInTheDocument();
+  });
+});
+
+describe('SelectionToolbar — 选区注释翻译入口透传', () => {
+  it('canTranslateSelection 透传到胶囊，点击转发 onTranslateSelection', () => {
+    vi.useFakeTimers();
+    const { props } = renderToolbar({ canTranslateSelection: true });
+    settleCapsule();
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+
+    expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('canTranslateSelection 透传到面板，点击转发 onTranslateSelection', () => {
+    const { props } = renderToolbar({ panelOpen: true, canTranslateSelection: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+
+    expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('canTranslateSelection=false 时胶囊与面板都不渲染翻译按钮', () => {
+    vi.useFakeTimers();
+    const { unmount } = renderToolbar({ canTranslateSelection: false });
+    settleCapsule();
+    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+    unmount();
+
+    renderToolbar({ panelOpen: true, canTranslateSelection: false });
+    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
   });
 });

@@ -68,6 +68,14 @@ const URI = 'file:///proj/main.go';
 const IDENTITY = tabIdentityOf(fileRefFromLspUri(URI)!);
 
 describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
+  const viewRef: { current: import('@codemirror/view').EditorView | null } = { current: null };
+
+  function renderState() {
+    return renderHook(() =>
+      useFileEditorState({ tab: TAB, projectPath: '/proj', editorViewRef: viewRef }),
+    );
+  }
+
   beforeEach(() => {
     sendToAgent.mockClear();
     sendToAgent.mockReturnValue(true);
@@ -79,7 +87,7 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
   });
 
   it('挂载即登记：LSP uri 解析到本编辑器页并派发（1-based 行 + 诊断消息）', () => {
-    renderHook(() => useFileEditorState({ tab: TAB, projectPath: '/proj' }));
+    renderState();
 
     const sent = runAiActionForUri(URI, {
       action: 'fix',
@@ -96,7 +104,7 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
   });
 
   it('explain 同路（诊断上下文完整传达）', () => {
-    renderHook(() => useFileEditorState({ tab: TAB, projectPath: '/proj' }));
+    renderState();
 
     runAiActionForUri(URI, {
       action: 'explain',
@@ -124,7 +132,7 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
       interactive_prompt_args: ['--prompt'],
       post_prompt_args: null,
     });
-    renderHook(() => useFileEditorState({ tab: TAB, projectPath: '/proj' }));
+    renderState();
 
     const sent = runAiActionForUri(URI, {
       action: 'fix',
@@ -148,7 +156,7 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
   });
 
   it('卸载即注销：不再派发', () => {
-    const { unmount } = renderHook(() => useFileEditorState({ tab: TAB, projectPath: '/proj' }));
+    const { unmount } = renderState();
     unmount();
 
     expect(runAiActionForUri(URI, { action: 'fix', startLine: 1, endLine: 1 })).toBe(false);

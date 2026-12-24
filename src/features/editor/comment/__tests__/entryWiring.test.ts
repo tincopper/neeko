@@ -106,3 +106,35 @@ describe('entryWiring / 注释翻译入口（头部图标按钮）', () => {
     expect(source).not.toContain('CommentTranslationToolbar');
   });
 });
+
+const SELECTION_TOOLBAR = 'src/features/editor/components/SelectionToolbar.tsx';
+const SELECTION_TRIGGER = 'src/features/editor/components/selection-ai/SelectionAiTrigger.tsx';
+const SELECTION_PANEL = 'src/features/editor/components/selection-ai/SelectionAiPanel.tsx';
+
+describe('entryWiring / 选区注释翻译入口（R4）', () => {
+  it('should gate selection translate on editability, non-preview and comment-translatable file', () => {
+    const source = codeOnly(read(FILE_EDITOR_VIEW));
+    expect(source).toContain('isTranslatableCommentFile(tab.filePath)');
+    expect(source).toMatch(/canEdit && !showPreview && isTranslatableCommentFile/);
+    expect(source).toContain('canTranslateSelection={canTranslateSelection}');
+  });
+
+  it('should pass editorViewRef into useFileEditorState (shared translation controller)', () => {
+    expect(codeOnly(read(FILE_EDITOR))).toContain(
+      'useFileEditorState({ tab, projectPath, editorViewRef })',
+    );
+  });
+
+  it('should forward translate props through SelectionToolbar to both trigger and panel', () => {
+    const source = codeOnly(read(SELECTION_TOOLBAR));
+    expect(source).toContain('onTranslateSelection={onTranslateSelection}');
+    expect(source).toContain('canTranslateSelection={canTranslateSelection}');
+    // 胶囊与面板两处都透传
+    expect(source.match(/canTranslateSelection=\{canTranslateSelection\}/g)).toHaveLength(2);
+  });
+
+  it('should gate the translate button in capsule and panel (hide when false)', () => {
+    expect(codeOnly(read(SELECTION_TRIGGER))).toMatch(/canTranslateSelection && \(/);
+    expect(codeOnly(read(SELECTION_PANEL))).toMatch(/canTranslateSelection && \(/);
+  });
+});

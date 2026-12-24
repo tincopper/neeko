@@ -6,7 +6,8 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types/agent';
 
 import type { AiDispatchTarget } from '../../../selection-ai/dispatchTarget';
-import SelectionAiPanel, { type SelectionAiResult } from '../SelectionAiPanel';
+import SelectionAiPanel from '../SelectionAiPanel';
+import type { SelectionAiResult } from '../types';
 
 const listAgentModels = vi.fn();
 vi.mock('@/features/agent/api/agentApi', () => ({
@@ -52,6 +53,8 @@ function setup(overrides: Partial<React.ComponentProps<typeof SelectionAiPanel>>
     labelOf,
     onAsk: vi.fn(async () => ok),
     onQuickAction: vi.fn(async () => ok),
+    onTranslateSelection: vi.fn(async () => ok),
+    canTranslateSelection: false,
     onCollapse: vi.fn(),
     onClose: vi.fn(),
     onCopySelection: vi.fn(),
@@ -138,6 +141,60 @@ describe('SelectionAiPanel — 快捷动作', () => {
         true,
       ),
     );
+  });
+});
+
+describe('SelectionAiPanel — 选区注释翻译入口', () => {
+  it('canTranslateSelection=false 时不渲染翻译按钮', () => {
+    setup({ canTranslateSelection: false });
+
+    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+  });
+
+  it('canTranslateSelection=true 时渲染并点击调用 onTranslateSelection', async () => {
+    const { props } = setup({ canTranslateSelection: true });
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+
+    await waitFor(() => expect(props.onTranslateSelection).toHaveBeenCalledTimes(1));
+    expect(props.onQuickAction).not.toHaveBeenCalled();
+    expect(props.onAsk).not.toHaveBeenCalled();
+  });
+
+  it('翻译进行中按钮禁用（防重复点击）', async () => {
+    let release: ((value: SelectionAiResult) => void) | undefined;
+    const { props } = setup({
+      canTranslateSelection: true,
+      onTranslateSelection: vi.fn(
+        () =>
+          new Promise<SelectionAiResult>((resolve) => {
+            release = resolve;
+          }),
+      ),
+    });
+    const button = screen.getByRole('button', { name: '翻译选区内注释' });
+
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      release?.({ ok: true });
+    });
+    expect(button).toBeEnabled();
+  });
+
+  it('翻译失败 → 面板内联显示错误且不收起', async () => {
+    const { props } = setup({
+      canTranslateSelection: true,
+      onTranslateSelection: vi.fn(async () => ({ ok: false, error: '当前没有选中代码' })),
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('当前没有选中代码');
+    expect(props.onCollapse).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
   });
 });
 
