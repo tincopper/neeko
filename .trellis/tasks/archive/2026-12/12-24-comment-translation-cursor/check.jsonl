@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "核对注释翻译契约与禁止回归项"}
+{"file": ".trellis/spec/frontend/editor-performance.md", "reason": "编辑器事务/updateListener/定时器性能契约"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "UI 样式 token 与禁止模式"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件职责拆分与样式规范"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "块挂点/光标坐标断言需变异验证"}

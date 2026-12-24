@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "注释翻译架构、StateField 渲染契约与三层抽象"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试层级与 mock 约定"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "变异验证要求"}
+{"file": ".trellis/spec/frontend/editor-performance.md", "reason": "编辑器事务/updateListener/定时器性能契约"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "UI 样式 token 与禁止模式"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件职责拆分与样式规范"}

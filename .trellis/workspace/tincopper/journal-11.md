@@ -1569,3 +1569,39 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 执行子任务 12-24-comment-translation-cursor（译文块光标定位修复）
+
+
+## Session 618: 修复注释译文块光标定位错乱
+<!-- trellis-session: v=2 fp=38e3e627b7df7718 -->
+
+**Date**: 2026-12-24
+**Task**: 修复注释译文块光标定位错乱
+**Branch**: `main`
+
+### Summary
+
+完成子任务 12-24-comment-translation-cursor：below 块装饰吸附行尾并加 side:1，消除劈行/幽灵空行/coordsAtPos null 与光标消失；块根去垂直 margin 改 __body 内层视觉容器；补 estimatedHeight/lineBreaks 与带 key 的 requestMeasure；inline 译文单行化。
+
+### Main Changes
+
+- commentDecorations 新增 blockWidgetAnchorAt（钳制后吸附 doc.lineAt(entry.to).to）；commentWidgets 抽取 widget 类，below 块 side:1 + 内外两层 DOM + 高度估算 + inline 单行化
+- commentView 块装饰按 doc 吸附挂点，plugin 在 payload/doc 变化时以 COMMENT_TRANSLATION_MEASURE_KEY 请求测量
+- editor.css 块根 margin:0 + padding 间距，__body 承载视觉样式；stylesWiring 增 __body 与无非零垂直 margin 断言
+- 新增 commentCursorStability 测试（LF/CRLF/EOF、行中 entry.to、selection/doc 不变、measure key、inline 单行化）；同步 comment-translation.md 块挂点契约与踩坑记录
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] comment 目录 + useCommentTranslateActions/useCommentTranslateRestore：23 文件 502 用例全绿；check:quick 34 条护栏全绿
+- [OK] 变异验证 4 项：side:1→0、去行尾吸附、删 requestMeasure、CSS 恢复垂直 margin 均变红后还原
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-24-comment-translation-headless-cursor 两个子任务完成，做集成核对后归档
