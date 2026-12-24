@@ -1637,3 +1637,45 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 业务代码与 spec 改动仍在工作树未提交，待用户审查后提交（bookkeeping 已单独提交）
+
+
+## Session 620: 整理注释翻译改动（前端 + Rust）并提交无会话翻译与光标定位修复
+<!-- trellis-session: v=2 fp=292dd7e19a838671 -->
+
+**Date**: 2026-12-24
+**Task**: 整理注释翻译改动（前端 + Rust）并提交无会话翻译与光标定位修复
+**Branch**: `main`
+
+### Summary
+
+对工作区积压的注释翻译改动做 DRY / 死代码 / 分层整理（前端 React + Rust 两侧），随后把两笔子任务成果（无会话翻译、译文块光标定位）连同 spec 拆成 4 笔原子提交。
+
+### Main Changes
+
+- 前端去重：useBusyAction / ToolbarDivider / types.ts 收敛选区工具条三段式重复与 5 处分隔条；SELECTION_TRANSLATE_LABEL 与 CLASS_* 常量消除 7 处标签与 12 处类名字面量；decorationSetOf 合并两套装饰集构造；createBelowContainer 合并 below 两层 DOM；删除 commentView 的 CommentDisplayMode 与 createBelowWidgetForTest 再导出
+- Rust 去重：aborted_error 统一 headless / 会话式两条路径的取消与超时映射；is_suppressed_hook_by 合并生产与测试谓词；shared_serve_connection 替代空 cmd 伪启动；删除逐字重复的 session_delete_path 与忽略 receiver 的 delete_serve_session；去掉 ServeAdapter::default()；is_opencode_translate_title 收 Option<&str> 消除 4 处判空样板
+- 提交：873aeda3 feat(agent) 无会话翻译 + hook 静音；ee2160a4 fix(editor) 块挂点吸附行尾与高度模型；3177febc docs(spec)；eee1662e refactor(editor) 翻译入口图标化 + 标签常量
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `873aeda3` | feat(agent): run comment translation in a sessionless turn |
+| `ee2160a4` | fix(editor): stop comment translation blocks from breaking the cursor |
+| `3177febc` | docs(spec): record sessionless translation and block anchor contracts |
+| `eee1662e` | refactor(editor): make the selection translate entry icon-only |
+
+### Testing
+
+- [OK] cargo clippy --all-targets -- -D warnings 零警告
+- [OK] cargo test --lib 4147 passed / 11 ignored
+- [OK] 前端相关 vitest 618 passed（35 文件）
+- [OK] pnpm check:quick 34 条护栏全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 本地领先远端，待 push（由 pre-push hook 与 CI 的 test_rust / test_fe 兜底）
