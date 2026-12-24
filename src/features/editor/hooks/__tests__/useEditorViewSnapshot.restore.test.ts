@@ -24,6 +24,7 @@ import { editorInsertPortId } from '@/features/editor/api/editorInsertPort';
 import {
   editorIdentityOfTab,
   getEditorView,
+  subscribeEditorViewCreated,
   unregisterEditorView,
 } from '@/features/editor/api/editorViews';
 import type { BreakpointEntry } from '@/features/runner/types';
@@ -458,5 +459,26 @@ describe('useEditorViewSnapshot — 跨项目切换（A5 · 快照键含 tabKey�
       a2.hook.unmount();
     });
     a2.view.destroy();
+  });
+});
+
+describe('useEditorViewSnapshot — 视图创建通知', () => {
+  it('handleCreateEditor 末尾通知订阅者当前视图（供注释译文恢复等晚绑定消费者）', async () => {
+    const received: EditorView[] = [];
+    const unsubscribe = subscribeEditorViewCreated((view) => received.push(view));
+    const { view, hook } = renderHarness();
+    stubLayout(view.scrollDOM, { clientHeight: 200, scrollHeight: 2000 });
+    attachPublisher(view, hook.result.current.viewStateExt);
+    try {
+      act(() => {
+        hook.result.current.handleCreateEditor(view);
+      });
+      expect(received).toEqual([view]);
+      await runMeasureCycle();
+    } finally {
+      unsubscribe();
+      hook.unmount();
+      view.destroy();
+    }
   });
 });

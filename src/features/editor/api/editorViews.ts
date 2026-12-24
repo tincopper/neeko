@@ -24,6 +24,28 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 const views = new Map<string, { view: EditorView; count: number }>();
 
+/**
+ * 视图创建完成通知（生命周期事件，不是资源态镜像；红线 17）。
+ *
+ * 只由 `useEditorViewSnapshot.handleCreateEditor` 在视图就绪后发出 ——
+ * `registerEditorView` 在 Rename 重绑时也会被调用，挂在那里会误触发。
+ * 消费者（注释译文缓存恢复等）按「这是不是我的当前视图」自行过滤。
+ */
+type EditorViewListener = (view: EditorView) => void;
+
+const viewCreatedListeners = new Set<EditorViewListener>();
+
+export function subscribeEditorViewCreated(listener: EditorViewListener): () => void {
+  viewCreatedListeners.add(listener);
+  return () => {
+    viewCreatedListeners.delete(listener);
+  };
+}
+
+export function notifyEditorViewCreated(view: EditorView): void {
+  for (const listener of [...viewCreatedListeners]) listener(view);
+}
+
 /** 项目根路径取自项目对象；取不到返回 null（此时不登记，宁缺勿错）。 */
 function projectRootOf(projectId: ProjectId): string | null {
   return useProjectStore.getState().projects.find((p) => p.id === projectId)?.path ?? null;

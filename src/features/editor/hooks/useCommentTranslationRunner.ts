@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
+import { isViewDestroyed } from '../api/editorViews';
 import type { CommentDisplayMode, CommentTranslationEntry } from '../comment/commentTranslations';
 import { commentTranslationField, setCommentTranslations } from '../comment/commentTranslations';
 import type { TranslationScopeOptions } from '../comment/commentTypes';
@@ -99,7 +100,8 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
       if (!view) return null;
 
       const scoped = onlyGroups !== undefined || rangeLines !== undefined;
-      const source = view.state.doc.toString();
+      const doc = view.state.doc;
+      const source = doc.toString();
       const abort = { aborted: false };
       const generation = ++generationRef.current;
 
@@ -110,7 +112,12 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
       }
       lastSourceRef.current = source;
 
-      const isCurrent = () => generation === generationRef.current;
+      const isCurrent = () =>
+        generation === generationRef.current &&
+        editorViewRef.current === view &&
+        !isViewDestroyed(view) &&
+        // 缓存恢复在途时文档被改：旧地址的恢复结果不得写回当前视图。
+        (!cacheOnly || view.state.doc === doc);
 
       try {
         const cache = await getSharedCommentCache();
@@ -127,7 +134,11 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
           cache,
           signal: abort,
           isCurrent,
-          onUpdate: (entries) => push(modeRef.current, entries),
+          // cacheOnly 不做渐进推送：恢复结果只在最终校验通过后整体应用一次，
+          // 避免文档已变/代次失效时写入半套 entries。
+          onUpdate: (entries) => {
+            if (!cacheOnly) push(modeRef.current, entries);
+          },
           onProgress: (progress) => setState((prev) => applyTranslateProgress(prev, progress)),
           ...(onlyGroups === undefined ? {} : { onlyGroups }),
           ...(rangeLines === undefined ? {} : { rangeLines }),
@@ -136,7 +147,10 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
 
         if (!result || !isCurrent()) return null;
 
-        push(modeRef.current, result.entries);
+        // 无缓存命中时不覆盖现有 entries（新视图本来为空；恢复是空结果就保持原样）。
+        if (!cacheOnly || result.entries.length > 0) {
+          push(modeRef.current, result.entries);
+        }
 
         const transport = summarizeTransportFailures(result);
         if (transport) notifyTransportFailures(transport);
@@ -168,6 +182,8 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
     if (abort) abort.aborted = true;
   }, []);
 
+  const isBusy = useCallback(() => runningRef.current, []);
+
   useEffect(() => {
     if (lastSourceRef.current === null) return;
     if (lastSourceRef.current === content) return;
@@ -184,5 +200,5 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
     [],
   );
 
-  return { state, setMode, execute, stop };
+  return { state, setMode, execute, stop, isBusy };
 }

@@ -959,6 +959,38 @@ describe('useCommentTranslation / cacheOnly（R1.5）', () => {
     expect(updates.every((entries) => entries.every((entry) => entry.pending !== true))).toBe(true);
   });
 
+  it('should return only hit segments on partial cache (cacheOnly stays < requested)', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const cachedSource = '// cached prose here\nconst a = 1;\n';
+    const cache = new MemoryCache();
+
+    await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source: cachedSource,
+      tree: javascriptLanguage.parser.parse(cachedSource) as never,
+      turn: capturingTurn(),
+      cache,
+    });
+
+    const partiallyCached =
+      '// cached prose here\nconst a = 1;\n// never translated\nconst b = 2;\n';
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source: partiallyCached,
+      tree: javascriptLanguage.parser.parse(partiallyCached) as never,
+      cache,
+      cacheOnly: true,
+    });
+
+    expect(result.entries).toHaveLength(1);
+    expect(result.entries[0]?.text).toContain('译:cached prose here');
+    expect(result.requestedSegments).toBe(2);
+    expect(result.translatedSegments).toBe(1);
+    expect(result.cacheHits).toBe(1);
+  });
+
   it('should work without a turn and return nothing when the cache is cold', async () => {
     const { javascriptLanguage } = await ensureParsers();
     const source = '// never translated\nconst a = 1;\n';

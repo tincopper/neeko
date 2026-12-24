@@ -17,6 +17,7 @@ import {
 } from '../comment/commentTypes';
 import { isTranslatableCommentFile } from '../comment/isTranslatableCommentFile';
 
+import { useCommentCacheRestore } from './useCommentCacheRestore';
 import { useCommentRetryChipBridge } from './useCommentRetryChipBridge';
 import { useCommentTranslationRunner } from './useCommentTranslationRunner';
 
@@ -48,7 +49,7 @@ export function useCommentTranslateActions(params: UseCommentTranslateActionsPar
   } = params;
 
   const translatable = useMemo(() => isTranslatableCommentFile(filePath), [filePath]);
-  const { state, setMode, execute, stop } = useCommentTranslationRunner({
+  const { state, setMode, execute, stop, isBusy } = useCommentTranslationRunner({
     translatable,
     filePath,
     projectId,
@@ -73,6 +74,14 @@ export function useCommentTranslateActions(params: UseCommentTranslateActionsPar
   );
 
   const restoreFromCache = useCallback(async () => execute({ cacheOnly: true }), [execute]);
+
+  // 视图就绪（挂载已有 / 之后创建 / 重建）自动触发 cache-only 恢复；不设置 running。
+  useCommentCacheRestore({
+    editorViewRef,
+    enabled: translatable,
+    isBusy,
+    restore: restoreFromCache,
+  });
 
   useCommentRetryChipBridge(editorViewRef, (groupKey) => {
     void retryGroup(groupKey);

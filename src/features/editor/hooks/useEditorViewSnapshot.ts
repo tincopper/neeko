@@ -14,7 +14,12 @@ import type { FileTab } from '@/shared/types';
 import { setViewSnapshot, type SerializedSelection } from '@/shared/utils/editorViewState';
 
 import { registerEditorInsertPort, unregisterEditorInsertPort } from '../api/editorInsertPort';
-import { editorIdentityOfTab, registerEditorView, unregisterEditorView } from '../api/editorViews';
+import {
+  editorIdentityOfTab,
+  notifyEditorViewCreated,
+  registerEditorView,
+  unregisterEditorView,
+} from '../api/editorViews';
 import { resolveDebugHighlightLine } from '../stopMatch';
 
 import { applyDebugCurrentLine } from './useBreakpointGutter';
@@ -195,6 +200,8 @@ export function useEditorViewSnapshot({
       applyDebugCurrentLine(view, hl);
       // 新视图挂载：恢复状态机回到 pending 并立即判定一次（重建 / 重挂载都走这里）。
       resetEditorRestored();
+      // 视图就绪通知（注释译文缓存恢复等晚绑定消费者；只在此处发出，不在 Rename 重绑处）。
+      notifyEditorViewCreated(view);
     },
     [
       tabKey,
