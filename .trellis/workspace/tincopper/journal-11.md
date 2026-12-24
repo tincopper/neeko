@@ -1423,3 +1423,40 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 父任务 12-23-comment-translation-ux 剩余子任务：03 失败诊断详情、04 选区翻译入口
+
+
+## Session 614: 注释翻译失败诊断详情
+<!-- trellis-session: v=2 fp=8b4d2bd66ae5a7f7 -->
+
+**Date**: 2026-12-24
+**Task**: 注释翻译失败诊断详情
+**Branch**: `main`
+
+### Summary
+
+完成子任务 12-23-03：注释翻译失败时保留结构化诊断详情（原文/类型/原因/截断原始响应/attempts/错误栈）与运行上下文，头部提供失败详情入口与可复制对话框，并输出结构化控制台日志。
+
+### Main Changes
+
+- 新增 failureDetails 纯类型/截断与 commentTranslationDiagnostics（build/format/log）；引擎以 failuresByAddress 单事实源派生旧 failure 字段与 outcomes，strict 重试成功清空、重试抛错保留 validation
+- 控制器映射 failures 到 groupKey/行范围（同 address 多组各一条），保留 failureReasons/failureKinds/failedAddresses 与 chip 重试/transport 通知
+- 状态只存 failureReport 一份（开始翻译清空、cacheOnly 不覆盖），新增 CommentTranslationFailureEntry/Dialog（上下文+逐条卡片，复制全部/单条走 useCopyToClipboard 并反馈成功/失败），按钮拆出失败入口与共享图标样式
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `49a7fce` | feat(editor): surface comment translation failure diagnostics |
+| `4cc4307` | docs(spec): record comment translation failure diagnostics contracts |
+
+### Testing
+
+- [OK] pnpm check:quick 全绿：19 条护栏 0 违规 + eslint/tsc + 改动文件单测（failureDetails / translateSegments / useCommentTranslation / diagnostics / 状态机 / 对话框 / 按钮）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-23-comment-translation-ux 剩余子任务：04 选区弹窗新增选区注释翻译
