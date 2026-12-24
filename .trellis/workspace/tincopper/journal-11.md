@@ -1679,3 +1679,40 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 本地领先远端，待 push（由 pre-push hook 与 CI 的 test_rust / test_fe 兜底）
+
+
+## Session 621: 整理「插入当前」改动的 React 去重与分层
+<!-- trellis-session: v=2 fp=6be513c29c6c331c -->
+
+**Date**: 2026-12-24
+**Task**: 整理「插入当前」改动的 React 去重与分层
+**Branch**: `main`
+
+### Summary
+
+对 12-24 插入端口任务的 React 改动做 DRY / 死代码 / 分层整理：抽出 4 个可复用单元（选择器打开前焦点的捕获与交还、列表高亮键盘导航、端口 isActive 唯一写法、三条插入通道 + session 兜底），删除 ProjectView 三段重复模板与两个选择器重复的焦点捕获 / 键盘导航 / 死包装函数。ProjectView 305→252 行，component_size 基线同步下调。
+
+### Main Changes
+
+- 新增 shared/inputs/insertOpenerFocus.ts（useInsertOpenerFocus + handBackInsertFocus）、shared/hooks/useListHighlightNavigation.ts、shared/inputs/insertPortActivation.ts（createCurrentTabIsActive）、app/hooks/useWorkspaceInsertChannels.ts（三条通道 + insertWithActiveSession 兜底）
+- PromptsStatusSection / PromptInsertDialog 改用共享 hook：删除本地 returnFocusRef、selectedIdx、重复的 ↑↓/Enter 分支与 handleConfirm 死包装；PromptInsertDialog 清空搜索按钮补 resetHighlight
+- ProjectView 三条插入通道迁到 useWorkspaceInsertChannels（register(insertChannels) + 命令面板复用）；TerminalView 端口 effect 增加 !activeTabId 守卫；editorInsertPort 去掉 useEditorStore / selectCurrentTabId 两个 import
+- 测试：新增 3 个测试文件 14 例（insertOpenerFocus 4 / useListHighlightNavigation 5 / useWorkspaceInsertChannels 5）；4 处 document.activeElement 断言改 toHaveFocus；execCommand 替身加带理由的 eslint-disable
+- 同步 spec（interaction-patterns 补记三个共享件与「未投递就关闭必须丢弃登记」不变式）与 tools/guards/ledger/component_size.json（ProjectView 基线 300→252）
+
+### Git Commits
+
+(No commits - 业务代码未提交，见 Next Steps)
+
+### Testing
+
+- [OK] pnpm check:quick 47 条护栏全绿（0 违规）+ 改动文件单测通过
+- [OK] npx vitest run 相关 33 文件 236 passed；新增测试 14 例全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 业务代码与 spec 改动仍在工作树未提交，待用户审查后提交（bookkeeping 已单独提交）
