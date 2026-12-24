@@ -142,7 +142,9 @@ cm-comment-translation-shimmer`），`prefers-reduced-motion` 关闭动画。
 - **门控**：`canTranslateSelection = canEdit && !showPreview && isTranslatableCommentFile(tab.filePath)`
   （`FileEditorView` 计算并下传）；`SelectionToolbar` 透传到胶囊与面板；`canTranslateSelection=false`
   时两处都**不渲染**翻译按钮。胶囊失败经 `notify(error, 'error')`，面板失败复用内联错误条；
-  按钮共用 `SelectionTranslateButton`（`aria-label="翻译选区内注释"`），busy 时禁用防重复点击。
+  按钮共用 `SelectionTranslateButton`，其 hover 提示与 `aria-label` 由该模块导出的
+  `SELECTION_TRANSLATE_LABEL` 单点声明（实现与 3 个测试文件共用一份，改文案不会漏改断言），
+  busy 时禁用防重复点击。
   不改 `SelectionAiQuickAction` / `EditorAction` 联合（翻译不是 AI 派发）。
 - **范围与合并**：复用引擎 `rangeLines`（只有与 `selectionLines` 相交的注释组进入 prompt，
   无相交组零模型请求）与 scoped `mergeCommentEntries`（选区外旧 entries 保留、选区内按组替换）；

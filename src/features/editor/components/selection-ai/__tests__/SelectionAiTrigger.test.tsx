@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 
 import SelectionAiTrigger, { platformShortcutLabel } from '../SelectionAiTrigger';
+import { SELECTION_TRANSLATE_LABEL } from '../SelectionTranslateButton';
 
 function setup(overrides: Partial<React.ComponentProps<typeof SelectionAiTrigger>> = {}) {
   const props: React.ComponentProps<typeof SelectionAiTrigger> = {
@@ -75,13 +76,15 @@ describe('SelectionAiTrigger — 翻译入口', () => {
   it('canTranslateSelection=false 时不渲染翻译按钮', () => {
     setup({ canTranslateSelection: false });
 
-    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: SELECTION_TRANSLATE_LABEL }),
+    ).not.toBeInTheDocument();
   });
 
   it('canTranslateSelection=true 时渲染并点击调用 onTranslateSelection', () => {
     const props = setup({ canTranslateSelection: true });
 
-    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+    fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
     expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
     expect(props.onAsk).not.toHaveBeenCalled();
@@ -93,7 +96,7 @@ describe('SelectionAiTrigger — 翻译入口', () => {
       onTranslateSelection: vi.fn(async () => ({ ok: false, error: '当前文件不支持注释翻译' })),
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+    fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
     await waitFor(() => {
       const notifications = useNotificationStore.getState().notifications;

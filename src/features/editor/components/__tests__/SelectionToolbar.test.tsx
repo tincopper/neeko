@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AiDispatchTarget } from '../../selection-ai/dispatchTarget';
+import { SELECTION_TRANSLATE_LABEL } from '../selection-ai/SelectionTranslateButton';
 import SelectionToolbar, {
   COPIED_FEEDBACK_MS,
   SELECTION_TOOLBAR_SHOW_DELAY_MS,
@@ -336,7 +337,7 @@ describe('SelectionToolbar — 选区注释翻译入口透传', () => {
     const { props } = renderToolbar({ canTranslateSelection: true });
     settleCapsule();
 
-    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+    fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
     expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
   });
@@ -344,7 +345,7 @@ describe('SelectionToolbar — 选区注释翻译入口透传', () => {
   it('canTranslateSelection 透传到面板，点击转发 onTranslateSelection', () => {
     const { props } = renderToolbar({ panelOpen: true, canTranslateSelection: true });
 
-    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+    fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
     expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
   });
@@ -353,10 +354,14 @@ describe('SelectionToolbar — 选区注释翻译入口透传', () => {
     vi.useFakeTimers();
     const { unmount } = renderToolbar({ canTranslateSelection: false });
     settleCapsule();
-    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: SELECTION_TRANSLATE_LABEL }),
+    ).not.toBeInTheDocument();
     unmount();
 
     renderToolbar({ panelOpen: true, canTranslateSelection: false });
-    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: SELECTION_TRANSLATE_LABEL }),
+    ).not.toBeInTheDocument();
   });
 });

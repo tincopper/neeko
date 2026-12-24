@@ -7,6 +7,7 @@ import type { AgentConfig } from '@/shared/types/agent';
 
 import type { AiDispatchTarget } from '../../../selection-ai/dispatchTarget';
 import SelectionAiPanel from '../SelectionAiPanel';
+import { SELECTION_TRANSLATE_LABEL } from '../SelectionTranslateButton';
 import type { SelectionAiResult } from '../types';
 
 const listAgentModels = vi.fn();
@@ -148,13 +149,15 @@ describe('SelectionAiPanel — 选区注释翻译入口', () => {
   it('canTranslateSelection=false 时不渲染翻译按钮', () => {
     setup({ canTranslateSelection: false });
 
-    expect(screen.queryByRole('button', { name: '翻译选区内注释' })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: SELECTION_TRANSLATE_LABEL }),
+    ).not.toBeInTheDocument();
   });
 
   it('canTranslateSelection=true 时渲染并点击调用 onTranslateSelection', async () => {
     const { props } = setup({ canTranslateSelection: true });
 
-    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+    fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
     await waitFor(() => expect(props.onTranslateSelection).toHaveBeenCalledTimes(1));
     expect(props.onQuickAction).not.toHaveBeenCalled();
@@ -172,7 +175,7 @@ describe('SelectionAiPanel — 选区注释翻译入口', () => {
           }),
       ),
     });
-    const button = screen.getByRole('button', { name: '翻译选区内注释' });
+    const button = screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL });
 
     fireEvent.click(button);
     expect(button).toBeDisabled();
@@ -190,7 +193,7 @@ describe('SelectionAiPanel — 选区注释翻译入口', () => {
       onTranslateSelection: vi.fn(async () => ({ ok: false, error: '当前没有选中代码' })),
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '翻译选区内注释' }));
+    fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('当前没有选中代码');
     expect(props.onCollapse).not.toHaveBeenCalled();
