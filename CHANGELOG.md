@@ -2,6 +2,60 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.19] - 2026-12-24
+
+### 🚀 Features
+
+- **agent-chat**: Improve rendering, tool cards, restore and agent defaults
+- **work-items**: Let Tasks fill the center area, and dedupe the preference primitives
+- **editor**: Navigate external libraries and search workspace symbols
+- **editor**: Stream comment translations per group with pending placeholders
+- **editor**: Restore cached comment translations when editor view becomes ready
+- **editor**: Surface comment translation failure diagnostics
+- **quick-open**: Show file-type icons in the palette
+- **editor**: Translate selected comments from the selection toolbar
+- **agent**: Run comment translation in a sessionless turn
+- **library**: Prefill prompt variables from their default
+- **inputs**: Arbitrate inserts to the active input port
+- **library**: Insert prompts into the active input
+
+### 🐛 Bug Fixes
+
+- **editor**: Stop comment translation blocks from breaking the cursor
+- **file-drop**: Prioritize the active input over the composer
+
+### 🚜 Refactor
+
+- **updater**: Render update UI in English and dedupe components
+- **editor**: Make the selection translate entry icon-only
+
+### 📚 Documentation
+
+- **spec**: Record center-area geometry and the preference primitives
+- **spec**: Record external library navigation and locate contracts
+- **workflow**: Fold session journal into archive commit
+- **spec**: Record progressive comment translation contracts
+- **spec**: Record comment translation cache restore contracts
+- **spec**: Record comment translation failure diagnostics contracts
+- **spec**: Record selection comment translation contracts
+- **spec**: Record sessionless translation and block anchor contracts
+- Record the active-input insert arbitration contract
+- Add no-unnecessary-comments rule and prune stale spec content
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive the tasks panel maximize task
+- **task**: Archive editor external navigation tasks
+- **task**: Archive 12-23-01-comment-translation-progressive and record journal
+- **task**: Archive 12-23-02-comment-translation-restore and record journal
+- **task**: Archive 12-23-03-comment-translation-diagnostics and record journal
+- **task**: Archive 12-23-04-comment-translation-selection and record journal
+- **task**: Archive 12-23-comment-translation-ux and record journal
+- **task**: Archive 12-24-comment-translation-headless and record journal
+- **task**: Archive 12-24-comment-translation-cursor and record journal
+- **task**: Archive 12-24-comment-translation-headless-cursor and record journal
+- **task**: Archive insert-current-active-input and record journal
+
 ## [1.0.18] - 2026-12-21
 
 ### 🚀 Features
@@ -21,6 +75,7 @@ All notable changes to this project will be documented in this file.
 ### ⚙️ Miscellaneous Tasks
 
 - **task**: Archive 12-21-opencode-multi-tab-live-sessions
+- Release v1.0.18
 
 ## [1.0.17] - 2026-12-21
 
