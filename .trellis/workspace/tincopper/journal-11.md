@@ -1498,3 +1498,35 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 
 - 父任务 12-23-comment-translation-ux 4/4 子任务已完成，可做集成验收后归档
 - 当前代码改动未提交（待用户确认后提交）
+
+
+## Session 616: 归档父任务：注释翻译体验优化（渐进/缓存/诊断/选区）
+<!-- trellis-session: v=2 fp=8e74e7052f0dbe8a -->
+
+**Date**: 2026-12-24
+**Task**: 归档父任务：注释翻译体验优化（渐进/缓存/诊断/选区）
+**Branch**: `main`
+
+### Summary
+
+父任务 12-23-comment-translation-ux 的 4 个子任务（渐进翻译、缓存恢复、失败诊断、选区翻译）全部完成并归档，功能代码与 spec 均已合入 main；现归档父任务。
+
+### Main Changes
+
+- 归档 12-23-comment-translation-ux（4/4 子任务已完成，关联提交 1347e672 / 4cc43075 / 49a7fce5 / 045445ca / ce64fb3a 等）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 各子任务收尾均已通过 pnpm check:quick
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 新建注释翻译后续优化任务：① 无 session 翻译与 hook 静音；② 译文块光标定位修复

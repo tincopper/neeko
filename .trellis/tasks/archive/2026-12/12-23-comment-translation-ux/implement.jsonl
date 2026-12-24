@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "现有注释翻译架构、契约与踩坑"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "组件体积 ratchet、禁止模式与前端质量红线"}
+{"file": ".trellis/spec/frontend/editor-performance.md", "reason": "编辑器性能契约：禁止裸定时器与 CM 事务约束"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试约定与 mock 策略"}
+{"file": ".trellis/spec/unit-test/mutation-verification.md", "reason": "变异验证：证明测试真的能红"}

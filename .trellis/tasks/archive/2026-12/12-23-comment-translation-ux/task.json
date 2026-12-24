@@ -1,0 +1,31 @@
+{
+  "id": "comment-translation-ux",
+  "name": "comment-translation-ux",
+  "title": "优化注释翻译体验：渐进翻译、译文缓存、失败排查与选区翻译",
+  "description": "改进代码编辑器注释翻译：按段渐进翻译并显示加载动画；切 tab/重新打开文件恢复已有译文；提供可复制的失败诊断详情；在选区弹窗中新增选区注释翻译。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-23",
+  "completedAt": "2026-12-24",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-23-01-comment-translation-progressive",
+    "12-23-02-comment-translation-restore",
+    "12-23-03-comment-translation-diagnostics",
+    "12-23-04-comment-translation-selection"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
