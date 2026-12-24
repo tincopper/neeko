@@ -1605,3 +1605,35 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 父任务 12-24-comment-translation-headless-cursor 两个子任务完成，做集成核对后归档
+
+
+## Session 619: 归档父任务：无会话翻译与光标定位修复
+<!-- trellis-session: v=2 fp=4f6a77aef3805539 -->
+
+**Date**: 2026-12-24
+**Task**: 归档父任务：无会话翻译与光标定位修复
+**Branch**: `main`
+
+### Summary
+
+父任务 12-24-comment-translation-headless-cursor 的两个子任务（无会话注释翻译与 hook 静音、译文块光标定位修复）均完成实现、复核、变异验证并归档；集成核对通过 check:quick 34 条护栏与相关前后端测试。
+
+### Main Changes
+
+- 归档 12-24-comment-translation-headless-cursor（2/2 子任务归档；子任务 1 headless + OpenCode 无残留 + hook 静音，子任务 2 块挂点吸附行尾 + side:1 + 高度模型/requestMeasure + CSS 内层容器）
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] 集成复核：cargo test --lib 4147 passed, 11 ignored；前端相关 vitest 全绿；pnpm check:quick 34 条护栏全绿
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 业务代码与 spec 改动仍在工作树未提交，待用户审查后提交（bookkeeping 已单独提交）

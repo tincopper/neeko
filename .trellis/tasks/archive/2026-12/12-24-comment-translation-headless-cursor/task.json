@@ -1,0 +1,29 @@
+{
+  "id": "comment-translation-headless-cursor",
+  "name": "comment-translation-headless-cursor",
+  "title": "优化注释翻译：无会话运行与光标定位修复",
+  "description": "将注释翻译从会话型 AgentAdapter 改为无状态 headless 一次性执行（OpenCode 走静音+即用即删+扫描过滤）并加 hook 静音兜底；修复译文块在 entry.to 挂载导致的光标错位/消失与视口跳动。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "tincopper",
+  "assignee": "tincopper",
+  "createdAt": "2026-12-24",
+  "completedAt": "2026-12-24",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-24-comment-translation-headless",
+    "12-24-comment-translation-cursor"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
