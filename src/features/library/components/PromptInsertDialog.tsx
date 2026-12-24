@@ -1,8 +1,11 @@
 import { CornerDownLeft, Search, Terminal, X } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { useLibraryStore } from '@/features/library/store/libraryStore';
 import { cn } from '@/lib/utils';
+import { useListHighlightNavigation } from '@/shared/hooks/useListHighlightNavigation';
+import { handBackInsertFocus, useInsertOpenerFocus } from '@/shared/inputs/insertOpenerFocus';
 import type { PromptInsertTarget, PromptResource } from '@/shared/types/library';
 import { filterPromptsByQuery } from '@/shared/utils/promptQuery';
 import { Dialog, DialogContent, DialogTitle } from '@/ui/Dialog';
@@ -19,58 +22,59 @@ const PromptInsertDialog: React.FC<PromptInsertDialogProps> = React.memo(({ onIn
   const refreshPrompts = useLibraryStore((s) => s.refreshPrompts);
 
   const [query, setQuery] = useState('');
-  const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (open) {
-      setQuery('');
-      setSelectedIdx(0);
-      if (prompts.length === 0) {
-        void refreshPrompts();
-      }
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [open, prompts.length, refreshPrompts]);
-
   const filtered = useMemo(() => filterPromptsByQuery(prompts, query), [prompts, query]);
+  const {
+    index: highlightIdx,
+    selectIndex,
+    reset: resetHighlight,
+    handleNavKeyDown,
+  } = useListHighlightNavigation(filtered.length);
+  const { rememberOpener, consumeOpener } = useInsertOpenerFocus();
+
+  // 打开前记住焦点所在元素（投递时交还，让「插入当前」命中用户真正在用的输入框）。
+  // 只在 open 翻转时捕获：prompts 加载完成会重跑下面的 effect，那时焦点已在搜索框上。
+  useEffect(() => {
+    if (open) rememberOpener();
+  }, [open, rememberOpener]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    resetHighlight();
+    if (prompts.length === 0) {
+      void refreshPrompts();
+    }
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open, prompts.length, refreshPrompts, resetHighlight]);
 
   const deliver = useCallback(
     (prompt: PromptResource, target: PromptInsertTarget) => {
-      // 先关选择器再投递：投递可能立刻弹出变量框（含 `{{var}}` 的 prompt），两个 modal
-      // 同帧共存会互抢焦点陷阱。
-      closeInsert();
+      const opener = consumeOpener();
+      // 同步卸载对话框：Radix 模态的焦点陷阱会把焦点锁在对话框内，不同步关掉它就无法把
+      // 焦点还给「打开前聚焦的输入框」（焦点文本控件插入依赖焦点）。
+      flushSync(() => closeInsert());
+      handBackInsertFocus(opener);
       onInsert(prompt, target);
     },
-    [onInsert, closeInsert],
-  );
-
-  const handleConfirm = useCallback(
-    (target: PromptInsertTarget = 'agent') => {
-      const prompt = filtered[selectedIdx];
-      if (prompt) deliver(prompt, target);
-    },
-    [filtered, selectedIdx, deliver],
+    [onInsert, closeInsert, consumeOpener],
   );
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent) => {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSelectedIdx((prev) => (prev + 1) % Math.max(filtered.length, 1));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSelectedIdx((prev) => (prev - 1 + filtered.length) % Math.max(filtered.length, 1));
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        // Shift+Enter inserts to terminal; plain Enter inserts to agent.
-        handleConfirm(e.shiftKey ? 'terminal' : 'agent');
-      } else if (e.key === 'Escape') {
+    (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'Escape') {
         e.preventDefault();
         closeInsert();
+        return;
       }
+      // ↑↓ 移动高亮（含到尾回绕）；Enter 确认：Shift+Enter 显式插终端，否则插当前输入。
+      handleNavKeyDown(e, (ev) => {
+        const prompt = filtered[highlightIdx];
+        if (prompt) deliver(prompt, ev.shiftKey ? 'terminal' : 'current');
+      });
     },
-    [filtered.length, handleConfirm, closeInsert],
+    [filtered, highlightIdx, deliver, closeInsert, handleNavKeyDown],
   );
 
   return (
@@ -95,7 +99,7 @@ const PromptInsertDialog: React.FC<PromptInsertDialogProps> = React.memo(({ onIn
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
-                setSelectedIdx(0);
+                resetHighlight();
               }}
               placeholder="Search prompts by name, slash, tag…"
               className={cn(
@@ -111,7 +115,10 @@ const PromptInsertDialog: React.FC<PromptInsertDialogProps> = React.memo(({ onIn
                 type="button"
                 aria-label="Clear search"
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-text-muted hover:text-text-primary"
-                onClick={() => setQuery('')}
+                onClick={() => {
+                  setQuery('');
+                  resetHighlight();
+                }}
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -130,21 +137,21 @@ const PromptInsertDialog: React.FC<PromptInsertDialogProps> = React.memo(({ onIn
                 type="button"
                 className={cn(
                   'w-full text-left px-3 py-2 flex items-center gap-2.5 cursor-pointer',
-                  idx === selectedIdx
+                  idx === highlightIdx
                     ? 'bg-accent-blue/15 text-text-primary'
                     : 'text-text-secondary hover:bg-bg-hover',
                 )}
-                onMouseEnter={() => setSelectedIdx(idx)}
+                onMouseEnter={() => selectIndex(idx)}
                 onClick={() => {
-                  setSelectedIdx(idx);
-                  deliver(prompt, 'agent');
+                  selectIndex(idx);
+                  deliver(prompt, 'current');
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setSelectedIdx(idx);
+                  selectIndex(idx);
                   deliver(prompt, 'terminal');
                 }}
-                title="Left-click: insert to agent · Right-click / Shift+Enter: insert to terminal"
+                title="Left-click: insert to current input · Right-click / Shift+Enter: insert to terminal"
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
@@ -170,7 +177,7 @@ const PromptInsertDialog: React.FC<PromptInsertDialogProps> = React.memo(({ onIn
         </div>
         <div className="px-3 py-1.5 border-t border-border text-[10px] text-text-muted flex gap-3">
           <span>↑↓ navigate</span>
-          <span>↵ insert to agent</span>
+          <span>↵ insert to current</span>
           <span>
             <Terminal className="h-2.5 w-2.5 inline" /> ⇧↵ / right-click → terminal
           </span>

@@ -5,11 +5,11 @@ import { useProjectAgents } from '@/app/hooks/useProjectAgents';
 import { useRemoteProjectSession } from '@/app/hooks/useRemoteProjectSession';
 import { useTerminalTabs } from '@/app/hooks/useTerminalTabs';
 import { useCenterTabKey, useWorkspaceContentState } from '@/app/hooks/useWorkspaceContentState';
+import { useWorkspaceInsertChannels } from '@/app/hooks/useWorkspaceInsertChannels';
 import { buildLayoutId } from '@/app/utils/layoutId';
 import { ActionPalette, SaveFileDialog } from '@/features/action-menu';
 import type { ActionRegistryItem, ActionContext } from '@/features/action-menu/types/actionMenu';
 import { setProjectAgents } from '@/features/agent/api/agentApi';
-import { insertToSessionAgent } from '@/features/agent-chat/api/insertToSessionAgent';
 import { openAgentChatTab } from '@/features/agent-chat/api/openChatTab';
 import { useRemoteContext } from '@/features/connection';
 import { EditorGroupLayout } from '@/features/editor';
@@ -19,7 +19,6 @@ import { ProjectGuidePage } from '@/features/project';
 import { useProjectActionsContext } from '@/features/project/ProjectContext';
 import { useQuickOpenStore } from '@/features/quick-open/store/quickOpenStore';
 import { useRecentFilesStore } from '@/features/quick-open/store/recentFilesStore';
-import { insertToSessionTerminal } from '@/features/terminal';
 import { KeyRound } from '@/shared/components/icons';
 import { useEditorContext, useAppContext, useTerminalInsert } from '@/shared/contexts';
 import { panelView } from '@/shared/dock';
@@ -31,6 +30,7 @@ import { createUntitledFileTab } from '@/shared/utils/createUntitledFileTab';
 import { Button } from '@/ui/Button';
 
 import { WelcomeScreen } from './WelcomeScreen';
+
 function ProjectView() {
   const { showToast } = useAppContext();
   const { onAddProject } = useProjectActionsContext();
@@ -160,49 +160,15 @@ function ProjectView() {
   // ── Terminal / agent-input 插入能力注册 ─────────────────────────────────
   // 通过 TerminalInsertContext 向 dock 面板（LibraryPanel 等）暴露插入能力，
   // 替代此前的 window 全局函数桥接（__neekoInsertTo*）：显式类型契约 +
-  // 挂载/卸载生命周期管理。
+  // 挂载/卸载生命周期管理。三个通道的实现（含 session 兜底）在
+  // `useWorkspaceInsertChannels`，命令面板复用同一个 `insertToAgentInput`。
   const { register } = useTerminalInsert();
-
-  /**
-   * agent 目标投递（composer 优先 → 降级 Agent CLI 终端 → 显式 false，决议 Q1/Q5）
-   * —— **两个派发点（dock 面板 Context / 命令面板）共用这一个实现**。
-   * 返回真实成败，降级与提示归调用方（`useInsertPromptToWorkspace` 走 clipboard + toast）；
-   * 旧实现派发「零监听者的 DOM 广播」，函数恒存在却什么都不做，连兜底都进不去。
-   * 身份一律命令式现取 store（不读渲染闭包，见 hook-guidelines「Store 快照模式」），
-   * 因此引用永久稳定，两个消费方拿到的是同一个函数。
-   */
-  const insertToAgentInput = useCallback((text: string): boolean => {
-    const activeProject = useProjectStore.getState().activeProject;
-    if (!activeProject) return false;
-    try {
-      return insertToSessionAgent(activeWorkspaceSession(activeProject.id), text).ok;
-    } catch (err) {
-      console.error('[ProjectView] insertToAgentInput failed:', err);
-      return false;
-    }
-  }, []);
+  const insertChannels = useWorkspaceInsertChannels();
 
   useEffect(() => {
-    const unregister = register({
-      insertToAgentInput,
-      /** Write text to the active terminal's PTY (secondary insert target). */
-      insertToTerminal: (text: string) => {
-        const activeProject = useProjectStore.getState().activeProject;
-        if (!activeProject) return false;
-        try {
-          const result = insertToSessionTerminal(activeWorkspaceSession(activeProject.id), text);
-          if (result.ok && result.isFallback) {
-            showToast(`已插入到 ${result.landedTabTitle ?? '终端'}`, 'info');
-          }
-          return result.ok;
-        } catch (err) {
-          console.error('[ProjectView] insertToTerminal failed:', err);
-          return false;
-        }
-      },
-    });
+    const unregister = register(insertChannels);
     return unregister;
-  }, [register, showToast, insertToAgentInput]);
+  }, [register, insertChannels]);
 
   const paletteCtx: ActionContext = useMemo(
     () => ({
@@ -216,7 +182,7 @@ function ProjectView() {
             .map((r) => r.filePath)
         : [],
       closeMenu: () => {},
-      insertToAgentInput,
+      insertToAgentInput: insertChannels.insertToAgentInput,
       showToast,
       openLibrary: (opts) => {
         const kind = opts?.kind ?? 'skill';
@@ -225,7 +191,7 @@ function ProjectView() {
         openLibraryAt({ kind: kind === 'prompt' ? 'prompt' : 'skill' });
       },
     }),
-    [currentProjectId, tabKey, agents, showToast, insertToAgentInput],
+    [currentProjectId, tabKey, agents, showToast, insertChannels],
   );
 
   return (

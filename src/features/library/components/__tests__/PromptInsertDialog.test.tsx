@@ -1,7 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetLibraryState, useLibraryStore } from '@/features/library/store/libraryStore';
+import { insertIntoActiveInput } from '@/shared/inputs/activeInput';
+import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import type { PromptResource } from '@/shared/types/library';
 
 import PromptInsertDialog from '../PromptInsertDialog';
@@ -44,7 +46,51 @@ const REVIEW = promptFixture({
 const PLAN = promptFixture({ id: 'p2', name: 'Plan' });
 const SHIP = promptFixture({ id: 'p3', name: 'Ship' });
 
-const ROW_TITLE = 'Left-click: insert to agent · Right-click / Shift+Enter: insert to terminal';
+const ROW_TITLE =
+  'Left-click: insert to current input · Right-click / Shift+Enter: insert to terminal';
+
+const SESSION = 'session-a';
+const registeredPorts: string[] = [];
+const mountedEls: HTMLElement[] = [];
+
+function registerActiveComposer(): string[] {
+  const calls: string[] = [];
+  registerInsertPort({
+    id: 'agent-composer:test',
+    kind: 'agent-composer',
+    sessionKey: SESSION,
+    el: null,
+    isActive: () => true,
+    insert: (text) => {
+      calls.push(text);
+      return true;
+    },
+  });
+  registeredPorts.push('agent-composer:test');
+  return calls;
+}
+
+/** `document.execCommand('insertText')` 在选区处插入（真实浏览器行为的最小替身）。 */
+function stubExecCommand() {
+  (document as unknown as { execCommand: unknown }).execCommand = vi.fn(
+    (command: string, _ui?: boolean, text?: string) => {
+      // eslint-disable-next-line testing-library/no-node-access -- execCommand 替身必须知道「谁拿着焦点」，Testing Library 无对应 accessor
+      const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement | null;
+      if (command !== 'insertText' || !el || typeof el.selectionStart !== 'number') return false;
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      el.value = `${el.value.slice(0, start)}${text ?? ''}${el.value.slice(end)}`;
+      el.setSelectionRange(start + (text ?? '').length, start + (text ?? '').length);
+      return true;
+    },
+  );
+}
+
+afterEach(() => {
+  for (const id of registeredPorts.splice(0)) unregisterInsertPort(id);
+  for (const el of mountedEls.splice(0)) el.remove();
+  delete (document as unknown as { execCommand?: unknown }).execCommand;
+});
 
 function open(prompts: PromptResource[]) {
   useLibraryStore.setState({ prompts, insertOpen: true });
@@ -133,14 +179,14 @@ describe('PromptInsertDialog', () => {
    * 投递即关闭选择器（见「投递前先关闭」用例），所以每个目标各起一次渲染 ——
    * 同一个实例里连按两次键盘，第二次已经没有对话框可接收了。
    */
-  it('Enter 投递高亮项到 agent', () => {
+  it('Enter 投递高亮项到当前输入', () => {
     open([REVIEW, PLAN]);
     const search = searchInput();
 
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
 
-    expect(onInsert).toHaveBeenCalledWith(PLAN, 'agent');
+    expect(onInsert).toHaveBeenCalledWith(PLAN, 'current');
   });
 
   it('Shift+Enter 投递高亮项到 terminal', () => {
@@ -158,7 +204,7 @@ describe('PromptInsertDialog', () => {
 
     fireEvent.click(rowOf('Ship'));
 
-    expect(onInsert).toHaveBeenCalledWith(SHIP, 'agent');
+    expect(onInsert).toHaveBeenCalledWith(SHIP, 'current');
   });
 
   it('右键投递所在行到 terminal', () => {
@@ -208,13 +254,47 @@ describe('PromptInsertDialog', () => {
     expect(screen.getByText('Review')).toBeInTheDocument();
   });
 
+  it('搜索框聚焦时 Enter：不把选择器搜索框当目标，落到激活端口', () => {
+    const calls = registerActiveComposer();
+    onInsert.mockImplementationOnce((prompt: PromptResource) => {
+      insertIntoActiveInput(SESSION, prompt.content);
+    });
+    open([REVIEW]);
+    const search = searchInput();
+    search.focus();
+    expect(search).toHaveFocus();
+
+    fireEvent.keyDown(search, { key: 'Enter' });
+
+    expect(onInsert).toHaveBeenCalledWith(REVIEW, 'current');
+    expect(calls).toEqual([REVIEW.content]);
+    expect((search as HTMLInputElement).value).toBe('');
+  });
+
+  it('打开对话框前聚焦的文本输入框：投递时插到它（选择器自身不抢目标）', () => {
+    const box = document.createElement('textarea');
+    document.body.appendChild(box);
+    mountedEls.push(box);
+    box.focus();
+    stubExecCommand();
+    onInsert.mockImplementationOnce((prompt: PromptResource) => {
+      insertIntoActiveInput(SESSION, prompt.content);
+    });
+
+    open([REVIEW]);
+    searchInput().focus();
+    fireEvent.keyDown(searchInput(), { key: 'Enter' });
+
+    expect(box.value).toBe(REVIEW.content);
+  });
+
   it('鼠标移入把高亮移到该行，随后 Enter 投递该行', () => {
     open([REVIEW, PLAN]);
 
     fireEvent.mouseEnter(rowOf('Plan'));
     fireEvent.keyDown(searchInput(), { key: 'Enter' });
 
-    expect(onInsert).toHaveBeenCalledWith(PLAN, 'agent');
+    expect(onInsert).toHaveBeenCalledWith(PLAN, 'current');
   });
 
   it('查询变化时高亮回到首项', () => {

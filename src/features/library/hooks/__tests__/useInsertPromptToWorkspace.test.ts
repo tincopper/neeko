@@ -12,6 +12,7 @@ const hoisted = vi.hoisted(() => ({
     current: {} as {
       insertToTerminal?: (t: string) => boolean;
       insertToAgentInput?: (t: string) => boolean;
+      insertToCurrentInput?: (t: string) => boolean;
     },
   },
 }));
@@ -43,8 +44,9 @@ const prompt: PromptResource = {
 };
 
 /**
- * 投递语义（terminal → agent → clipboard）的唯一实现点：状态栏、Library 面板、
- * 全局宿主三条入口共用，故每个降级分支都必须有断言 —— 分支走错 = 用户看到的行为不同。
+ * 投递语义（current / terminal / agent → clipboard）的唯一实现点：Library 面板与
+ * 全局宿主（Insert Prompt 对话框）共用，故每个降级分支都必须有断言 ——
+ * 分支走错 = 用户看到的行为不同。
  */
 describe('useInsertPromptToWorkspace', () => {
   beforeEach(() => {
@@ -141,6 +143,48 @@ describe('useInsertPromptToWorkspace', () => {
     result.current(prompt, 'agent');
 
     expect(hoisted.clipboard).not.toHaveBeenCalled();
+  });
+
+  it('current 目标：插入当前成功 → 零 toast、不碰 agent / clipboard', () => {
+    const insertToCurrentInput = vi.fn(() => true);
+    const insertToAgentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput, insertToAgentInput };
+    const { result } = renderHook(() => useInsertPromptToWorkspace());
+
+    result.current(prompt, 'current');
+
+    expect(insertToCurrentInput).toHaveBeenCalledWith('review this diff');
+    expect(insertToAgentInput).not.toHaveBeenCalled();
+    expect(hoisted.clipboard).not.toHaveBeenCalled();
+    expect(hoisted.toast).not.toHaveBeenCalled();
+  });
+
+  it('current 目标无输入面落地 → clipboard 兜底（不回落 agent）', async () => {
+    const insertToAgentInput = vi.fn(() => true);
+    hoisted.api.current = {
+      insertToCurrentInput: vi.fn(() => false),
+      insertToAgentInput,
+    };
+    const { result } = renderHook(() => useInsertPromptToWorkspace());
+
+    result.current(prompt, 'current');
+
+    expect(insertToAgentInput).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(hoisted.clipboard).toHaveBeenCalledWith('review this diff', 'prompt'),
+    );
+    expect(hoisted.toast).toHaveBeenCalledWith('Prompt copied to clipboard', 'info');
+  });
+
+  it('current 目标能力未注册 → 同样 clipboard 兜底', async () => {
+    hoisted.api.current = {};
+    const { result } = renderHook(() => useInsertPromptToWorkspace());
+
+    result.current(prompt, 'current');
+
+    await vi.waitFor(() =>
+      expect(hoisted.clipboard).toHaveBeenCalledWith('review this diff', 'prompt'),
+    );
   });
 
   it('既无终端也无 agent 输入：clipboard 兜底并提示', async () => {

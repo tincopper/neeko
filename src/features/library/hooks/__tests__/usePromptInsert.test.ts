@@ -155,6 +155,33 @@ describe('usePromptInsert', () => {
     expect(onInsert).toHaveBeenCalledWith(prompt, 'terminal');
   });
 
+  it('opens the variable dialog for current inserts with placeholders', () => {
+    const recordUsage = stubRecordUsage();
+    const onInsert = vi.fn();
+    const { result } = renderHook(() => usePromptInsert(onInsert));
+
+    act(() => {
+      result.current({ ...prompt, content: 'hi {{name}}' }, 'current');
+    });
+
+    expect(useLibraryStore.getState().variableRequest).toEqual({
+      content: 'hi {{name}}',
+      variables: [],
+    });
+    expect(onInsert).not.toHaveBeenCalled();
+    expect(recordUsage).not.toHaveBeenCalled();
+  });
+
+  it('forwards variable-free current prompts directly', () => {
+    const onInsert = vi.fn();
+    const { result } = renderHook(() => usePromptInsert(onInsert));
+
+    result.current(prompt, 'current');
+
+    expect(useLibraryStore.getState().variableRequest).toBeNull();
+    expect(onInsert).toHaveBeenCalledWith(prompt, 'current');
+  });
+
   it('把 prompt.variables 定义随请求传给变量弹窗（default 的来源）', () => {
     stubRecordUsage();
     const onInsert = vi.fn();

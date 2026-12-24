@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
@@ -90,10 +91,22 @@ vi.mock('@/features/project/ProjectContext', () => ({
     onBackToMainTerminal: vi.fn(),
   }),
 }));
+const hoisted = vi.hoisted(() => ({
+  registeredApi: null as {
+    insertToCurrentInput?: (text: string) => boolean;
+  } | null,
+}));
+
 vi.mock('@/shared/contexts', () => ({
   useAppContext: () => ({ showToast: vi.fn() }),
   useEditorContext: () => ({ agents: [], onAgentClick: vi.fn() }),
-  useTerminalInsert: () => ({ api: {}, register: () => () => {} }),
+  useTerminalInsert: () => ({
+    api: {},
+    register: (api: { insertToCurrentInput?: (text: string) => boolean }) => {
+      hoisted.registeredApi = api;
+      return () => {};
+    },
+  }),
 }));
 
 import ProjectView from '../ProjectView';
@@ -166,5 +179,32 @@ describe('ProjectView — 中心区形态只由 editorLayout 的组决定', () =
 
     expect(screen.getByTestId('editor-layout')).toBeInTheDocument();
     expect(screen.queryByTestId('project-guide')).not.toBeInTheDocument();
+  });
+});
+
+describe('ProjectView — insertToCurrentInput 注册', () => {
+  it('把当前 session 的激活端口交给 insertIntoActiveInput', () => {
+    const calls: string[] = [];
+    registerInsertPort({
+      id: 'agent-composer:current',
+      kind: 'agent-composer',
+      sessionKey: TAB_KEY,
+      el: null,
+      isActive: () => true,
+      insert: (text) => {
+        calls.push(text);
+        return true;
+      },
+    });
+
+    try {
+      render(<ProjectView />);
+      const api = hoisted.registeredApi;
+      expect(api?.insertToCurrentInput).toBeTypeOf('function');
+      expect(api?.insertToCurrentInput?.('review this diff')).toBe(true);
+      expect(calls).toEqual(['review this diff']);
+    } finally {
+      unregisterInsertPort('agent-composer:current');
+    }
   });
 });

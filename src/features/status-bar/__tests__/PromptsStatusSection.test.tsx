@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PromptDialogHost } from '@/features/library';
 import { resetLibraryState, useLibraryStore } from '@/features/library/store/libraryStore';
 import type { TerminalInsertApi } from '@/shared/contexts';
+import { insertIntoActiveInput } from '@/shared/inputs/activeInput';
+import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import { activeTabIdOf, useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
@@ -40,6 +42,8 @@ import { PromptsStatusSection } from '../PromptsStatusSection';
 function mkSession(projectId: string) {
   return WorkspaceSession.of(projectId, null);
 }
+
+const SESSION_KEY = mkSession('proj-1').key;
 
 function projectFixture(): Project {
   return {
@@ -232,24 +236,27 @@ describe('PromptsStatusSection', () => {
   });
 
   it('行点击：插入成功静默（无 toast）并关闭下拉', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [REVIEW] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
-    expect(insertToTerminal).toHaveBeenCalledWith('review this diff');
+    expect(insertToCurrentInput).toHaveBeenCalledWith('review this diff');
     expect(hoisted.toast).not.toHaveBeenCalled();
     expect(screen.queryByTestId('prompts-status-dropdown')).not.toBeInTheDocument();
   });
 
-  it('行点击：无活动终端时 toast“无活动终端”，不静默丢失', () => {
-    hoisted.api.current = { insertToTerminal: vi.fn(() => false) };
+  it('行点击：没有可插入的输入框时 toast 可见提示，不静默丢失', () => {
+    hoisted.api.current = { insertToCurrentInput: vi.fn(() => false) };
     useLibraryStore.setState({ prompts: [REVIEW] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
-    expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('无活动终端'), 'info');
+    expect(hoisted.toast).toHaveBeenCalledWith(
+      expect.stringContaining('没有可插入的输入框'),
+      'info',
+    );
   });
 
   /**
@@ -258,9 +265,9 @@ describe('PromptsStatusSection', () => {
    * `variableDialogOpen === true` ⇒ 弹窗没出现、Promise 永久悬挂、插入静默丢失，测试照样绿。
    * 这里渲染 chip + 全局宿主，走真实表单流程（全程不挂 LibraryPanel）。
    */
-  it('含 {{var}} 的行点击：宿主弹出变量表单，确认后把渲染文本写入终端', async () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
+  it('含 {{var}} 的行点击：宿主弹出变量表单，确认后把渲染文本写入当前输入', async () => {
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [WITH_VAR] });
     render(
       <>
@@ -272,21 +279,21 @@ describe('PromptsStatusSection', () => {
     fireEvent.click(screen.getByTestId('prompts-status-row-p3'));
 
     expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
-    expect(insertToTerminal).not.toHaveBeenCalled();
+    expect(insertToCurrentInput).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('name'), { target: { value: 'tom' } });
     fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     // 结算在 `.then` 微任务里：必须等它跑完，否则断言早于投递。
-    await waitFor(() => expect(insertToTerminal).toHaveBeenCalledWith('hi tom'));
+    await waitFor(() => expect(insertToCurrentInput).toHaveBeenCalledWith('hi tom'));
     expect(useLibraryStore.getState().variableRequest).toBeNull();
     expect(hoisted.toast).not.toHaveBeenCalled();
   });
 
   it('变量表单取消：不插入、不计使用次数、不留过期请求', async () => {
-    const insertToTerminal = vi.fn(() => true);
+    const insertToCurrentInput = vi.fn(() => true);
     const recordUsage = vi.fn(async (): Promise<void> => {});
-    hoisted.api.current = { insertToTerminal };
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [WITH_VAR], recordUsage });
     render(
       <>
@@ -300,7 +307,7 @@ describe('PromptsStatusSection', () => {
     expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    expect(insertToTerminal).not.toHaveBeenCalled();
+    expect(insertToCurrentInput).not.toHaveBeenCalled();
     expect(recordUsage).not.toHaveBeenCalled();
     expect(useLibraryStore.getState().variableRequest).toBeNull();
   });
@@ -313,9 +320,9 @@ describe('PromptsStatusSection', () => {
   it.each(['cancel', 'close', 'escape', 'overlay'] as const)(
     '变量表单经 %s 关闭：不插入、不计使用次数、不留过期请求',
     async (closePath) => {
-      const insertToTerminal = vi.fn(() => true);
+      const insertToCurrentInput = vi.fn(() => true);
       const recordUsage = vi.fn(async (): Promise<void> => {});
-      hoisted.api.current = { insertToTerminal };
+      hoisted.api.current = { insertToCurrentInput };
       useLibraryStore.setState({ prompts: [WITH_VAR], recordUsage });
       render(
         <>
@@ -339,40 +346,40 @@ describe('PromptsStatusSection', () => {
       }
 
       await waitFor(() => expect(useLibraryStore.getState().variableRequest).toBeNull());
-      expect(insertToTerminal).not.toHaveBeenCalled();
+      expect(insertToCurrentInput).not.toHaveBeenCalled();
       expect(recordUsage).not.toHaveBeenCalled();
     },
   );
 
   it('Enter 确认当前高亮首项：插入并关闭下拉、无 toast', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [REVIEW, PLAIN, WITH_VAR] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.keyDown(screen.getByTestId('prompts-status-search'), { key: 'Enter' });
     // 默认高亮首项（favorite 置顶的 REVIEW）
-    expect(insertToTerminal).toHaveBeenCalledWith('review this diff');
+    expect(insertToCurrentInput).toHaveBeenCalledWith('review this diff');
     expect(hoisted.toast).not.toHaveBeenCalled();
     expect(screen.queryByTestId('prompts-status-dropdown')).not.toBeInTheDocument();
   });
 
   it('空结果时 Enter 无操作：不插入、不 toast、不关闭', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [REVIEW] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.change(screen.getByTestId('prompts-status-search'), { target: { value: 'zzz' } });
     expect(screen.getByTestId('prompts-status-empty')).toBeInTheDocument();
     fireEvent.keyDown(screen.getByTestId('prompts-status-search'), { key: 'Enter' });
-    expect(insertToTerminal).not.toHaveBeenCalled();
+    expect(insertToCurrentInput).not.toHaveBeenCalled();
     expect(hoisted.toast).not.toHaveBeenCalled();
     expect(screen.getByTestId('prompts-status-dropdown')).toBeInTheDocument();
   });
 
   it('ArrowDown/ArrowUp 在结果内移动高亮（到尾后回绕）', () => {
-    hoisted.api.current = { insertToTerminal: vi.fn(() => true) };
+    hoisted.api.current = { insertToCurrentInput: vi.fn(() => true) };
     useLibraryStore.setState({ prompts: [REVIEW, PLAIN, WITH_VAR] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
@@ -393,19 +400,19 @@ describe('PromptsStatusSection', () => {
   });
 
   it('Enter 插入的是高亮项而非首项', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [REVIEW, PLAIN, WITH_VAR] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     const search = screen.getByTestId('prompts-status-search');
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
-    expect(insertToTerminal).toHaveBeenCalledWith('line1\nline2 content here');
+    expect(insertToCurrentInput).toHaveBeenCalledWith('line1\nline2 content here');
   });
 
   it('query 变化时高亮重置为首项', () => {
-    hoisted.api.current = { insertToTerminal: vi.fn(() => true) };
+    hoisted.api.current = { insertToCurrentInput: vi.fn(() => true) };
     useLibraryStore.setState({ prompts: [REVIEW, PLAIN, WITH_VAR] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
@@ -417,7 +424,7 @@ describe('PromptsStatusSection', () => {
   });
 
   it('重新打开时高亮重置为首项', () => {
-    hoisted.api.current = { insertToTerminal: vi.fn(() => true) };
+    hoisted.api.current = { insertToCurrentInput: vi.fn(() => true) };
     useLibraryStore.setState({ prompts: [REVIEW, PLAIN] });
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
@@ -429,9 +436,9 @@ describe('PromptsStatusSection', () => {
     expect(screen.getByTestId('prompts-status-row-p1')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('插入成功后终端露面：激活本项目终端 tab，仍无 toast', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
+  it('插入成功不切换 tab（不再强制把终端推到前台），无 toast', () => {
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     useLibraryStore.setState({ prompts: [REVIEW] });
     const file = fileTabFixture('proj-1:src/a.ts');
     const term = terminalTabFixture('proj-1:term-1');
@@ -439,13 +446,13 @@ describe('PromptsStatusSection', () => {
     render(<PromptsStatusSection />);
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
-    expect(insertToTerminal).toHaveBeenCalledWith('review this diff');
-    expect(activeTabIdOf(WorkspaceSession.of('proj-1', null).key)).toBe(term.id);
+    expect(insertToCurrentInput).toHaveBeenCalledWith('review this diff');
+    expect(activeTabIdOf(WorkspaceSession.of('proj-1', null).key)).toBe(file.id);
     expect(hoisted.toast).not.toHaveBeenCalled();
   });
 
-  it('插入失败时不切换 tab：toast“无活动终端”', () => {
-    hoisted.api.current = { insertToTerminal: vi.fn(() => false) };
+  it('插入失败时不切换 tab，toast 可见提示', () => {
+    hoisted.api.current = { insertToCurrentInput: vi.fn(() => false) };
     useLibraryStore.setState({ prompts: [REVIEW] });
     const file = fileTabFixture('proj-1:src/a.ts');
     const term = terminalTabFixture('proj-1:term-1');
@@ -454,33 +461,81 @@ describe('PromptsStatusSection', () => {
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
     expect(activeTabIdOf(WorkspaceSession.of('proj-1', null).key)).toBe(file.id);
-    expect(hoisted.toast).toHaveBeenCalledWith(expect.stringContaining('无活动终端'), 'info');
+    expect(hoisted.toast).toHaveBeenCalledWith(
+      expect.stringContaining('没有可插入的输入框'),
+      'info',
+    );
   });
 
-  it('已在终端 tab 上时插入成功不切换', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
-    useLibraryStore.setState({ prompts: [REVIEW] });
-    const term = terminalTabFixture('proj-1:term-1');
-    setEditorTabs([term], term.id);
-    render(<PromptsStatusSection />);
-    fireEvent.click(screen.getByTestId('prompts-status-chip'));
-    fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
-    expect(activeTabIdOf(WorkspaceSession.of('proj-1', null).key)).toBe(term.id);
-    expect(hoisted.toast).not.toHaveBeenCalled();
+  it('搜索框聚焦时 Enter 投递：不把下拉搜索框当目标，落到激活端口', () => {
+    const calls: string[] = [];
+    registerInsertPort({
+      id: 'agent-composer:prompts-status',
+      kind: 'agent-composer',
+      sessionKey: SESSION_KEY,
+      el: null,
+      isActive: () => true,
+      insert: (text) => {
+        calls.push(text);
+        return true;
+      },
+    });
+    try {
+      hoisted.api.current = {
+        insertToCurrentInput: (text) => insertIntoActiveInput(SESSION_KEY, text),
+      };
+      useLibraryStore.setState({ prompts: [REVIEW] });
+      render(<PromptsStatusSection />);
+      fireEvent.click(screen.getByTestId('prompts-status-chip'));
+      const search = screen.getByTestId('prompts-status-search');
+      search.focus();
+      expect(search).toHaveFocus();
+      fireEvent.keyDown(search, { key: 'Enter' });
+
+      expect(calls).toEqual(['review this diff']);
+      expect((search as HTMLInputElement).value).toBe('');
+    } finally {
+      unregisterInsertPort('agent-composer:prompts-status');
+    }
   });
 
-  it('无终端 tab 时插入成功静默跳过露面、不崩溃', () => {
-    const insertToTerminal = vi.fn(() => true);
-    hoisted.api.current = { insertToTerminal };
-    useLibraryStore.setState({ prompts: [REVIEW] });
-    const file = fileTabFixture('proj-1:src/a.ts');
-    setEditorTabs([file], file.id);
-    render(<PromptsStatusSection />);
-    fireEvent.click(screen.getByTestId('prompts-status-chip'));
-    fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
-    expect(insertToTerminal).toHaveBeenCalledWith('review this diff');
-    expect(activeTabIdOf(WorkspaceSession.of('proj-1', null).key)).toBe(file.id);
-    expect(hoisted.toast).not.toHaveBeenCalled();
+  it('打开下拉前聚焦的输入框：投递时插到它（不插到下拉搜索框）', () => {
+    const calls: string[] = [];
+    const root = document.createElement('div');
+    const box = document.createElement('textarea');
+    root.appendChild(box);
+    document.body.appendChild(root);
+    registerInsertPort({
+      id: 'agent-composer:prompts-status-var',
+      kind: 'agent-composer',
+      sessionKey: SESSION_KEY,
+      el: root,
+      isActive: () => false,
+      insert: (text) => {
+        calls.push(text);
+        return true;
+      },
+    });
+    try {
+      hoisted.api.current = {
+        insertToCurrentInput: (text) => insertIntoActiveInput(SESSION_KEY, text),
+      };
+      useLibraryStore.setState({ prompts: [REVIEW] });
+      box.focus();
+      render(<PromptsStatusSection />);
+      const chip = screen.getByTestId('prompts-status-chip');
+      fireEvent.mouseDown(chip);
+      fireEvent.click(chip);
+      // 模拟 Chromium：mousedown 默认行为把焦点移到 chip（捕获发生在它之前）。
+      chip.focus();
+      expect(chip).toHaveFocus();
+
+      fireEvent.click(screen.getByTestId('prompts-status-row-p1'));
+
+      expect(calls).toEqual(['review this diff']);
+    } finally {
+      unregisterInsertPort('agent-composer:prompts-status-var');
+      root.remove();
+    }
   });
 });

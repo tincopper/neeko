@@ -124,7 +124,7 @@ const ACTION_ITEMS: ActionRegistryItem[] = [
     id: 'insert-prompt',
     group: 'library',
     label: 'Insert Prompt…',
-    description: 'Search and insert a prompt into the agent input',
+    description: 'Search and insert a prompt into the current input',
     icon: MessageSquare,
     keywords: ['prompt', 'insert', 'library', 'slash'],
     execute: (ctx) => {

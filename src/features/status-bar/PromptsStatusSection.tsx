@@ -2,17 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePromptInsert } from '@/features/library';
 import { useLibraryStore } from '@/features/library/store/libraryStore';
-import { foregroundTerminalTab } from '@/features/terminal';
 import { cn } from '@/lib/utils';
 import { AnchoredPopover } from '@/shared/components/AnchoredPopover';
 import { MessageSquare } from '@/shared/components/icons';
 import { useAppContext, useTerminalInsert } from '@/shared/contexts';
-import { activeTabIdOf, useEditorStore } from '@/shared/store/editorStore';
+import { useListHighlightNavigation } from '@/shared/hooks/useListHighlightNavigation';
+import { handBackInsertFocus, useInsertOpenerFocus } from '@/shared/inputs/insertOpenerFocus';
 import { useProjectStore } from '@/shared/store/projectStore';
-import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { PromptResource } from '@/shared/types/library';
 import { filterPromptsByQuery } from '@/shared/utils/promptQuery';
-import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 /** 描述规则：description 优先，为空回退 content 首 120 字（换行转空格）。 */
 function promptDescription(prompt: PromptResource): string {
@@ -27,36 +25,11 @@ function sortPrompts(prompts: PromptResource[]): PromptResource[] {
     return (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0);
   });
 }
-/**
- * 插入成功后把终端推到前台。
- *
- * dock 注册表（app/dock/registry.ts + shared/dock/panelMeta.ts）没有终端面板 ——
- * 终端是中央编辑器区的 `terminal` kind tab —— 因此不走 dockStore.toggleView /
- * activateView（无明确 view 可查，硬编码猜测只会静默 no-op），而是直接激活 tab 组里的
- * 那个 tab。已在它上面时静默跳过（写入已成功，不打扰用户）。
- *
- * 落点由**唯一仲裁器** `foregroundTerminalTab` 给出（决议 R1/Q2）：这里不再自己拼
- * session、也不再 `tabs.find(kind === 'terminal')` —— 那是同一问题的第二套**实现**
- * （10-12 审查 S3 / design §1.2 #5）。
- *
- * 与插入用的是**同一个纯函数**，且插入到本函数之间没有任何 tab 状态变化，
- * 因此结论必然与刚才的落点一致。（不是把落点从返回值里取来：那要求
- * `insertToTerminal` 从 boolean 改成对象，会让现存 20+ 处真值判断静默失效 ——
- * `{ok:false}` 也是 truthy。为省一次纯函数调用引入那种坑不划算。）
- */
-function revealTerminalTab(projectId: ProjectId): void {
-  // session 只派生一次（旧写法在相邻两行各算一遍同一个键）。
-  const session = activeWorkspaceSession(projectId);
-  const target = foregroundTerminalTab(session);
-  if (!target) return;
-  // 前台由布局派生（`activeTabIdOf`），不再读已删除的空间级投影。
-  if (activeTabIdOf(session.key) === target.tab.id) return;
-  useEditorStore.getState().activateTab(session.key, target.tab.id);
-}
 
 /**
  * Status-bar prompts 快捷入口：下拉列出 library prompts，点击经变量渲染后
- * 追加键入活动 terminal（不执行）。无 activeProjectId 时隐藏。
+ * 插入到**当前激活的输入框**（焦点端口 → 焦点文本控件 → 激活的 composer / 编辑器 / 终端），
+ * 不再写死终端、也不再强制切 tab。无 activeProjectId 时隐藏。
  */
 export function PromptsStatusSection() {
   const activeProjectId = useProjectStore((s) => s.activeProject?.id ?? null);
@@ -66,26 +39,60 @@ export function PromptsStatusSection() {
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [selectedIdx, setSelectedIdx] = useState(0);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleInsertPrompt = useCallback(
-    (prompt: PromptResource) => {
-      // 成功静默（内容已直观落在终端里），仅把终端推到前台；失败才 toast。
-      if (api.insertToTerminal?.(prompt.content)) {
-        if (activeProjectId) revealTerminalTab(activeProjectId);
-        return;
-      }
-      showToast('无活动终端', 'info');
-    },
-    [api, showToast, activeProjectId],
-  );
-  const insert = usePromptInsert(handleInsertPrompt);
 
   const filtered = useMemo(
     () => filterPromptsByQuery(sortPrompts(prompts), query),
     [prompts, query],
+  );
+  const {
+    index: highlightIdx,
+    selectIndex,
+    reset: resetHighlight,
+    handleNavKeyDown,
+  } = useListHighlightNavigation(filtered.length);
+  const { rememberOpener, consumeOpener } = useInsertOpenerFocus();
+
+  const handleInsertPrompt = useCallback(
+    (prompt: PromptResource) => {
+      // 成功静默（内容已直观落在输入框里），失败才 toast。
+      if (api.insertToCurrentInput?.(prompt.content)) return;
+      showToast('没有可插入的输入框', 'info');
+    },
+    [api, showToast],
+  );
+  const insert = usePromptInsert(handleInsertPrompt);
+
+  const close = useCallback(() => {
+    // 未投递就关闭：丢弃这次登记，否则下一次键盘打开会消费到上一次留下的过期元素。
+    consumeOpener();
+    setOpen(false);
+    setQuery('');
+  }, [consumeOpener]);
+
+  const handleRowClick = useCallback(
+    (prompt: PromptResource) => {
+      const opener = consumeOpener();
+      // 把「打开下拉前聚焦的元素」交还焦点并登记给仲裁：下拉自己占着焦点（搜索框），
+      // 不能把此刻的 activeElement 当目标输入框。
+      handBackInsertFocus(opener, () => inputRef.current?.blur());
+      close();
+      insert(prompt, 'current');
+    },
+    [close, consumeOpener, insert],
+  );
+
+  // 搜索框键盘：Enter 确认当前高亮项（无结果则无操作），上下键在结果内移动高亮（含到尾回绕）；
+  // Esc 由文档级监听保持关闭。
+  const handleSearchKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLInputElement>) => {
+      handleNavKeyDown(e, () => {
+        const prompt = filtered[highlightIdx];
+        if (prompt) handleRowClick(prompt);
+      });
+    },
+    [filtered, highlightIdx, handleNavKeyDown, handleRowClick],
   );
 
   // 打开时 prompts 为空则拉取一次；聚焦搜索框。（高亮重置在打开/输入事件里做，避免 effect 内 setState。）
@@ -96,11 +103,6 @@ export function PromptsStatusSection() {
     }
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [open, prompts.length]);
-
-  const close = useCallback(() => {
-    setOpen(false);
-    setQuery('');
-  }, []);
 
   // Esc 关闭。
   useEffect(() => {
@@ -115,32 +117,6 @@ export function PromptsStatusSection() {
     return () => document.removeEventListener('keydown', handler);
   }, [open, close]);
 
-  const handleRowClick = useCallback(
-    (prompt: PromptResource) => {
-      close();
-      insert(prompt, 'terminal');
-    },
-    [close, insert],
-  );
-  // 搜索框键盘：Enter 确认当前高亮项（无结果则无操作），上下键在结果内移动高亮
-  // （与 PromptInsertDialog:62-79 同语义，含到尾回绕）；Esc 由文档级监听保持关闭。
-  const handleSearchKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSelectedIdx((prev) => (prev + 1) % Math.max(filtered.length, 1));
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSelectedIdx((prev) => (prev - 1 + filtered.length) % Math.max(filtered.length, 1));
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const prompt = filtered[selectedIdx];
-        if (prompt) handleRowClick(prompt);
-      }
-    },
-    [filtered, selectedIdx, handleRowClick],
-  );
-
   if (!activeProjectId) return null;
 
   return (
@@ -148,16 +124,24 @@ export function PromptsStatusSection() {
       <button
         ref={buttonRef}
         type="button"
+        onMouseDown={() => {
+          // 捕获必须发生在 mousedown：Chromium 的默认行为会把焦点移到按钮上，
+          // 那时再读 activeElement 拿到的是 chip 自己。
+          if (!open) rememberOpener();
+        }}
         onClick={() => {
-          if (!open) setSelectedIdx(0);
-          if (open) close();
-          else setOpen(true);
+          if (open) {
+            close();
+            return;
+          }
+          resetHighlight();
+          setOpen(true);
         }}
         className={cn(
           'relative flex items-center gap-1.5 hover:text-text-primary cursor-pointer',
           open ? 'text-text-primary' : '',
         )}
-        title="Insert prompt to terminal"
+        title="Insert prompt to current input"
         data-testid="prompts-status-chip"
       >
         <MessageSquare size={12} className="shrink-0" />
@@ -182,7 +166,7 @@ export function PromptsStatusSection() {
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
-                setSelectedIdx(0);
+                resetHighlight();
               }}
               onKeyDown={handleSearchKeyDown}
               placeholder="Search prompts…"
@@ -214,14 +198,14 @@ export function PromptsStatusSection() {
                   key={prompt.id}
                   type="button"
                   role="option"
-                  aria-selected={idx === selectedIdx}
+                  aria-selected={idx === highlightIdx}
                   data-testid={`prompts-status-row-${prompt.id}`}
                   title={prompt.name}
                   onClick={() => handleRowClick(prompt)}
-                  onMouseEnter={() => setSelectedIdx(idx)}
+                  onMouseEnter={() => selectIndex(idx)}
                   className={cn(
                     'w-full text-left px-3 py-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-blue',
-                    idx === selectedIdx ? 'bg-bg-hover' : 'hover:bg-bg-hover',
+                    idx === highlightIdx ? 'bg-bg-hover' : 'hover:bg-bg-hover',
                   )}
                 >
                   <div className="min-w-0">

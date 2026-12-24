@@ -6,6 +6,8 @@ import {
   setPromptDialogHostMounted,
   useLibraryStore,
 } from '@/features/library/store/libraryStore';
+import { insertIntoActiveInput } from '@/shared/inputs/activeInput';
+import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { PromptResource, PromptVariable } from '@/shared/types/library';
@@ -17,6 +19,7 @@ const hoisted = vi.hoisted(() => ({
     current: {} as {
       insertToTerminal?: (text: string) => boolean;
       insertToAgentInput?: (text: string) => void;
+      insertToCurrentInput?: (text: string) => boolean;
     },
   },
 }));
@@ -175,8 +178,8 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
    * 同帧共存会互抢焦点陷阱（Radix modal 的 focus trap 只能有一个活动宿主）。
    */
   it('选择器选中含 {{var}} 的项：先关选择器，再弹变量表单', async () => {
-    const insertToAgentInput = vi.fn();
-    hoisted.api.current = { insertToAgentInput };
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
     render(<PromptDialogHost />);
 
     act(() => {
@@ -186,7 +189,7 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
       });
     });
 
-    // 左键 = 插入 agent（右键 / Shift+Enter 才是 terminal），见该行的 title 提示。
+    // 左键 = 插入当前（右键 / Shift+Enter 才是 terminal），见该行的 title 提示。
     fireEvent.click(screen.getByText('Review'));
 
     expect(useLibraryStore.getState().insertOpen).toBe(false);
@@ -196,7 +199,131 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     // 投递在 openVariableDialog 的 `.then` 微任务里，必须等它跑完。
-    await waitFor(() => expect(insertToAgentInput).toHaveBeenCalledWith('hi {{name}}'));
+    await waitFor(() => expect(insertToCurrentInput).toHaveBeenCalledWith('hi {{name}}'));
+  });
+
+  it('选择器左键：默认插入当前输入框', () => {
+    const insertToCurrentInput = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput };
+    render(<PromptDialogHost />);
+
+    act(() => {
+      useLibraryStore.setState({
+        insertOpen: true,
+        prompts: [promptFixture({ id: 'p1', name: 'Review', content: 'review this diff' })],
+      });
+    });
+
+    fireEvent.click(screen.getByText('Review'));
+
+    expect(insertToCurrentInput).toHaveBeenCalledWith('review this diff');
+    expect(useLibraryStore.getState().insertOpen).toBe(false);
+  });
+
+  it('选择器 Enter：插入当前（不把选择器搜索框当目标）', () => {
+    const calls: string[] = [];
+    registerInsertPort({
+      id: 'agent-composer:host-test',
+      kind: 'agent-composer',
+      sessionKey: 'session-a',
+      el: null,
+      isActive: () => true,
+      insert: (text) => {
+        calls.push(text);
+        return true;
+      },
+    });
+    try {
+      hoisted.api.current = {
+        insertToCurrentInput: (text) => insertIntoActiveInput('session-a', text),
+      };
+      render(<PromptDialogHost />);
+
+      act(() => {
+        useLibraryStore.setState({
+          insertOpen: true,
+          prompts: [promptFixture({ id: 'p1', name: 'Review', content: 'review this diff' })],
+        });
+      });
+
+      const search = screen.getByPlaceholderText(/Search prompts/);
+      search.focus();
+      expect(search).toHaveFocus();
+      fireEvent.keyDown(search, { key: 'Enter' });
+
+      expect(calls).toEqual(['review this diff']);
+    } finally {
+      unregisterInsertPort('agent-composer:host-test');
+    }
+  });
+
+  it('选择器 Shift+Enter / 右键：仍显式插入终端', () => {
+    const insertToCurrentInput = vi.fn(() => true);
+    const insertToTerminal = vi.fn(() => true);
+    hoisted.api.current = { insertToCurrentInput, insertToTerminal };
+    render(<PromptDialogHost />);
+
+    act(() => {
+      useLibraryStore.setState({
+        insertOpen: true,
+        prompts: [promptFixture({ id: 'p1', name: 'Review', content: 'review this diff' })],
+      });
+    });
+
+    const search = screen.getByPlaceholderText(/Search prompts/);
+    fireEvent.keyDown(search, { key: 'Enter', shiftKey: true });
+    expect(insertToTerminal).toHaveBeenCalledWith('review this diff');
+    expect(insertToCurrentInput).not.toHaveBeenCalled();
+
+    act(() => {
+      useLibraryStore.setState({ insertOpen: true });
+    });
+    fireEvent.contextMenu(screen.getByText('Review'));
+    expect(insertToTerminal).toHaveBeenCalledTimes(2);
+    expect(insertToCurrentInput).not.toHaveBeenCalled();
+  });
+
+  it('含 {{var}} 的 prompt：变量表单确认后仍落到打开选择器前聚焦的输入端口', async () => {
+    const calls: string[] = [];
+    const root = document.createElement('div');
+    const box = document.createElement('textarea');
+    root.appendChild(box);
+    document.body.appendChild(root);
+    registerInsertPort({
+      id: 'agent-composer:host-var',
+      kind: 'agent-composer',
+      sessionKey: 'session-a',
+      el: root,
+      isActive: () => false,
+      insert: (text) => {
+        calls.push(text);
+        return true;
+      },
+    });
+    try {
+      hoisted.api.current = {
+        insertToCurrentInput: (text) => insertIntoActiveInput('session-a', text),
+      };
+      box.focus();
+      render(<PromptDialogHost />);
+
+      act(() => {
+        useLibraryStore.setState({
+          insertOpen: true,
+          prompts: [promptFixture({ id: 'p1', name: 'Review', content: 'hi {{name}}' })],
+        });
+      });
+      fireEvent.click(screen.getByText('Review'));
+      expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText('name'), { target: { value: 'tom' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
+
+      await waitFor(() => expect(calls).toEqual(['hi tom']));
+    } finally {
+      unregisterInsertPort('agent-composer:host-var');
+      root.remove();
+    }
   });
 
   it('取消变量表单结算为 null 并清空请求', async () => {
