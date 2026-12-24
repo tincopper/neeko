@@ -118,6 +118,17 @@ export function resolvePortAtPoint(sessionKey: string, x: number, y: number): In
 }
 
 /**
+ * ② 指定元素所在的端口（「焦点」只是它最常见的特例：`document.activeElement`）。
+ *
+ * 选择器（弹窗/下拉）打开前记住的元素用它解析 —— 弹窗会占住焦点（Radix 模态还会把焦点
+ * 锁在对话框内），此刻的 `activeElement` 是选择器自己的搜索框，不是用户真正在用的输入。
+ */
+export function resolvePortAtElement(sessionKey: string, el: Element | null): InsertPort | null {
+  if (!el) return null;
+  return innermost(listInsertPorts(sessionKey), el);
+}
+
+/**
  * ② 焦点所在端口。
  *
  * **焦点只作为已注册端口的键**：本函数不判断「焦点元素是什么」，只回答「它落在哪个
@@ -127,5 +138,5 @@ export function resolvePortAtPoint(sessionKey: string, x: number, y: number): In
 export function resolvePortAtFocus(sessionKey: string): InsertPort | null {
   const active = document.activeElement;
   if (!active || active === document.body) return null;
-  return innermost(listInsertPorts(sessionKey), active);
+  return resolvePortAtElement(sessionKey, active);
 }

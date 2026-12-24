@@ -84,6 +84,22 @@ export function selectActiveTabId(state: EditorTabSpaceState, tabKey: string): s
   return layout.groups[layout.activeGroupId].activeTabId;
 }
 
+/**
+ * 「当前」tab：最近一次被用户主动激活且仍存活的 tab（`lastTabActivation`，中心 / dock / pinned
+ * 皆可），否则回落 [`selectActiveTabId`]（中心激活组前台）。
+ *
+ * 为什么不能只用 `selectActiveTabId`：它只覆盖**中心激活组**；右侧 dock 里的 agent-chat /
+ * 终端、pinned 面板同样是用户眼前的输入面。只看中心会在 dock 有前台 tab 时误判「没有激活
+ * 的输入」（插入端口 `isActive()` 与文件拖拽的 `activeFirst` 都消费本函数）。
+ */
+export function selectCurrentTabId(state: EditorTabSpaceState, tabKey: string): string | null {
+  const last = state.lastTabActivation;
+  if (last?.tabKey === tabKey && state.tabs[tabKey]?.tabs.some((t) => t.id === last.tabId)) {
+    return last.tabId;
+  }
+  return selectActiveTabId(state, tabKey);
+}
+
 /** 该 tab 空间的存活 tab id 集合（注册表口径）；空间无注册表 → `null`（什么都渲染不出）。 */
 function liveIdsOf(state: EditorTabSpaceState, tabKey: string): Set<string> | null {
   const liveTabs = state.tabs[tabKey]?.tabs;

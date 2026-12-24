@@ -19,13 +19,19 @@ describe('TerminalInsertContext', () => {
 
     const insertToTerminal = vi.fn().mockReturnValue(true);
     const insertToAgentInput = vi.fn();
+    const insertToCurrentInput = vi.fn().mockReturnValue(true);
 
     let unregister: (() => void) | undefined;
     act(() => {
-      unregister = result.current.register({ insertToTerminal, insertToAgentInput });
+      unregister = result.current.register({
+        insertToTerminal,
+        insertToAgentInput,
+        insertToCurrentInput,
+      });
     });
     expect(result.current.api.insertToTerminal).toBe(insertToTerminal);
     expect(result.current.api.insertToAgentInput).toBe(insertToAgentInput);
+    expect(result.current.api.insertToCurrentInput).toBe(insertToCurrentInput);
 
     act(() => {
       unregister?.();

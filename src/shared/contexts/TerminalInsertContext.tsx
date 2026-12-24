@@ -19,6 +19,11 @@ export interface TerminalInsertApi {
    * 旧签名 `(text) => void` 配「无监听者的 DOM 广播」= 静默 no-op，本任务闭合。
    */
   insertToAgentInput?: (text: string) => boolean;
+  /**
+   * 插入到**当前激活的输入框**（焦点端口 → 焦点文本控件 → 激活的 composer / 编辑器 / 终端）。
+   * 成功返回 true；没有可落地的输入面返回 false（调用方降级 / 提示）。
+   */
+  insertToCurrentInput?: (text: string) => boolean;
 }
 
 interface TerminalInsertContextValue {

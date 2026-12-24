@@ -10,6 +10,7 @@ import {
   selectActiveTab,
   selectActiveTabId,
   selectActiveSessionRefs,
+  selectCurrentTabId,
   selectDockedActiveTab,
   selectOrderedTabIds,
   selectOrderedTabs,
@@ -327,6 +328,46 @@ describe('selectActiveTabId — 前台 = 激活编辑器组的激活 tab', () =>
     const empty: EditorTabSpaceState = { tabs: {}, editorLayout: {} };
     expect(selectActiveTabId(empty, SPACE)).toBeNull();
     expect(selectActiveTabId(empty, 'missing')).toBeNull();
+  });
+});
+
+describe('selectCurrentTabId — 当前 tab（最近激活优先，回落中心前台）', () => {
+  it('lastTabActivation 指向 docked tab → 取它（即使中心激活组前台是另一个）', () => {
+    const state: EditorTabSpaceState = {
+      ...stateWith(['A', 'D'], {
+        left: ['A'],
+        right: [],
+        pinned: [],
+        active: 'left',
+        dockedRight: ['D'],
+      }),
+      lastTabActivation: { tabKey: SPACE, tabId: 'D' },
+    };
+    expect(selectCurrentTabId(state, SPACE)).toBe('D');
+  });
+
+  it('无 lastTabActivation → 回落 selectActiveTabId', () => {
+    const state = stateWith(['A', 'B'], {
+      left: ['A'],
+      right: [],
+      pinned: [],
+      active: 'left',
+    });
+    expect(selectCurrentTabId(state, SPACE)).toBe('A');
+  });
+
+  it('lastTabActivation 指向已关闭 / 别的空间 → 回落中心前台', () => {
+    const closed: EditorTabSpaceState = {
+      ...stateWith(['A'], { left: ['A'], right: [], pinned: [], active: 'left' }),
+      lastTabActivation: { tabKey: SPACE, tabId: 'gone' },
+    };
+    expect(selectCurrentTabId(closed, SPACE)).toBe('A');
+
+    const foreign: EditorTabSpaceState = {
+      ...stateWith(['A'], { left: ['A'], right: [], pinned: [], active: 'left' }),
+      lastTabActivation: { tabKey: 'other\0', tabId: 'A' },
+    };
+    expect(selectCurrentTabId(foreign, SPACE)).toBe('A');
   });
 });
 

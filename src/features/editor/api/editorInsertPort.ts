@@ -1,8 +1,7 @@
 import type { EditorView } from '@codemirror/view';
 
+import { createCurrentTabIsActive } from '@/shared/inputs/insertPortActivation';
 import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
-import { useEditorStore } from '@/shared/store/editorStore';
-import { selectActiveTabId } from '@/shared/store/editorTabSelectors';
 
 /**
  * 代码编辑器（CodeMirror）的插入端口 —— 由 editor 域**自己**注册。
@@ -39,7 +38,7 @@ export function registerEditorInsertPort(tabKey: string, tabId: string, view: Ed
     sessionKey: tabKey,
     el: view.dom,
     // 激活 = 本 tab 是该空间布局派生的前台 tab（唯一真源 `editorTabSelectors`）。
-    isActive: () => selectActiveTabId(useEditorStore.getState(), tabKey) === tabId,
+    isActive: createCurrentTabIsActive(tabKey, tabId),
     insert: (text) => insertTextIntoEditorView(view, text),
   });
 }

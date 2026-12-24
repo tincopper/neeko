@@ -2,9 +2,9 @@ import type { Editor } from '@tiptap/core';
 import { EditorContent, useEditor } from '@tiptap/react';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 
+import { createCurrentTabIsActive } from '@/shared/inputs/insertPortActivation';
 import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import { useEditorStore } from '@/shared/store/editorStore';
-import { selectActiveTabId } from '@/shared/store/editorTabSelectors';
 import type { AgentChatTabData, ComposerDocJson } from '@/shared/types/tab';
 
 import type { ComposerPaletteSource } from '../paletteSources';
@@ -230,7 +230,7 @@ function RichComposer({
       get el() {
         return editor && !editor.isDestroyed ? editor.view.dom : null;
       },
-      isActive: () => selectActiveTabId(useEditorStore.getState(), tabKey) === tabId,
+      isActive: createCurrentTabIsActive(tabKey, tabId),
       insert: (text) => insertIntoComposer(tabKey, tabId, text),
     });
     return () => unregisterInsertPort(portId);

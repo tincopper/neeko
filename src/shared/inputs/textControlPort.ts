@@ -50,7 +50,7 @@ export interface TextControlTarget {
   insert: (text: string) => boolean;
 }
 
-function isTextControl(el: Element | null): el is TextControl {
+export function isTextControl(el: Element | null): el is TextControl {
   if (!el) return false;
   if (el instanceof HTMLTextAreaElement) {
     // 终端等实现用隐藏 textarea 捕获键盘；它有专门的端口，不在这里接。

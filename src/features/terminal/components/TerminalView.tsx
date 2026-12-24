@@ -2,9 +2,9 @@ import React, { useCallback, useEffect } from 'react';
 
 import { adoptLiveSession } from '@/features/live-sessions/api/liveSessionsApi';
 import { useEditorContext } from '@/shared/contexts';
+import { createCurrentTabIsActive } from '@/shared/inputs/insertPortActivation';
 import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import { useEditorStore } from '@/shared/store/editorStore';
-import { selectActiveTabId } from '@/shared/store/editorTabSelectors';
 import type { AuthMethod } from '@/shared/types';
 import type { TerminalTabData } from '@/shared/types/tab';
 
@@ -76,7 +76,8 @@ function TerminalView({ paneId, tabSpaceKey, remoteConfig }: TerminalViewProps) 
    * `isActive` 用布局派生的前台 tab（唯一真源 `editorTabSelectors`），不另造口径。
    */
   useEffect(() => {
-    if (!strategy || !tabSpaceKey) return;
+    // 没有 tab id 就没有端口身份（`isActive` 无从判定「是不是当前 tab」），不登记。
+    if (!strategy || !tabSpaceKey || !activeTabId) return;
     const { cache, cacheKey } = strategy;
     const portId = `terminal:${cacheKey}`;
     registerInsertPort({
@@ -86,7 +87,7 @@ function TerminalView({ paneId, tabSpaceKey, remoteConfig }: TerminalViewProps) 
       get el() {
         return cache.get(cacheKey)?.element ?? null;
       },
-      isActive: () => selectActiveTabId(useEditorStore.getState(), tabSpaceKey) === activeTabId,
+      isActive: createCurrentTabIsActive(tabSpaceKey, activeTabId),
       insert: (text) => {
         // PTY 未就绪（entry 还没建 / sessionId 还是 null）→ false，仲裁继续降级。
         const entry = cache.get(cacheKey);

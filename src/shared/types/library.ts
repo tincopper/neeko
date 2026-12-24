@@ -14,10 +14,12 @@ import type { ManagedSkillDto } from './skill';
 export type ResourceKind = 'skill' | 'prompt' | 'mcp';
 
 /**
- * Insert target for a prompt. `agent` dispatches the custom event the agent
- * input listens to; `terminal` writes directly to the active PTY session.
+ * Insert target for a prompt.
+ * - `agent`: agent input（composer 优先 → 降级 Agent CLI 终端）
+ * - `terminal`: 当前终端 PTY
+ * - `current`: 当前激活的输入框（焦点端口 → 焦点文本控件 → 激活的 composer / 编辑器 / 终端）
  */
-export type PromptInsertTarget = 'agent' | 'terminal';
+export type PromptInsertTarget = 'agent' | 'terminal' | 'current';
 
 /** View mode for the resource list. */
 export type ViewMode = 'grid' | 'list';

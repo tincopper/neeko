@@ -99,4 +99,41 @@ describe('registerEditorInsertPort', () => {
       unregisterEditorInsertPort(TAB_KEY, 'tab-1');
     }
   });
+
+  it('is_active_for_the_current_docked_tab (lastTabActivation)', () => {
+    const view = makeView('x');
+    registerEditorInsertPort(TAB_KEY, 'tab-docked', view);
+    try {
+      const layout = createDefaultEditorLayout();
+      layout.groups.left = { tabIds: ['tab-center'], activeTabId: 'tab-center' };
+      layout.docked.right = { tabIds: ['tab-docked'], activeTabId: 'tab-docked' };
+      useEditorStore.setState({
+        tabs: {
+          [TAB_KEY]: {
+            tabs: [
+              {
+                id: 'tab-center',
+                scope: { kind: 'app' },
+                title: 'center',
+                data: { kind: 'file', filePath: 'a', fileName: 'a', content: '', isDirty: false },
+              },
+              {
+                id: 'tab-docked',
+                scope: { kind: 'app' },
+                title: 'docked',
+                data: { kind: 'file', filePath: 'b', fileName: 'b', content: '', isDirty: false },
+              },
+            ],
+          },
+        },
+        editorLayout: { [TAB_KEY]: layout },
+        lastTabActivation: { tabKey: TAB_KEY, tabId: 'tab-docked' },
+      });
+
+      expect(listInsertPorts(TAB_KEY)[0].isActive()).toBe(true);
+    } finally {
+      unregisterEditorInsertPort(TAB_KEY, 'tab-docked');
+      useEditorStore.setState({ lastTabActivation: null });
+    }
+  });
 });
