@@ -1,13 +1,62 @@
 /**
  * IDEA-like Quick Open palette (Goto File / Recent Files).
  */
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 
 import { cn } from '@/lib/utils';
 import { useOverlayStore } from '@/shared/store/overlayStore';
+import { fileIconSrc } from '@/shared/utils/fileIcons';
 import { Dialog, DialogContent, DialogTitle } from '@/ui/Dialog';
 
 import { QUICK_OPEN_OVERLAY_ID, quickOpenTitle, useQuickOpenStore } from './store/quickOpenStore';
+import type { QuickOpenItem } from './store/quickOpenStore';
+
+interface QuickOpenItemRowProps {
+  item: QuickOpenItem;
+  index: number;
+  selected: boolean;
+  onSelect: (index: number) => void;
+  onConfirm: () => void | Promise<void>;
+}
+
+/**
+ * 单个候选项（纯展示）：类型图标 + 主/副两行文本。
+ *
+ * 选中态与确认都通过 props 上抛 —— 行本身不读写 store，便于单独渲染与测试。
+ */
+const QuickOpenItemRow = memo(function QuickOpenItemRow({
+  item,
+  index,
+  selected,
+  onSelect,
+  onConfirm,
+}: QuickOpenItemRowProps) {
+  return (
+    <button
+      type="button"
+      data-idx={index}
+      role="option"
+      aria-selected={selected}
+      className={cn(
+        'w-full text-left px-3 py-2 flex items-start gap-2 cursor-pointer border-0 bg-transparent',
+        selected ? 'bg-accent-blue/15 text-text-primary' : 'text-text-secondary hover:bg-bg-hover',
+      )}
+      onMouseEnter={() => onSelect(index)}
+      onClick={() => {
+        onSelect(index);
+        void onConfirm();
+      }}
+    >
+      <img src={fileIconSrc(item.label)} alt="" className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+      <span className="min-w-0 flex-1 flex flex-col gap-0.5">
+        <span className="text-[13px] font-medium truncate">{item.label}</span>
+        {item.description && item.description !== item.label ? (
+          <span className="text-[11px] text-text-muted truncate font-mono">{item.description}</span>
+        ) : null}
+      </span>
+    </button>
+  );
+});
 
 export function QuickOpenPalette() {
   const open = useQuickOpenStore((s) => s.open);
@@ -18,6 +67,7 @@ export function QuickOpenPalette() {
   const loading = useQuickOpenStore((s) => s.loading);
   const setQuery = useQuickOpenStore((s) => s.setQuery);
   const moveSelection = useQuickOpenStore((s) => s.moveSelection);
+  const selectIndex = useQuickOpenStore((s) => s.setSelectedIndex);
   const confirm = useQuickOpenStore((s) => s.confirm);
   const closePalette = useQuickOpenStore((s) => s.closePalette);
 
@@ -98,32 +148,15 @@ export function QuickOpenPalette() {
               {loading ? 'Indexing project files…' : 'No matches'}
             </div>
           ) : (
-            items.map((item, idx) => (
-              <button
+            items.map((item, index) => (
+              <QuickOpenItemRow
                 key={item.id}
-                type="button"
-                data-idx={idx}
-                role="option"
-                aria-selected={idx === selectedIndex}
-                className={cn(
-                  'w-full text-left px-3 py-2 flex flex-col gap-0.5 cursor-pointer border-0 bg-transparent',
-                  idx === selectedIndex
-                    ? 'bg-accent-blue/15 text-text-primary'
-                    : 'text-text-secondary hover:bg-bg-hover',
-                )}
-                onMouseEnter={() => useQuickOpenStore.setState({ selectedIndex: idx })}
-                onClick={() => {
-                  useQuickOpenStore.setState({ selectedIndex: idx });
-                  void confirm();
-                }}
-              >
-                <span className="text-[13px] font-medium truncate">{item.label}</span>
-                {item.description && item.description !== item.label ? (
-                  <span className="text-[11px] text-text-muted truncate font-mono">
-                    {item.description}
-                  </span>
-                ) : null}
-              </button>
+                item={item}
+                index={index}
+                selected={index === selectedIndex}
+                onSelect={selectIndex}
+                onConfirm={confirm}
+              />
             ))
           )}
         </div>

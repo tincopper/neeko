@@ -56,6 +56,7 @@ interface QuickOpenState {
   closePalette: () => void;
   setQuery: (q: string) => void;
   moveSelection: (delta: number) => void;
+  setSelectedIndex: (index: number) => void;
   confirm: () => Promise<void>;
 }
 
@@ -199,6 +200,11 @@ export const useQuickOpenStore = create<QuickOpenState>((set, get) => ({
     if (items.length === 0) return;
     const next = (selectedIndex + delta + items.length) % items.length;
     set({ selectedIndex: next });
+  },
+
+  // 鼠标悬停 / 点击选中：与 moveSelection 同一份 selectedIndex（单一事实源）。
+  setSelectedIndex: (index) => {
+    set({ selectedIndex: index });
   },
 
   confirm: async () => {
