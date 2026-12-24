@@ -90,7 +90,7 @@ export function selectActiveTabId(state: EditorTabSpaceState, tabKey: string): s
  *
  * 为什么不能只用 `selectActiveTabId`：它只覆盖**中心激活组**；右侧 dock 里的 agent-chat /
  * 终端、pinned 面板同样是用户眼前的输入面。只看中心会在 dock 有前台 tab 时误判「没有激活
- * 的输入」（插入端口 `isActive()` 与文件拖拽的 `activeFirst` 都消费本函数）。
+ * 的输入」（插入端口 `isActive()`、文件拖拽的激活段与「插入当前」仲裁都消费本函数）。
  */
 export function selectCurrentTabId(state: EditorTabSpaceState, tabKey: string): string | null {
   const last = state.lastTabActivation;

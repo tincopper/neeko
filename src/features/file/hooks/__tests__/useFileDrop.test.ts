@@ -19,8 +19,9 @@ import { setDragFile, useFileDrop } from '../useFileDrop';
  * 现在端口由渲染方注册（自带自己的 PTY sessionId），pane 无关性从结构上成立。
  *
  * 仲裁顺序（每一级都真的调 `insert()`，返回 false 就继续）：
- * ① 指针落点端口 → ② 焦点所在端口 → ③ 聚焦文本控件 → ④ composer → ⑤ 代码编辑器
- * → ⑥ 终端 → ⑦ `onUnhandled`（toast + debug，**不再静默**）。
+ * ① 指针落点端口 ② 焦点所在端口 ③ 聚焦文本控件 ④⑤⑥ 激活端口（composer → 代码编辑器
+ * → 终端，与「插入当前」共用 `tryActivePorts`）⑦ 非激活端口兜底 ⑧ `onUnhandled`
+ * （toast + debug，**不再静默**）。
  */
 
 const session = WorkspaceSession.of('proj-1', null);
@@ -176,6 +177,44 @@ describe('S1 · 仲裁顺序', () => {
     expect(composer.calls).toHaveLength(1);
     expect(editor.calls).toHaveLength(0);
     expect(terminal.calls).toHaveLength(0);
+  });
+
+  /**
+   * 回归钉：后台挂载的 composer（agent chat 不在当前 tab）不得吞掉**激活的**输入框。
+   * 旧实现 ④ 用 `activeFirst(portsOf('agent-composer'))` 连非激活 composer 也一起试，而
+   * `insertIntoComposer` 只要实例挂载就返回 true ⇒ ⑤⑥ 永不执行，拖拽固定落进 agent chat。
+   */
+  it('inactive_composer_does_not_preempt_the_active_editor', () => {
+    const composer = port('agent-composer:c1', 'agent-composer', { isActive: () => false });
+    const editor = port('code-editor:e1', 'code-editor', { isActive: () => true });
+    mount();
+
+    drop();
+
+    expect(editor.calls).toEqual(['/some/path ']);
+    expect(composer.calls).toHaveLength(0);
+  });
+
+  it('inactive_composer_does_not_preempt_the_active_terminal', () => {
+    const composer = port('agent-composer:c1', 'agent-composer', { isActive: () => false });
+    const terminal = port('terminal:t1:p1', 'terminal', { isActive: () => true });
+    mount();
+
+    drop();
+
+    expect(terminal.calls).toEqual(['/some/path ']);
+    expect(composer.calls).toHaveLength(0);
+  });
+
+  /** 非激活端口仍是**兜底**：没有任何激活输入时，后台 composer 依旧接住（旧行为不回退）。 */
+  it('inactive_composer_still_accepts_when_nothing_is_active', () => {
+    const composer = port('agent-composer:c1', 'agent-composer', { isActive: () => false });
+    mount();
+
+    drop();
+
+    expect(composer.calls).toEqual(['/some/path ']);
+    expect(unhandled).not.toHaveBeenCalled();
   });
 
   /** 端口的 `insert()` 返回 false = 本次没落地 —— 调用方必须继续下一个候选。 */

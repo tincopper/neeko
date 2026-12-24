@@ -1,11 +1,12 @@
 /**
  * 「插入当前」仲裁 —— 把文本投给**当前激活的输入框**，而不是写死终端 / agent。
  *
- * 消费方：状态栏 Prompts 下拉、Insert Prompt 对话框（经 `TerminalInsertApi.insertToCurrentInput`
- * 注入；注册点在 `ProjectView`）。文件拖拽的 `useFileDrop.arbitrate()` 另有指针级与
- * 「非激活端口兜底」，两处**不是**同一套语义，不强行合并。
+ * 消费方：状态栏 Prompts 下拉与 Insert Prompt 对话框（经
+ * `TerminalInsertApi.insertToCurrentInput` 注入，注册点在 `ProjectView`）；文件拖拽
+ * （`useFileDrop.arbitrate()`）复用下方的激活段 `tryActivePorts`，但另有指针级与「非激活
+ * 端口兜底」—— 两处的**整体**语义不同，不强行合并。
  *
- * 顺序（与 `useFileDrop.arbitrate` 的 ②③④⑤⑥ 同序同判据，无指针级）：
+ * 顺序（激活段 ③ 与 `useFileDrop.arbitrate` 的 ④⑤⑥ 共用 `tryActivePorts`，无指针级）：
  * ① 焦点所在已注册端口（composer / 代码编辑器 / 终端）—— 焦点是端口的键，不是元素类型；
  * ② 焦点所在普通文本控件（`<input>` / `<textarea>`，`execCommand('insertText')` 真落地才算）；
  * ③ 本 session 内 `isActive()` 为真的端口，按 agent-composer → code-editor → terminal 顺序；
@@ -24,12 +25,39 @@ import {
   portsOf,
   resolvePortAtElement,
   resolvePortAtFocus,
+  type InsertPort,
   type InsertPortKind,
 } from './insertPorts';
 import { focusedTextControl, insertIntoTextControl, isTextControl } from './textControlPort';
 
-/** 激活端口的种类优先级：④ composer → ⑤ 代码编辑器 → ⑥ 终端（与文件拖拽同序）。 */
-const ACTIVE_INPUT_KINDS: readonly InsertPortKind[] = ['agent-composer', 'code-editor', 'terminal'];
+/** 激活端口的种类优先级：composer → 代码编辑器 → 终端（文件拖拽的激活段共用此序）。 */
+export const ACTIVE_INPUT_KINDS: readonly InsertPortKind[] = [
+  'agent-composer',
+  'code-editor',
+  'terminal',
+];
+
+/**
+ * 按 [`ACTIVE_INPUT_KINDS`] 顺序试本 session 的**激活**端口（`isActive()` 为真），首个
+ * `insert()` 落地的端口胜出；`onTry` 依次收到被试过的端口（诊断用）。
+ *
+ * 「插入当前」的 ③ 与文件拖拽的 ④⑤⑥ 共用本函数：种类顺序与「只认激活端口」是同一份契约，
+ * 各写一遍必然分叉（表现：拖拽插进后台 composer，而按 Enter 插进当前输入框）。
+ */
+export function tryActivePorts(
+  sessionKey: string,
+  text: string,
+  onTry?: (port: InsertPort) => void,
+): InsertPort | null {
+  for (const kind of ACTIVE_INPUT_KINDS) {
+    for (const port of portsOf(sessionKey, kind)) {
+      if (!port.isActive()) continue;
+      onTry?.(port);
+      if (port.insert(text)) return port;
+    }
+  }
+  return null;
+}
 
 /** 选择器打开前聚焦的元素；`null` 也是有效登记（= 当时无焦点），靠 `hasPending` 区分。 */
 let pendingFocus: Element | null = null;
@@ -77,11 +105,5 @@ export function insertIntoActiveInput(sessionKey: string, text: string): boolean
   }
 
   // ③ 布局激活的输入端口（焦点不在任何输入面时，落到当前激活 tab 的输入框）
-  for (const kind of ACTIVE_INPUT_KINDS) {
-    for (const port of portsOf(sessionKey, kind)) {
-      if (port.isActive() && port.insert(text)) return true;
-    }
-  }
-
-  return false;
+  return tryActivePorts(sessionKey, text) !== null;
 }

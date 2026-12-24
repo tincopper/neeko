@@ -4,6 +4,7 @@ import {
   clearRememberedInsertFocus,
   insertIntoActiveInput,
   rememberInsertFocus,
+  tryActivePorts,
 } from '../activeInput';
 import {
   registerInsertPort,
@@ -250,5 +251,20 @@ describe('rememberInsertFocus — 选择器占着焦点时的目标解析', () =
     expect(insertIntoActiveInput(SESSION, 'second')).toBe(true);
     expect(terminal.calls).toEqual(['first']);
     expect(composer.calls).toEqual(['second']);
+  });
+});
+
+describe('tryActivePorts — 激活段（文件拖拽 ④⑤⑥ 共用）', () => {
+  it('按 composer → editor → terminal 顺序试激活端口，onTry 收到全部被试过的（含拒绝的）', () => {
+    const seen: string[] = [];
+    port('terminal:t1', 'terminal', { isActive: () => true });
+    port('code-editor:e1', 'code-editor', { isActive: () => true, insert: () => false });
+    port('agent-composer:c1', 'agent-composer', { isActive: () => false });
+
+    const landed = tryActivePorts(SESSION, 'hello', (p) => seen.push(p.id));
+
+    expect(landed?.id).toBe('terminal:t1');
+    // 非激活的 composer 连试都不试（不进 onTry）
+    expect(seen).toEqual(['code-editor:e1', 'terminal:t1']);
   });
 });

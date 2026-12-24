@@ -18,7 +18,9 @@
  * 只有渲染方同时持有，「猜 paneId」这一步在结构上不存在）。
  *
  * 仲裁顺序见 `arbitrate()`：① 指针落点 ② 焦点所在端口 ③ 聚焦的普通文本控件
- * ④ composer ⑤ 代码编辑器 ⑥ 终端 ⑦ `onUnhandled`（可见失败，**禁止静默 return**）。
+ * ④⑤⑥ 激活端口（composer → 代码编辑器 → 终端，仅 `isActive()`，与「插入当前」共用
+ * `tryActivePorts`）⑦ 非激活端口兜底（composer → 终端）⑧ `onUnhandled`（可见失败，
+ * **禁止静默 return**）。
  *
  * 域边界（R5）：本模块属 `file` 域，**不得** import UI（toast / store 组件）。
  * 可见性由调用方注入 `options.onUnhandled`（`ProjectView` 传 `showToast`）。
@@ -26,11 +28,13 @@
 
 import { useEffect, useRef } from 'react';
 
+import { tryActivePorts } from '@/shared/inputs/activeInput';
 import {
   portsOf,
   resolvePortAtFocus,
   resolvePortAtPoint,
   type InsertPort,
+  type InsertPortKind,
 } from '@/shared/inputs/insertPorts';
 import { focusedTextControl } from '@/shared/inputs/textControlPort';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
@@ -59,20 +63,15 @@ export function setDragFile(path: string, projectId: ProjectId): void {
 }
 
 // ---------------------------------------------------------------------------
-// 仲裁（本文件是唯一实现处）
+// 仲裁（拖拽侧的唯一实现处；激活段与「插入当前」共用 `tryActivePorts`）
 // ---------------------------------------------------------------------------
 
-/** ④⑤⑥ 的三级降级：各页的取舍不同，写在一处，不要合并成一个循环。 */
+/** 依次试一组端口，首个落地者胜出（`tried` 记录全部尝试过的 id，供诊断）。 */
 function tryPorts(ports: readonly InsertPort[], text: string, tried: string[]): InsertPort | null {
   for (const port of ports) {
     if (tryPort(port, text, tried)) return port;
   }
   return null;
-}
-
-/** 激活者优先，其余保持登记顺序（`filter` 保序）。 */
-function activeFirst(ports: readonly InsertPort[]): InsertPort[] {
-  return [...ports.filter((p) => p.isActive()), ...ports.filter((p) => !p.isActive())];
 }
 
 interface ArbitrateResult {
@@ -87,6 +86,13 @@ function tryPort(port: InsertPort | null, text: string, tried: string[]): boolea
   tried.push(port.id);
   return port.insert(text);
 }
+
+/**
+ * ⑦ 兜底的端口种类：composer → terminal。
+ *
+ * 代码编辑器**不参与**兜底：写进后台 tab 的文档用户看不见（与 ⑤ 只认前台同源）。
+ */
+const FALLBACK_PORT_KINDS: readonly InsertPortKind[] = ['agent-composer', 'terminal'];
 
 /**
  * 按身份仲裁「这段文本该进哪个面」，第一个真的落地的端口胜出。
@@ -114,22 +120,24 @@ export function arbitrate(sessionKey: string, text: string): ArbitrateResult {
     if (control.insert(text)) return { landed: 'text-control', tried };
   }
 
-  // ④ composer：挂在且沿序试（未挂载的不在注册表里，旧行为一致）
-  const composer = tryPorts(activeFirst(portsOf(sessionKey, 'agent-composer')), text, tried);
-  if (composer) return { landed: composer.id, tried };
+  // ④⑤⑥ 激活端口（`isActive()` 为真）：光标所在当前 tab 的输入框优先，种类顺序与
+  // 「插入当前」共用 `tryActivePorts` —— 后台 composer 不得抢先。
+  const active = tryActivePorts(sessionKey, text, (port) => {
+    tried.push(port.id);
+  });
+  if (active) return { landed: active.id, tried };
 
-  // ⑤ 代码编辑器：**仅前台 tab** —— 光标在后台 tab 的文档里，插进去用户是看不见的。
-  const editor = tryPorts(
-    portsOf(sessionKey, 'code-editor').filter((p) => p.isActive()),
+  // ⑦ 非激活端口兜底：没有任何激活输入时，后台挂载的 composer 与非前台 pane 的终端仍可
+  // 接住（旧行为）。**必须排在激活端口之后**：`insertIntoComposer` 只要实例挂载就返回
+  // true，放在 ④ 会把激活的代码编辑器 / 终端整个吞掉（＝拖拽固定进 agent chat）。
+  const fallback = tryPorts(
+    FALLBACK_PORT_KINDS.flatMap((kind) => portsOf(sessionKey, kind)).filter(
+      (port) => !port.isActive(),
+    ),
     text,
     tried,
   );
-  if (editor) return { landed: editor.id, tried };
-
-  // ⑥ 终端：**前台 pane 优先，其余兜底** —— 右侧 dock / 分屏里的终端也必须能落地
-  // （旧实现按 `paneId='p1'` 解析，非首 pane 必然静默 miss，这就是本次事故）。
-  const terminal = tryPorts(activeFirst(portsOf(sessionKey, 'terminal')), text, tried);
-  if (terminal) return { landed: terminal.id, tried };
+  if (fallback) return { landed: fallback.id, tried };
 
   return { landed: null, tried };
 }
@@ -168,7 +176,7 @@ export function useFileDrop(options: FileDropOptions = {}): void {
       const { landed, tried } = arbitrate(session.key, text);
       if (landed) return;
 
-      // ⑦ 静默失败是本次事故的主因（「拖了，什么都没发生，Console 干净」）——
+      // ⑧ 静默失败是本次事故的主因（「拖了，什么都没发生，Console 干净」）——
       // 这里必须留下可诊断的痕迹，并把可见性交给注入的回调。
       console.debug('[file-drop] no port accepted', { text, session: session.key, tried });
       onUnhandledRef.current?.(text);

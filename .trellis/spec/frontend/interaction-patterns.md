@@ -1000,10 +1000,10 @@ Console 无错、窗口里有激活终端。根因不是「paneId 默认值写�
 shared/inputs/insertPorts.ts   ←── ① 指针所在端口（dragover 记坐标 + elementFromPoint）
   port = { id, kind, sessionKey,  ② 焦点所在端口（焦点是端口的键，不是元素类型）
            el, isActive, insert } ③ 聚焦的普通文本控件（合成端口，execCommand('insertText')）
-                                  ④ session 的 agent-composer（activeFirst）
-                                  ⑤ session 的 code-editor（仅 isActive）
-                                  ⑥ session 的 terminal（activeFirst）← 本 bug 的修复点
-                                  ⑦ onUnhandled（toast + console.debug，禁止静默）
+                                  ④⑤⑥ session 的激活端口（isActive）：
+                                         agent-composer → code-editor → terminal
+                                  ⑦ 非激活端口兜底（composer → terminal，code-editor 不参与）
+                                  ⑧ onUnhandled（toast + console.debug，禁止静默）
 ```
 
 1. **端口由渲染方注册**：PTY sessionId / paneId / 是否激活 / DOM 根只有它同时持有。
@@ -1018,11 +1018,19 @@ shared/inputs/insertPorts.ts   ←── ① 指针所在端口（dragover 记�
    （`useFileDrop({ onUnhandled })`，`ProjectView` 传 `showToast`）。
 5. **文本控件插入用 `execCommand('insertText')`**（保 undo、能驱动 React 受控组件）；
    不要手写 value setter + 手工 dispatch（会绕过受控状态，产生「界面有、state 没有」）。
+6. **激活端口先于非激活兜底**（2026-12-24）：④⑤⑥ 只认 `isActive()`（`selectCurrentTabId`，
+   与「插入当前」仲裁同源），⑦ 才轮到非激活端口。历史缺陷：④ 曾对 composer 用 `activeFirst`
+   连后台 composer 也试，而 `insertIntoComposer` 只要实例挂载就返回 true ⇒ ⑤⑥ 永不执行，
+   表现为「拖拽固定插进 agent chat，而不是光标激活的输入框」。激活段的种类顺序与
+   「插入当前」共用 `shared/inputs/activeInput.ts::tryActivePorts`（含 `ACTIVE_INPUT_KINDS`），
+   不得分叉。
 
 ### 3. 护栏
 
-- `useFileDrop.test.ts`：`terminal_in_a_non_default_pane_receives_the_path`（本 bug 的回归钉）、
-  `unhandled_drop_calls_onUnhandled`、仲裁顺序（指针优先于焦点优先于种类）。
+- `useFileDrop.test.ts`：`terminal_in_a_non_default_pane_receives_the_path`（非默认 pane 回归钉）、
+  `inactive_composer_does_not_preempt_the_active_editor` / `_active_terminal`（激活输入优先的回归钉）、
+  `inactive_composer_still_accepts_when_nothing_is_active`（兜底不回退）、
+  `unhandled_drop_calls_onUnhandled`、仲裁顺序（指针优先于焦点优先于激活端口优先于兜底）。
 - `shared/inputs/__tests__/insertPorts.test.ts`：pointer / focus 解析、引用计数
   （StrictMode 双挂载：先卸载不得摘掉仍存活者）。
 - `textControlPort.test.ts`：input / textarea 成功；button 不算文本端口。
