@@ -1,7 +1,13 @@
 // @vitest-environment node
+import { EditorState, Text } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 
-import { buildCommentDecorations, type DecorationRange } from '../commentDecorations';
+import {
+  blockWidgetAnchorAt,
+  buildCommentDecorations,
+  type DecorationRange,
+  type LineLookupDoc,
+} from '../commentDecorations';
 import type { CommentDisplayMode, CommentTranslationEntry } from '../commentTranslations';
 
 /**
@@ -249,5 +255,47 @@ describe('commentDecorations / pending 加载态（渐进翻译）', () => {
 
   it('should still skip empty non-pending entries without reason', () => {
     expect(build([entry(0, 10, '')], ranges([0, 100]), 'below')).toEqual([]);
+  });
+});
+
+describe('commentDecorations / blockWidgetAnchorAt 行尾吸附', () => {
+  const doc = Text.of(['// hello', 'const a = 1;', '// end']);
+
+  it('should snap a mid-line entry offset to the line end', () => {
+    expect(blockWidgetAnchorAt(doc, 3)).toBe(8);
+  });
+
+  it('should leave an offset already at the line end unchanged', () => {
+    expect(blockWidgetAnchorAt(doc, 8)).toBe(8);
+    expect(blockWidgetAnchorAt(doc, 12)).toBe(21);
+  });
+
+  it('should clamp an offset beyond doc.length to the final line end', () => {
+    expect(blockWidgetAnchorAt(doc, 9_999)).toBe(doc.length);
+    expect(blockWidgetAnchorAt(doc, doc.length)).toBe(doc.length);
+  });
+
+  it('should clamp a negative offset to the first line end', () => {
+    expect(blockWidgetAnchorAt(doc, -5)).toBe(8);
+  });
+
+  it('should snap to the real line end of a CRLF-authored document', () => {
+    // 真实 CRLF 输入经 CM DefaultSplit 归一化为 LF 行（行文本不含 \r）。
+    const crlfDoc = EditorState.create({ doc: '// hello world\r\nconst a = 1;\r\n' }).doc;
+    expect(crlfDoc.line(1).text).toBe('// hello world');
+    expect(blockWidgetAnchorAt(crlfDoc, 2)).toBe(crlfDoc.line(1).to);
+    expect(blockWidgetAnchorAt(crlfDoc, 2)).toBe(14);
+  });
+
+  it('should tolerate a minimal LineLookupDoc implementation', () => {
+    const minimal: LineLookupDoc = {
+      length: 10,
+      lineAt(pos: number) {
+        return pos < 5 ? { from: 0, to: 4 } : { from: 5, to: 10 };
+      },
+    };
+    expect(blockWidgetAnchorAt(minimal, 1)).toBe(4);
+    expect(blockWidgetAnchorAt(minimal, 7)).toBe(10);
+    expect(blockWidgetAnchorAt(minimal, 100)).toBe(10);
   });
 });

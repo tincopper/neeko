@@ -11,6 +11,25 @@ export interface DecorationRange {
   to: number;
 }
 
+/** `blockWidgetAnchorAt` 需要的最小文档接口（便于 node 环境纯测，不依赖 CodeMirror Text）。 */
+export interface LineLookupDoc {
+  readonly length: number;
+  lineAt(pos: number): { readonly from: number; readonly to: number };
+}
+
+/**
+ * 块级译文的挂载锚点：吸附到 `entry.to` 所在行的真实行尾。
+ *
+ * 直接挂在 `entry.to`（`\n` 之前）且用默认 `side: 0` 会让 CodeMirror 把块 widget
+ * 插到换行符前面，额外生成一个只含 `\n` 的空 `.cm-line`，并把注释行尾变成
+ * `coordsAtPos` 返回 null 的奇异位置（光标消失/点击错位）。钳制到 `[0, doc.length]`
+ * 后再取 `lineAt(...).to`，保证编辑映射后落到行中间也不会把源行劈开。
+ */
+export function blockWidgetAnchorAt(doc: LineLookupDoc, entryTo: number): number {
+  const clamped = Math.max(0, Math.min(doc.length, Math.round(entryTo)));
+  return doc.lineAt(clamped).to;
+}
+
 export type DecorationKind = 'block-widget' | 'inline-widget' | 'hover-anchor';
 
 export interface CommentDecoration extends Pick<

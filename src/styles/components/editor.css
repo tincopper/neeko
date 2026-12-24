@@ -274,11 +274,23 @@
     line-height: var(--line-height-mono);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
   }
 
-  /* 块级译文（below，默认模式）：左侧竖线 + 淡底，与正文注释拉开层次 */
+  /* 块级译文（below，默认模式）：外层只留上下间距，视觉容器交给内层 __body。
+   * 外层禁止非零 margin：CM block widget 的 HeightMap 测量外层 box，margin 不计入
+   * getBoundingClientRect 会导致高度模型失真（流式翻译时光标/视口跳动）。 */
   .cm-editor .cm-comment-translation--below {
-    margin: 2px 0 4px;
+    margin: 0 !important;
+    padding: 2px 0 4px;
+    background: transparent;
+    border-left: 0;
+  }
+
+  /* 左侧竖线 + 淡底，与正文注释拉开层次（承载原 --below 的全部视觉属性） */
+  .cm-editor .cm-comment-translation--below .cm-comment-translation__body {
+    box-sizing: border-box;
     padding: 3px 8px 3px 10px;
     border-left: 2px solid color-mix(in srgb, var(--accent-blue) 55%, transparent);
     border-radius: 0 3px 3px 0;

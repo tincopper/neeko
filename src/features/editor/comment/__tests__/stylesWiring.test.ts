@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
  *
  * ## 为什么必须有这一条
  *
- * `commentView.ts` 产出六个类名，但样式规则可以做「零成本消失」：
+ * `commentView.ts` / `commentWidgets.ts` 产出这些类名，但样式规则可以做「零成本消失」：
  * 2026-10-19 实测 `grep cm-comment-translation src/styles/` **为空** —— 功能全链可用，
  * 300+ 条测试全绿，但 below 译文块与原文注释视觉上无法区分、失败 reason 是裸文字。
  *
@@ -21,12 +21,13 @@ import { describe, expect, it } from 'vitest';
 const EDITOR_CSS = 'src/styles/components/editor.css';
 const STYLES_INDEX = 'src/styles/index.css';
 
-/** `commentView.ts` 实际使用的全部类名（唯一来源，别在这里增删）。 */
+/** `commentView.ts` / `commentWidgets.ts` 实际使用的全部类名（唯一来源，别在这里增删）。 */
 const CLASSES = [
   'cm-comment-translation',
   'cm-comment-translation--below',
   'cm-comment-translation--inline',
   'cm-comment-translation--pending',
+  'cm-comment-translation__body',
   'cm-comment-translation__line',
   'cm-comment-translation__reason',
   'cm-comment-translation__hover-anchor',
@@ -64,6 +65,39 @@ describe('stylesWiring / 注释译文样式', () => {
     const base = selectorIndex('cm-comment-translation');
     expect(base).toBeGreaterThan(-1);
     expect(css.slice(base, base + 300)).toContain('font-family: var(--font-mono)');
+  });
+
+  it('should keep the below block root free of nonzero margins', () => {
+    // CM block decoration 规范：block widget 外层不得有垂直 margin（HeightMap 用
+    // 外层元素 getBoundingClientRect 测量，margin 不计入 box 会失真）。
+    // 间距必须放到外层 padding / 内层 body 上。
+    const match = /\.cm-editor\s+\.cm-comment-translation--below\s*\{([^}]*)\}/.exec(css);
+    expect(match).not.toBeNull();
+    const block = match![1];
+    const marginDecls = [
+      ...block.matchAll(/\bmargin(?:-(?:top|bottom|left|right))?\s*:\s*([^;]+);/g),
+    ].map((m) => m[1].replace(/!important/gi, '').trim());
+    expect(marginDecls.length).toBeGreaterThan(0);
+    for (const decl of marginDecls) {
+      expect(decl).toBe('0');
+    }
+  });
+
+  it('should keep translated content selectable via native user-select', () => {
+    const base = selectorIndex('cm-comment-translation');
+    expect(base).toBeGreaterThan(-1);
+    const block = css.slice(base, base + 400);
+    expect(block).toContain('user-select: text');
+    expect(block).toContain('-webkit-user-select: text');
+  });
+
+  it('should carry the below visual chrome on the inner body container', () => {
+    const start = selectorIndex('cm-comment-translation__body');
+    expect(start).toBeGreaterThan(-1);
+    const block = css.slice(start, start + 500);
+    expect(block).toContain('border-left');
+    expect(block).toContain('background');
+    expect(block).toContain('font-size: 0.92em');
   });
 
   it('should style the failure reason with the red accent so it reads as an error', () => {

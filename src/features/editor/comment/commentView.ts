@@ -1,6 +1,8 @@
 /**
- * 译文渲染层（CodeMirror Decoration + WidgetType）。
+ * 译文渲染层装配（CodeMirror StateField / StateEffect / ViewPlugin）。
  *
+ * widget 的 DOM 构造与高度模型在 `commentWidgets.ts`；本文件只负责装饰来源拆分、
+ * 块级译文挂点（吸附真实行尾 + `side: 1`）与测量触发。
  * 装饰来源按种类分开：block 装饰必须由 StateField 提供（CM 禁止插件提供 block 装饰）；
  * inline / hover 由 ViewPlugin 提供，因为它们需要 view.visibleRanges 裁剪。
  * 译文只影响渲染，文档字节零改动。
@@ -10,210 +12,63 @@ import {
   Decoration,
   EditorView,
   ViewPlugin,
-  WidgetType,
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
 
-import { buildCommentDecorations, type CommentDecoration } from './commentDecorations';
-import { markChipRetryable, retryGroupKeyOf, retryHandlerFor } from './commentRetryBridge';
+import {
+  blockWidgetAnchorAt,
+  buildCommentDecorations,
+  type CommentDecoration,
+  type LineLookupDoc,
+} from './commentDecorations';
+import { retryGroupKeyOf, retryHandlerFor } from './commentRetryBridge';
 import {
   commentTranslationField,
   setCommentTranslations,
-  type CommentDisplayMode,
   type CommentTranslationEntry,
   type CommentTranslationPayload,
 } from './commentTranslations';
-import type { FailureKind } from './commentTypes';
+import { toDecoration } from './commentWidgets';
+
 export { RETRY_GROUP_ATTRIBUTE, registerCommentRetryHandler } from './commentRetryBridge';
 export type { RetryTargetRef } from './commentRetryBridge';
 
-interface WidgetFields {
-  text: string;
-  reason?: string;
-  groupKey?: number;
-  failureKind?: FailureKind;
-  pending?: boolean;
-}
-
-function sameWidgetFields(a: WidgetFields, b: WidgetFields): boolean {
-  return (
-    a.text === b.text &&
-    a.reason === b.reason &&
-    a.groupKey === b.groupKey &&
-    a.failureKind === b.failureKind &&
-    (a.pending ?? false) === (b.pending ?? false)
-  );
-}
-
-abstract class TranslationWidget extends WidgetType {
-  protected constructor(protected readonly fields: WidgetFields) {
-    super();
-  }
-
-  eq(other: WidgetType): boolean {
-    return (
-      other.constructor === this.constructor &&
-      other instanceof TranslationWidget &&
-      sameWidgetFields(this.fields, other.fields)
-    );
-  }
-}
-
-class BelowWidget extends TranslationWidget {
-  constructor(text: string, reason?: string, groupKey?: number, failureKind?: FailureKind) {
-    super({ text, reason, groupKey, failureKind });
-  }
-
-  toDOM(): HTMLElement {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'cm-comment-translation cm-comment-translation--below';
-
-    if (this.fields.reason) {
-      wrapper.appendChild(
-        buildFailureChip(this.fields.reason, this.fields.groupKey, this.fields.failureKind),
-      );
-      return wrapper;
-    }
-
-    for (const line of this.fields.text.split('\n')) {
-      const row = document.createElement('div');
-      row.className = 'cm-comment-translation__line';
-      row.textContent = line;
-      wrapper.appendChild(row);
-    }
-    return wrapper;
-  }
-
-  ignoreEvent(): boolean {
-    return false;
-  }
-}
-
-class InlineWidget extends TranslationWidget {
-  constructor(text: string, reason?: string, groupKey?: number, failureKind?: FailureKind) {
-    super({ text, reason, groupKey, failureKind });
-  }
-
-  toDOM(): HTMLElement {
-    const span = document.createElement('span');
-    span.className = 'cm-comment-translation cm-comment-translation--inline';
-    if (this.fields.reason) {
-      span.textContent = `⚠ ${this.fields.reason}`;
-      if (this.fields.failureKind === 'transport') {
-        span.title = `${this.fields.reason}（整批失败，重试请点编辑器头部的翻译按钮）`;
-      } else {
-        markChipRetryable(span, this.fields.groupKey);
-      }
-    } else {
-      span.textContent = `→ ${this.fields.text}`;
-    }
-    return span;
-  }
-
-  ignoreEvent(): boolean {
-    // 必须返回 false：否则 CM 会丢弃事件，失败 chip 的点击重试静默失效。
-    return false;
-  }
-}
-
-class PendingWidget extends WidgetType {
-  constructor(private readonly variant: 'below' | 'inline') {
-    super();
-  }
-
-  eq(other: WidgetType): boolean {
-    return other instanceof PendingWidget && other.variant === this.variant;
-  }
-
-  toDOM(): HTMLElement {
-    const el = document.createElement(this.variant === 'below' ? 'div' : 'span');
-    el.className = `cm-comment-translation cm-comment-translation--${this.variant} cm-comment-translation--pending`;
-    const lineCount = this.variant === 'below' ? 2 : 1;
-    for (let i = 0; i < lineCount; i++) {
-      const line = document.createElement('span');
-      line.className = 'cm-comment-translation__skeleton-line';
-      el.appendChild(line);
-    }
-    return el;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-class HoverAnchorWidget extends TranslationWidget {
-  constructor(text: string, reason?: string, failureKind?: FailureKind, pending = false) {
-    super({ text, reason, failureKind, pending });
-  }
-
-  toDOM(): HTMLElement {
-    const span = document.createElement('span');
-    span.className = this.fields.pending
-      ? 'cm-comment-translation__hover-anchor cm-comment-translation__hover-anchor--pending'
-      : 'cm-comment-translation__hover-anchor';
-    span.title = this.fields.pending
-      ? '翻译中…'
-      : this.fields.reason
-        ? failureTitle(this.fields.reason, this.fields.failureKind)
-        : this.fields.text;
-    return span;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
-function toDecoration(spec: CommentDecoration): Decoration {
-  switch (spec.kind) {
-    case 'block-widget':
-      // block widget 不能带 side；且只能由 StateField 提供（见 blockDecorationsField）。
-      return Decoration.widget({
-        widget: spec.pending
-          ? new PendingWidget('below')
-          : new BelowWidget(spec.text, spec.reason, spec.groupKey, spec.failureKind),
-        block: true,
-      });
-    case 'inline-widget':
-      return Decoration.widget({
-        widget: spec.pending
-          ? new PendingWidget('inline')
-          : new InlineWidget(spec.text, spec.reason, spec.groupKey, spec.failureKind),
-        side: 1,
-      });
-    case 'hover-anchor':
-      return Decoration.widget({
-        widget: new HoverAnchorWidget(
-          spec.text,
-          spec.reason,
-          spec.failureKind,
-          spec.pending ?? false,
-        ),
-        side: 1,
-      });
-  }
-}
-
-function rangesOf(specs: readonly CommentDecoration[]): DecorationSet {
+/**
+ * 装饰规格 → `DecorationSet`（挂载位置由 `posOf` 决定）。
+ *
+ * 行内 / 悬停装饰挂在规格自带的 `spec.at`；块级装饰吸附真实行尾（`blockWidgetAnchorAt`）。
+ * 两条路径的「空集 → `Decoration.none`」与 `sort: true` 是同一件事，只写一遍。
+ */
+function decorationSetOf(
+  specs: readonly CommentDecoration[],
+  posOf: (spec: CommentDecoration) => number,
+): DecorationSet {
   if (specs.length === 0) return Decoration.none;
   return Decoration.set(
-    specs.map((spec) => toDecoration(spec).range(spec.at)),
+    specs.map((spec) => toDecoration(spec).range(posOf(spec))),
     true,
   );
 }
 
 const FULL_RANGE = { from: 0, to: Number.MAX_SAFE_INTEGER } as const;
 
-function buildBlockDecorationSet(payload: CommentTranslationPayload): DecorationSet {
-  if (payload.mode !== 'below' || payload.entries.length === 0) return Decoration.none;
+/** 译文条目变化后的测量请求 key（便于去重与测试独立断言，不依赖 CM 内部调用次数）。 */
+export const COMMENT_TRANSLATION_MEASURE_KEY = 'comment-translation-entries';
+
+function buildBlockDecorationSet(
+  doc: LineLookupDoc,
+  payload: CommentTranslationPayload,
+): DecorationSet {
+  if (payload.mode !== 'below' || payload.entries.length === 0) {
+    return Decoration.none;
+  }
   const specs = buildCommentDecorations({
     entries: payload.entries,
     visibleRanges: [FULL_RANGE],
     mode: payload.mode,
-  });
-  return rangesOf(specs.filter((spec) => spec.kind === 'block-widget'));
+  }).filter((spec) => spec.kind === 'block-widget');
+  return decorationSetOf(specs, (spec) => blockWidgetAnchorAt(doc, spec.to));
 }
 
 /** below 模式的块级装饰字段（CM 禁止插件提供 block 装饰）。 */
@@ -221,7 +76,9 @@ const blockDecorationsField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(deco, tr) {
     for (const effect of tr.effects) {
-      if (effect.is(setCommentTranslations)) return buildBlockDecorationSet(effect.value);
+      if (effect.is(setCommentTranslations)) {
+        return buildBlockDecorationSet(tr.state.doc, effect.value);
+      }
     }
     if (tr.docChanged) return deco.map(tr.changes);
     return deco;
@@ -240,7 +97,10 @@ function buildPluginDecorationSet(view: EditorView): DecorationSet {
     visibleRanges: view.visibleRanges,
     mode: payload.mode,
   });
-  return rangesOf(specs.filter((spec) => spec.kind !== 'block-widget'));
+  return decorationSetOf(
+    specs.filter((spec) => spec.kind !== 'block-widget'),
+    (spec) => spec.at,
+  );
 }
 
 const commentDecorationsPlugin = ViewPlugin.fromClass(
@@ -254,8 +114,15 @@ const commentDecorationsPlugin = ViewPlugin.fromClass(
     update(update: ViewUpdate): void {
       const before = update.startState.field(commentTranslationField, false);
       const after = update.state.field(commentTranslationField, false);
-      if (update.viewportChanged || update.docChanged || before !== after) {
+      // 条目身份或文档变了 → 装饰与高度模型都要跟着更新。
+      const entriesChanged = before !== after || update.docChanged;
+      if (update.viewportChanged || entriesChanged) {
         this.decorations = buildPluginDecorationSet(update.view);
+      }
+      if (entriesChanged) {
+        // 译文条目变化会让块 widget 高度变化；CM 的高度模型需要重新测量，
+        // 否则 scroll-anchor 估算差值会让流式翻译时视口/光标跳动。
+        update.view.requestMeasure({ key: COMMENT_TRANSLATION_MEASURE_KEY, read: () => null });
       }
     }
   },
@@ -281,39 +148,6 @@ export function commentTranslationView(): Extension {
   return [commentTranslationField, COMMENT_TRANSLATION_VIEW];
 }
 
-/** @internal 测试钩子：直接构造 below widget 断言 DOM 产物。 */
-export function createBelowWidgetForTest(
-  text: string,
-  reason?: string,
-  groupKey?: number,
-  failureKind?: FailureKind,
-): WidgetType {
-  return new BelowWidget(text, reason, groupKey, failureKind);
-}
-
-function buildFailureChip(
-  reason: string,
-  groupKey: number | undefined,
-  failureKind: FailureKind | undefined,
-): HTMLElement {
-  const chip = document.createElement('span');
-  chip.className = 'cm-comment-translation__reason';
-  chip.textContent = `⚠ ${reason}`;
-
-  if (failureKind === 'transport') {
-    chip.title = `${reason}（整批失败，重试请点编辑器头部的翻译按钮）`;
-    return chip;
-  }
-
-  chip.title = '点击只重试这一组';
-  markChipRetryable(chip, groupKey);
-  return chip;
-}
-
-function failureTitle(reason: string, failureKind: FailureKind | undefined): string {
-  return failureKind === 'transport' ? `翻译失败：${reason}` : `⚠ ${reason}`;
-}
-
 /** 供控制器 / 测试构造条目。 */
 export function toEntry(
   from: number,
@@ -330,5 +164,3 @@ export function toEntry(
     ...(groupKey === undefined ? {} : { groupKey }),
   };
 }
-
-export type { CommentDisplayMode };

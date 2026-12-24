@@ -5,11 +5,11 @@ import { describe, expect, it } from 'vitest';
 import { setCommentTranslations } from '../commentTranslations';
 import {
   commentTranslationView,
-  createBelowWidgetForTest,
   registerCommentRetryHandler,
   RETRY_GROUP_ATTRIBUTE,
   toEntry,
 } from '../commentView';
+import { createBelowWidgetForTest } from '../commentWidgets';
 
 /**
  * 渲染层测试（jsdom）：验证 widget 真的生成 DOM、文本正确、失败 chip 可见。
@@ -373,6 +373,51 @@ describe('commentView / 行内模式的 chip 点击（`ignoreEvent` 的硬约束
       expect(calls).toEqual([5]);
     } finally {
       unregister();
+      view.destroy();
+    }
+  });
+});
+
+describe('commentView / 译文内容原生可选择', () => {
+  /**
+   * 译文 widget 的 `ignoreEvent` 对正常文本必须返回 `true`（CM 丢弃事件，交还浏览器
+   * 原生拖选/复制）；若恒返回 `false`（只为 chip 点击而设的旧实现），CM 会接管
+   * mousedown 并阻止默认行为，译文就选不中。
+   */
+  it('should let below translation text mousedown fall through to the browser', () => {
+    const view = makeView('// hello world\nconst a = 1;\n');
+    try {
+      view.dispatch({
+        effects: setCommentTranslations.of({
+          mode: 'below',
+          entries: [toEntry(0, 14, '你好世界')],
+        }),
+      });
+      const line = view.dom.querySelector('.cm-comment-translation__line');
+      expect(line).not.toBeNull();
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      line!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it('should let inline translation text mousedown fall through to the browser', () => {
+    const view = makeView('// hello world\nconst a = 1;\n');
+    try {
+      view.dispatch({
+        effects: setCommentTranslations.of({
+          mode: 'inline',
+          entries: [toEntry(0, 14, '你好世界')],
+        }),
+      });
+      const inline = view.dom.querySelector('.cm-comment-translation--inline');
+      expect(inline).not.toBeNull();
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+      inline!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
       view.destroy();
     }
   });
