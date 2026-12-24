@@ -8,11 +8,11 @@ import { planTranslationBatches } from '../translation/batches';
 import type { SourceBlock } from '../translation/blocks';
 import { parseTranslationResponse } from '../translation/prompt';
 
-import type { FailureKind } from './commentTypes';
+import { truncateDiagnosticText, type FailureDetail, type FailureKind } from './failureDetails';
 import { cacheKey, COMMENT_TRANSLATION_PROFILE, type TranslationCache } from './translationCache';
 import { verifyComment, type VerifyRule } from './verifyComment';
 
-export type { FailureKind } from './commentTypes';
+export type { FailureKind } from './failureDetails';
 
 export interface AbortSignalLike {
   aborted: boolean;
@@ -40,6 +40,8 @@ export type SegmentOutcome =
       reason?: string;
       failureKind?: FailureKind;
       attempts: number;
+      rawResponse?: string;
+      errorStack?: string;
     };
 
 export interface Progress {
@@ -54,6 +56,7 @@ export interface TranslateSegmentsResult {
   failedAddresses: string[];
   failureReasons: Record<string, string>;
   failureKinds: Record<string, FailureKind>;
+  failures: FailureDetail[];
   cacheHits: number;
   aborted: boolean;
 }
@@ -179,9 +182,14 @@ export async function translateSegments(
     scope === null ? segments : segments.filter((segment) => scope.has(segment.address));
 
   const translations: Record<string, string> = {};
-  const failureReasons: Record<string, string> = {};
-  const failureKinds: Record<string, FailureKind> = {};
-  const failedSet = new Set<string>();
+  /**
+   * 失败登记表 —— **唯一**的失败事实源。
+   *
+   * `failedAddresses` / `failureReasons` / `failureKinds` 都在返回前由它派生。
+   * 曾经它们是各自独立的可变 Map，strict 重试成功时必须「四处同删」，
+   * 漏一处就残留旧分类。
+   */
+  const failuresByAddress = new Map<string, FailureDetail>();
 
   const uniqueByText = new Map<string, EngineSegment>();
   for (const segment of scopedSegments) {
@@ -234,6 +242,7 @@ export async function translateSegments(
       failedAddresses: [],
       failureReasons: {},
       failureKinds: {},
+      failures: [],
       cacheHits,
       aborted: signal.aborted,
     };
@@ -245,22 +254,35 @@ export async function translateSegments(
   const activeTurn = turn;
 
   const emitProgress = () => {
-    onProgress?.({ total, done, failed: failedSet.size, cached: cacheHits });
+    onProgress?.({ total, done, failed: failuresByAddress.size, cached: cacheHits });
   };
 
   const acceptBatch = async (
     batch: readonly EngineSegment[],
-    parsed: ReadonlyArray<string | null>,
+    raw: string,
+    attempt: number,
   ): Promise<EngineSegment[]> => {
+    const parsed = parseTranslationArray(raw, batch.length);
+    const truncatedRaw = truncateDiagnosticText(raw);
     const accepted: Array<readonly [string, { source: string; text: string; at: number }]> = [];
     const rejected: EngineSegment[] = [];
+
+    const recordFailure = (segment: EngineSegment, reason: string): void => {
+      rejected.push(segment);
+      failuresByAddress.set(segment.address, {
+        address: segment.address,
+        source: segment.text,
+        kind: 'validation',
+        reason,
+        rawResponse: truncatedRaw,
+        attempts: attempt,
+      });
+    };
 
     batch.forEach((segment, index) => {
       const candidate = parsed[index];
       if (candidate === null || candidate === undefined) {
-        rejected.push(segment);
-        failureReasons[segment.address] = 'missing segment in response';
-        failureKinds[segment.address] = 'validation';
+        recordFailure(segment, 'missing segment in response');
         return;
       }
       const verdict = verifyComment({
@@ -270,9 +292,7 @@ export async function translateSegments(
         rules,
       });
       if (!verdict.ok) {
-        rejected.push(segment);
-        failureReasons[segment.address] = verdict.reason ?? 'validation failed';
-        failureKinds[segment.address] = 'validation';
+        recordFailure(segment, verdict.reason ?? 'validation failed');
         return;
       }
       const canonical = normalizeForDedup(segment.text);
@@ -281,23 +301,21 @@ export async function translateSegments(
       }
       const key = keys.get(segment.address);
       if (key) accepted.push([key, { source: segment.text, text: candidate, at: Date.now() }]);
-      delete failureReasons[segment.address];
-      delete failureKinds[segment.address];
-      failedSet.delete(segment.address);
+      failuresByAddress.delete(segment.address);
       done++;
     });
 
     if (accepted.length > 0) await cache.setMany(accepted);
-    for (const segment of rejected) failedSet.add(segment.address);
     return rejected;
   };
 
   const runBatch = async (
     batch: readonly EngineSegment[],
     strict: boolean,
+    attempt: number,
   ): Promise<EngineSegment[]> => {
     const raw = await activeTurn.run(buildPrompt(batch, targetLanguage, strict), signal);
-    return acceptBatch(batch, parseTranslationArray(raw, batch.length));
+    return acceptBatch(batch, raw, attempt);
   };
 
   const emitOutcomes = (batch: readonly EngineSegment[], attempts: number): void => {
@@ -305,14 +323,14 @@ export async function translateSegments(
     const outcomes: SegmentOutcome[] = batch.map((segment) => {
       const text = translations[segment.address];
       if (text !== undefined) return { address: segment.address, status: 'translated', text };
-      const reason = failureReasons[segment.address];
-      const failureKind = failureKinds[segment.address];
+      const detail = failuresByAddress.get(segment.address);
       return {
         address: segment.address,
         status: 'failed',
-        attempts,
-        ...(reason === undefined ? {} : { reason }),
-        ...(failureKind === undefined ? {} : { failureKind }),
+        attempts: detail?.attempts ?? attempts,
+        ...(detail === undefined ? {} : { reason: detail.reason, failureKind: detail.kind }),
+        ...(detail?.rawResponse === undefined ? {} : { rawResponse: detail.rawResponse }),
+        ...(detail?.errorStack === undefined ? {} : { errorStack: detail.errorStack }),
       };
     });
     onOutcomes(outcomes);
@@ -325,13 +343,19 @@ export async function translateSegments(
 
     let rejected: EngineSegment[];
     try {
-      rejected = await runBatch(engineBatch, false);
+      rejected = await runBatch(engineBatch, false, 1);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
+      const errorStack = error instanceof Error ? error.stack : undefined;
       for (const segment of engineBatch) {
-        failureReasons[segment.address] = reason;
-        failureKinds[segment.address] = 'transport';
-        failedSet.add(segment.address);
+        failuresByAddress.set(segment.address, {
+          address: segment.address,
+          source: segment.text,
+          kind: 'transport',
+          reason,
+          attempts: 1,
+          ...(errorStack === undefined ? {} : { errorStack }),
+        });
       }
       emitProgress();
       emitOutcomes(engineBatch, 1);
@@ -342,20 +366,39 @@ export async function translateSegments(
     const retried = retryFailed && rejected.length > 0 && !signal.aborted;
     if (retried) {
       try {
-        await runBatch(rejected, true);
-      } catch {
-        // 重试仍失败：保留首轮失败信息交由 UI 单组重试。
+        await runBatch(rejected, true, 2);
+      } catch (error) {
+        // 重试抛错：保留首轮校验失败原因与 raw（可单组重试），只记 attempts 与错误栈。
+        const errorStack = error instanceof Error ? error.stack : undefined;
+        for (const segment of rejected) {
+          const detail = failuresByAddress.get(segment.address);
+          if (!detail) continue;
+          failuresByAddress.set(segment.address, {
+            ...detail,
+            attempts: 2,
+            ...(errorStack === undefined ? {} : { errorStack }),
+          });
+        }
       }
       emitProgress();
     }
     emitOutcomes(engineBatch, retried ? 2 : 1);
   });
 
+  const failures = [...failuresByAddress.values()];
+  const failureReasons = Object.fromEntries(
+    failures.map((failure): [string, string] => [failure.address, failure.reason]),
+  );
+  const failureKinds = Object.fromEntries(
+    failures.map((failure): [string, FailureKind] => [failure.address, failure.kind]),
+  );
+
   return {
     translations,
-    failedAddresses: [...failedSet],
+    failedAddresses: failures.map((failure) => failure.address),
     failureReasons,
     failureKinds,
+    failures,
     cacheHits,
     aborted: signal.aborted,
   };

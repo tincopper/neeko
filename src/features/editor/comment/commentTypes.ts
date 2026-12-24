@@ -5,8 +5,7 @@
  */
 import type { CommentDisplayMode } from '@/shared/types/settings';
 
-/** 失败类型：决定 UI 的措辞与是否可单组重试。 */
-export type FailureKind = 'validation' | 'transport';
+export type { FailureKind } from './failureDetails';
 
 /** 1-based 行范围（含端点）。 */
 export interface LineRange {

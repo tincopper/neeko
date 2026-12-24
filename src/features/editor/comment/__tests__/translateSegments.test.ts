@@ -976,3 +976,169 @@ describe('translateSegments / cacheOnly（R1.5 契约）', () => {
     ).rejects.toThrow(/turn/);
   });
 });
+
+describe('translateSegments / 失败诊断详情（R3.1）', () => {
+  it('records source / kind / reason / truncated rawResponse / attempts for validation failures', async () => {
+    const raw = JSON.stringify(['格式化（丢了占位符）']);
+    const outcomes: SegmentOutcome[] = [];
+    const result = await translateSegments({
+      segments: [seg('a1', 'format {0}')],
+      targetLanguage: 'zh-CN',
+      turn: scriptedTurn({ 'format {0}': '格式化（丢了占位符）' }),
+      cache: new MemoryCache(),
+      retryFailed: false,
+      onOutcomes: (batch) => outcomes.push(...batch),
+    });
+
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toMatchObject({
+      address: 'a1',
+      source: 'format {0}',
+      kind: 'validation',
+      rawResponse: raw,
+      attempts: 1,
+    });
+    expect(result.failures[0]?.reason).toContain('placeholder');
+    expect(outcomes[0]).toMatchObject({
+      status: 'failed',
+      rawResponse: raw,
+      attempts: 1,
+    });
+  });
+
+  it('truncates long raw responses on failure details', async () => {
+    const longTranslation = `前缀丢了占位符 ${'x'.repeat(2500)}`;
+    const result = await translateSegments({
+      segments: [seg('a1', 'format {0}')],
+      targetLanguage: 'zh-CN',
+      turn: scriptedTurn({ 'format {0}': longTranslation }),
+      cache: new MemoryCache(),
+      retryFailed: false,
+    });
+
+    const rawResponse = result.failures[0]?.rawResponse ?? '';
+    expect(rawResponse.length).toBeLessThan(2100);
+    expect(rawResponse).toContain('…[truncated');
+  });
+
+  it('clears failure records when the strict retry succeeds', async () => {
+    let calls = 0;
+    const turn: TranslateTurn = {
+      async run() {
+        calls++;
+        return calls === 1 ? JSON.stringify(['丢了占位符']) : JSON.stringify(['正确 {0}']);
+      },
+    };
+    const result = await translateSegments({
+      segments: [seg('a1', 'format {0}')],
+      targetLanguage: 'zh-CN',
+      turn,
+      cache: new MemoryCache(),
+      retryFailed: true,
+    });
+
+    expect(calls).toBe(2);
+    expect(result.translations['a1']).toBe('正确 {0}');
+    expect(result.failures).toEqual([]);
+    expect(result.failedAddresses).toEqual([]);
+    expect(result.failureReasons['a1']).toBeUndefined();
+  });
+
+  it('uses the retry response and attempts=2 when the strict retry still fails', async () => {
+    let calls = 0;
+    const turn: TranslateTurn = {
+      async run() {
+        calls++;
+        return JSON.stringify([calls === 1 ? '第一次丢了占位符' : '第二次仍丢了占位符']);
+      },
+    };
+    const result = await translateSegments({
+      segments: [seg('a1', 'format {0}')],
+      targetLanguage: 'zh-CN',
+      turn,
+      cache: new MemoryCache(),
+      retryFailed: true,
+    });
+
+    expect(calls).toBe(2);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toMatchObject({
+      address: 'a1',
+      kind: 'validation',
+      attempts: 2,
+    });
+    expect(result.failures[0]?.rawResponse).toContain('第二次仍丢了占位符');
+    expect(result.failures[0]?.reason).toBe(result.failureReasons['a1']);
+  });
+
+  it('keeps the first validation failure reason when the strict retry throws', async () => {
+    let calls = 0;
+    const turn: TranslateTurn = {
+      async run() {
+        calls++;
+        if (calls === 1) return JSON.stringify(['丢了占位符']);
+        throw new Error('retry boom');
+      },
+    };
+    const result = await translateSegments({
+      segments: [seg('a1', 'format {0}')],
+      targetLanguage: 'zh-CN',
+      turn,
+      cache: new MemoryCache(),
+      retryFailed: true,
+    });
+
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toMatchObject({
+      kind: 'validation',
+      attempts: 2,
+    });
+    expect(result.failures[0]?.rawResponse).toContain('丢了占位符');
+    expect(result.failures[0]?.errorStack).toContain('retry boom');
+    expect(result.failureKinds['a1']).toBe('validation');
+  });
+
+  it('records transport failure details with message and error stack', async () => {
+    const turn: TranslateTurn = {
+      async run() {
+        throw new Error('agent crashed');
+      },
+    };
+    const outcomes: SegmentOutcome[] = [];
+    const result = await translateSegments({
+      segments: [seg('a1', 'some prose')],
+      targetLanguage: 'zh-CN',
+      turn,
+      cache: new MemoryCache(),
+      retryFailed: false,
+      onOutcomes: (batch) => outcomes.push(...batch),
+    });
+
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toMatchObject({
+      address: 'a1',
+      source: 'some prose',
+      kind: 'transport',
+      reason: 'agent crashed',
+      attempts: 1,
+    });
+    expect(result.failures[0]?.errorStack).toContain('agent crashed');
+    expect(result.failures[0]?.rawResponse).toBeUndefined();
+    expect(outcomes[0]).toMatchObject({
+      status: 'failed',
+      failureKind: 'transport',
+      attempts: 1,
+    });
+  });
+
+  it('returns no failures in cacheOnly mode', async () => {
+    const result = await translateSegments({
+      segments: [seg('a1', 'cached prose')],
+      targetLanguage: 'zh-CN',
+      cache: new MemoryCache(),
+      cacheOnly: true,
+    });
+
+    expect(result.failures).toEqual([]);
+  });
+});

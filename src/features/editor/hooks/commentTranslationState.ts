@@ -7,6 +7,8 @@ import type { CommentDisplayMode, CommentTranslationEntry } from '../comment/com
 import type { Progress } from '../comment/translateSegments';
 import type { CommentTranslationResult } from '../comment/useCommentTranslation';
 
+import type { CommentTranslationDiagnosticReport } from './commentTranslationDiagnostics';
+
 export interface CommentTranslateState {
   running: boolean;
   mode: CommentDisplayMode;
@@ -16,6 +18,13 @@ export interface CommentTranslateState {
   skippedGroups: number;
   failed: number;
   cacheHits: number;
+  /**
+   * 最近一次**非 cacheOnly** 运行的诊断报告（含逐条失败定位）。
+   *
+   * 失败列表只在 `failureReport.failures` 里存一份 —— 曾经另有 `state.failures`
+   * 与它同值，属于同一事实的第二份副本，已在整理中删除。
+   */
+  failureReport: CommentTranslationDiagnosticReport | null;
 }
 
 const EMPTY_COUNTS = {
@@ -28,11 +37,11 @@ const EMPTY_COUNTS = {
 } as const;
 
 export function createInitialTranslateState(mode: CommentDisplayMode): CommentTranslateState {
-  return { running: false, mode, ...EMPTY_COUNTS };
+  return { running: false, mode, ...EMPTY_COUNTS, failureReport: null };
 }
 
 export function resetTranslateCounts(state: CommentTranslateState): CommentTranslateState {
-  return { ...state, ...EMPTY_COUNTS };
+  return { ...state, ...EMPTY_COUNTS, failureReport: null };
 }
 
 export function applyTranslateProgress(
@@ -48,16 +57,26 @@ export function applyTranslateProgress(
   };
 }
 
+export interface ApplyTranslateResultOptions {
+  /** 作用域运行（单组重试 / 选区）：只更新 failed，概览统计保持整文件口径。 */
+  scoped: boolean;
+  /** 缓存恢复：不触碰既有失败诊断。 */
+  cacheOnly: boolean;
+  /** `cacheOnly=false` 时由调用方构造的本次诊断报告；缺省视为「无诊断」。 */
+  failureReport?: CommentTranslationDiagnosticReport | null;
+}
+
 export function applyTranslateResult(
   state: CommentTranslateState,
   result: CommentTranslationResult,
-  options: { scoped: boolean; cacheOnly: boolean },
+  options: ApplyTranslateResultOptions,
 ): CommentTranslateState {
   const overview = !options.scoped || options.cacheOnly;
   return {
     ...state,
     running: false,
     failed: result.entries.filter((entry) => entry.reason !== undefined).length,
+    ...(options.cacheOnly ? {} : { failureReport: options.failureReport ?? null }),
     ...(overview
       ? {
           total: result.requestedSegments,

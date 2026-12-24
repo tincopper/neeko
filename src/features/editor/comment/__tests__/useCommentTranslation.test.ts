@@ -1010,3 +1010,89 @@ describe('useCommentTranslation / cacheOnly（R1.5）', () => {
     expect(result.translatedSegments).toBe(0);
   });
 });
+
+describe('useCommentTranslation / 失败诊断映射（R3.2）', () => {
+  it('maps engine failure details to comment groups with line range and source', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const source = '// first prose\nconst a = 1;\n// format {0} value\nconst b = 2;\n';
+    const turn: TranslateTurn = {
+      async run(prompt) {
+        const texts = prompt
+          .split('\n')
+          .filter((line) => /^\[\d+\] /.test(line))
+          .map((line) => line.replace(/^\[\d+\] /, ''));
+        return JSON.stringify(
+          texts.map((text) => (text.includes('{0}') ? '丢了占位符' : `译:${text}`)),
+        );
+      },
+    };
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source,
+      tree: javascriptLanguage.parser.parse(source) as never,
+      turn,
+      cache: new MemoryCache(),
+      retryFailed: false,
+    });
+
+    expect(result.failures).toHaveLength(1);
+    const failure = result.failures[0];
+    expect(failure).toMatchObject({
+      source: 'format {0} value',
+      kind: 'validation',
+      attempts: 1,
+      groupKey: 3,
+      fromLine: 3,
+      toLine: 3,
+    });
+    expect(failure?.rawResponse).toContain('丢了占位符');
+    expect(failure?.reason).toContain('placeholder');
+    // 既有兼容字段保持正确
+    expect(result.failureReasons[failure?.address ?? '']).toBe(failure?.reason);
+    expect(result.failureKinds[failure?.address ?? '']).toBe('validation');
+    expect(result.failedAddresses).toContain(failure?.address);
+  });
+
+  it('emits one detail per group when the same address appears in multiple groups', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const source =
+      '// the {0} placeholder must survive\nconst a = 1;\n// the {0} placeholder must survive\nconst b = 2;\n';
+    const turn: TranslateTurn = {
+      async run() {
+        return JSON.stringify(['丢了占位符']);
+      },
+    };
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source,
+      tree: javascriptLanguage.parser.parse(source) as never,
+      turn,
+      cache: new MemoryCache(),
+      retryFailed: false,
+    });
+
+    expect(result.failures).toHaveLength(2);
+    expect(result.failures.map((failure) => failure.groupKey)).toEqual([1, 3]);
+    expect(result.failures[0]?.address).toBe(result.failures[1]?.address);
+    expect(
+      result.failures.every((failure) => failure.source === 'the {0} placeholder must survive'),
+    ).toBe(true);
+  });
+
+  it('returns no failure details in cacheOnly mode', async () => {
+    const { javascriptLanguage } = await ensureParsers();
+    const source = '// cached prose\nconst a = 1;\n';
+    const result = await runCommentTranslation({
+      ...base,
+      filePath: 'a.ts',
+      source,
+      tree: javascriptLanguage.parser.parse(source) as never,
+      cache: new MemoryCache(),
+      cacheOnly: true,
+    });
+
+    expect(result.failures).toEqual([]);
+  });
+});

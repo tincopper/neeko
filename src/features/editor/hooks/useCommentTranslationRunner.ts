@@ -16,6 +16,7 @@ import type { TranslationScopeOptions } from '../comment/commentTypes';
 import type { CommentTranslationResult } from '../comment/useCommentTranslation';
 
 import { getSharedCommentCache } from './commentTranslationCacheSingleton';
+import { buildDiagnosticReport, logDiagnosticReport } from './commentTranslationDiagnostics';
 import { executeCommentTranslation } from './commentTranslationExecute';
 import { notifyTransportFailures, summarizeTransportFailures } from './commentTranslationFailures';
 import {
@@ -108,7 +109,7 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
       if (!cacheOnly) {
         runningRef.current = true;
         abortRef.current = abort;
-        setState((prev) => ({ ...prev, running: true, failed: 0 }));
+        setState((prev) => ({ ...prev, running: true, failed: 0, failureReport: null }));
       }
       lastSourceRef.current = source;
 
@@ -155,7 +156,21 @@ export function useCommentTranslationRunner(params: UseCommentTranslationRunnerP
         const transport = summarizeTransportFailures(result);
         if (transport) notifyTransportFailures(transport);
 
-        setState((prev) => applyTranslateResult(prev, result, { scoped, cacheOnly }));
+        // 诊断报告只在这里构造一次：cacheOnly 恢复不产生报告（不触碰既有诊断）。
+        const failureReport = cacheOnly
+          ? null
+          : buildDiagnosticReport({
+              filePath,
+              targetLanguage,
+              agentId,
+              modelId,
+              failures: result.failures,
+            });
+        if (failureReport !== null) logDiagnosticReport(failureReport);
+
+        setState((prev) =>
+          applyTranslateResult(prev, result, { scoped, cacheOnly, failureReport }),
+        );
         return result;
       } catch (error) {
         console.error('[CommentTranslation] failed:', error);

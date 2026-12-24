@@ -10,17 +10,54 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { CommentFailureDetail } from '../../comment/failureDetails';
+import type { CommentTranslationDiagnosticReport } from '../../hooks/commentTranslationDiagnostics';
+
 const start = vi.fn();
 const stop = vi.fn();
-let mockState = {
+
+const FAILURE: CommentFailureDetail = {
+  address: 'a1',
+  source: '// use {0}',
+  kind: 'validation',
+  reason: 'placeholder mismatch (lost {0})',
+  rawResponse: '["用 {}"]',
+  attempts: 2,
+  groupKey: 1,
+  fromLine: 1,
+  toLine: 1,
+};
+
+const FAILURE_REPORT: CommentTranslationDiagnosticReport = {
+  timestamp: '2026-12-23T10:00:00.000Z',
+  filePath: 'a.ts',
+  targetLanguage: 'zh-CN',
+  agentId: 'opencode',
+  modelId: null,
+  profile: 'comment-p1',
+  failures: [FAILURE],
+};
+
+let mockState: {
+  running: boolean;
+  mode: 'below';
+  total: number;
+  done: number;
+  codeSegments: number;
+  skippedGroups: number;
+  failed: number;
+  cacheHits: number;
+  failureReport: CommentTranslationDiagnosticReport | null;
+} = {
   running: false,
-  mode: 'below' as const,
+  mode: 'below',
   total: 0,
   done: 0,
   codeSegments: 0,
   skippedGroups: 0,
   failed: 0,
   cacheHits: 0,
+  failureReport: null,
 };
 let mockSupported = true;
 let mockConfig: { translation?: Record<string, unknown> } = {};
@@ -30,6 +67,7 @@ vi.mock('@/shared/contexts/AppContext', () => ({
   useAppContext: () => ({
     config: mockConfig,
     agents: [{ id: 'opencode', name: 'OpenCode', command: 'opencode', chat: { transport: 'sdk' } }],
+    showToast: vi.fn(),
   }),
 }));
 
@@ -59,7 +97,11 @@ const baseProps = {
 };
 
 function setState(patch: Partial<typeof mockState>) {
-  mockState = { ...mockState, ...patch };
+  mockState = {
+    ...mockState,
+    failureReport: null,
+    ...patch,
+  };
 }
 
 describe('CommentTranslationButton', () => {
@@ -95,10 +137,43 @@ describe('CommentTranslationButton', () => {
   it('should surface the failure count in the tooltip', () => {
     setState({ running: false, total: 3, done: 0, failed: 274 });
     render(<CommentTranslationButton {...baseProps} />);
-    expect(screen.getByRole('button')).toHaveAttribute(
+    expect(screen.getByRole('button', { name: '翻译注释' })).toHaveAttribute(
       'title',
       expect.stringContaining('274 组失败'),
     );
+  });
+
+  it('should show the failure details entry only when failed > 0 and idle', () => {
+    setState({
+      running: false,
+      total: 3,
+      done: 0,
+      failed: 2,
+      failureReport: FAILURE_REPORT,
+    });
+    render(<CommentTranslationButton {...baseProps} />);
+
+    const entry = screen.getByRole('button', { name: '查看翻译失败详情' });
+    fireEvent.click(entry);
+    expect(screen.getByText('注释翻译失败详情')).toBeInTheDocument();
+    expect(screen.getByText(/placeholder mismatch/)).toBeInTheDocument();
+  });
+
+  it('should hide the failure details entry while running or with no failures', () => {
+    setState({
+      running: true,
+      total: 3,
+      done: 1,
+      failed: 2,
+      failureReport: FAILURE_REPORT,
+    });
+    const { unmount } = render(<CommentTranslationButton {...baseProps} />);
+    expect(screen.queryByRole('button', { name: '查看翻译失败详情' })).not.toBeInTheDocument();
+    unmount();
+
+    setState({ running: false, total: 3, done: 3, failed: 0 });
+    render(<CommentTranslationButton {...baseProps} />);
+    expect(screen.queryByRole('button', { name: '查看翻译失败详情' })).not.toBeInTheDocument();
   });
 
   /**

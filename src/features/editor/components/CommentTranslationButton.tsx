@@ -10,6 +10,9 @@ import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 import { useCommentTranslateActions } from '../hooks/useCommentTranslateActions';
 
+import CommentTranslationFailureEntry from './CommentTranslationFailureEntry';
+import { COMMENT_TRANSLATION_ICON_BTN } from './commentTranslationIconButton';
+
 /**
  * 注释翻译的**编辑器头部入口**（搜索按钮旁的一个图标按钮）。
  *
@@ -43,9 +46,6 @@ export interface CommentTranslationButtonProps {
   /** 当前文档内容（用于判断已有译文是否过期）。 */
   content: string;
 }
-
-const ICON_BTN =
-  'tb-icon-btn w-6 h-6 rounded-md flex items-center justify-center transition-colors';
 
 const CommentTranslationButton: React.FC<CommentTranslationButtonProps> = ({
   filePath,
@@ -102,7 +102,7 @@ const CommentTranslationButton: React.FC<CommentTranslationButtonProps> = ({
     void start();
   }, [autoWarm, supported, start, filePath]);
 
-  const { running, total, done, failed } = actions.state;
+  const { running, total, done, failed, failureReport } = actions.state;
   const hasResult = total > 0 && done > 0;
 
   // 入口显示判据分两处，各有明确归属：
@@ -119,28 +119,31 @@ const CommentTranslationButton: React.FC<CommentTranslationButtonProps> = ({
       : '翻译注释';
 
   return (
-    <button
-      type="button"
-      className={
-        running
-          ? `${ICON_BTN} text-accent-blue`
-          : hasResult
-            ? `${ICON_BTN} bg-bg-selected text-text-primary`
-            : `${ICON_BTN} text-text-secondary hover:bg-bg-hover hover:text-text-primary`
-      }
-      onClick={() => {
-        if (running) {
-          actions.stop();
-        } else {
-          void actions.start();
+    <>
+      <button
+        type="button"
+        className={
+          running
+            ? `${COMMENT_TRANSLATION_ICON_BTN} text-accent-blue`
+            : hasResult
+              ? `${COMMENT_TRANSLATION_ICON_BTN} bg-bg-selected text-text-primary`
+              : `${COMMENT_TRANSLATION_ICON_BTN} text-text-secondary hover:bg-bg-hover hover:text-text-primary`
         }
-      }}
-      title={failed > 0 && !running ? `${label}（上次有 ${failed} 组失败）` : label}
-      aria-label={label}
-      aria-pressed={running || hasResult}
-    >
-      {running ? <Loader2 size={14} className="animate-spin" /> : <Languages size={14} />}
-    </button>
+        onClick={() => {
+          if (running) {
+            actions.stop();
+          } else {
+            void actions.start();
+          }
+        }}
+        title={failed > 0 && !running ? `${label}（上次有 ${failed} 组失败）` : label}
+        aria-label={label}
+        aria-pressed={running || hasResult}
+      >
+        {running ? <Loader2 size={14} className="animate-spin" /> : <Languages size={14} />}
+      </button>
+      <CommentTranslationFailureEntry failed={failed} report={failureReport} running={running} />
+    </>
   );
 };
 

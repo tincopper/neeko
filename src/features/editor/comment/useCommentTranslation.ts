@@ -13,8 +13,9 @@ import { detectFamily, type LanguageFamily } from '../language/commentSyntax';
 import { classifyBlock, createDeclIndex, type DeclIndex } from './classifyBlock';
 import { commentAddress } from './commentAddress';
 import type { CommentTranslationEntry } from './commentTranslations';
-import type { FailureKind, LineRange, TranslationScopeOptions } from './commentTypes';
+import type { LineRange, TranslationScopeOptions } from './commentTypes';
 import { extractComments, type TreeLike } from './extractComments';
+import type { CommentFailureDetail, FailureDetail, FailureKind } from './failureDetails';
 import { groupComments, type CommentGroup } from './groupComments';
 import { rebuildBlock, type RebuildInput } from './rebuildBlock';
 import { segmentBlock, type Segment, type SegmentBlock } from './segmentBlock';
@@ -43,6 +44,7 @@ export interface CommentTranslationResult {
   failedAddresses: string[];
   failureReasons: Record<string, string>;
   failureKinds: Record<string, FailureKind>;
+  failures: CommentFailureDetail[];
   aborted: boolean;
 }
 
@@ -81,6 +83,41 @@ interface GroupState {
   addresses: Set<string>;
   settled: Set<string>;
   outcomes: Map<string, SegmentOutcome>;
+}
+
+/**
+ * 把引擎的段级失败详情映射到注释组（带 groupKey / 行范围）。
+ * 同一 address 被多个组共享时每个组各产一条；未命中任何组的 address 丢弃。
+ */
+function mapFailureDetails(
+  failures: readonly FailureDetail[],
+  plans: readonly GroupPlan[],
+): CommentFailureDetail[] {
+  if (failures.length === 0) return [];
+  const locations = new Map<
+    string,
+    Array<{ groupKey: number; fromLine: number; toLine: number }>
+  >();
+  for (const plan of plans) {
+    const location = {
+      groupKey: plan.group.startLine,
+      fromLine: plan.group.startLine,
+      toLine: plan.group.endLine,
+    };
+    for (const address of new Set(plan.addresses.values())) {
+      const list = locations.get(address);
+      if (list) list.push(location);
+      else locations.set(address, [location]);
+    }
+  }
+
+  const mapped: CommentFailureDetail[] = [];
+  for (const failure of failures) {
+    for (const location of locations.get(failure.address) ?? []) {
+      mapped.push({ ...failure, ...location });
+    }
+  }
+  return mapped;
 }
 
 function positionOfLines(
@@ -197,6 +234,7 @@ export async function runCommentTranslation(
     failedAddresses: [],
     failureReasons: {},
     failureKinds: {},
+    failures: [],
     aborted: false,
   });
 
@@ -380,6 +418,7 @@ export async function runCommentTranslation(
     failedAddresses: engine.failedAddresses,
     failureReasons: engine.failureReasons,
     failureKinds: engine.failureKinds,
+    failures: mapFailureDetails(engine.failures, plans),
     aborted: engine.aborted,
   };
 }
