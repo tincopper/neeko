@@ -11,11 +11,11 @@
 语法树节点  →  逻辑块（行邻接分组）  →  段（prose/code/fence/blank/tag）
 ```
 
-| 层 | 为什么必须有 |
-| --- | --- |
-| **节点**（AST） | 唯一能区分「真注释」与「字符串里的 `//`」；也提供 docstring / license 需要的位置语义 |
-| **逻辑块** | 连续 `//` 在语法树里是**每行一个独立节点**（实测 Rust `/// A\n///\n/// # Example` = 7 个 `LineComment`）。逐节点翻译会打散段落、请求数 ×N |
-| **段** | 一条注释块内可能混排散文与代码。代码段必须原样保留、不进请求 |
+| 层              | 为什么必须有                                                                                                                              |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **节点**（AST） | 唯一能区分「真注释」与「字符串里的 `//`」；也提供 docstring / license 需要的位置语义                                                      |
+| **逻辑块**      | 连续 `//` 在语法树里是**每行一个独立节点**（实测 Rust `/// A\n///\n/// # Example` = 7 个 `LineComment`）。逐节点翻译会打散段落、请求数 ×N |
+| **段**          | 一条注释块内可能混排散文与代码。代码段必须原样保留、不进请求                                                                              |
 
 **禁止**退回正则方案：`const url = "http://x"` 里的 `//` 不是注释，且正则给不出「是否 body 首语句」这类位置语义。
 
@@ -23,11 +23,11 @@
 
 ## 2. 注释节点名方言表（实测，不得凭猜）
 
-| 语言 | 注释节点名 | 备注 |
-| --- | --- | --- |
-| TS/JS / Rust / Go / Java（Lezer） | `LineComment` / `BlockComment` | `/** */` 是 `BlockComment` |
-| Python / CSS（Lezer） | `Comment` | **不是** `LineComment` |
-| YAML / Shell（`legacy-modes` → `StreamLanguage`） | `comment`（**小写**） | 树结构不同 |
+| 语言                                              | 注释节点名                     | 备注                       |
+| ------------------------------------------------- | ------------------------------ | -------------------------- |
+| TS/JS / Rust / Go / Java（Lezer）                 | `LineComment` / `BlockComment` | `/** */` 是 `BlockComment` |
+| Python / CSS（Lezer）                             | `Comment`                      | **不是** `LineComment`     |
+| YAML / Shell（`legacy-modes` → `StreamLanguage`） | `comment`（**小写**）          | 树结构不同                 |
 
 数据表在 `commentSyntax.ts`（唯一事实源）。新增语言 = 加一行，**不要**在提取逻辑里写 `if (lang === ...)`。
 
@@ -47,10 +47,10 @@
 
 **误判方向不对称**（`design.md` D2）：
 
-| 类别 | 判定宽度 | 判错的后果 |
-| --- | --- | --- |
-| `directive` / `license` / `shebang` | **判宽**（宁可多跳） | 跳过多了用户能看到原文 ✅；漏过被翻 → 工具链静默失效 ❌ |
-| `code` | **判宽**（宁可多判 code） | 多判 → 用户看到原文 ✅；漏判 → 代码被翻坏、照抄即报错 ❌ |
+| 类别                                | 判定宽度                  | 判错的后果                                               |
+| ----------------------------------- | ------------------------- | -------------------------------------------------------- |
+| `directive` / `license` / `shebang` | **判宽**（宁可多跳）      | 跳过多了用户能看到原文 ✅；漏过被翻 → 工具链静默失效 ❌  |
+| `code`                              | **判宽**（宁可多判 code） | 多判 → 用户看到原文 ✅；漏判 → 代码被翻坏、照抄即报错 ❌ |
 
 判定「偏宽」不等于乱判：判 `code` 必须有明确信号（代码起始词 / 代码符号组合 / 示例引导行后的缩进块）。单靠「含某个符号」会误杀 `See \`cacheKey\` for details.`。
 
@@ -95,7 +95,7 @@
   `commentView.ts` 的 `PendingWidget`（below/inline 骨架条，类名
   `cm-comment-translation--pending` + `__skeleton-line`）与 `HoverAnchorWidget` pending 标题
   「翻译中…」。`off` 模式不渲染。CSS 动画只改 `background-position`（`@keyframes
-  cm-comment-translation-shimmer`），`prefers-reduced-motion` 关闭动画。
+cm-comment-translation-shimmer`），`prefers-reduced-motion` 关闭动画。
 - **hook 拆分（300 行 ratchet）**：`useCommentTranslateActions` 只做动作门面/重试桥接；
   状态机与执行编排在 `useCommentTranslationRunner`（≤300 行）与
   `commentTranslationExecute`。`execute` 是唯一入口（start / retryGroup / runRange /
@@ -109,7 +109,7 @@
   末尾发出；**不得**挂到 `registerEditorView`（Rename 重绑也会调用 → 误触发恢复）。
 - **每个视图只触发一次**：`useCommentCacheRestore` 持 `restoredViewRef`（同 view 跳过，重复通知 /
   StrictMode 重挂载幂等）；触发条件 `enabled && editorViewRef.current === view &&
-  !isViewDestroyed(view) && !isBusy()`。覆盖「挂载时视图已就绪」与「按钮先挂载、视图后创建」。
+!isViewDestroyed(view) && !isBusy()`。覆盖「挂载时视图已就绪」与「按钮先挂载、视图后创建」。
 - **恢复 = cache-only**：走 `execute({ cacheOnly: true })` 重新提取/分组/分段并查
   `getSharedCommentCache()`；**零模型调用**（不创建/调用 turn），不设置 `state.running`，
   不持久化 entries（段级 SQLite 缓存是唯一事实源）。恢复不经过 `onUpdate` 渐进推送，
@@ -123,6 +123,30 @@
   `failed`（entries 带 reason 数）、`cacheHits`、`codeSegments`、`skippedGroups` 与
   `applyTranslateResult` 同口径。内容变化清空译文的语义与 `autoWarm` 行为不变；
   部分命中时点击翻译仍只请求缺失段（缓存命中组立即显示）。
+
+### 选区注释翻译（2026-12-23 新增）
+
+- **单一状态机共享**：选区工具条与头部按钮必须共享同一个 `useCommentTranslateActions` 实例。
+  新文件 `hooks/commentTranslationControllerRegistry.ts`（与 `commentRetryBridge` 同模式）按
+  `EditorView` 匹配注册 `{supported, isRunning, translateRange}`；注册表存 `{current}` **引用**
+  （视图由子组件 ref 回调创建，挂载时可能为 `null`，晚绑定仍可命中）；分屏多编辑器按 view 隔离，
+  最后一次注册生效。`useCommentTranslateActions` 的注册 effect 不带依赖数组（每次提交重注册最新闭包，
+  cleanup 自动注销）。
+- **选区控制器**（`useSelectionAiController` + `FileEditorView`/`FileEditor` 接线）：
+  `SelectionAiPanelBinding.onTranslateSelection` 走注册表；同步错误依次判
+  无选区 / 无视图 / 未注册或不支持 / 正在运行（文案分别为「当前没有选中代码」「编辑器尚未就绪」
+  「当前文件不支持注释翻译」「翻译正在进行中」）。通过后立即 `translateRange(selectionLines)`、
+  `finishDispatch()`（清选区/关面板/关工具条）并归还编辑器焦点，返回 `{ok:true}`；延迟结果用
+  `notify` 反馈：`null` →「翻译正在进行中」，`requestedSegments === 0` →「选区没有可翻译的注释」，
+  reject →「注释翻译失败」。
+- **门控**：`canTranslateSelection = canEdit && !showPreview && isTranslatableCommentFile(tab.filePath)`
+  （`FileEditorView` 计算并下传）；`SelectionToolbar` 透传到胶囊与面板；`canTranslateSelection=false`
+  时两处都**不渲染**翻译按钮。胶囊失败经 `notify(error, 'error')`，面板失败复用内联错误条；
+  按钮共用 `SelectionTranslateButton`（`aria-label="翻译选区内注释"`），busy 时禁用防重复点击。
+  不改 `SelectionAiQuickAction` / `EditorAction` 联合（翻译不是 AI 派发）。
+- **范围与合并**：复用引擎 `rangeLines`（只有与 `selectionLines` 相交的注释组进入 prompt，
+  无相交组零模型请求）与 scoped `mergeCommentEntries`（选区外旧 entries 保留、选区内按组替换）；
+  段级缓存照常写入，pending 动画仅出现在选区内组。
 
 ### 失败诊断详情（2026-12-23 新增）
 
@@ -142,12 +166,12 @@
 - **控制器**：`CommentTranslationResult.failures: CommentFailureDetail[]` 由引擎 failures 按
   `GroupPlan.addresses` 映射到 `groupKey = group.startLine`、`fromLine/toLine`；同一 address
   被多组共享时每组各产一条，未命中组丢弃。旧字段 `failedAddresses / failureReasons /
-  failureKinds` 与 entry `reason/failureKind` 保持不变，类型永不由 reason 文本反推。
+failureKinds` 与 entry `reason/failureKind` 保持不变，类型永不由 reason 文本反推。
 - **诊断文本与日志**：`hooks/commentTranslationDiagnostics.ts` 负责 `buildDiagnosticReport`
   （filePath / targetLanguage / agentId / modelId(nullable) / profile / timestamp / failures）、
   `formatDiagnosticReport`（JSON pretty，可复制）与 `logDiagnosticReport`
   （`failures.length === 0` 时直接 return；有失败才 `console.error('[CommentTranslation]
-  翻译失败诊断', report)`）。上报分工不变：`commentTranslationFailures.ts` 只管 transport 通知。
+翻译失败诊断', report)`）。上报分工不变：`commentTranslationFailures.ts` 只管 transport 通知。
 - **hook 状态**：`CommentTranslateState` 只增 `failureReport: CommentTranslationDiagnosticReport | null`
   （失败列表只在 `failureReport.failures` 存一份，不再另有 `state.failures`）；`createInitial` /
   `resetTranslateCounts` 归零，新一次非 cacheOnly 翻译开始时清空旧诊断，结束后构建 report、
@@ -164,11 +188,11 @@
 
 ### 装饰来源按种类分开（硬约束）
 
-| 装饰种类 | 提供者 | 理由 |
-| --- | --- | --- |
-| `block-widget`（`below`） | **`StateField`** | CM 硬性禁止插件提供 block 装饰（见 §6 表最后一行） |
-| `inline-widget` / `hover-anchor`（含 pending 骨架） | `ViewPlugin` | 需要 `visibleRanges` 裁剪；`StateField` 拿不到 view |
-| `pending`（below 块级骨架） | `StateField`（与 below 同路径） | block 装饰禁止由插件提供 |
+| 装饰种类                                            | 提供者                          | 理由                                                |
+| --------------------------------------------------- | ------------------------------- | --------------------------------------------------- |
+| `block-widget`（`below`）                           | **`StateField`**                | CM 硬性禁止插件提供 block 装饰（见 §6 表最后一行）  |
+| `inline-widget` / `hover-anchor`（含 pending 骨架） | `ViewPlugin`                    | 需要 `visibleRanges` 裁剪；`StateField` 拿不到 view |
+| `pending`（below 块级骨架）                         | `StateField`（与 below 同路径） | block 装饰禁止由插件提供                            |
 
 ### 必须按 `visibleRanges` 裁剪
 
@@ -178,24 +202,24 @@
 
 ## 6. 踩过的坑（按发现顺序）
 
-| 现象 | 根因 | 判据 / 修法 |
-| --- | --- | --- |
-| 所有 docstring 提取不到 | Lezer 节点 `type.isNamed` **恒为 `undefined`** | 用「节点名是否标识符」判定具名节点 |
-| 所有 docstring 被误拒 | `firstNamed === wrapper` 恒 false —— Lezer 游标对象**每次访问都是新实例** | 用 `from`/`to` **位置**比较 |
-| docstring 缩进剥离静默失效 | 缩进基准取 `bodyLines[0]`，多行 docstring 该项恒为空串 → `startsWith('')` 恒真 | 基准取「首个**独立成行**的非空行」 |
-| `@returns the id` 报 `doc tag name lost: the` | 把 `@returns` 后面的说明文本当成参数名 | 只有 `@param` / `:param` 有参数名 |
-| `Replace:` / `Note: x` 被判 tag 且不翻译 | 字段行判据只认 `^\w+:\s`，散文也满足 | 字段行必须**有缩进**（结构块内才有） |
-| `Args:` 标题污染字段行 | 标题（不可翻）与字段（可翻）被合并成一个 tag 段 | 标题行先 flush 成独立段 |
-| 示例块只识别第一行 | `afterExampleLead` 在首条 code 行后就被重置 | 标志持续到缩进结束 |
-| `//go:build` 被送去翻译 | TS/Go/Java 的 `lineMarkers` 只有 `//`，`///` 剥出 `/ @ts-expect-error` | 标记表加 `///`（长度降序） |
-| `// doc\n\n\nfunc A()` 被判 doc | 空行计算差一：`to` 取了「下一行起始」，把换行算进组之后 | `to` = 下一行起始 − 1；空行数 = 换行数 − 1 |
-| 跨文件同文重复请求 | 去重按 address，而不同文件的 address 不同 | 按**归一化文本**去重，结果按 alias 展开回所有地址 |
-| below 模式 widget 完全不渲染 | `Decoration.widget({ block: true, side: 1 })` —— block widget **不能带 side** | 去掉 `side` |
-| **below 模式 dispatch 直接抛错** | `Decoration.widget({ block: true })` 由 `ViewPlugin.decorations` 提供 —— CM 6.43.11 硬性禁止（`RangeError: Block decorations may not be specified via plugins`） | block 装饰由 `StateField` + `EditorView.decorations.from(f)` 提供；`ViewPlugin` 只留 inline / hover（唯一理由是它需要 `visibleRanges` 裁剪，而 field 拿不到 view） |
-| **注释里的代码行凭空消失** | entry 是**段级**的（`entries.push({ text: translated })`），`code` 段没有 entry → 渲染时整行不见，还丢 `//` 前缀与原缩进（违反 U2 / R6.4） | entry 必须是**组级**：按组聚合，经 `rebuildBlock` 重建完整行（逐行带 `// ` / ` * ` / docstring 引号与缩进）；`requestedSegments` 是段级计数，`entries.length` 是组级计数，两者不可互换 |
-| **块注释重建出重复的 `/**` / `*/`** | 组把开闭标记行也当 `blank` 段收进来，而 `rebuildBlock` 对 `shape === 'block'` 自己补出标记 | 喂给 `rebuildBlock` 前去掉首/尾的标记段（判据：`blank` 段的所有行 `trim()` 后等于 `blockOpen` / `blockClose`） |
-| **译文块与原文视觉上无法区分** | `commentView.ts` 产出六个类名，但 `src/styles/` 里**一条规则都没有**；300+ 测试全绿 | `editor.css` 补 `cm-comment-translation*` 六条规则；`stylesWiring.test.ts` 静态断言「类名作为选择器 token 存在」（`includes` 会被 `__reason-xxx` 变体命中，必须用 `\.name(?![\w-])`） |
-| **`commentAutoWarm` 开关不生效** | 字段在 `settings.ts` 定义、`appConfigNormalize.ts` 归一化，但全仓**零读取方** | `CommentTranslationBar` 里唯一读取点 + `useRef` 防重入（记录**文件路径**，切文件自然重置）；`start` 身份随状态变化，无 ref guard 时每次重渲都重发请求 |
+| 现象                                          | 根因                                                                                                                                                             | 判据 / 修法                                                                                                                                                                           |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 所有 docstring 提取不到                       | Lezer 节点 `type.isNamed` **恒为 `undefined`**                                                                                                                   | 用「节点名是否标识符」判定具名节点                                                                                                                                                    |
+| 所有 docstring 被误拒                         | `firstNamed === wrapper` 恒 false —— Lezer 游标对象**每次访问都是新实例**                                                                                        | 用 `from`/`to` **位置**比较                                                                                                                                                           |
+| docstring 缩进剥离静默失效                    | 缩进基准取 `bodyLines[0]`，多行 docstring 该项恒为空串 → `startsWith('')` 恒真                                                                                   | 基准取「首个**独立成行**的非空行」                                                                                                                                                    |
+| `@returns the id` 报 `doc tag name lost: the` | 把 `@returns` 后面的说明文本当成参数名                                                                                                                           | 只有 `@param` / `:param` 有参数名                                                                                                                                                     |
+| `Replace:` / `Note: x` 被判 tag 且不翻译      | 字段行判据只认 `^\w+:\s`，散文也满足                                                                                                                             | 字段行必须**有缩进**（结构块内才有）                                                                                                                                                  |
+| `Args:` 标题污染字段行                        | 标题（不可翻）与字段（可翻）被合并成一个 tag 段                                                                                                                  | 标题行先 flush 成独立段                                                                                                                                                               |
+| 示例块只识别第一行                            | `afterExampleLead` 在首条 code 行后就被重置                                                                                                                      | 标志持续到缩进结束                                                                                                                                                                    |
+| `//go:build` 被送去翻译                       | TS/Go/Java 的 `lineMarkers` 只有 `//`，`///` 剥出 `/ @ts-expect-error`                                                                                           | 标记表加 `///`（长度降序）                                                                                                                                                            |
+| `// doc\n\n\nfunc A()` 被判 doc               | 空行计算差一：`to` 取了「下一行起始」，把换行算进组之后                                                                                                          | `to` = 下一行起始 − 1；空行数 = 换行数 − 1                                                                                                                                            |
+| 跨文件同文重复请求                            | 去重按 address，而不同文件的 address 不同                                                                                                                        | 按**归一化文本**去重，结果按 alias 展开回所有地址                                                                                                                                     |
+| below 模式 widget 完全不渲染                  | `Decoration.widget({ block: true, side: 1 })` —— block widget **不能带 side**                                                                                    | 去掉 `side`                                                                                                                                                                           |
+| **below 模式 dispatch 直接抛错**              | `Decoration.widget({ block: true })` 由 `ViewPlugin.decorations` 提供 —— CM 6.43.11 硬性禁止（`RangeError: Block decorations may not be specified via plugins`） | block 装饰由 `StateField` + `EditorView.decorations.from(f)` 提供；`ViewPlugin` 只留 inline / hover（唯一理由是它需要 `visibleRanges` 裁剪，而 field 拿不到 view）                    |
+| **注释里的代码行凭空消失**                    | entry 是**段级**的（`entries.push({ text: translated })`），`code` 段没有 entry → 渲染时整行不见，还丢 `//` 前缀与原缩进（违反 U2 / R6.4）                       | entry 必须是**组级**：按组聚合，经 `rebuildBlock` 重建完整行（逐行带 `// ` / `*` / docstring 引号与缩进）；`requestedSegments` 是段级计数，`entries.length` 是组级计数，两者不可互换  |
+| **块注释重建出重复的 `/**`/`\*/`\*\*          | 组把开闭标记行也当 `blank` 段收进来，而 `rebuildBlock` 对 `shape === 'block'` 自己补出标记                                                                       | 喂给 `rebuildBlock` 前去掉首/尾的标记段（判据：`blank` 段的所有行 `trim()` 后等于 `blockOpen` / `blockClose`）                                                                        |
+| **译文块与原文视觉上无法区分**                | `commentView.ts` 产出六个类名，但 `src/styles/` 里**一条规则都没有**；300+ 测试全绿                                                                              | `editor.css` 补 `cm-comment-translation*` 六条规则；`stylesWiring.test.ts` 静态断言「类名作为选择器 token 存在」（`includes` 会被 `__reason-xxx` 变体命中，必须用 `\.name(?![\w-])`） |
+| **`commentAutoWarm` 开关不生效**              | 字段在 `settings.ts` 定义、`appConfigNormalize.ts` 归一化，但全仓**零读取方**                                                                                    | `CommentTranslationBar` 里唯一读取点 + `useRef` 防重入（记录**文件路径**，切文件自然重置）；`start` 身份随状态变化，无 ref guard 时每次重渲都重发请求                                 |
 
 ---
 
@@ -265,10 +289,10 @@ chip DOM（data-comment-retry-group）
 
 ### chip 可达性有两道静默杀手
 
-| 杀手 | 后果 | 约束 |
-| --- | --- | --- |
-| `WidgetType.ignoreEvent()` 返回 `true` | CM 的 `eventBelongsToEditor` 直接丢弃事件，`eventHandlers` 收不到 | 行内 widget 必须返回 `false`；**行内模式的 chip 就是整个 widget**，用例要点它 |
-| 注册要求「已有 view 才注册」 | 视图由子组件 ref 回调创建，挂载时 `current` 还是 `null`；祖先被 `React.memo` 挡住时不会重渲 → 永不注册 | 注册表存**引用**（`{current}`），命中时才读 |
+| 杀手                                   | 后果                                                                                                   | 约束                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `WidgetType.ignoreEvent()` 返回 `true` | CM 的 `eventBelongsToEditor` 直接丢弃事件，`eventHandlers` 收不到                                      | 行内 widget 必须返回 `false`；**行内模式的 chip 就是整个 widget**，用例要点它 |
+| 注册要求「已有 view 才注册」           | 视图由子组件 ref 回调创建，挂载时 `current` 还是 `null`；祖先被 `React.memo` 挡住时不会重渲 → 永不注册 | 注册表存**引用**（`{current}`），命中时才读                                   |
 
 回调经模块级注册表而不是 `extensions` 依赖：后者身份抖动会触发 `reconfigure`，丢掉
 lint 等经 `appendConfig` 惰性安装的扩展（AC16 / 禁止模式 10）。注册表按 view 索引而不是
@@ -287,12 +311,12 @@ chip = 重试**这一组**。两者走不同到达路径（React 节点 vs widge
 只有原件改了副本没跟上才出事 —— 而那时早已没人记得有副本。下列几处只能有**一个实现**，
 已由 `comment/__tests__/singleSourceGuards.test.ts` 静态钉住。
 
-| 能力 | 唯一实现 | 消费者 |
-| --- | --- | --- |
-| 行号索引 / 行首表 | `runner/syntax/lezer.ts`（`createLineLookup` / `createLineStarts`），经 `@/features/runner` 门面导出 | `extractComments` / `classifyBlock` / `useCommentTranslation` |
-| 模型输出 JSON 数组解析 | `translation/prompt.ts` 的 `parseTranslationResponse` | `translateSegments`（`parseTranslationArray` 就是它的别名） |
-| doc 判据 | `commentSyntax.ts` 的 `docRule` 槽（`markup` / `structural` / `null`） | `classifyBlock` 查表，**不得**写 `family === 'xxx'` |
-| 行级文本启发式 | `commentHeuristics.ts` | `segmentBlock`（只管状态机） |
+| 能力                   | 唯一实现                                                                                             | 消费者                                                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| 行号索引 / 行首表      | `runner/syntax/lezer.ts`（`createLineLookup` / `createLineStarts`），经 `@/features/runner` 门面导出 | `extractComments` / `classifyBlock` / `useCommentTranslation` |
+| 模型输出 JSON 数组解析 | `translation/prompt.ts` 的 `parseTranslationResponse`                                                | `translateSegments`（`parseTranslationArray` 就是它的别名）   |
+| doc 判据               | `commentSyntax.ts` 的 `docRule` 槽（`markup` / `structural` / `null`）                               | `classifyBlock` 查表，**不得**写 `family === 'xxx'`           |
+| 行级文本启发式         | `commentHeuristics.ts`                                                                               | `segmentBlock`（只管状态机）                                  |
 
 **为什么行索引必须经门面**：`editor` → `features/runner/**` 的深导被 ESLint 防火墙拦死
 （只放行 `index/store/types/api`）。门面不导出 → 只能抄一份，这正是当初三份副本的成因。
@@ -332,25 +356,25 @@ chip = 重试**这一组**。两者走不同到达路径（React 节点 vs widge
 
 只报绿色不算完成——每条修复都做过「把实现改回缺陷版本，测试必须变红」的复核：
 
-| 修复 | 变异方式 | 变红用例 |
-| --- | --- | --- |
-| block 装饰改由 `StateField` 提供 | 把 block 装饰塞回 `ViewPlugin.decorations` | 4 条（含 `RangeError: Block decorations may not be specified via plugins`） |
-| 行索引 / 声明索引只建一次 | 忽略 `ctx.lineStarts`（每组重建） | 1 条（spy 计数 41 ≠ 1） |
-| 同上（树侧） | 忽略 `ctx.declIndex`（每组重建） | 1 条（毒化树当场抛出） |
-| `docRule` 进数据表 | go 的 `docRule` 改回 `null` | 6 条（4 条 Go doc 语义 + 数据表断言 + 索引复用） |
-| 同上（禁止 `family ===`） | 分类器改回 `family === 'go'` | 1 条（源码断言） |
-| 行索引复用 runner 门面 | 撤掉门面导出 + 抄回私有实现 | 3 条 |
-| 复用 `parseTranslationResponse` | 抄回私有副本 | 2 条（含函数对象身份断言） |
-| 测试加载器迁出生产模块 | 塞回 `PARSER_LOADERS` + `extractFromSource` | 1 条 |
-| 启发式与状态机分离 | 把 `looksLikeCode` 塞回 `segmentBlock.ts` | 1 条 |
-| 失败 chip 单组重试（R6.6） | 引擎忽略 `onlyAddresses`（作用域不收窄） | 3 条（含「只请求命中段」） |
-| 同上（控制器作用域） | 忽略 `onlyGroups`（整文件重跑） | 1 条 |
-| 同上（合并语义） | `mergeCommentEntries` 退化为「返回本次结果」 | 3 条（含端到端点击重试） |
-| 同上（chip 可点击） | chip 不带 `data-comment-retry-group` | 7 条 |
-| 同上（事件回调） | 插件 `eventHandlers` 不调注册表 | 5 条 |
-| 同上（规格透传） | `buildCommentDecorations` 丢 `groupKey` | 6 条 |
-| 同上（`ignoreEvent`） | `InlineWidget.ignoreEvent` 改回 `true` | 1 条（行内 chip 点击收不到事件） |
-| 同上（晚绑定） | 桥接改回「已有 view 才注册」 | 1 条（视图挂载于挂载后、不重渲） |
+| 修复                             | 变异方式                                     | 变红用例                                                                    |
+| -------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------- |
+| block 装饰改由 `StateField` 提供 | 把 block 装饰塞回 `ViewPlugin.decorations`   | 4 条（含 `RangeError: Block decorations may not be specified via plugins`） |
+| 行索引 / 声明索引只建一次        | 忽略 `ctx.lineStarts`（每组重建）            | 1 条（spy 计数 41 ≠ 1）                                                     |
+| 同上（树侧）                     | 忽略 `ctx.declIndex`（每组重建）             | 1 条（毒化树当场抛出）                                                      |
+| `docRule` 进数据表               | go 的 `docRule` 改回 `null`                  | 6 条（4 条 Go doc 语义 + 数据表断言 + 索引复用）                            |
+| 同上（禁止 `family ===`）        | 分类器改回 `family === 'go'`                 | 1 条（源码断言）                                                            |
+| 行索引复用 runner 门面           | 撤掉门面导出 + 抄回私有实现                  | 3 条                                                                        |
+| 复用 `parseTranslationResponse`  | 抄回私有副本                                 | 2 条（含函数对象身份断言）                                                  |
+| 测试加载器迁出生产模块           | 塞回 `PARSER_LOADERS` + `extractFromSource`  | 1 条                                                                        |
+| 启发式与状态机分离               | 把 `looksLikeCode` 塞回 `segmentBlock.ts`    | 1 条                                                                        |
+| 失败 chip 单组重试（R6.6）       | 引擎忽略 `onlyAddresses`（作用域不收窄）     | 3 条（含「只请求命中段」）                                                  |
+| 同上（控制器作用域）             | 忽略 `onlyGroups`（整文件重跑）              | 1 条                                                                        |
+| 同上（合并语义）                 | `mergeCommentEntries` 退化为「返回本次结果」 | 3 条（含端到端点击重试）                                                    |
+| 同上（chip 可点击）              | chip 不带 `data-comment-retry-group`         | 7 条                                                                        |
+| 同上（事件回调）                 | 插件 `eventHandlers` 不调注册表              | 5 条                                                                        |
+| 同上（规格透传）                 | `buildCommentDecorations` 丢 `groupKey`      | 6 条                                                                        |
+| 同上（`ignoreEvent`）            | `InlineWidget.ignoreEvent` 改回 `true`       | 1 条（行内 chip 点击收不到事件）                                            |
+| 同上（晚绑定）                   | 桥接改回「已有 view 才注册」                 | 1 条（视图挂载于挂载后、不重渲）                                            |
 
 > **「晚绑定」那条是本轮实现过程中真踩到的缺陷**：首版注册表是 `WeakMap<EditorView, fn>`，
 > 注册要求传入真实视图，而视图由子组件的 ref 回调创建 —— 挂载时 `current` 还是 `null`。
