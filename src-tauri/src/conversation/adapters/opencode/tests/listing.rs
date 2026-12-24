@@ -170,3 +170,34 @@ fn should_return_resume_command() {
         Some(vec!["--session".to_string(), "ses-abc123".to_string()])
     );
 }
+
+/// 无会话翻译的临时会话按固定标题前缀过滤：前缀命中丢弃，仅包含标记的中部文本不误杀。
+#[test]
+fn hides_neeko_translate_sessions_from_history() {
+    let dir = TempDir::new().unwrap();
+    let db_path = create_opencode_fixture(&dir);
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO session (id, title, directory, time_created, time_updated)
+             VALUES ('ses-translation', '[neeko-translate]', '/projects/test', 1736935200000, 1736948800000);
+             INSERT INTO session (id, title, directory, time_created, time_updated)
+             VALUES ('ses-mid-marker', 'Prefix [neeko-translate] suffix', '/projects/test', 1736935200000, 1736947800000);",
+        )
+        .unwrap();
+    }
+    let metas = parse_v1(&db_path, Some(&[PathBuf::from("/projects/test")])).unwrap();
+    let ids: Vec<&str> = metas
+        .iter()
+        .map(|(m, _)| m.native_session_id.as_str())
+        .collect();
+    assert!(
+        !ids.contains(&"ses-translation"),
+        "translation sessions must be hidden: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"ses-mid-marker"),
+        "marker not at prefix must not hide a normal session: {ids:?}"
+    );
+    assert!(ids.contains(&"ses-001"));
+}

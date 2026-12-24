@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_CHAT_EVENT, SESSIONS_EVENT, TRANSLATION_EVENT } from '@/shared/events';
+import { AGENT_CHAT_EVENT, AGENT_TEAM_EVENT, SESSIONS_EVENT } from '@/shared/events';
 
 /**
  * 跨栈护栏：`SESSIONS_EVENT` 两端必须**同值**（红线 5：事件名只允许来自单一常量源）。
@@ -40,6 +40,6 @@ describe('SESSIONS_EVENT mirrors the backend constant', () => {
     // 值相等挡不住「两端一起抄错」：把 AGENT_CHAT_EVENT 的值搬到后端，上面两条仍绿，
     // 而状态变更会与 chat 事件流挤进同一通道。
     expect(SESSIONS_EVENT).not.toBe(AGENT_CHAT_EVENT);
-    expect(SESSIONS_EVENT).not.toBe(TRANSLATION_EVENT);
+    expect(SESSIONS_EVENT).not.toBe(AGENT_TEAM_EVENT);
   });
 });

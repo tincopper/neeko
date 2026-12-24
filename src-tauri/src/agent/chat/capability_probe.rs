@@ -137,6 +137,7 @@ mod tests {
             mode: "auto".into(),
             prompt: String::new(),
             model_id: None,
+            ephemeral: false,
         }
     }
 

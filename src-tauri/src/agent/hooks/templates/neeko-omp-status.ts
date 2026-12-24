@@ -101,7 +101,16 @@ function coords() {
   return cachedCoords;
 }
 
+function hooksMuted() {
+  try {
+    return process.env.NEEKO_HOOK_SILENT === "1";
+  } catch {
+    return false;
+  }
+}
+
 async function post(event, agentSessionId, detail, title) {
+  if (hooksMuted()) return;
   const list = coords();
   if (!list.length || !agentSessionId) return;
   const body = JSON.stringify({
@@ -149,6 +158,7 @@ async function post(event, agentSessionId, detail, title) {
 //
 // 三条判据与 pi 完全一致（能力检测 / 幂等 / fail-open），调用点同样是回合边界。
 async function syncSessionName(pi) {
+  if (hooksMuted()) return;
   try {
     if (!pi || typeof pi.setSessionName !== "function") return; // 能力检测
     const sessionId = process.env.NEEKO_SESSION_ID;

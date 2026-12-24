@@ -73,10 +73,13 @@ export async function planBatchesAndTranslate(
       if (Object.keys(done).length > 0) options.onBlockDone?.(done);
       if (batchFailed.length > 0) options.onBlockFail?.(batchFailed);
     } catch {
-      failedIds.push(...ids);
-      options.onBlockFail?.(ids);
+      // 用户主动停止（signal.aborted）导致的 reject 不是失败：不计失败、不弹失败提示。
+      if (!signal.aborted) {
+        failedIds.push(...ids);
+        options.onBlockFail?.(ids);
+      }
     }
   }
 
-  return { translations, failedIds, aborted };
+  return { translations, failedIds, aborted: aborted || signal.aborted };
 }

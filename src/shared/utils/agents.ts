@@ -61,8 +61,9 @@ export const DEFAULT_TRANSLATION_AGENT_ID = 'opencode';
  *
  * ## 第一性原理
  *
- * 翻译走 `AgentAdapter`（后端 `adapter_for` 按 `AgentConfig.chat` 分派），
- * 所以「能翻译」`⟺`「声明了 chat 能力」`∧`「未被用户停用」。
+ * 翻译走 headless profile（claude / pi / codex，无会话）或 `AgentAdapter`
+ * （后端 `adapter_for` 按 `AgentConfig.chat` 分派），所以「能翻译」`⟺`「具备 headless
+ * profile 或声明了可用 chat 能力」`∧`「未被用户停用」。
  * 任何一个消费方自己重写这条判断，都会得到**略有不同**的集合 —— 这不是假设：
  * 抽取前 5 处实现里，2 处带 `enabled`、3 处不带，UI 会把已停用的 agent 列进
  * 下拉，而运行时又被另一处判掉。
@@ -75,21 +76,46 @@ export const DEFAULT_TRANSLATION_AGENT_ID = 'opencode';
  */
 export interface TranslatableAgentShape {
   id: string;
+  /** Agent 可执行命令（headless 翻译按 basename 判定 claude / pi / codex）。 */
+  command?: string;
   /** 非空即声明了 chat 能力（`ChatLaunch`）。 */
   chat?: unknown;
   /**
    * 用户是否启用 CHAT。缺省 = 跟随出厂定义。
    *
-   * 必须参与判据：用户关掉 chat 后该 agent 不该再出现在「可用于翻译」里，
-   * 否则选中它会得到 `adapter_for` 的 Unsupported。
+   * 只约束 chat 通道：`chat_enabled: false` 仍允许走 headless profile 的 agent
+   * （claude-code / codex / pi）做翻译。
    */
   chat_enabled?: boolean | null;
   /** 缺省视为启用（历史配置没有这个字段）。 */
   enabled?: boolean;
 }
 
+/**
+ * headless 翻译 profile 的两个命中入口（同一条判据的两半，缺一不可）。
+ *
+ * 此前是两串并排的 `===` 字面量：新增一种 headless agent 要同时改两处，漏一处不报错，
+ * 只表现为「命令名对了但 id 没命中」—— 所以收敛成两张表。
+ */
+/** 可执行命令 basename（已去路径与 `.exe` / `.cmd`，小写）：自定义 id 的 agent 靠它命中。 */
+const HEADLESS_TRANSLATION_COMMANDS: ReadonlySet<string> = new Set(['claude', 'pi', 'codex']);
+/** 出厂 agent id：命令名与 id 不同名时（如 `claude-code`）靠它命中。 */
+const HEADLESS_TRANSLATION_AGENT_IDS: ReadonlySet<string> = new Set(['claude-code', 'codex', 'pi']);
+
+function supportsHeadlessTranslationAgent(agent: TranslatableAgentShape): boolean {
+  const command = typeof agent.command === 'string' ? agent.command.trim().toLowerCase() : '';
+  const basename = command.split(/[\\/]/).pop() ?? '';
+  const stripped = basename.replace(/\.(exe|cmd)$/, '');
+  return (
+    HEADLESS_TRANSLATION_COMMANDS.has(stripped) || HEADLESS_TRANSLATION_AGENT_IDS.has(agent.id)
+  );
+}
+
 export function isTranslatableAgent(agent: TranslatableAgentShape): boolean {
-  return agent.enabled !== false && Boolean(agent.chat) && agent.chat_enabled !== false;
+  if (agent.enabled === false) return false;
+  return (
+    supportsHeadlessTranslationAgent(agent) || (Boolean(agent.chat) && agent.chat_enabled !== false)
+  );
 }
 
 /**
@@ -108,8 +134,8 @@ export function translatableAgents<T extends TranslatableAgentShape>(agents: rea
  *
  * 配置是持久化的，agent 列表是会变的。三种陈旧形态都会让翻译在运行时失败：
  * - agent 被删除 → 后端 `NotFound: agent not found: {id}`
- * - agent 失去 `chat` 能力（改成 CLI-only / headless-only）→ 后端
- *   `Unsupported: has no CHAT capability`
+ * - agent 既无 headless profile（claude / pi / codex）又失去 `chat` 能力，
+ *   或只有 chat 且被 `chat_enabled: false` 禁掉 → 后端 `Unsupported`
  * - 配置里是历史遗留的 id
  *
  * 这些错误对用户是一句看不懂的英文，而且**发生在点翻译之后** —— 那时已经付出了等待。

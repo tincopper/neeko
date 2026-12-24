@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{
     BoxAsyncRead, ExecChild, ExecChunkSink, ExecError, ExecOutput, ExecStream, KillFn, WaitFuture,
@@ -67,6 +67,45 @@ where
         () = cancel => {
             // 有界收尾：kill 信号已尽力发出（`kill_tree` 在 kill 闭包内），
             // 但确认可能永不到达 —— 宁可放行调用方也不让单飞槽永久卡死。
+            if !await_kill_bounded(kill_fn, KILL_GRACE).await {
+                log::warn!(
+                    "[exec] child kill did not settle within {KILL_GRACE:?}; releasing caller anyway"
+                );
+            }
+            Err(ExecError::Killed)
+        }
+    }
+}
+
+/// [`collect_child_output_streaming_cancellable`] 的 stdin 变体：先写入完整 stdin 并关闭
+/// （EOF 是 `pi -p` / `claude -p` 开跑的触发条件），同时并发抽干 stdout/stderr 避免
+/// 大 prompt 撑满管道死锁；`cancel` 完成时杀掉子进程并返回 [`ExecError::Killed`]。
+pub async fn collect_child_output_stdin_cancellable<C>(
+    mut child: ExecChild,
+    stdin_data: Vec<u8>,
+    cancel: C,
+) -> Result<ExecOutput, ExecError>
+where
+    C: Future<Output = ()> + Send,
+{
+    let (stdin, stdout, stderr) = child.take_stdio();
+    let (wait, kill_fn) = child.into_wait_and_kill();
+
+    let io = async {
+        let write_stdin = async {
+            if let Some(mut writer) = stdin {
+                // BrokenPipe 可忽略：子进程提前退出时由主分支读退出码 / stderr 上报。
+                let _ = writer.write_all(&stdin_data).await;
+                let _ = writer.shutdown().await;
+            }
+        };
+        let ((), result) = tokio::join!(write_stdin, collect_streams(stdout, stderr, wait, None));
+        result
+    };
+
+    tokio::select! {
+        result = io => result,
+        () = cancel => {
             if !await_kill_bounded(kill_fn, KILL_GRACE).await {
                 log::warn!(
                     "[exec] child kill did not settle within {KILL_GRACE:?}; releasing caller anyway"
@@ -516,6 +555,66 @@ mod tests {
             killed.load(Ordering::SeqCst),
             "cancel must invoke the kill closure (process tree cleanup hook)"
         );
+    }
+
+    #[tokio::test]
+    async fn collect_child_output_stdin_delivers_full_payload_and_eof() {
+        let (stdin_writer, mut stdin_reader) = duplex(4096);
+        // stdin_reader 保持存活：验证写入方确实 shutdown 了（否则会等待 EOF 挂住）。
+        let payload = b"full prompt payload\nline 2".to_vec();
+        let child = ExecChild::new(
+            Some(Box::pin(stdin_writer) as crate::common::executor::BoxAsyncWrite),
+            Some(Box::pin(pipe_of_writes(vec![b"ok".to_vec()])) as BoxAsyncRead),
+            None,
+            async move { Ok(0) },
+            || async { Ok(()) }.boxed(),
+        );
+
+        let result =
+            collect_child_output_stdin_cancellable(child, payload.clone(), std::future::pending())
+                .await
+                .unwrap();
+        assert_eq!(result.stdout, b"ok");
+        let mut got = Vec::new();
+        stdin_reader.read_to_end(&mut got).await.unwrap();
+        // read_to_end 返回即证明读到了 EOF（写端已 shutdown）。
+        assert_eq!(got, payload, "stdin payload must be delivered verbatim");
+    }
+
+    #[tokio::test]
+    async fn collect_child_output_stdin_cancellable_kills_on_cancel() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let (_stdin_reader_alive, _stdin_writer_alive) = duplex(64);
+        let (_stdout_writer_alive, stdout_reader) = duplex(64);
+        let killed = Arc::new(AtomicBool::new(false));
+        let killed_for_kill = Arc::clone(&killed);
+        let child = ExecChild::new(
+            Some(Box::pin(_stdin_writer_alive) as crate::common::executor::BoxAsyncWrite),
+            Some(Box::pin(stdout_reader) as BoxAsyncRead),
+            None,
+            async move { Ok(0) },
+            move || {
+                let killed = Arc::clone(&killed_for_kill);
+                Box::pin(async move {
+                    killed.store(true, Ordering::SeqCst);
+                    Ok(())
+                }) as Pin<Box<dyn Future<Output = Result<(), ExecError>> + Send>>
+            },
+        );
+
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            let _ = tx.send(());
+        });
+
+        let result = collect_child_output_stdin_cancellable(child, b"p".to_vec(), async {
+            let _ = rx.await;
+        })
+        .await;
+        assert!(matches!(result, Err(ExecError::Killed)));
+        assert!(killed.load(Ordering::SeqCst), "cancel must kill child");
     }
 
     /// kill 确认可能永不到达（SSH 远端 `kill -9` 的新通道）：取消必须**有界**返回，

@@ -5,4 +5,5 @@ pub mod descriptor;
 pub mod services;
 pub mod title;
 pub mod transcript_noise;
+pub mod translation;
 pub mod types;

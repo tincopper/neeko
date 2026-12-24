@@ -37,4 +37,5 @@ mod integ;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use adapter::delete_session_by_id;
 pub use adapter::ServeAdapter;

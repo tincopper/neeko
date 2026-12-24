@@ -41,6 +41,7 @@ function coords() {
 }
 
 async function post(event, agentSessionId, cwd, detail, title) {
+  if (process.env.NEEKO_HOOK_SILENT === "1") return;
   const c = coords();
   if (!c || !agentSessionId) return;
   try {

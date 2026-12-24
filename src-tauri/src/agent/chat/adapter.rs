@@ -131,6 +131,8 @@ pub struct AgentContext {
     pub prompt: String,
     /// Model ID selected by the user (per-session / per-turn). `None` → agent default.
     pub model_id: Option<String>,
+    /// 临时一次性会话（翻译用）：不落 resume cursor；adapter 可据此禁用权限并按需清理。
+    pub ephemeral: bool,
     /// 本次会话的执行地址（worktree 维度）。**必填** —— 它是 `cwd` 的来源，
     /// 没有地址的会话不存在（项目级通道用 [`crate::common::git::WorkspaceSession::main`]
     /// 显式声明「按主仓执行」）。
@@ -374,6 +376,7 @@ mod tests {
             mode: "auto".into(),
             prompt: String::new(),
             model_id: None,
+            ephemeral: false,
         }
     }
 
@@ -654,6 +657,7 @@ mod chat_process_env_tests {
             prompt: String::new(),
             model_id: None,
             workspace: crate::common::git::WorkspaceSession::main("p1"),
+            ephemeral: false,
         }
     }
 

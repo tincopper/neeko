@@ -879,3 +879,144 @@ fn omp_template_writes_the_user_name_back_to_the_cli() {
     assert!(text.contains("pi.setSessionName(name)"));
     assert!(text.contains("if (current === name) return;"));
 }
+
+/// 无会话翻译的源头静音：5 个自家模板必须在 HTTP 出口顶部检查 `NEEKO_HOOK_SILENT === "1"`，
+/// 且 pi / omp 的 `post` 与 `syncSessionName` **两处**都要有（只改 post 会残留名字回写请求）。
+#[test]
+fn every_hook_template_guards_silent_env_at_http_egress() {
+    use crate::common::identity_env::NEEKO_HOOK_SILENT;
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/agent/hooks/templates");
+    let mut checked = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("read templates dir") {
+        let path = entry.expect("dir entry").path();
+        if !matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("js" | "mjs" | "ts")
+        ) {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("template file name")
+            .to_owned();
+        let body = std::fs::read_to_string(&path).expect("read template");
+        let text = template_text(&body);
+        let guard = format!("process.env.{NEEKO_HOOK_SILENT} === \"1\"");
+        assert!(
+            text.contains(&guard),
+            "{name} 缺少静音守卫 {guard:?}（headless 翻译会触发系统通知）"
+        );
+        checked.push(name);
+    }
+    checked.sort();
+    assert_eq!(
+        checked,
+        vec![
+            "neeko-omp-status.ts",
+            "neeko-opencode-status-v2.js",
+            "neeko-opencode-status.js",
+            "neeko-pi-status.ts",
+            "neeko-report.mjs",
+        ],
+        "模板清单变了：新增模板必须同步静音守卫"
+    );
+
+    for source in ["pi", "omp"] {
+        let t = HOOK_TARGETS
+            .iter()
+            .find(|t| t.source == source)
+            .unwrap_or_else(|| panic!("{source} target"));
+        let text = template_text(t.template);
+        let sync_at = text
+            .find("async function syncSessionName(pi) {")
+            .unwrap_or_else(|| panic!("{source} 模板缺 syncSessionName"));
+        let sync_body = &text[sync_at..];
+        let end = sync_body.find("\n}\n").unwrap_or(sync_body.len());
+        assert!(
+            sync_body[..end].contains("if (hooksMuted()) return;"),
+            "{source} 模板的 syncSessionName 缺静音守卫（只改 post 会残留名字回写请求）"
+        );
+        let post_at = text
+            .find("async function post(event, agentSessionId, detail, title) {")
+            .unwrap_or_else(|| panic!("{source} 模板缺 post"));
+        let post_body = &text[post_at..];
+        let post_end = post_body.find("\n}\n").unwrap_or(post_body.len());
+        assert!(
+            post_body[..post_end].contains("if (hooksMuted()) return;"),
+            "{source} 模板的 post 缺静音守卫"
+        );
+    }
+}
+
+/// 静音守卫必须位于**副作用顶部**而不只是「文件里存在」：
+/// - `neeko-report.mjs` 的守卫必须在 `main()` 中、`coords()` 与读取 stdin（`readPayload` →
+///   `readStdin` → `readFileSync(0)`）之前；
+/// - 两个 opencode 模板的 `post` 函数体顶部必须是守卫（像 pi/omp 的 `post` / `syncSessionName`）。
+#[test]
+fn silent_guard_precedes_side_effects_in_report_shim_and_opencode_posts() {
+    use crate::common::identity_env::NEEKO_HOOK_SILENT;
+    use crate::common::testing::{enclosed_body, strip_line_comments};
+
+    let guard = format!("if (process.env.{NEEKO_HOOK_SILENT} === \"1\") return;");
+
+    let shim = template_text(crate::agent::hooks::templates::REPORT_SHIM);
+    let main_at = shim
+        .find("async function main() {")
+        .expect("shim 缺 main 函数");
+    let main_open = main_at + "async function main() {".len() - 1;
+    let main_body = strip_line_comments(enclosed_body(&shim, main_open));
+    assert!(
+        main_body.trim_start().starts_with(&guard),
+        "shim 的 main() 必须以静音守卫开头（否则启动即读坐标 / stdin）"
+    );
+    let guard_at = main_body.find(&guard).expect("main 内缺静音守卫");
+    let coords_at = main_body.find("coords()").expect("main 内缺 coords()");
+    let payload_at = main_body
+        .find("readPayload()")
+        .expect("main 内缺 readPayload()");
+    assert!(guard_at < coords_at, "静音守卫必须早于 coords() 坐标扫描");
+    assert!(
+        guard_at < payload_at,
+        "静音守卫必须早于 readPayload()（stdin 读取）"
+    );
+    // 确认 readPayload 的 stdin 回退链仍在（防止锚点读的是别的函数）。
+    let read_stdin_at = shim
+        .find("function readStdin() {")
+        .expect("shim 缺 readStdin 函数");
+    let read_open = read_stdin_at + "function readStdin() {".len() - 1;
+    assert!(
+        enclosed_body(&shim, read_open).contains("readFileSync(0"),
+        "readStdin 应读取 fd 0（stdin）"
+    );
+    assert!(
+        shim.contains("return fromArgv !== null ? fromArgv : readStdin();"),
+        "readPayload 必须先 argv 后回退 readStdin（静音守卫拦截的正是这条路径）"
+    );
+
+    for (name, template) in [
+        (
+            "neeko-opencode-status.js",
+            include_str!("../templates/neeko-opencode-status.js"),
+        ),
+        (
+            "neeko-opencode-status-v2.js",
+            include_str!("../templates/neeko-opencode-status-v2.js"),
+        ),
+    ] {
+        let text = template_text(template);
+        let post_at = text
+            .find("async function post(")
+            .unwrap_or_else(|| panic!("{name} 缺 post 函数"));
+        let open = post_at
+            + text[post_at..]
+                .find('{')
+                .unwrap_or_else(|| panic!("{name} 的 post 函数缺函数体"));
+        let body = strip_line_comments(enclosed_body(&text, open));
+        assert!(
+            body.trim_start().starts_with(&guard),
+            "{name} 的 post 函数体顶部必须是静音守卫（不能藏在 coords()/fetch 之后）"
+        );
+    }
+}

@@ -28,6 +28,7 @@ async fn serve_round_trip_streams_text_delta() {
         mode: "auto".into(),
         prompt: "Reply with exactly: hello".into(),
         model_id: None,
+        ephemeral: false,
     };
     let adapter = ServeAdapter::new(vec!["opencode".into(), "serve".into()], Default::default());
     let mut session = adapter.create(&ctx).await.expect("create session");

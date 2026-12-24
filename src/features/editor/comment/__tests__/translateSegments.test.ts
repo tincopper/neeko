@@ -308,6 +308,67 @@ describe('translateSegments / abort 语义', () => {
     expect(turn.calls).toHaveLength(0);
     expect(result.aborted).toBe(true);
   });
+
+  it('should not record transport failure or failed outcome when turn rejects after abort', async () => {
+    const signal = { aborted: false };
+    const turn: TranslateTurn = {
+      async run() {
+        signal.aborted = true;
+        throw new Error('translation aborted');
+      },
+    };
+    const outcomes: SegmentOutcome[] = [];
+
+    const result = await translateSegments({
+      segments: [seg('a1', 'some prose')],
+      targetLanguage: 'zh-CN',
+      turn,
+      cache: new MemoryCache(),
+      signal,
+      retryFailed: false,
+      onOutcomes: (batch) => outcomes.push(...batch),
+    });
+
+    expect(result.aborted).toBe(true);
+    expect(result.failures).toEqual([]);
+    expect(result.failedAddresses).toEqual([]);
+    expect(result.failureKinds).toEqual({});
+    expect(outcomes).toEqual([]);
+  });
+
+  it('should still record transport failure when turn rejects without abort (control)', async () => {
+    const turn: TranslateTurn = {
+      async run() {
+        throw new Error('agent crashed');
+      },
+    };
+    const outcomes: SegmentOutcome[] = [];
+
+    const result = await translateSegments({
+      segments: [seg('a1', 'some prose')],
+      targetLanguage: 'zh-CN',
+      turn,
+      cache: new MemoryCache(),
+      signal: { aborted: false },
+      retryFailed: false,
+      onOutcomes: (batch) => outcomes.push(...batch),
+    });
+
+    expect(result.aborted).toBe(false);
+    expect(result.failures).toHaveLength(1);
+    expect(result.failures[0]).toMatchObject({
+      address: 'a1',
+      kind: 'transport',
+      reason: 'agent crashed',
+      attempts: 1,
+    });
+    expect(result.failureKinds['a1']).toBe('transport');
+    expect(outcomes[0]).toMatchObject({
+      address: 'a1',
+      status: 'failed',
+      failureKind: 'transport',
+    });
+  });
 });
 
 describe('translateSegments / 进度', () => {

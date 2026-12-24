@@ -56,6 +56,11 @@ pub fn via_blocking_pool(
 ) -> impl Fn(&str, HookEvent) + Send + Sync + 'static {
     let sinks: Arc<[HookSink]> = sinks.into();
     move |source, event| {
+        // 无会话翻译静音兜底：`tr_` 会话与已登记静默的 native 会话不进阻塞池投递
+        // （对未更新的旧 shim 与共享 `opencode serve` 插件同样生效）。
+        if crate::agent::chat::translation::is_suppressed_hook(&event) {
+            return;
+        }
         // `&str` 不能跨线程移动：先拥有化。`HookEvent` 已是 `Send` 值类型。
         let source = source.to_owned();
         let app = app.clone();

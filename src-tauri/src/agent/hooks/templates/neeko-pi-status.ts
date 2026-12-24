@@ -91,7 +91,16 @@ function coords() {
   return cachedCoords;
 }
 
+function hooksMuted() {
+  try {
+    return process.env.NEEKO_HOOK_SILENT === "1";
+  } catch {
+    return false;
+  }
+}
+
 async function post(event, agentSessionId, detail, title) {
+  if (hooksMuted()) return;
   const list = coords();
   if (!list.length || !agentSessionId) return;
   const body = JSON.stringify({
@@ -148,6 +157,7 @@ async function post(event, agentSessionId, detail, title) {
 // 而 tool_call 每回合几十次，挂在那边等于给 CLI 加一轮无用的 loopback 请求。
 // 代价（有意）：改名在用户下一次发消息时才对 pi 可见。
 async function syncSessionName(pi) {
+  if (hooksMuted()) return;
   try {
     if (!pi || typeof pi.setSessionName !== "function") return; // ① 能力检测
     const sessionId = process.env.NEEKO_SESSION_ID;

@@ -85,7 +85,7 @@ impl StreamRequest {
 }
 
 /// Map a project environment to the protocol's `env` string.
-fn env_label(env: &ProjectEnvironment) -> String {
+pub(crate) fn env_label(env: &ProjectEnvironment) -> String {
     match env {
         ProjectEnvironment::Local => "local".into(),
         #[cfg(target_os = "windows")]
@@ -156,6 +156,7 @@ fn build_context(req: &StreamRequest, cwd: &str, session_id: &str) -> AgentConte
         mode: req.mode.clone().unwrap_or_else(|| "auto".into()),
         prompt: req.prompt.clone(),
         model_id: req.model_id.clone(),
+        ephemeral: false,
     }
 }
 
@@ -390,10 +391,10 @@ pub async fn agent_chat_open(
     Ok(session_id)
 }
 
-/// Shared tail of `agent_stream` / `agent_chat_resume` / `translation_stream`:
+/// Shared tail of `agent_stream` / `agent_chat_resume`:
 /// persist the resume cursor (if any), register the live session, and start
 /// the bridge pump. `event_name` selects the frontend event channel
-/// (`AGENT_CHAT_EVENT` for chat, `TRANSLATION_EVENT` for ephemeral translation).
+/// (currently `AGENT_CHAT_EVENT`).
 ///
 /// `cwd` 是该会话**已解析的执行根**：登记 live 条目时要它（`ResumeCursor.cwd`
 /// 与「属于哪个单元」的判据同源），不在此处重新解析 —— 一次会话一个 cwd。

@@ -42,6 +42,7 @@ async fn acp_full_flow_with_in_process_mock() {
         mode: "confirm".into(),
         prompt: "hello mock".into(),
         model_id: None,
+        ephemeral: false,
     };
 
     let mut session = adapter.create(&ctx).await.expect("create session");
@@ -155,6 +156,7 @@ async fn acp_opencode_real_roundtrip() {
         mode: "auto".into(),
         prompt: "Say hello in one sentence.".into(),
         model_id: None,
+        ephemeral: false,
     };
 
     let mut session = adapter.create(&ctx).await.expect("create session");

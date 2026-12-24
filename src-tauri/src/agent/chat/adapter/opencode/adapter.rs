@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use async_trait::async_trait;
 
 use crate::agent::chat::adapter::{
@@ -8,7 +10,7 @@ use crate::common::agent::types::{AgentConfig, ModelInfo};
 use crate::common::error::AppError;
 
 use super::config_options::{self, ConfigState};
-use super::connection::{fetch_json, serve_connection, ServeConnection};
+use super::connection::{fetch_json, serve_connection, shared_serve_connection, ServeConnection};
 use super::protocol::{session_create_body, session_create_url, ServeProtocol};
 use super::request::attach_streaming;
 
@@ -21,7 +23,9 @@ use super::request::attach_streaming;
 ///
 /// serve 是进程级单例：第一个会话触发的 spawn 决定了程序名、参数与环境变量，
 /// 后续会话复用同一个 server。见 `connection::serve_connection`。
-#[derive(Default)]
+///
+/// **不派生 `Default`**：空 `cmd` 的 adapter 永远起不了 serve，而 `Default` 会让
+/// 「随手 `ServeAdapter::default()`」看起来合法（曾用于删除会话，实为伪启动）。
 pub struct ServeAdapter {
     /// 完整的 serve 启动命令（`argv[0]` + `serve` 子命令等）。
     cmd: Vec<String>,
@@ -168,6 +172,8 @@ impl AgentAdapter for ServeAdapter {
             "[ServeAdapter] session created: {} (serve id {serve_sid}, {protocol:?})",
             ctx.session_id
         );
+        // ephemeral：在发首轮 prompt / SSE 订阅之前就登记静音，关闭 hook 上报窗口。
+        note_ephemeral_serve_session(ctx, &serve_sid);
 
         // V2：回读校验目录与权限规则。2.0 对错误字段名返回 200 并静默丢弃，
         // 所以「建成功」不等于「建对了」。
@@ -201,7 +207,7 @@ impl AgentAdapter for ServeAdapter {
         let probe_url = format!(
             "{}{}",
             conn.base_url,
-            conn.protocol.session_get_path(native_session_id)
+            conn.protocol.session_path(native_session_id)
         );
         let status = conn
             .client
@@ -237,6 +243,84 @@ impl AgentAdapter for ServeAdapter {
     }
 }
 
+/// ephemeral 会话在拿到 native id 后立即登记静音（早于任何 prompt / hook 可能到达）。
+///
+/// 由 `create` 在发首轮 prompt / SSE 订阅**之前**调用，关闭 hook 上报窗口。
+pub(super) fn note_ephemeral_serve_session(ctx: &AgentContext, serve_sid: &str) {
+    if ctx.ephemeral {
+        crate::agent::chat::translation::mute_native_session(serve_sid);
+    }
+}
+
+/// 删除一个 serve 侧会话（无会话翻译的临时会话收尾）。5s 超时 + HTTP / HTML 回落校验。
+///
+/// 走**已启动**的共享连接：调用方必然先 `create` 过，serve 一定在跑；未启动时报错，
+/// 而不是拿空 `cmd` / `env` 去 `get_or_try_init`（那会把「没启动」伪装成「启动失败」）。
+pub(crate) async fn delete_session_by_id(session_id: &str) -> Result<(), AppError> {
+    let conn = shared_serve_connection().ok_or_else(|| {
+        AppError::Agent("opencode serve is not running; cannot delete session".into())
+    })?;
+    delete_session_on(conn, session_id).await
+}
+
+const DELETE_SESSION_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub(super) fn delete_session_url(
+    base_url: &str,
+    protocol: ServeProtocol,
+    session_id: &str,
+) -> String {
+    format!("{base_url}{}", protocol.session_path(session_id))
+}
+
+/// 分类 DELETE 响应：非 2xx 或 SPA HTML 回落都视为删除失败。
+pub(super) fn evaluate_delete_response(
+    session_id: &str,
+    status: reqwest::StatusCode,
+    content_type: Option<&str>,
+) -> Result<(), AppError> {
+    let html_fallback = content_type.is_some_and(|v| v.contains("text/html"));
+    if !status.is_success() || html_fallback {
+        return Err(AppError::Agent(format!(
+            "serve DELETE session {session_id}: HTTP {status} html_fallback={html_fallback}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) async fn run_delete_with_timeout<T, Fut>(
+    url: &str,
+    timeout: Duration,
+    fut: Fut,
+) -> Result<T, AppError>
+where
+    Fut: std::future::Future<Output = Result<T, AppError>>,
+{
+    tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| AppError::Io(format!("serve DELETE session timed out: {url}")))?
+}
+
+async fn delete_session_on(conn: &ServeConnection, session_id: &str) -> Result<(), AppError> {
+    let url = delete_session_url(&conn.base_url, conn.protocol, session_id);
+    let request = async {
+        let resp = conn
+            .client
+            .delete(&url)
+            .send()
+            .await
+            .map_err(|e| AppError::Io(format!("serve DELETE session failed: {e}")))?;
+        let status = resp.status();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        evaluate_delete_response(session_id, status, content_type.as_deref())
+    };
+    run_delete_with_timeout(&url, DELETE_SESSION_TIMEOUT, request).await
+}
+
 /// 从建会话响应里取 session id。
 ///
 /// V1: `{"id": "..."}`；V2: `{"data": {"id": "..."}}`。
@@ -257,11 +341,7 @@ fn extract_session_id(protocol: ServeProtocol, json: &serde_json::Value) -> Opti
 /// 两者都不会报错，只能回读。校验失败**不阻断**建会话（用户至少能对话），
 /// 但必须 WARN —— 否则故障表现为「模型好像不太懂这个项目」或「没人审批就改了文件」。
 async fn verify_v2_session(conn: &ServeConnection, serve_sid: &str, ctx: &AgentContext) {
-    let url = format!(
-        "{}{}",
-        conn.base_url,
-        conn.protocol.session_get_path(serve_sid)
-    );
+    let url = format!("{}{}", conn.base_url, conn.protocol.session_path(serve_sid));
     let Some(json) = fetch_json(&conn.client, &url).await else {
         log::warn!("[ServeAdapter] v2 session read-back failed for {serve_sid}");
         return;

@@ -38,6 +38,14 @@ pub(super) struct ServeConnection {
 
 pub(super) static SERVE_CONNECTION: OnceCell<Arc<ServeConnection>> = OnceCell::const_new();
 
+/// 已启动的共享 serve 连接（未启动时 `None`）。
+///
+/// 与 [`serve_connection`] 的区别：后者**按需启动**；本函数只读，用于「serve 必然已在跑」
+/// 的收尾路径（如删除临时翻译会话），避免用空 `cmd` 触发一次伪启动。
+pub(super) fn shared_serve_connection() -> Option<&'static Arc<ServeConnection>> {
+    SERVE_CONNECTION.get()
+}
+
 /// Lazily start `opencode serve` once per process and return the shared
 /// connection. Subsequent sessions reuse the same server (no kill on zero
 /// sessions — the server lives as long as the app).

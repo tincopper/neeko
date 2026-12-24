@@ -77,8 +77,9 @@ export function useDocumentTranslation({
   const setPhase = useTranslationStore((s) => s.setPhase);
   const markStale = useTranslationStore((s) => s.markStale);
 
-  // 翻译走 AgentAdapter 抽象（adapter_for），仅 CHAT 能力的 agent 可选。
-  // 判据归 `translatableAgents` 所有 —— 本文件此前有 3 处各写一遍。
+  // 翻译走无会话路径：有 headless profile（claude / pi / codex）的 agent 直接一次性执行，
+  // 其余走 chat 能力（临时会话回退）；判据归 `translatableAgents` 所有 ——
+  // 本文件此前有 3 处各写一遍。
   const chatAgents = useMemo(() => translatableAgents(agents), [agents]);
 
   const [bilingual, setBilingual] = useState(true);

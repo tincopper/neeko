@@ -45,6 +45,26 @@ describe('isTranslatableAgent', () => {
   it('should treat a missing enabled flag as enabled', () => {
     expect(isTranslatableAgent({ id: 'a', chat, enabled: undefined })).toBe(true);
   });
+
+  it('should accept headless-profile agents even when chat is disabled', () => {
+    expect(isTranslatableAgent({ id: 'claude-code', command: 'claude', chat_enabled: false })).toBe(
+      true,
+    );
+    expect(isTranslatableAgent({ id: 'codex', command: 'codex', chat_enabled: false })).toBe(true);
+    expect(isTranslatableAgent({ id: 'pi', command: 'pi', chat_enabled: false })).toBe(true);
+    // 自定义 id 但命令 basename 命中 claude / pi / codex（含 .exe / .cmd / 路径）
+    expect(isTranslatableAgent({ id: 'custom-claude', command: '/usr/local/bin/claude' })).toBe(
+      true,
+    );
+    expect(isTranslatableAgent({ id: 'custom-codex', command: 'C:\\Tools\\codex.cmd' })).toBe(true);
+    expect(isTranslatableAgent({ id: 'custom-pi', command: 'pi.exe' })).toBe(true);
+  });
+
+  it('should reject unsupported CLI-only agents and chat-disabled non-headless agents', () => {
+    expect(isTranslatableAgent({ id: 'gemini', command: 'gemini' })).toBe(false);
+    expect(isTranslatableAgent({ id: 'qoder', command: 'qoder' })).toBe(false);
+    expect(isTranslatableAgent({ id: 'custom-chat', chat, chat_enabled: false })).toBe(false);
+  });
 });
 
 describe('translatableAgents', () => {

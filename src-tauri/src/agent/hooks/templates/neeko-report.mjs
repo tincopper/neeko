@@ -176,6 +176,8 @@ function toEnvelope(input) {
 }
 
 async function main() {
+  // 无会话翻译等 headless 进程显式注入静音键：连 stdin 都不读，直接静默退出。
+  if (process.env.NEEKO_HOOK_SILENT === "1") return;
   if (!source || !eventKey) return; // 参数缺失 → 静默
   const list = coords();
   if (!list.length) return;

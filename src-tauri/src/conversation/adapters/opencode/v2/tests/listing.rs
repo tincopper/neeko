@@ -266,3 +266,35 @@ fn first_user_message_comes_from_the_earliest_turn_not_the_preview_window() {
         session.recent_messages
     );
 }
+
+/// 无会话翻译的临时会话按固定标题前缀过滤：前缀命中丢弃，仅包含标记的中部文本不误杀。
+#[test]
+fn hides_neeko_translate_sessions_from_history() {
+    let dir = TempDir::new().unwrap();
+    let path = create_v2_fixture(&dir);
+    {
+        let conn = open(&path);
+        conn.execute_batch(
+            "INSERT INTO session_v2 (id, title, directory, time_created, time_updated)
+             VALUES ('ses-translation', '[neeko-translate]', '/proj', 1760000000000, 1760000200000);
+             INSERT INTO session_v2 (id, title, directory, time_created, time_updated)
+             VALUES ('ses-mid-marker', 'Prefix [neeko-translate] suffix', '/proj', 1760000000000, 1760000100000);",
+        )
+        .unwrap();
+    }
+    let conn = open(&path);
+    let metas = parse_db(&conn, &path, None).unwrap();
+    let ids: Vec<&str> = metas
+        .iter()
+        .map(|(m, _)| m.native_session_id.as_str())
+        .collect();
+    assert!(
+        !ids.contains(&"ses-translation"),
+        "translation sessions must be hidden: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"ses-mid-marker"),
+        "marker not at prefix must not hide a normal session: {ids:?}"
+    );
+    assert!(ids.contains(&"ses_main"));
+}

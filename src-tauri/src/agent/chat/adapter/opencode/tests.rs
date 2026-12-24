@@ -6,7 +6,11 @@ use crate::agent::chat::events::{ErrorKind, StreamEvent, TodoItem, TurnEndReason
 
 use super::super::tool_title::tool_title;
 use super::{
-    adapter::{missing_session_message, models_from_api_response, session_exists_from_status},
+    adapter::{
+        delete_session_url, evaluate_delete_response, missing_session_message,
+        models_from_api_response, note_ephemeral_serve_session, run_delete_with_timeout,
+        session_exists_from_status,
+    },
     config_options::{
         mode_option, thought_level_option, variants_of_model, ConfigKind, ConfigState,
     },
@@ -48,6 +52,7 @@ fn serve_ctx(project_id: &str) -> AgentContext {
         mode: "auto".into(),
         prompt: String::new(),
         model_id: None,
+        ephemeral: false,
     }
 }
 
@@ -775,12 +780,9 @@ fn endpoint_paths_are_the_protocol_matrix() {
     assert_eq!(ServeProtocol::V1.session_create_path(), "/session");
     assert_eq!(ServeProtocol::V2.session_create_path(), "/api/session");
 
-    // ── 读会话（resume 探测 / 回读校验）──
-    assert_eq!(ServeProtocol::V1.session_get_path(sid), "/session/ses_x");
-    assert_eq!(
-        ServeProtocol::V2.session_get_path(sid),
-        "/api/session/ses_x"
-    );
+    // ── 读 / 删会话（同一路径：resume 探测 / 回读校验 / 临时会话清理）──
+    assert_eq!(ServeProtocol::V1.session_path(sid), "/session/ses_x");
+    assert_eq!(ServeProtocol::V2.session_path(sid), "/api/session/ses_x");
 
     // ── 发 prompt：V1 prompt_async / V2 prompt ──
     assert_eq!(
@@ -2692,4 +2694,123 @@ fn commands_path_is_shared_by_both_protocols() {
     use crate::agent::chat::adapter::opencode::protocol::ServeProtocol;
     assert_eq!(ServeProtocol::V1.commands_path(), "/api/command");
     assert_eq!(ServeProtocol::V2.commands_path(), "/api/command");
+}
+
+/// 读与删共用同一条会话路径（端点相同是事实，不该有两份逐字相同的实现）。
+#[test]
+fn session_path_is_shared_by_read_and_delete() {
+    assert_eq!(ServeProtocol::V1.session_path("ses_1"), "/session/ses_1");
+    assert_eq!(
+        ServeProtocol::V2.session_path("ses_1"),
+        "/api/session/ses_1"
+    );
+    assert_eq!(
+        delete_session_url("http://127.0.0.1:4096", ServeProtocol::V1, "ses_1"),
+        "http://127.0.0.1:4096/session/ses_1"
+    );
+    assert_eq!(
+        delete_session_url("http://127.0.0.1:4096", ServeProtocol::V2, "ses_1"),
+        "http://127.0.0.1:4096/api/session/ses_1"
+    );
+}
+
+/// DELETE 响应分类：2xx + 非 HTML 才算成功；非 2xx 与 SPA HTML 回落（200）都是失败。
+#[test]
+fn delete_response_rejects_non_success_and_html_fallback() {
+    use reqwest::StatusCode;
+    assert!(evaluate_delete_response("ses_1", StatusCode::OK, None).is_ok());
+    assert!(
+        evaluate_delete_response("ses_1", StatusCode::NO_CONTENT, Some("application/json")).is_ok()
+    );
+
+    let not_found = evaluate_delete_response("ses_1", StatusCode::NOT_FOUND, None).unwrap_err();
+    assert!(not_found.to_string().contains("HTTP 404"), "{not_found}");
+
+    let html = evaluate_delete_response("ses_1", StatusCode::OK, Some("text/html; charset=utf-8"))
+        .unwrap_err();
+    assert!(html.to_string().contains("html_fallback=true"), "{html}");
+}
+
+/// 删除请求必须被有界超时包裹（不依赖真实网络：注入永远 pending 的 future）。
+#[tokio::test(start_paused = true)]
+async fn delete_request_timeout_is_bounded() {
+    let err = run_delete_with_timeout::<(), _>(
+        "http://127.0.0.1:4096/session/ses_1",
+        std::time::Duration::from_secs(5),
+        std::future::pending::<Result<(), crate::common::error::AppError>>(),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("timed out"), "{err}");
+}
+
+/// ephemeral 会话拿到 serve_sid 后立即登记静音（普通会话不登记）。
+#[test]
+fn ephemeral_serve_session_is_muted_immediately_on_creation() {
+    let side_id = "serve-early-mute-ephemeral";
+    let normal_id = "serve-early-mute-normal";
+    let mut normal = serve_ctx("/tmp/project");
+    normal.ephemeral = false;
+    note_ephemeral_serve_session(&normal, normal_id);
+    assert!(!crate::agent::chat::translation::is_native_session_muted(
+        normal_id
+    ));
+
+    let mut ephemeral = serve_ctx("/tmp/project");
+    ephemeral.ephemeral = true;
+    note_ephemeral_serve_session(&ephemeral, side_id);
+    assert!(crate::agent::chat::translation::is_native_session_muted(
+        side_id
+    ));
+}
+
+/// 接线钉子：create() 必须拿到 serve_sid 后、attach_streaming（发首轮 prompt）前调用静音。
+#[test]
+fn create_mutes_ephemeral_session_before_attaching_streaming() {
+    let src = include_str!("adapter.rs");
+    let mute_at = src
+        .find("note_ephemeral_serve_session(ctx, &serve_sid);")
+        .expect("create must register ephemeral serve session mute");
+    let attach_at = src
+        .find("attach_streaming(conn, ctx, serve_sid")
+        .expect("create must attach streaming");
+    assert!(
+        mute_at < attach_at,
+        "静音登记必须早于 attach_streaming 发首轮 prompt"
+    );
+}
+
+/// 无会话翻译会话：固定 title 标记 + 会话级 deny 权限（防 permission.asked hook 与任何写入）。
+#[test]
+fn ephemeral_session_create_body_marks_title_and_denies_permissions() {
+    let mut ctx = serve_ctx("/tmp/project");
+    ctx.ephemeral = true;
+
+    let v1 = session_create_body(ServeProtocol::V1, &ctx);
+    assert_eq!(
+        v1["title"],
+        crate::common::agent::translation::OPENCODE_TRANSLATE_SESSION_TITLE
+    );
+    assert_eq!(
+        v1["permission"][0]["action"], "deny",
+        "v1 ephemeral must deny all permissions"
+    );
+
+    let v2 = session_create_body(ServeProtocol::V2, &ctx);
+    assert_eq!(
+        v2["title"],
+        crate::common::agent::translation::OPENCODE_TRANSLATE_SESSION_TITLE
+    );
+    assert_eq!(
+        v2["permissions"][0]["effect"], "deny",
+        "v2 ephemeral must deny all permissions"
+    );
+
+    // 普通会话不回归：auto 模式无权限字段、标题仍为 Neeko 项目名
+    let normal = serve_ctx("/tmp/project");
+    let normal_v1 = session_create_body(ServeProtocol::V1, &normal);
+    assert_eq!(normal_v1["title"], "Neeko demo");
+    assert!(normal_v1.get("permission").is_none());
+    let normal_v2 = session_create_body(ServeProtocol::V2, &normal);
+    assert!(normal_v2.get("permissions").is_none());
 }

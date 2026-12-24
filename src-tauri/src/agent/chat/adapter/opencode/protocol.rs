@@ -47,9 +47,13 @@ impl ServeProtocol {
         }
     }
 
-    /// 读单个会话（resume 存在性探测 + 建会话后的回读校验）。
+    /// 单个会话路径（**读与删共用**：两版都是 `/session/:id`）。
+    ///
+    /// 读用于 resume 存在性探测与建会话后的回读校验；删用于无会话翻译的收尾清理。
+    /// 曾拆成 `session_get_path` / `session_delete_path` 两份**逐字相同**的实现 ——
+    /// 端点相同是事实，两份必然漂移。
     #[must_use]
-    pub(super) fn session_get_path(self, session_id: &str) -> String {
+    pub(super) fn session_path(self, session_id: &str) -> String {
         format!("{}/session/{session_id}", self.prefix())
     }
 
@@ -264,12 +268,23 @@ pub(super) fn session_create_body(
     protocol: ServeProtocol,
     ctx: &AgentContext,
 ) -> serde_json::Value {
+    // 无会话翻译（ephemeral）：固定标记标题（扫描侧据此过滤）+ 会话级 deny 权限
+    // （防止 `permission.asked` hook 弹等待通知，也不给翻译任何写入/执行许可）。
+    let title = if ctx.ephemeral {
+        crate::common::agent::translation::OPENCODE_TRANSLATE_SESSION_TITLE.to_string()
+    } else {
+        format!("Neeko {}", ctx.project_name)
+    };
     let mut body = serde_json::json!({
-        "title": format!("Neeko {}", ctx.project_name),
+        "title": title,
     });
     match protocol {
         ServeProtocol::V1 => {
-            if ctx.mode == "confirm" {
+            if ctx.ephemeral {
+                body["permission"] = serde_json::json!([
+                    { "permission": "*", "pattern": "*", "action": "deny" }
+                ]);
+            } else if ctx.mode == "confirm" {
                 body["permission"] = serde_json::json!([
                     { "permission": "*", "pattern": "*", "action": "ask" }
                 ]);
@@ -278,7 +293,11 @@ pub(super) fn session_create_body(
         ServeProtocol::V2 => {
             // 目录必须在 body：2.0 忽略 `?directory=`。
             body["location"] = serde_json::json!({ "directory": ctx.cwd });
-            if ctx.mode == "confirm" {
+            if ctx.ephemeral {
+                body["permissions"] = serde_json::json!([
+                    { "action": "*", "resource": "*", "effect": "deny" }
+                ]);
+            } else if ctx.mode == "confirm" {
                 body["permissions"] = serde_json::json!([
                     { "action": "*", "resource": "*", "effect": "ask" }
                 ]);

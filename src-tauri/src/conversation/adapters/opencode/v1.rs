@@ -12,6 +12,7 @@ use super::common::{
     directory_owns_any_clause, extract_model_ref_from_json, normalize_timestamp,
     PREVIEW_ENRICH_LIMIT, PREVIEW_LIMIT, SYNTHETIC_SEP,
 };
+use crate::common::agent::translation::is_opencode_translate_title;
 use crate::conversation::adapter::ParsedMeta;
 use crate::conversation::normalize::recent_messages_from;
 
@@ -82,6 +83,10 @@ pub(super) fn parse_opencode_db(
     let mut results = Vec::new();
     for (index, row) in rows.enumerate() {
         let (id, title, directory, time_created, time_updated, model_json) = row?;
+        // 无会话翻译的临时会话即使来不及删除，也不进 History。
+        if is_opencode_translate_title(title.as_deref()) {
+            continue;
+        }
 
         let synthetic_path = PathBuf::from(format!("{}{}{}", db_path.display(), SYNTHETIC_SEP, id));
         let started_at = normalize_timestamp(time_created);
@@ -253,6 +258,9 @@ pub(super) fn parse_opencode_session(conn: &Connection, session_id: &str) -> Res
         _tokens_reasoning,
         msg_count,
     ) = row;
+    if is_opencode_translate_title(title.as_deref()) {
+        anyhow::bail!("translation session is hidden from history");
+    }
 
     let recent_messages = build_preview_messages(conn, session_id);
 

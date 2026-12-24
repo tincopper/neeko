@@ -1,27 +1,31 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-import type { SequencedEvent } from '@/shared/types/agentChat';
 
 import { useTranslationStore } from '../../translation/store';
 import TranslationView from '../TranslationView';
 
 // ── mock 基础设施 ────────────────────────────────────────────────────────
-type EventHandler = (event: { payload: SequencedEvent[] | SequencedEvent }) => void;
-const eventHandlers: EventHandler[] = [];
+interface PendingRun {
+  args: { req: { prompt: string }; runId: string };
+  resolve: (value: string) => void;
+  reject: (reason: unknown) => void;
+}
 const invokeCalls: Array<{ cmd: string; args: unknown }> = [];
-
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn(async (_event: string, handler: EventHandler) => {
-    eventHandlers.push(handler);
-    return () => {};
-  }),
-}));
+const pendingRuns: PendingRun[] = [];
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (cmd: string, args?: unknown) => {
     invokeCalls.push({ cmd, args });
-    if (cmd === 'translation_stream') return 'tr_test_1';
+    if (cmd === 'translation_run_once') {
+      return new Promise<string>((resolve, reject) => {
+        pendingRuns.push({
+          args: args as PendingRun['args'],
+          resolve,
+          reject,
+        });
+      });
+    }
+    if (cmd === 'translation_cancel') return undefined;
     if (cmd === 'list_agent_models') return [];
     return undefined;
   }),
@@ -37,15 +41,6 @@ vi.mock('@/shared/contexts/AppContext', () => ({
   useAppContext: () => ({ config: {} }),
 }));
 
-function emitEvents(events: SequencedEvent[]) {
-  act(() => {
-    for (const handler of eventHandlers) handler({ payload: events });
-  });
-}
-
-const seq = (n: number, ev: Record<string, unknown>) =>
-  ({ seq: n, session_id: 'tr_test_1', ...ev }) as SequencedEvent;
-
 const params = {
   filePath: 'README.md',
   content: 'Hello world.\n\nSecond paragraph.',
@@ -56,8 +51,8 @@ const params = {
 const renderView = () => render(<TranslationView {...params} />);
 
 beforeEach(() => {
-  eventHandlers.length = 0;
   invokeCalls.length = 0;
+  pendingRuns.length = 0;
   useTranslationStore.getState().clear('p1:README.md');
 });
 
@@ -67,32 +62,29 @@ afterEach(() => {
 });
 
 describe('TranslationView — AI 译文视图', () => {
-  it('进入视图不自动翻译；点击 Translate 后发起并回填译文', async () => {
+  it('进入视图不自动翻译；点击 Translate 后发起一次性请求并回填完整译文', async () => {
     renderView();
 
     // 选择阶段：不发翻译请求，正文显示原文
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Translate' })).toBeInTheDocument();
     });
-    expect(invokeCalls.some((c) => c.cmd === 'translation_stream')).toBe(false);
+    expect(invokeCalls.some((c) => c.cmd === 'translation_run_once')).toBe(false);
     expect(screen.getByText('Hello world.')).toBeInTheDocument();
 
-    // 点击 Translate → 发起
+    // 点击 Translate → 发起一次性 run
     fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
     await waitFor(() => {
-      expect(invokeCalls.some((c) => c.cmd === 'translation_stream')).toBe(true);
+      expect(pendingRuns).toHaveLength(1);
     });
-    const req = (
-      invokeCalls.find((c) => c.cmd === 'translation_stream')?.args as { req: { prompt: string } }
-    ).req;
+    const req = pendingRuns[0].args.req;
     expect(req.prompt).toContain('[0] Hello world.');
     expect(req.prompt).toContain('[1] Second paragraph.');
+    expect(pendingRuns[0].args.runId).toBeTruthy();
+    // 不再走旧的事件流通道
+    expect(invokeCalls.some((c) => c.cmd === 'translation_stream')).toBe(false);
 
-    emitEvents([
-      seq(1, { type: 'text_delta', delta: '["你好", ' }),
-      seq(2, { type: 'text_delta', delta: '"世界"]' }),
-      seq(3, { type: 'turn_end', turn_id: 't1', reason: 'completed' }),
-    ]);
+    pendingRuns[0].resolve('["你好", "世界"]');
 
     await waitFor(() => {
       expect(screen.getAllByText('你好').length).toBeGreaterThan(0);
@@ -104,14 +96,14 @@ describe('TranslationView — AI 译文视图', () => {
     expect(screen.getByRole('button', { name: '重新翻译' })).toBeInTheDocument();
   });
 
-  it('turn 失败 → 段落标记失败并出现重试按钮，点击重发翻译', async () => {
+  it('run 失败 → 段落标记失败并出现重试按钮，点击后重发翻译并恢复', async () => {
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
 
     await waitFor(() => {
-      expect(invokeCalls.some((c) => c.cmd === 'translation_stream')).toBe(true);
+      expect(pendingRuns).toHaveLength(1);
     });
-    emitEvents([seq(1, { type: 'error', kind: 'agent', code: 'E1', message: 'boom' })]);
+    pendingRuns[0].reject(new Error('boom'));
 
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: /^Retry b/ }).length).toBe(2);
@@ -119,16 +111,29 @@ describe('TranslationView — AI 译文视图', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: /^Retry b/ })[0]);
     await waitFor(() => {
-      expect(invokeCalls.filter((c) => c.cmd === 'translation_stream')).toHaveLength(2);
+      expect(pendingRuns).toHaveLength(2);
+    });
+    expect(invokeCalls.filter((c) => c.cmd === 'translation_run_once')).toHaveLength(2);
+
+    pendingRuns[1].resolve('["再次你好", "再次世界"]');
+    await waitFor(() => {
+      expect(screen.getAllByText('再次你好').length).toBeGreaterThan(0);
     });
   });
 
-  it('running 时显示停止按钮', async () => {
+  it('running 时显示停止按钮，停止会按 runId 调用 translation_cancel', async () => {
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
     await waitFor(() => {
-      expect(invokeCalls.some((c) => c.cmd === 'translation_stream')).toBe(true);
+      expect(pendingRuns).toHaveLength(1);
     });
     expect(screen.getByRole('button', { name: '停止翻译' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '停止翻译' }));
+    await waitFor(() => {
+      const cancel = invokeCalls.find((c) => c.cmd === 'translation_cancel');
+      expect(cancel).toBeDefined();
+      expect((cancel?.args as { runId: string }).runId).toBe(pendingRuns[0].args.runId);
+    });
   });
 });

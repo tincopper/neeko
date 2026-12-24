@@ -345,6 +345,8 @@ export async function translateSegments(
     try {
       rejected = await runBatch(engineBatch, false, 1);
     } catch (error) {
+      // 用户主动停止导致的 reject 不计失败（保留已完成成果，不带 transport 失败标记）。
+      if (signal.aborted) return;
       const reason = error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
       for (const segment of engineBatch) {

@@ -54,6 +54,12 @@ pub const NEEKO_TEAM_SHARE_DIR: &str = "NEEKO_TEAM_SHARE_DIR";
 /// 表现都是「成员起来了但 401」。
 pub const NEEKO_TEAM_TOKEN: &str = "NEEKO_TEAM_TOKEN";
 
+/// Headless 翻译静音键：值为 `"1"` 时自家 hook 模板在 HTTP 出口立即返回（不满处上报）。
+///
+/// 默认子进程先按 [`AMBIENT_KEYS`] 剥掉，只有显式 `env` 才生效 —— 因此普通会话不会
+/// 被静音，而翻译 headless 进程显式写入它且不携带 `NEEKO_SESSION_ID`。
+pub const NEEKO_HOOK_SILENT: &str = "NEEKO_HOOK_SILENT";
+
 /// 所有 spawn 出口都必须先从继承环境里剥掉的本应用身份键。
 ///
 /// 这是「默认无菌」的唯一清单：执行层 / PTY 创建点循环它做 `env_remove`，随后才应用
@@ -65,6 +71,7 @@ pub const AMBIENT_KEYS: &[&str] = &[
     NEEKO_TEAM_MEMBER_ID,
     NEEKO_TEAM_SHARE_DIR,
     NEEKO_TEAM_TOKEN,
+    NEEKO_HOOK_SILENT,
 ];
 
 #[cfg(test)]
@@ -81,13 +88,14 @@ mod tests {
             NEEKO_TEAM_MEMBER_ID,
             NEEKO_TEAM_SHARE_DIR,
             NEEKO_TEAM_TOKEN,
+            NEEKO_HOOK_SILENT,
         ] {
             assert!(
                 AMBIENT_KEYS.contains(&key),
                 "{key} 必须在 AMBIENT_KEYS 中（默认清洗的唯一清单）"
             );
         }
-        assert_eq!(AMBIENT_KEYS.len(), 6, "清单只应包含这 6 个身份键");
+        assert_eq!(AMBIENT_KEYS.len(), 7, "清单只应包含这 7 个身份键");
     }
 
     /// 公开常量在既有归属模块里必须与这里逐字同源（re-export，不是第二份字面量）。

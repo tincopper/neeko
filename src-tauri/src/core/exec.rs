@@ -12,7 +12,8 @@
 use crate::common::executor::factory::{create_executor, ExecTarget};
 use crate::common::executor::with_default_env;
 use crate::common::executor::{
-    collect_child_output, ExecChild, ExecError, ExecOutput, ScriptOptions, SpawnOptions,
+    collect_child_output, collect_child_output_stdin_cancellable, ExecChild, ExecError, ExecOutput,
+    ScriptOptions, SpawnOptions,
 };
 use crate::core::exec_env;
 
@@ -100,6 +101,31 @@ pub async fn spawn(
             .with_kill_tree_if(spec.kill_tree),
     )
     .await
+}
+
+/// 一次性 headless 执行：把 `stdin_data` 送给子进程并收集 stdout/stderr/退出码；
+/// `cancel` 完成时杀掉子进程树并有界返回 [`ExecError::Killed`]。
+///
+/// `kill_tree` 恒为 `true`：headless agent 常有包装器脚本 + 子进程，取消时不能留孤儿。
+pub async fn run_stdin_cancellable(
+    target: &ExecTarget,
+    cmd: &str,
+    args: &[&str],
+    spec: SpawnSpec<'_>,
+    stdin_data: &[u8],
+    cancel: impl std::future::Future<Output = ()> + Send,
+) -> Result<ExecOutput, ExecError> {
+    let child = spawn(
+        target,
+        cmd,
+        args,
+        SpawnSpec {
+            kill_tree: true,
+            ..spec
+        },
+    )
+    .await?;
+    collect_child_output_stdin_cancellable(child, stdin_data.to_vec(), cancel).await
 }
 
 /// Collect raw stdout/stderr/exit code (including non-zero exits).

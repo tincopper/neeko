@@ -62,6 +62,7 @@ fn probe_ctx(project: &str) -> AgentContext {
         mode: "auto".into(),
         prompt: String::new(),
         model_id: None,
+        ephemeral: false,
     }
 }
 

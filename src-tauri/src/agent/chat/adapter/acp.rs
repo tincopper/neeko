@@ -854,7 +854,9 @@ impl AcpAdapter {
         Ok(Box::new(AcpSession {
             event_rx,
             request_tx: req_tx,
-            resume: None,
+            // 普通 chat 保持 None（既有行为）；ephemeral（无会话翻译回退）暴露
+            // native id，供 session_once 登记进 hook 静音集合。
+            resume: ctx.ephemeral.then(|| acp_sid.clone()),
         }))
     }
 }
@@ -1039,6 +1041,7 @@ mod tests {
             mode: "auto".into(),
             prompt: String::new(),
             model_id: model_id.map(str::to_string),
+            ephemeral: false,
         }
     }
 
@@ -1074,6 +1077,30 @@ mod tests {
             }
         }
         panic!("SessionStart with configOptions not observed");
+    }
+
+    /// 普通 chat 的 `resume_id` 仍为 None；ephemeral（翻译回退）暴露 native id，
+    /// session_once 据此登记静音（R5）。
+    #[tokio::test]
+    async fn ephemeral_acp_session_exposes_native_id_while_normal_chat_stays_none() {
+        let adapter = AcpAdapter::mock();
+        let normal = adapter
+            .create(&e2e_ctx(None))
+            .await
+            .expect("create normal session");
+        assert_eq!(normal.resume_id(), None, "普通 chat 行为不得改变");
+
+        let mut ephemeral_ctx = e2e_ctx(None);
+        ephemeral_ctx.ephemeral = true;
+        let ephemeral = adapter
+            .create(&ephemeral_ctx)
+            .await
+            .expect("create ephemeral session");
+        assert_eq!(
+            ephemeral.resume_id().as_deref(),
+            Some("mock-s1"),
+            "ephemeral 会话必须暴露 native id 供静音登记"
+        );
     }
 
     /// **AC5 端到端**：mockAgent 的模型列表来自会话 `configOptions`，且用户选择

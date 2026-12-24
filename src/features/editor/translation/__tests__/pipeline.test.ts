@@ -117,3 +117,25 @@ describe('planBatchesAndTranslate — 批次调度', () => {
     expect(onBlockFail).not.toHaveBeenCalled();
   });
 });
+
+describe('planBatchesAndTranslate — abort 语义', () => {
+  it('in-flight abort 的 reject 不计入失败、不触发 onBlockFail', async () => {
+    const signal = { aborted: false };
+    const onBlockFail = vi.fn();
+    const result = await planBatchesAndTranslate([block('b0', 'one')], {
+      targetLanguage: '简体中文',
+      tokenBudget: 1000,
+      signal,
+      onBlockFail,
+      turn: {
+        async run() {
+          signal.aborted = true;
+          throw new Error('translation aborted');
+        },
+      },
+    });
+    expect(result.aborted).toBe(true);
+    expect(result.failedIds).toEqual([]);
+    expect(onBlockFail).not.toHaveBeenCalled();
+  });
+});

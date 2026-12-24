@@ -3,14 +3,14 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 
 /**
- * 文档翻译后端命令的 API 门面（AGENTS.md：前端不直接 import invoke）。
+ * 无会话注释/文档翻译后端命令的 API 门面（AGENTS.md：前端不直接 import invoke）。
  *
- * 与 `src-tauri/src/agent/chat/translation.rs` 对应；取消复用
- * `agent_stream_cancel`（翻译会话注册在同一个 manager，`tr_` 前缀标识）。
+ * 与 `src-tauri/src/agent/chat/translation/` 对应：一次性执行（完整文本返回），
+ * 取消按前端生成的 runId 精确路由（幂等）。
  */
 
-/** `translation_stream` 请求体（驼峰命名，serde 映射后端 snake_case）。 */
-export interface TranslationStreamRequest {
+/** `translation_run_once` 请求体（驼峰命名，serde 映射后端 snake_case）。 */
+export interface TranslationRunRequest {
   agentId: string;
   projectId: ProjectId;
   /** 前端管线组装好的完整翻译 prompt */
@@ -19,12 +19,12 @@ export interface TranslationStreamRequest {
   modelId?: string;
 }
 
-/** 启动一个翻译 turn（事件流走 `translation://event`），返回 sessionId。 */
-export function startTranslation(req: TranslationStreamRequest): Promise<string> {
-  return invoke<string>('translation_stream', { req });
+/** 运行一次无会话翻译 turn，返回最终完整文本。 */
+export function runTranslationOnce(req: TranslationRunRequest, runId: string): Promise<string> {
+  return invoke<string>('translation_run_once', { req, runId });
 }
 
-/** 取消进行中的翻译 turn（复用 agent 会话取消命令）。 */
-export function cancelTranslation(sessionId: string): Promise<void> {
-  return invoke<void>('agent_stream_cancel', { sessionId });
+/** 取消在途翻译 run（幂等；未知 runId 后端也返回成功）。 */
+export function cancelTranslationRun(runId: string): Promise<void> {
+  return invoke<void>('translation_cancel', { runId });
 }

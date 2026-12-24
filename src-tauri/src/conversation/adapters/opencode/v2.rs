@@ -41,6 +41,7 @@ use super::common::{
     extract_model_id_from_json, extract_model_ref_from_json, normalize_timestamp,
     PREVIEW_ENRICH_LIMIT, SYNTHETIC_SEP,
 };
+use crate::common::agent::translation::is_opencode_translate_title;
 use crate::conversation::adapter::{ParsedMessage, ParsedMeta};
 use crate::conversation::types::MessageBlock;
 
@@ -78,6 +79,10 @@ pub(super) fn parse_db(
     let mut results = Vec::new();
     for (index, row) in rows.enumerate() {
         let (id, title, directory, time_created, time_updated, model_json) = row?;
+        // 无会话翻译的临时会话即使来不及删除，也不进 History。
+        if is_opencode_translate_title(title.as_deref()) {
+            continue;
+        }
         let message_count = counts.get(&id).copied().unwrap_or(0);
         let recent_messages = if index < PREVIEW_ENRICH_LIMIT {
             build_preview_messages(conn, &id)
@@ -139,6 +144,9 @@ pub(super) fn parse_session_meta(conn: &Connection, session_id: &str) -> Result<
         .context("Session not found in OpenCode v2 database")?;
 
     let (title, directory, time_created, time_updated, model_json, msg_count) = row;
+    if is_opencode_translate_title(title.as_deref()) {
+        anyhow::bail!("translation session is hidden from history");
+    }
     let recent_messages = build_preview_messages(conn, session_id);
     let first_user_message = first_user_text(conn, session_id);
 
