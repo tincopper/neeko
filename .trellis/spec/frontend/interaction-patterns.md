@@ -1034,6 +1034,55 @@ shared/inputs/insertPorts.ts   ←── ① 指针所在端口（dragover 记�
 `dragDropEnabled` 默认 true 由 Tauri 在 WKWebView 层接管 ⇒ 静默无反应。
 要支持需窗口级事件接线，并与内部 HTML5 拖拽的互斥策略一起定。
 
+## 「插入当前」：prompt 投递按激活输入端口仲裁（2026-12-24）
+
+状态栏 Prompts 下拉与 Insert Prompt 对话框的主路径不再写死终端 / agent，而是插入到
+**当前激活的输入框**。唯一实现：`shared/inputs/activeInput.ts::insertIntoActiveInput(sessionKey, text)`。
+
+```
+① resolvePortAtFocus(sessionKey)      焦点所在已注册端口（composer / 代码编辑器 / 终端）
+② focusedTextControl()                焦点普通 <input>/<textarea>（真落地才 true）
+③ portsOf(sessionKey, kind) 中 isActive() 的端口
+   kind 顺序: agent-composer → code-editor → terminal
+全失败 → false（调用方 clipboard 兜底 / toast）
+```
+
+契约：
+
+1. **与文件拖拽同序、不同级**：复用 `insertPorts` 注册表与 `resolvePortAtFocus` / `portsOf` /
+   `focusedTextControl`，但**无指针级**，且只认 `isActive()` 为真的端口。端口的 `isActive()`
+   判据是 `editorTabSelectors.selectCurrentTabId`（`lastTabActivation` 指向且存活的 tab，覆盖
+   中心 / dock / pinned；无则回落 `selectActiveTabId`）—— **不能只用 `selectActiveTabId`**：
+   右侧 dock 里的 agent-chat / 终端（`docksNewTabs: true`）默认停靠右栏，只看中心激活组会把它
+   误判成非激活。`'current'` 失败不回落 agent（`insertToAgentInput` 会挑后台 tab，与「当前
+   激活」语义冲突），直接 clipboard 兜底 + toast。端口 `isActive()` 的三处注册方（代码编辑器 /
+   composer / 终端）共用 `shared/inputs/insertPortActivation.ts::createCurrentTabIsActive` ——
+   判据在某个注册方里分叉，仲裁就会把后台 tab 当激活输入。
+2. **能力通道**：`TerminalInsertApi.insertToCurrentInput`（`ProjectView` 注册，
+   `activeWorkspaceSession(id).key` + `insertIntoActiveInput`）。`PromptInsertTarget` 增加
+   `'current'`；`useInsertPromptToWorkspace` 的 `'current'` 分支只走当前输入或 clipboard。
+   agent / current / terminal 三条通道共用 `ProjectView` 的 `insertWithActiveSession`
+   （身份命令式现取 store；无激活项目 / 抛异常 → `false`）。
+3. **选择器自己的搜索框不是目标**：选择器打开后会占住焦点（Radix 模态还把焦点锁在对话框内），
+   此刻 `document.activeElement` 是搜索框。两个选择器在打开前记住 `document.activeElement`
+   （状态栏 chip 在 `mousedown` 捕获 —— Chromium 的 mousedown 默认行为会把焦点移到按钮；
+   Insert Prompt 在 `open` 翻转的独立 effect 里捕获，不能放进会随 `prompts.length` 重跑的
+   effect），投递前 `rememberInsertFocus(el)` 登记给仲裁（单次消费）：仲裁只认这个元素（端口 /
+   普通文本控件），**跳过实时焦点**，再回落激活端口。捕获与交还收敛在
+   `shared/inputs/insertOpenerFocus.ts`（`useInsertOpenerFocus` + `handBackInsertFocus`）——
+   选择器未投递就关闭时必须 `consumeOpener()` 丢弃登记，否则下一次键盘打开会消费到过期元素。
+   两个选择器的 ↑↓ / Enter 高亮导航同样收敛在 `shared/hooks/useListHighlightNavigation.ts`。
+   `PromptInsertDialog` 用 `flushSync` 同步
+   关闭对话框再恢复焦点并投递（否则焦点陷阱挡住 `el.focus()`，文本控件的 `execCommand` 落空）。
+4. **状态栏不再切 tab**：删除 `revealTerminalTab`；terminal 端口仅在它是当前 tab 时才会被
+   ③ 命中，焦点在终端端口时本来就可见。
+5. **对话框仍保留显式终端入口**：Shift+Enter / 右键 → `'terminal'`；Enter / 左键 → `'current'`。
+
+护栏：`shared/inputs/__tests__/activeInput.test.ts`（仲裁顺序 / 失败降级 / 非激活与跨 session 不接）、
+`shared/inputs/__tests__/insertOpenerFocus.test.ts`、`shared/hooks/__tests__/useListHighlightNavigation.test.ts`、
+`useInsertPromptToWorkspace.test.ts`（`'current'` 成功与兜底）、`PromptsStatusSection.test.tsx`、
+`PromptInsertDialog.test.tsx` / `PromptDialogHost.test.tsx`（目标与投递前失焦）。
+
 ## 编辑器选中 AI：胶囊 ⇄ 面板（两级 Esc，2026-12-07）
 
 选中代码后的 AI 入口是**两态单事实源**：`useSelectionAiController` 的 `aiPanelOpen`（经

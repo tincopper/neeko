@@ -86,7 +86,7 @@
 | 6.1 | 资源库 | Skill / 提示词 / MCP 三类资源统一浏览与搜索 | `src/features/library/components/LibraryPanel.tsx` | ✅ |
 | 6.2 | Skill 市场 | skills.sh 榜单与搜索安装 | `src-tauri/src/library/skill/skillssh_api.rs` | ✅ |
 | 6.3 | MCP 市场 | MCP Registry 搜索安装与服务器管理 | `src-tauri/src/library/mcp/mcp_registry_api.rs` | ✅ |
-| 6.4 | 提示词复用 | 提示词插入 Agent 输入框或当前终端 | `src/features/library/hooks/useInsertPromptToWorkspace.ts` | ✅ |
+| 6.4 | 提示词复用 | 提示词插入当前激活的输入框（对话框可显式插入终端） | `src/features/library/hooks/useInsertPromptToWorkspace.ts` | ✅ |
 | 6.5 | Skill 同步 | tag group 绑定项目，按 Agent 目录部署/解绑 | `src-tauri/src/library/skill/sync_engine.rs` | ✅ |
 | 6.6 | 内嵌浏览器 | WebView 面板 + 页面元素拾取到剪贴板 | `src/features/browser/` | ✅ |
 | 6.7 | 会话历史 | 扫描各 Agent 会话文件，搜索、恢复、导出 | `src/features/conversation/` | ✅ |

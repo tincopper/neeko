@@ -1989,6 +1989,7 @@ export interface EditorTabSpaceState {
 export function selectOrderedTabIds(state, tabKey: string): string[];   // left → right → pinned → docked.left → docked.right
 export function selectOrderedTabs(state, tabKey: string): Tab[];         // 跳过已失效 id
 export function selectActiveTabId(state, tabKey: string): string | null;  // 激活组的 activeTabId
+export function selectCurrentTabId(state, tabKey: string): string | null;  // 当前 tab：最近激活且存活的 lastTabActivation，否则回落 selectActiveTabId
 export function selectActiveTab(state, tabKey: string): Tab | null;       // 前台 Tab 对象
 export function hasCenterTabs(state, tabKey: string): boolean;           // 中心画面是否有可渲染 tab（不看 docked）
 export function countDockedTabs(state, tabKey: string | null, slot: DockSlot): number;  // 某槽宿主里**可渲染 tab 的条数**（zone 可见性 + 揭示的唯一内容事实；tabKey=null → 0）
@@ -2008,6 +2009,11 @@ export function activeTabIdOf(tabKey: string): string | null;
 3. **pinned 与「前台」正交**（有意保留）：`selectActiveTabId` **只反映编辑器组**，不含
    `pinnedActiveTabId`。`activateTab(pinnedTab)` 只置 `pinnedActiveTabId`；pinned tab 不可关、
    Cmd+W 从不命中它（与今日行为一致）。
+   **「当前 tab」另有一个派生点 `selectCurrentTabId`**（2026-12-24）：`lastTabActivation` 指向
+   本空间且仍存活的 tab 优先（中心 / dock / pinned 皆可），否则回落 `selectActiveTabId`。
+   插入端口 `isActive()` 与「插入当前」仲裁消费它 —— 只用 `selectActiveTabId` 会把右侧 dock
+   里的 agent-chat / 终端（`docksNewTabs: true` 默认停靠右栏）误判为非激活，表现为「明明在用
+   却提示没有可插入的输入框」。
 4. **不变量 I1**：有 tab 的空间必有 layout，且 `left.tabIds ∪ right.tabIds ∪ pinnedTabIds ∪
    docked.left ∪ docked.right` 恰好枚举该空间的 tab。`addTab` 是唯一 tab 创建入口 → 由构造满足。
    `useEditorGroupLayout` 与 `editorStore` 的缺-layout 分支是纯防御（生产中不可达），缺 layout 时
