@@ -1460,3 +1460,41 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 父任务 12-23-comment-translation-ux 剩余子任务：04 选区弹窗新增选区注释翻译
+
+
+## Session 615: 选区弹窗新增选区注释翻译
+<!-- trellis-session: v=2 fp=7d1c07111edc0295 -->
+
+**Date**: 2026-12-24
+**Task**: 选区弹窗新增选区注释翻译
+**Branch**: `main`
+
+### Summary
+
+完成子任务 12-23-04：选区工具条胶囊与展开面板新增「翻译」入口，经按 EditorView 匹配的控制器注册表复用头部共享的 useCommentTranslateActions 实例，只翻译与选区行范围相交的注释组并与选区外译文合并，复用渐进 pending 与段缓存，同步更新 spec 与护栏。
+
+### Main Changes
+
+- 新增 commentTranslationControllerRegistry（{current} 引用晚绑定、按 view 隔离、最后一次注册生效）并在 useCommentTranslateActions 注册共享控制器、暴露 isRunning
+- useSelectionAiController 新增 onTranslateSelection（无选区/无视图/不支持/运行中同步错误；成功立即清选区关面板归还焦点；零注释/竞争运行中/失败经 notify）
+- useFileEditorState/FileEditor 透传 editorViewRef；FileEditorView 计算 canTranslateSelection 门控并下传 SelectionToolbar
+- SelectionAiTrigger/SelectionAiPanel/SelectionToolbar 接入共享 SelectionTranslateButton（canTranslateSelection=false 不渲染，busy 禁用，面板内联错误，胶囊 notify）
+- 新增 registry/控制器/组件/端到端/分屏测试与 entryWiring 静态接线断言；同步 comment-translation spec
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] pnpm check:quick 全绿：19 条护栏 0 违规 + eslint/tsc + 改动文件单测（107 文件 1088 用例）
+- [OK] 定向单测：registry 5、useCommentTranslateActions 24、useSelectionAiController 13、SelectionAiPanel/Trigger/Toolbar 及 entryWiring 全通过
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-23-comment-translation-ux 4/4 子任务已完成，可做集成验收后归档
+- 当前代码改动未提交（待用户确认后提交）

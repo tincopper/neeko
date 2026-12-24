@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/comment-translation.md", "reason": "注释翻译现有架构与契约"}
+{"file": ".trellis/spec/frontend/editor-performance.md", "reason": "编辑器性能契约"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "前端测试约定"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "UI 组件体积与导入防火墙"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "状态单一事实源与就近管理"}
