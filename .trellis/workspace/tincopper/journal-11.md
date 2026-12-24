@@ -1385,3 +1385,41 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 父任务 12-23-comment-translation-ux 剩余 3 个子任务：02 译文缓存恢复、03 失败诊断详情、04 选区弹窗入口
+
+
+## Session 613: 注释译文缓存恢复（切 tab / 重开文件 / 重启）
+<!-- trellis-session: v=2 fp=ba60bd9796e143ad -->
+
+**Date**: 2026-12-24
+**Task**: 注释译文缓存恢复（切 tab / 重开文件 / 重启）
+**Branch**: `main`
+
+### Summary
+
+完成子任务 12-23-02：编辑器视图就绪后自动走 cache-only 恢复已有注释译文，零模型调用并恢复头部统计；恢复结果受代次、视图身份/销毁与文档身份守卫，不覆盖新结果或既有 entries。
+
+### Main Changes
+
+- editorViews 新增视图创建订阅/通知，useEditorViewSnapshot.handleCreateEditor 末尾发出（不挂 Rename 重绑）
+- 新增 useCommentCacheRestore：每视图只触发一次恢复，挂载已就绪与视图后创建均覆盖，StrictMode/重复通知幂等
+- useCommentTranslationRunner：cacheOnly 不渐进推送、空命中不覆盖 entries，isCurrent 增加视图引用/销毁与文档身份守卫并暴露 isBusy
+- 补充 editorViews / useEditorViewSnapshot / useCommentTranslation / useCommentTranslateRestore 测试并做变异验证；同步 comment-translation spec 恢复契约
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `e38839c` | feat(editor): restore cached comment translations when editor view becomes ready |
+| `f3d8c90` | docs(spec): record comment translation cache restore contracts |
+
+### Testing
+
+- [OK] pnpm check:quick 全绿：19 条护栏 0 违规 + eslint/tsc + 改动文件单测（useCommentTranslateRestore 10 条等）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 父任务 12-23-comment-translation-ux 剩余子任务：03 失败诊断详情、04 选区翻译入口

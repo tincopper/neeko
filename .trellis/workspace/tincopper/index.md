@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 612
-- **Last Active**: 2026-12-23
+- **Total Sessions**: 613
+- **Last Active**: 2026-12-24
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1387 | Active |
+| `journal-11.md` | ~1425 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 613 | 2026-12-24 | 注释译文缓存恢复（切 tab / 重开文件 / 重启） | `e38839c`, `f3d8c90` | `main` |
 | 612 | 2026-12-23 | 注释翻译渐进式分段产出与翻译中占位收尾 | `a0c550f9`, `a73a6712` | `main` |
 | 611 | 2026-12-23 | chore(task): complete editor external navigation parent integration check | - | `main` |
 | 610 | 2026-12-23 | feat(file): locate current file in External Libraries and unify tab-switch auto-locate | - | `main` |
