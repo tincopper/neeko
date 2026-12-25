@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "live session 状态仲裁、用户输入轮次边界（规则 9）与既有事故"}
+{"file": ".trellis/spec/frontend/state-management.md", "reason": "侧栏会话高亮派生（useActiveSessionRefs / UnitSessionList）与本地状态边界"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "组件与 Hook 约定（useSessionRowOverlay / HoverActionSlot）"}
+{"file": ".trellis/spec/unit-test/backend-testing.md", "reason": "Rust 单测模式与夹具约定"}
+{"file": ".trellis/spec/unit-test/frontend-testing.md", "reason": "React 组件交互测试模式（fireEvent / waitFor / Radix 菜单）"}

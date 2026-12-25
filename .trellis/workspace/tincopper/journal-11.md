@@ -1756,3 +1756,46 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 
 - 真机验收（implement.md「手工验收」）：页面/tab/布局恢复、终端与 Chat resume 链、切换项目后重启、局部保存不重置其它字段
 - untitled tab、合并 diff、lastTabActivation 为有意不恢复项；若需支持另立任务
+
+
+## Session 623: Claude 会话侧栏状态与高亮：回合中途 Enter 丢绿点、动作槽卡死
+<!-- trellis-session: v=2 fp=21caf1aa565cc30c -->
+
+**Date**: 2026-12-25
+**Task**: Claude 会话侧栏状态与高亮：回合中途 Enter 丢绿点、动作槽卡死
+**Branch**: `main`
+
+### Summary
+
+Claude 回合中途 Enter 不再清 Running 观察；会话行 showActions 不再被关闭回焦 / Rename 卸载菜单卡死
+
+### Main Changes
+
+- 后端 report_terminal_input 按 agent_id 分流：agent 终端只置 has_user_input（不翻轮/不清观察/不改 state），纯 shell 保持 Enter 轮次边界
+- 新增 report_agent_terminal_input（line_has_ended / 已置位短路，幂等零写入）
+- SessionListRow：useSessionRowOverlay 去掉 actionsFocused，showActions === menuOpen；startRename 先 setMenuOpen(false) 再进 draft
+- HoverActionSlot 删除无消费者的 onFocus/onBlur props；meta 补 group-focus-within/session:opacity-0
+- SessionRowMenu 记录打开方式：指针打开的菜单关闭时 onCloseAutoFocus preventDefault，键盘打开仍回焦
+- spec：live-sessions-state.md 规则 9 补 agent 终端例外；state-management.md 补侧栏覆盖槽/高亮契约
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1ac81467` | fix(live-sessions): keep agent sessions running on mid-turn Enter |
+| `ab33d8f9` | fix(sidebar): stop session row highlight from sticking |
+
+### Testing
+
+- [OK] cargo test live_sessions::registry::tests::terminal_input 8 passed；live_sessions::registry::tests 119 passed
+- [OK] 前端 SessionList / useSessionRowOverlay / HoverActionSlot / SessionRowMenu / UnitSessionList 68 passed
+- [OK] pnpm check:quick 全通过（32 条 guard + tsc + clippy + 相关单测）
+- [OK] 变异验证：还原 agent 分支 → 两条后端回归红；去掉 setMenuOpen(false) / onCloseAutoFocus guard → 对应前端回归红
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收：Claude 回合中途 Enter 绿点保持；多行 ⋯ 菜单操作后无残留高亮、切项目不灭
