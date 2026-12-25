@@ -58,13 +58,23 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
     session.state !== 'ready' && session.state !== 'stopped' && session.state !== 'unverified';
   const hasMeta = Boolean(ago) || showStatus;
 
-  const { showActions, setMenuOpen, handleActionsFocus, handleActionsBlur } =
-    useSessionRowOverlay();
+  const { showActions, setMenuOpen } = useSessionRowOverlay();
 
   // ── 行内改名 ────────────────────────────────────────────────────────────
   // 只在本地持有「正在改的那一版文本」：提交时交给调用方（它负责落地与失败处理），
   // 本组件不写 store（`shared/` 不碰能力，与会话激活同一条分层）。
   const [draft, setDraft] = useState<string | null>(null);
+  /**
+   * 进入改名态（双击与菜单项 Rename 共用）：**先显式关菜单**再切分支。
+   *
+   * `setDraft` 同步把行切到改名分支（early return），`DropdownMenu` 被卸载；Radix 的
+   * `onClose` 落在已卸载的菜单上不会再回调 `onOpenChange(false)` ⇒ `menuOpen` 永久卡死，
+   * 改名提交/取消后行永久高亮。不再依赖「卸载后 Radix 还会回调」。
+   */
+  const startRename = useCallback(() => {
+    setMenuOpen(false);
+    setDraft(session.title);
+  }, [session.title, setMenuOpen]);
   const commitRename = useCallback(() => {
     if (draft === null) return;
     const next = draft.trim();
@@ -76,7 +86,8 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
 
   const rowClass = cn(
     // 「当前」由 `row-current` 一个语义类表达（强调色 12%，见 `styles/base/tailwind.css`）。
-    // hover 与「菜单/聚焦强制显示」统一铺 `bg-bg-hover`，让行尾覆盖槽不会变成孤立色块。
+    // hover 与菜单展开（`showActions`）统一铺 `bg-bg-hover`，让行尾覆盖槽不会变成孤立色块；
+    // 键盘聚焦不铺底（动作槽与 meta 的显隐由 CSS `focus-within` 承担，不进 JS 状态机）。
     'group/session relative flex w-full items-center gap-1.5 rounded-[5px] pl-2 pr-1.5 py-1 transition-colors',
     'hover:bg-bg-hover',
     !showActions && isActive && 'row-current',
@@ -121,7 +132,7 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
         onClick={() => onActivate?.(session)}
         onDoubleClick={() => {
           // 双击改名：与 worktree 行的「双击标签重命名」同一手感（省一次开菜单）。
-          if (onRename) setDraft(session.title);
+          if (onRename) startRename();
         }}
       >
         <AgentIcon
@@ -139,6 +150,7 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
             className={cn(
               'flex shrink-0 items-center gap-1.5 transition-opacity',
               META_FADE_GROUP_CLASSES.session,
+              'group-focus-within/session:opacity-0',
               showActions ? 'opacity-0' : null,
             )}
           >
@@ -152,17 +164,11 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
         ) : null}
       </button>
       {hasToolbar ? (
-        <HoverActionSlot
-          testId="session-row-actions"
-          group="session"
-          forceShow={showActions}
-          onFocus={handleActionsFocus}
-          onBlur={handleActionsBlur}
-        >
+        <HoverActionSlot testId="session-row-actions" group="session" forceShow={showActions}>
           <SessionRowMenu
             sessionTitle={session.title}
             onOpenChange={setMenuOpen}
-            onRename={onRename ? () => setDraft(session.title) : undefined}
+            onRename={onRename ? startRename : undefined}
             onDelete={onDelete ? () => onDelete(session) : undefined}
           />
         </HoverActionSlot>

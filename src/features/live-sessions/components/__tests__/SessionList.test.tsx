@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -500,7 +500,7 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     expect(row).toHaveClass('bg-bg-hover');
   });
 
-  it('键盘聚焦工具栏时动作槽浮现、元信息隐藏；移开焦点后复位', () => {
+  it('键盘聚焦工具栏时动作槽靠 CSS focus-within 浮现、元信息淡出；行不铺 hover 底', () => {
     render(
       <SessionList
         sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
@@ -513,15 +513,119 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     const actions = screen.getByTestId('session-row-actions');
     const meta = screen.getByTestId('session-row-meta');
 
+    // 键盘 Tab 聚焦的可见性完全由 CSS 承担（不再进 JS 状态机）。
+    expect(actions).toHaveClass('focus-within:opacity-100', 'focus-within:pointer-events-auto');
+    expect(meta).toHaveClass('group-focus-within/session:opacity-0');
+
     fireEvent.focusIn(trigger);
-    expect(actions).toHaveClass('opacity-100', 'pointer-events-auto');
-    expect(meta).toHaveClass('opacity-0');
-    expect(row).toHaveClass('bg-bg-hover');
+    expect(actions).not.toHaveClass('opacity-100');
+    expect(row).not.toHaveClass('bg-bg-hover');
 
     fireEvent.focusOut(trigger);
-    expect(actions).toHaveClass('opacity-0', 'pointer-events-none');
-    expect(meta).not.toHaveClass('opacity-0');
     expect(row).not.toHaveClass('bg-bg-hover');
+  });
+
+  it('菜单 Escape 关闭后行不再高亮', async () => {
+    render(
+      <SessionList
+        sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    const row = screen.getByRole('listitem');
+    const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    await screen.findByRole('menuitem', { name: 'Rename' });
+    expect(row).toHaveClass('bg-bg-hover');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument(),
+    );
+    // 让 Radix 卸载后的 onCloseAutoFocus（setTimeout 回焦）跑完，再断言无残留。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(row).not.toHaveClass('bg-bg-hover');
+    expect(screen.getByTestId('session-row-actions')).not.toHaveClass('opacity-100');
+  });
+
+  it('点外部关闭菜单后行不再高亮', async () => {
+    render(
+      <SessionList
+        sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
+        onRename={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+    const row = screen.getByRole('listitem');
+    const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    await screen.findByRole('menuitem', { name: 'Rename' });
+    expect(row).toHaveClass('bg-bg-hover');
+
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    await waitFor(() =>
+      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument(),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(row).not.toHaveClass('bg-bg-hover');
+    expect(screen.getByTestId('session-row-actions')).not.toHaveClass('opacity-100');
+  });
+
+  it('菜单 Rename 提交后行不再高亮', async () => {
+    const onRename = vi.fn();
+    render(
+      <SessionList
+        sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
+        onRename={onRename}
+        onDelete={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    const input = screen.getByDisplayValue('修复登录竞态');
+    fireEvent.change(input, { target: { value: '新名字' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }), '新名字');
+    const row = screen.getByRole('listitem');
+    expect(row).not.toHaveClass('bg-bg-hover');
+    expect(screen.getByTestId('session-row-actions')).not.toHaveClass('opacity-100');
+  });
+
+  it('菜单 Rename 取消（Escape）后行不再高亮', async () => {
+    const onRename = vi.fn();
+    render(
+      <SessionList
+        sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
+        onRename={onRename}
+        onDelete={vi.fn()}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
+
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    const input = screen.getByDisplayValue('修复登录竞态');
+    fireEvent.keyDown(input, { key: 'Escape' });
+
+    expect(onRename).not.toHaveBeenCalled();
+    const row = screen.getByRole('listitem');
+    expect(row).not.toHaveClass('bg-bg-hover');
+    expect(screen.getByTestId('session-row-actions')).not.toHaveClass('opacity-100');
   });
 
   it('无工具栏能力时不渲染覆盖槽（只读列表仍只有时间 + 状态点）', () => {

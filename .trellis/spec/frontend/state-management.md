@@ -4316,3 +4316,20 @@ prepareExternalSession(agentId)   // generation+=1 + 清旧会话 + 设目标 ag
 - `useQueueCoordinator.test.ts`：ensure 挂起时不发 `agent_stream`，落定后带同一 sid 续聊；
 - `AgentChatTabView.test.tsx`：`pendingPrompt` autoSend / 静默预开未返回时手动发送与延迟 `agent_chat_open` 并发只建一条会话；
 - `useLiveSessionActivity.test.ts`：ready/unverified 不清 streaming、绑定 sid 不匹配不写。
+
+## 场景：侧栏会话行覆盖槽 / 高亮状态（2026-12-25）
+
+> 任务 `12-25-claude-session-sidebar-status`。症状：多行会话同时铺 `bg-bg-hover`、`⋯` 常显、
+> 切项目不灭（假高亮）。根因是 `SessionListRow` 的 `showActions` 混进了本地焦点态
+> （`actionsFocused`，被 Radix 的关闭回焦点亮后卡死）与未复位的 `menuOpen`（Rename 同步卸载
+> 菜单，Radix 的 `onClose` 落在已卸载菜单上不再回调）。
+
+| 判据 | 契约 |
+| --- | --- |
+| `showActions` 只有一个来源 | `useSessionRowOverlay` 只持 `menuOpen`；`showActions === menuOpen`（不镜像焦点 / 资源态） |
+| 键盘聚焦靠 CSS | `HoverActionSlot` 的 `focus-within:opacity-100` 与 meta 的 `group-focus-within/session:opacity-0`；聚焦不铺 `bg-bg-hover` |
+| Rename 前显式关菜单 | `SessionListRow.startRename()` = `setMenuOpen(false)` + `setDraft(session.title)`（双击与菜单项共用），不依赖卸载后 Radix 回调 |
+| 指针关闭不回焦 | `SessionRowMenu` 记录打开方式（trigger `onPointerDown` → pointer，`onKeyDown` → keyboard）；`DropdownMenuContent` 的 `onCloseAutoFocus` 在 pointer 打开时 `preventDefault()`（键盘打开仍回焦，a11y 不退化） |
+
+回归：`SessionList.test.tsx`（Escape / 点外部 / Rename 提交 / Rename 取消后行无 `bg-bg-hover` 且
+动作槽非 forceShow）、`SessionRowMenu.test.tsx`（指针关闭不回焦 / 键盘关闭回焦）。

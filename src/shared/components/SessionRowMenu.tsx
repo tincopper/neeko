@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useRef } from 'react';
 
 import { cn } from '@/lib/utils';
 import { MoreVerticalIcon, PencilIcon, TrashIcon } from '@/shared/components/icons';
@@ -54,6 +54,15 @@ const SessionRowMenu: React.FC<SessionRowMenuProps> = ({
   onDelete,
   onOpenChange,
 }) => {
+  /**
+   * 菜单是**指针**打开的还是**键盘**打开的：决定关闭时要不要把焦点还给触发按钮。
+   *
+   * Radix 的 `onCloseAutoFocus` 默认在关闭时 `trigger.focus()`；WKWebView 下点击非聚焦元素
+   * 不会 blur，行尾覆盖槽的 CSS `focus-within` 会因此常亮。指针关闭不抢回焦点，键盘打开
+   * 仍回焦（a11y 不退化）。
+   */
+  const openedByPointer = useRef(false);
+
   // Radix 的 `onSelect` 给的是原生事件：拦掉它，行本身的 click 才不会跟着触发。
   const stopAndRun = useCallback(
     (action: () => void) => (e: Event) => {
@@ -71,6 +80,12 @@ const SessionRowMenu: React.FC<SessionRowMenuProps> = ({
           // 行尾按钮：显隐由外层 HoverActionSlot 统一控制，这里只保留按钮自身样式与焦点环。
           className="shrink-0 rounded p-0.5 text-text-muted hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent-blue"
           aria-label={`Session actions: ${sessionTitle}`}
+          onPointerDown={() => {
+            openedByPointer.current = true;
+          }}
+          onKeyDown={() => {
+            openedByPointer.current = false;
+          }}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >
@@ -86,6 +101,10 @@ const SessionRowMenu: React.FC<SessionRowMenuProps> = ({
         sideOffset={4}
         className="min-w-[152px] rounded-lg border-border-subtle bg-popover p-1 shadow-lg"
         onClick={(e) => e.stopPropagation()}
+        onCloseAutoFocus={(e) => {
+          // 指针打开的菜单关闭时不得把焦点抢回触发按钮（见 `openedByPointer`）。
+          if (openedByPointer.current) e.preventDefault();
+        }}
       >
         {onRename ? (
           <DropdownMenuItem className={ITEM_CLASS} onSelect={stopAndRun(onRename)}>

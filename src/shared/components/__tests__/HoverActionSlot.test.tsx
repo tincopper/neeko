@@ -89,26 +89,19 @@ describe('HoverActionSlot', () => {
     expect(slot).not.toHaveClass('right-1.5');
   });
 
-  it('点击不冒泡到行级父容器，onFocus / onBlur 透传', () => {
+  it('点击不冒泡到行级父容器', () => {
     const onParentClick = vi.fn();
-    const onFocus = vi.fn();
-    const onBlur = vi.fn();
     document.addEventListener('click', onParentClick);
     try {
       render(
-        <HoverActionSlot testId="slot" group="session" onFocus={onFocus} onBlur={onBlur}>
+        <HoverActionSlot testId="slot" group="session">
           <span>action</span>
         </HoverActionSlot>,
       );
 
-      const slot = screen.getByTestId('slot');
-      fireEvent.click(slot);
-      fireEvent.focusIn(slot);
-      fireEvent.focusOut(slot);
+      fireEvent.click(screen.getByTestId('slot'));
 
       expect(onParentClick).not.toHaveBeenCalled();
-      expect(onFocus).toHaveBeenCalledTimes(1);
-      expect(onBlur).toHaveBeenCalledTimes(1);
     } finally {
       document.removeEventListener('click', onParentClick);
     }

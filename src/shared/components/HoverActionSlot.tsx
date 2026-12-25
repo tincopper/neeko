@@ -28,14 +28,14 @@ interface HoverActionSlotProps {
   forceShow?: boolean;
   rightClassName?: string;
   className?: string;
-  onFocus?: React.FocusEventHandler<HTMLDivElement>;
-  onBlur?: React.FocusEventHandler<HTMLDivElement>;
 }
 
 /**
  * 侧栏行的统一 hover 动作覆盖槽：
  * 绝对定位、不占 flex 宽度、与行 hover 同色实底覆盖下方内容、默认隐藏、点击不冒泡。
  * 差异只有命名 group / 右侧偏移 / 强制显示来源，全部由 props 注入。
+ *
+ * 键盘聚焦的显隐由 CSS `focus-within` 承担（不进 JS 状态机）；`forceShow` 只归菜单开合。
  */
 const HoverActionSlot: React.FC<HoverActionSlotProps> = ({
   children,
@@ -44,8 +44,6 @@ const HoverActionSlot: React.FC<HoverActionSlotProps> = ({
   forceShow = false,
   rightClassName = 'right-1.5',
   className,
-  onFocus,
-  onBlur,
 }) => (
   <div
     data-no-drag
@@ -62,8 +60,6 @@ const HoverActionSlot: React.FC<HoverActionSlotProps> = ({
             HOVER_ACTION_GROUP_CLASSES[group],
           ),
     )}
-    onFocus={onFocus}
-    onBlur={onBlur}
     onClick={(e) => e.stopPropagation()}
   >
     {children}

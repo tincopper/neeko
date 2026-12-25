@@ -1,21 +1,13 @@
-import { useCallback, useState, type FocusEvent } from 'react';
+import { useState } from 'react';
 
 /**
- * 会话行 hover 覆盖槽的 UI 状态机：菜单开合或键盘聚焦都能独立强制显示，
- * 父组件只消费派生的 `showActions`，不镜像后端资源状态。
+ * 会话行 hover 覆盖槽的 UI 状态机：只有**菜单开合**能强制显示覆盖槽。
+ *
+ * 键盘聚焦的可见性由 `HoverActionSlot` 的 CSS `focus-within` 承担（不进 JS 状态机）：
+ * 本地焦点态曾被 Radix 的「关闭回焦」点亮后卡死（WKWebView 下点击不 blur），
+ * 行永久铺 `bg-bg-hover`、`⋯` 常显。父组件只消费派生的 `showActions`，不镜像后端资源状态。
  */
 export function useSessionRowOverlay() {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [actionsFocused, setActionsFocused] = useState(false);
-  const showActions = menuOpen || actionsFocused;
-
-  const handleActionsFocus = useCallback(() => setActionsFocused(true), []);
-  const handleActionsBlur = useCallback((e: FocusEvent<HTMLDivElement>) => {
-    // 焦点仍在覆盖槽内部时不收起（给槽内将来新增按钮留出空间）。
-    if (!e.relatedTarget || !e.currentTarget.contains(e.relatedTarget)) {
-      setActionsFocused(false);
-    }
-  }, []);
-
-  return { showActions, setMenuOpen, handleActionsFocus, handleActionsBlur };
+  return { showActions: menuOpen, setMenuOpen };
 }
