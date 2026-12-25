@@ -1690,6 +1690,58 @@ mod terminal_input {
         assert!(entry.has_user_input);
     }
 
+    /// agent 终端回合中途按 Enter（排队消息 / 弹窗确认 / 空回车）**不是**轮次边界。
+    ///
+    /// 回归（真机）：Claude 回合进行中按 Enter 会走 `report_terminal_input`；旧实现把它当
+    /// 「新一轮开始」清空观察 ⇒ 唯一那条 `Running` 退场 ⇒ 侧栏绿点消失，直到本轮 `Stop`
+    /// 才恢复。轮次边界只来自结构化来源（hook `turn_started` / CLI 自报）。
+    #[test]
+    fn agent_terminal_enter_mid_turn_keeps_running() {
+        let (registry, _store) = registry();
+        registry.register(new_agent_terminal("t1", "/proj-wt"));
+        assert!(registry.report_authoritative("t1", None, Signal::TurnStarted));
+        let before = registry.entry("t1").unwrap();
+        assert_eq!(before.state, SessionState::Running);
+        let turn = before.turn;
+
+        registry.report_terminal_input("t1", "");
+
+        let after = registry.entry("t1").unwrap();
+        assert_eq!(
+            after.state,
+            SessionState::Running,
+            "回合中途 Enter 不得清掉运行中状态"
+        );
+        assert_eq!(after.turn, turn, "轮次边界由 hook / CLI 自报决定");
+        assert!(!after.observations.is_empty(), "本轮观察不得被清空");
+    }
+
+    /// agent 终端的终端 Enter 只置 `has_user_input`（可见性）；已置位后再来是幂等空写。
+    #[test]
+    fn agent_terminal_input_is_visibility_only_and_idempotent() {
+        let (registry, _store) = registry();
+        registry.register(new_agent_terminal("t1", "/proj-wt"));
+
+        let before = registry.entry("t1").unwrap();
+        assert!(registry.report_terminal_input("t1", "hello"));
+        let entry = registry.entry("t1").unwrap();
+        assert!(entry.has_user_input, "终端 Enter 置可见性");
+        assert_eq!(entry.turn, before.turn, "不翻轮");
+        assert_eq!(entry.state, before.state, "不改状态");
+        assert_eq!(
+            entry.observations.len(),
+            before.observations.len(),
+            "不记观察"
+        );
+
+        let version = registry.version();
+        assert!(
+            !registry.report_terminal_input("t1", "again"),
+            "已置位后不再有可见变化"
+        );
+        assert_eq!(registry.version(), version, "幂等：不 bump");
+    }
+
     /// 未知会话不建条目（终端活动可能在注销之后才到）。
     #[test]
     fn terminal_input_for_unknown_sessions_is_dropped() {

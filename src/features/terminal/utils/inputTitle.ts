@@ -246,8 +246,10 @@ export function createFirstLineCapture(): InputLineCapture {
  * 「用户提交输入 → 上报活动」的包装：内部持有捕获器，返回可直接用作 `sendInput`
  * 副作用的函数。
  *
- * 每次非协议输入（含空回车、粘贴中的换行）都算一次提交，后端据此置 `has_user_input`
- * 并清除权威状态门。回调同时带上**行文本**：纯 shell 没有 hook / conversation 通道，
+ * 每次非协议输入（含空回车、粘贴中的换行）都算一次提交，后端据此置 `has_user_input`：
+ * **纯 shell** 同时翻轮（Enter 是它唯一的轮次边界），**agent 终端**只置可见性 ——
+ * 轮次边界归 hook / CLI 自报，回合中途的 Enter（排队消息 / 弹窗确认 / 空回车）不得
+ * 清掉本轮的 `Running` 观察。回调同时带上**行文本**：纯 shell 没有 hook / conversation 通道，
  * 这行就是它唯一的标题素材；有 agent 的终端由**后端**按 `agent_id` 判负（不采用），
  * 前端不做第二套判据。
  *

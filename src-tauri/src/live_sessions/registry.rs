@@ -425,15 +425,19 @@ impl Registry {
     /// `report_user_input` 是通用原语，由调用方决定「这串文本是不是会话主题」；
     /// 终端这条通道的答案由会话自己的登记事实给出：
     ///
-    /// | 会话 | 这行能不能当标题 | 理由 |
-    /// | --- | --- | --- |
-    /// | 纯 shell（`agent_id = None`） | **能** | 没有 hook / conversation 缓存，这是唯一素材 |
-    /// | agent 终端（`agent_id = Some`） | **不能** | 混着 `/model` 过滤词这类 TUI 面板输入 |
+    /// | 会话 | 这行能不能当标题 | 轮次边界 | 理由 |
+    /// | --- | --- | --- | --- |
+    /// | 纯 shell（`agent_id = None`） | **能** | **是** | 没有 hook / conversation 缓存，Enter 是唯一来源 |
+    /// | agent 终端（`agent_id = Some`） | **不能** | **否** | TUI 面板输入混在里面；回合边界归 hook / CLI 自报 |
+    ///
+    /// agent 终端的 Enter 只置 `has_user_input`（可见性）：回合进行中也会收到 Enter
+    /// （排队消息 / 权限弹窗确认 / 空回车），把它当「新一轮开始」会清掉本轮唯一的
+    /// `Running` 观察 —— 状态掉到 `Unverified`，侧栏绿点消失，直到本轮 `Stop` 才恢复。
     ///
     /// 放在注册表而不是命令层（红线 6）：判据要读 `agent_id`，而它在条目里；放外面就成了
     /// 「命令层持有一条只有本域才懂规则的副本」，下一个调用方必然会绕过去。
     ///
-    /// # 顺序契约：先升级身份，再裁决标题
+    /// # 顺序契约：先升级身份，再裁决
     ///
     /// 这一行可能**启动**了一个 agent（用户手敲 `claude`），而升级会改变上表的结论。
     /// 反过来的话，这一行会先以 `Prompt` 命名成 `claude` —— 那是自动来源里能被同类覆盖的
@@ -456,15 +460,31 @@ impl Registry {
                 .agent_commands
                 .resolve(line)
                 .is_some_and(|agent_id| self.promote_agent_identity(session_id, &agent_id));
-        // ③ 身份已定，再按既有规则裁决这一行能不能命名。
-        let title = match self.entry(session_id).and_then(|entry| entry.agent_id) {
+        // ③ 身份已定，再按上表裁决：纯 shell 走轮次边界（可命名），agent 终端只置可见性。
+        let applied = match self.entry(session_id).and_then(|entry| entry.agent_id) {
             // 纯 shell：这一行就是「这条会话在干什么」。`admit` 仍会拒掉斜杠命令 / 纯符号。
-            None => line,
-            // agent 终端：终端字节不是会话事实（TUI 面板、协议应答、状态栏帧都在里面）。
-            Some(_) => "",
+            None => self.report_user_input(session_id, line),
+            // agent 终端：Enter 只置可见性，不翻轮、不清观察、不改状态、不写标题。
+            Some(_) => self.report_agent_terminal_input(session_id),
         };
         // 升级本身是一次可见变化（图标 / 身份），即使这一次提交没改名也得让调用方发事件。
-        self.report_user_input(session_id, title) || promoted
+        applied || promoted
+    }
+
+    /// agent 终端的终端 Enter：**只置 `has_user_input`**（可见性），不碰轮次 / 观察 / 状态 / 标题。
+    ///
+    /// 终态行（`line_has_ended`）与已置位（`has_user_input`）都短路返回 `false`：后者
+    /// 顺带消掉 agent TUI 每次 Enter 的版本抖动与一次 SQLite 写。
+    fn report_agent_terminal_input(&self, session_id: &str) -> bool {
+        let applied = self.mutate(session_id, |entry| {
+            if line_has_ended(entry) || entry.has_user_input {
+                return false;
+            }
+            entry.has_user_input = true;
+            entry.updated_at = Utc::now();
+            true
+        });
+        self.finish(session_id, applied, "report_agent_terminal_input")
     }
 
     /// 把一条**纯 shell** 终端的身份升级成某个 agent（`None → Some`，一次性）。

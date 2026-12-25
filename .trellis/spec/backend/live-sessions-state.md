@@ -70,8 +70,11 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
    与"从静默推出完成"是同一类错误（2026-11-30 用户实测追问点）。
 8. **输出推断在类型上就说不出"完成"**：`apply_activity` 没有 `Signal` 参数。
    想让它判完成必须先改签名 —— 这不是注释约定，是调不出来。
-9. **用户输入是轮次边界，不是一条 `Running` 观察**。`report_user_input` /
-   `report_terminal_input` 只做 `turn += 1` + 清空观察。理由见 §4 的反例。
+9. **用户输入是轮次边界（仅纯 shell），不是一条 `Running` 观察**。`report_user_input` / 纯 shell 的
+   `report_terminal_input` 只做 `turn += 1` + 清空观察。**agent 终端例外**：轮次边界来自
+   hook `turn_started` / CLI 自报，终端 Enter（回合中途排队消息 / 弹窗确认 / 空回车）只置
+   `has_user_input` 可见性，不翻轮、不清观察、不改 `state`（任务 `12-25-claude-session-sidebar-status`）。
+   理由见 §4 的反例。
 10. **注册不预设状态**。`SessionEntry::new` / `wiring::pty::register_terminal` 都从
    `Unverified` 开始 —— "进程活着"不等于"在干活"。
 11. **生产者契约：只有边沿能推进轮次**。电平（「现在是什么」）必须先做边沿检测才能喂
@@ -88,7 +91,8 @@ pub fn report_authoritative(&self, session_id, title, signal) -> bool;  // Hook 
 | 进程退出后任何迟到信号 | 状态不变、观察数不增 | 终态吸收若在轮次过滤之后 ⇒ 被翻供 |
 | 纯 PTY 安静超过 `RUNNING_WINDOW`（2s） | 撤诉 → `Unverified` | 若"判完成" ⇒ 思考 3 秒被判做完；窗口过大 ⇒ 证据早已陈旧仍在声称在跑 |
 | 纯 shell 刚打开、还没输出 | `Unverified` | 若预设 `Running` ⇒ 开个空 shell 就是"在干活" |
-| 用户按 Enter | 翻轮、清观察，状态等新证据 | 若记一条 `Running`（rank 高于 Activity）⇒ 纯 PTY 永久卡在运行中 |
+| 纯 shell 用户按 Enter | 翻轮、清观察，状态等新证据 | 若记一条 `Running`（rank 高于 Activity）⇒ 纯 PTY 永久卡在运行中 |
+| agent 终端回合中途按 Enter | 只置 `has_user_input`，状态 / 轮次 / 观察不变 | 若翻轮清观察 ⇒ 本轮唯一的 `Running` 退场，绿点消失 |
 | 无待审批时的 `ApprovalResolved` | 噪声，不记观察 | 若记 ⇒ 空闲会话被推成 `Running` |
 
 ### 5. Good/Base/Bad Cases
@@ -358,7 +362,7 @@ OSC 探针）会再犯一次，而且这次连日志都看不出来（`turn` 不
 | 维度 | Neeko | herdr |
 | --- | --- | --- |
 | 权威表示 | rank 列表，每来源每轮一条 `Observation` | **单一槽** `hook_authority: Option<HookAuthority>` |
-| 旧结论如何失效 | **翻轮**（用户输入 / 强来源 `TurnStarted`） | `reported_at` 新鲜度 + 会话身份 + **进程退出清槽** |
+| 旧结论如何失效 | **翻轮**（纯 shell 用户输入 / 强来源 `TurnStarted`） | `reported_at` 新鲜度 + 会话身份 + **进程退出清槽** |
 | 前台进程组 | 一个来源（`Cli`, rank 3） | 只用来识别前台是哪个 agent，状态仍交给该 agent 的 hook |
 | 纯 shell | 推到 `Ready` / `Running` | `Unknown` |
 
