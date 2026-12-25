@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { lspCheckServerInstalled } from '@/features/lsp/api/lspApi';
+import { flushMicrotasks } from '@/testing/async';
 
 import { STATUS_BAR_ITEMS } from '../registry';
 import { StatusBarCluster } from '../StatusBarCluster';
@@ -85,7 +86,10 @@ describe('statusBarLspGroup', () => {
     render(<StatusBarCluster side="left" items={LSP_GROUP} />);
     expect(screen.getByText('rust-analyzer')).toBeInTheDocument();
     // 安装态经异步软检后落定：await 提示文本
-    await screen.findByTitle('rust-analyzer is installed — open a matching file to start it.');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTitle('rust-analyzer is installed — open a matching file to start it.');
     expect(screen.queryByTestId('lsp-section')).not.toBeInTheDocument();
   });
 
@@ -94,9 +98,10 @@ describe('statusBarLspGroup', () => {
     setLsp({ profiles: { '/proj': profile } });
     render(<StatusBarCluster side="left" items={LSP_GROUP} />);
     expect(screen.getByText('rust-analyzer')).toBeInTheDocument();
-    await screen.findByTitle(
-      'rust-analyzer is not installed — open a matching file to auto-install it.',
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTitle('rust-analyzer is not installed — open a matching file to auto-install it.');
   });
 
   it('三者皆无时组内无输出', () => {

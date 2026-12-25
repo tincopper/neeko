@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
@@ -32,6 +32,7 @@ vi.mock('@/shared/contexts/AppContext', () => ({
 }));
 
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import type { ConsoleLine } from '../../types';
 import DebugConsolePane from '../DebugConsolePane';
@@ -63,21 +64,25 @@ describe('DebugConsolePane — 路径链接', () => {
       />,
     );
 
-    const link = await screen.findByRole('link', { name: 'src/main.rs:10' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const link = screen.getByRole('link', { name: 'src/main.rs:10' });
     expect(link).toBeInTheDocument();
 
     fireEvent.click(link);
     expect(openProjectFileMock).not.toHaveBeenCalled();
 
     fireEvent.click(link, { metaKey: true });
-    await waitFor(() =>
-      expect(openProjectFileMock).toHaveBeenCalledWith({
-        projectId: 'p1',
-        filePath: 'src/main.rs',
-        line: 10,
-        column: undefined,
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openProjectFileMock).toHaveBeenCalledWith({
+      projectId: 'p1',
+      filePath: 'src/main.rs',
+      line: 10,
+      column: undefined,
+    });
   });
 
   it('不存在的路径保持纯文本、不可点击', async () => {
@@ -89,7 +94,10 @@ describe('DebugConsolePane — 路径链接', () => {
       />,
     );
 
-    await waitFor(() => expect(readFileStatMock).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(readFileStatMock).toHaveBeenCalled();
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
     expect(screen.getByText('error at src/missing.ts:1')).toBeInTheDocument();
   });
@@ -105,17 +113,21 @@ describe('DebugConsolePane — 路径链接', () => {
       />,
     );
 
-    const link = await screen.findByRole('link', { name: `${external}:1974` });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const link = screen.getByRole('link', { name: `${external}:1974` });
     fireEvent.click(link, { metaKey: true });
 
-    await waitFor(() =>
-      expect(openExternalReadOnlyFileMock).toHaveBeenCalledWith({
-        projectId: 'p1',
-        filePath: external,
-        line: 1974,
-        column: undefined,
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openExternalReadOnlyFileMock).toHaveBeenCalledWith({
+      projectId: 'p1',
+      filePath: external,
+      line: 1974,
+      column: undefined,
+    });
     expect(openProjectFileMock).not.toHaveBeenCalled();
   });
 

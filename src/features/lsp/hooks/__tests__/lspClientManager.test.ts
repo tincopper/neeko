@@ -259,10 +259,12 @@ describe('annotateLspRequestErrors — JSON-RPC 错误必须变成 Error', () =>
 });
 
 describe('acquireLspPlugin — initialize 失败必须被观察且死 client 不得复用', () => {
-  /** 等宏任务：Node 在微任务队列排空后才派发 `unhandledRejection`。 */
+  /**
+   * 走到「下一拍」：Node 在微任务队列排空后的**宏任务边界**派发 `unhandledRejection`，
+   * 微任务冲刷不到它。`setImmediate` 是确定性的下一拍（不依赖任何时长，不是 sleep）。
+   */
   const flushMacrotasks = async (): Promise<void> => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setImmediate(resolve));
   };
 
   beforeEach(() => {

@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import PdfFileView from '@/features/editor/components/PdfFileView';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const readFileSize = vi.fn();
 const readFileRange = vi.fn();
@@ -88,7 +89,10 @@ describe('PdfFileView', () => {
     render(<PdfFileView filePath="docs/a.pdf" fileName="a.pdf" projectId={projectId} />);
 
     expect(screen.getByText('Loading PDF…')).toBeInTheDocument();
-    expect(await screen.findByText(/\/ 50/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/\/ 50/)).toBeInTheDocument();
 
     expect(readFileSize).toHaveBeenCalledWith(expect.anything(), 'docs/a.pdf');
     const options = getDocument.mock.calls[0][0] as Record<string, unknown>;
@@ -122,10 +126,16 @@ describe('PdfFileView', () => {
     );
 
     render(<PdfFileView filePath="a.pdf" fileName="a.pdf" projectId={projectId} />);
-    expect(await screen.findByTestId('pdf-viewer')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('pdf-viewer')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Fit width'));
-    expect(await screen.findByText('124%')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('124%')).toBeInTheDocument();
 
     vi.restoreAllMocks();
   });
@@ -133,7 +143,10 @@ describe('PdfFileView', () => {
   it('连续滚动只渲染可视窗口内的页（虚拟化，AC6）', async () => {
     setup({ numPages: 50 });
     render(<PdfFileView filePath="a.pdf" fileName="a.pdf" projectId={projectId} />);
-    expect(await screen.findByTestId('pdf-viewer')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('pdf-viewer')).toBeInTheDocument();
 
     const shown = pageNumbersOnScreen();
     expect(shown.length).toBeGreaterThan(0);
@@ -143,7 +156,10 @@ describe('PdfFileView', () => {
   it('range 请求经字节通道读满 [begin, end)（短读由通道续读，不在此处截断）', async () => {
     setup({ size: 4096 });
     render(<PdfFileView filePath="a.pdf" fileName="a.pdf" projectId={projectId} />);
-    expect(await screen.findByTestId('pdf-viewer')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('pdf-viewer')).toBeInTheDocument();
 
     // pdf.js 侧调用 requestDataRange → 组件应翻译成 readFileBytes(offset, length)
     requestDataRangeSpy(0, 1024);
@@ -152,36 +168,52 @@ describe('PdfFileView', () => {
     };
     transportOptions.range.requestDataRange(100, 300);
 
-    await waitFor(() =>
-      expect(readFileRange).toHaveBeenCalledWith(expect.anything(), 'a.pdf', {
-        begin: 100,
-        end: 300,
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(readFileRange).toHaveBeenCalledWith(expect.anything(), 'a.pdf', {
+      begin: 100,
+      end: 300,
+    });
   });
 
   it('单页模式只渲染当前页，并可翻页 / 键盘翻页', async () => {
     setup({ numPages: 20 });
     render(<PdfFileView filePath="a.pdf" fileName="a.pdf" projectId={projectId} />);
-    expect(await screen.findByTestId('pdf-viewer')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('pdf-viewer')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Single'));
     expect(pageNumbersOnScreen()).toEqual([1]);
 
     fireEvent.click(screen.getByLabelText('Next page'));
-    await waitFor(() => expect(pageNumbersOnScreen()).toEqual([2]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(pageNumbersOnScreen()).toEqual([2]);
 
     fireEvent.keyDown(screen.getByRole('region'), { key: 'ArrowRight' });
-    await waitFor(() => expect(pageNumbersOnScreen()).toEqual([3]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(pageNumbersOnScreen()).toEqual([3]);
 
     fireEvent.keyDown(screen.getByRole('region'), { key: 'ArrowLeft' });
-    await waitFor(() => expect(pageNumbersOnScreen()).toEqual([2]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(pageNumbersOnScreen()).toEqual([2]);
   });
 
   it('缩放改变页面宽度与百分比显示', async () => {
     setup({ numPages: 5 });
     render(<PdfFileView filePath="a.pdf" fileName="a.pdf" projectId={projectId} />);
-    expect(await screen.findByTestId('pdf-viewer')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('pdf-viewer')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Single'));
     const before = pageNumbersOnScreen()[0];
@@ -189,7 +221,10 @@ describe('PdfFileView', () => {
     const widthBefore = Number(screen.getByTestId('pdf-page-canvas').style.width.replace('px', ''));
 
     fireEvent.click(screen.getByLabelText('Zoom in'));
-    expect(await screen.findByText('125%')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('125%')).toBeInTheDocument();
     const widthAfter = Number(screen.getByTestId('pdf-page-canvas').style.width.replace('px', ''));
     expect(widthAfter).toBeGreaterThan(widthBefore);
   });
@@ -199,7 +234,10 @@ describe('PdfFileView', () => {
     readFileSize.mockRejectedValue(new Error('Invalid path: No such file'));
     render(<PdfFileView filePath="a.pdf" fileName="broken.pdf" projectId={projectId} />);
 
-    expect(await screen.findByText(/Cannot open PDF: broken\.pdf/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Cannot open PDF: broken\.pdf/)).toBeInTheDocument();
     expect(screen.getByText(/Invalid path/)).toBeInTheDocument();
   });
 
@@ -208,20 +246,29 @@ describe('PdfFileView', () => {
     getDocument.mockReturnValue({ promise: Promise.reject(new Error('Invalid PDF structure')) });
     render(<PdfFileView filePath="a.pdf" fileName="bad.pdf" projectId={projectId} />);
 
-    expect(await screen.findByText(/Cannot open PDF/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Cannot open PDF/)).toBeInTheDocument();
     expect(screen.getByText(/Invalid PDF structure/)).toBeInTheDocument();
   });
 
   it('空文件直接报错，不进入加载循环', async () => {
     setup({ size: 0 });
     render(<PdfFileView filePath="a.pdf" fileName="empty.pdf" projectId={projectId} />);
-    expect(await screen.findByText(/Empty PDF file/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Empty PDF file/)).toBeInTheDocument();
   });
 
   it('未选中项目时给出明确错误而不是空白', async () => {
     setup();
     useProjectStore.setState({ projects: [] as never, activeProjectId: null } as never);
     render(<PdfFileView filePath="a.pdf" fileName="a.pdf" />);
-    expect(await screen.findByText(/No project selected/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/No project selected/)).toBeInTheDocument();
   });
 });

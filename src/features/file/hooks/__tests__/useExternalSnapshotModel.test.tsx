@@ -1,8 +1,9 @@
 /* eslint-disable check-file/filename-naming-convention -- hook 测试与受测 hook 同名（项目既有形态） */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LspExternalRootSnapshotDto } from '@/features/lsp/api/lspApiTypes';
+import { flushMicrotasks } from '@/testing/async';
 
 const h = vi.hoisted(() => ({
   ensure: vi.fn(),
@@ -51,7 +52,10 @@ describe('useExternalSnapshotModel — 切换项目不串数据', () => {
         useExternalSnapshotModel({ projectPath: props.projectPath, languagesKey: 'go' }),
       { initialProps: { projectPath: '/a' } },
     );
-    await waitFor(() => expect(rootLabels(result.current.model)).toEqual(['A-GOROOT']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rootLabels(result.current.model)).toEqual(['A-GOROOT']);
 
     // 让 B 的 ensure 悬挂：此窗口内绝不能看到 A 的数据
     let releaseB: (v: LspExternalRootSnapshotDto) => void = () => {};
@@ -68,7 +72,10 @@ describe('useExternalSnapshotModel — 切换项目不串数据', () => {
     await act(async () => {
       releaseB(snapshot('/b', 'B-GOROOT'));
     });
-    await waitFor(() => expect(rootLabels(result.current.model)).toEqual(['B-GOROOT']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rootLabels(result.current.model)).toEqual(['B-GOROOT']);
   });
 
   it('语言集合变化同样换模型（不得混入旧语言根）', async () => {
@@ -81,11 +88,17 @@ describe('useExternalSnapshotModel — 切换项目不串数据', () => {
         useExternalSnapshotModel({ projectPath: '/a', languagesKey: props.languagesKey }),
       { initialProps: { languagesKey: 'go' } },
     );
-    await waitFor(() => expect(rootLabels(result.current.model)).toEqual(['go-root']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rootLabels(result.current.model)).toEqual(['go-root']);
 
     rerender({ languagesKey: 'rust' });
     expect(rootLabels(result.current.model)).toEqual([]);
-    await waitFor(() => expect(rootLabels(result.current.model)).toEqual(['rust-root']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rootLabels(result.current.model)).toEqual(['rust-root']);
   });
 
   it('项目切换后 rescan 不得把上一个项目的根并进来', async () => {
@@ -101,10 +114,16 @@ describe('useExternalSnapshotModel — 切换项目不串数据', () => {
         useExternalSnapshotModel({ projectPath: props.projectPath, languagesKey: 'go' }),
       { initialProps: { projectPath: '/a' } },
     );
-    await waitFor(() => expect(rootLabels(result.current.model)).toEqual(['A-GOROOT']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rootLabels(result.current.model)).toEqual(['A-GOROOT']);
 
     rerender({ projectPath: '/b' });
-    await waitFor(() => expect(rootLabels(result.current.model)).toEqual(['B-GOROOT']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rootLabels(result.current.model)).toEqual(['B-GOROOT']);
 
     await act(async () => {
       await result.current.rescanAll();

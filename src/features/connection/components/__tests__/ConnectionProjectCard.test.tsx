@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import ConnectionProjectCard from '@/features/connection/components/ConnectionProjectCard';
@@ -7,6 +7,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { FileChange, GitStatusSnapshot, WSLProject } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 /** 某Workspace的权威 status（主仓 worktree_path = null）。 */
@@ -85,9 +86,10 @@ describe('ConnectionProjectCard (WSL)', () => {
       />,
     );
     // 等待 mount 后异步 worktree/分支数据加载完成（同时 flush 其 setState）
-    await waitFor(() => {
-      expect(screen.getByText('local')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('local')).toBeInTheDocument();
 
     // git_info 存在 → 自动展开
     expect(screen.getByText('local')).toBeInTheDocument();
@@ -108,9 +110,10 @@ describe('ConnectionProjectCard (WSL)', () => {
         onRemoveProject={vi.fn()}
       />,
     );
-    await waitFor(() => {
-      expect(screen.getByText('local')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('local')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('local'));
     expect(onSelectProject).toHaveBeenCalledWith(project.id);
@@ -130,9 +133,10 @@ describe('ConnectionProjectCard (WSL)', () => {
         onOpenWorktreeTerminal={onOpenWorktreeTerminal}
       />,
     );
-    await waitFor(() => {
-      expect(screen.getByText('feature-x')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('feature-x')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('feature-x'));
     expect(onOpenWorktreeTerminal).toHaveBeenCalledWith(
@@ -159,9 +163,10 @@ describe('ConnectionProjectCard (WSL)', () => {
         onRemoveProject={vi.fn()}
       />,
     );
-    await waitFor(() => {
-      expect(screen.getByText('↑3')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('↑3')).toBeInTheDocument();
 
     expect(screen.getByText('↑3')).toBeInTheDocument();
   });
@@ -189,9 +194,10 @@ describe('ConnectionProjectCard (WSL)', () => {
       />,
     );
     // worktree 行展示它自己单元的待 push 提交数
-    await waitFor(() => {
-      expect(screen.getByText('↑9')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('↑9')).toBeInTheDocument();
     // 主仓的数字不得出现在 worktree 视图里
     expect(screen.queryByText('↑3')).not.toBeInTheDocument();
   });

@@ -1,4 +1,4 @@
-import { fireEvent, render as renderRTL, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render as renderRTL, screen, act } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,6 +42,7 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { DirTreeResult, FileContent, FileTabData, Project, Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { createDirNode as dirNode, createFileNode as fileNode } from '@/testing/factories';
 
 const ROOT_PATH = '/demo';
@@ -189,14 +190,20 @@ beforeEach(() => {
 describe('文件树 Rename：file tab 资源地址迁移（当前 bug 的主回归）', () => {
   it('改名已打开的文件：title / fileName / filePath 更新，tab.id 与布局引用不变', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab('file-tab:1', `${ROOT_PATH}/main.ts`));
     const layoutBefore = useEditorStore.getState().editorLayout;
 
     renameViaContextMenu('main.ts', 'app.ts');
 
-    await waitFor(() => expect(tabById('file-tab:1').title).toBe('app.ts'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabById('file-tab:1').title).toBe('app.ts');
 
     const migrated = tabById('file-tab:1');
     // AC1：同一 tab 位置立即显示新名字
@@ -215,7 +222,10 @@ describe('文件树 Rename：file tab 资源地址迁移（当前 bug 的主回�
 
   it('目录改名：目录下所有已打开 tab 迁移到新目录，目录外 tab 不受影响', async () => {
     renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab('file-tab:1', `${ROOT_PATH}/src/a.ts`));
     useEditorStore.getState().addTab(makeFileTab('file-tab:2', `${ROOT_PATH}/src/sub/b.ts`));
@@ -227,9 +237,10 @@ describe('文件树 Rename：file tab 资源地址迁移（当前 bug 的主回�
     renameViaContextMenu('src', 'lib');
 
     // AC5：后代保留相对后缀（段边界迁移，不是「拼一层」）
-    await waitFor(() =>
-      expect(fileData(tabById('file-tab:1')).filePath).toBe(`${ROOT_PATH}/lib/a.ts`),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(fileData(tabById('file-tab:1')).filePath).toBe(`${ROOT_PATH}/lib/a.ts`);
     expect(fileData(tabById('file-tab:2')).filePath).toBe(`${ROOT_PATH}/lib/sub/b.ts`);
     expect(tabById('file-tab:2').title).toBe('b.ts');
     // 目录外文件不动
@@ -242,7 +253,10 @@ describe('文件树 Rename：file tab 资源地址迁移（当前 bug 的主回�
 
   it('脏 tab：内容 / 脏状态 / 保存基线 / revision / 外部修改标记在迁移后原样保留', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(
       makeFileTab('file-tab:1', `${ROOT_PATH}/main.ts`, {
@@ -256,7 +270,10 @@ describe('文件树 Rename：file tab 资源地址迁移（当前 bug 的主回�
 
     renameViaContextMenu('main.ts', 'app.ts');
 
-    await waitFor(() => expect(tabById('file-tab:1').title).toBe('app.ts'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabById('file-tab:1').title).toBe('app.ts');
 
     // AC4：改名不重读文件，未保存编辑与脏状态保留
     const migrated = fileData(tabById('file-tab:1'));
@@ -271,7 +288,10 @@ describe('文件树 Rename：file tab 资源地址迁移（当前 bug 的主回�
 describe('文件树 Rename：失败与冲突时零写入', () => {
   it('后端 rename 失败：tab 完全不变，且不重新读取断点', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab('file-tab:1', `${ROOT_PATH}/main.ts`));
     const tabsBefore = useEditorStore.getState().tabs;
@@ -283,9 +303,10 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
     renameViaContextMenu('main.ts', 'app.ts');
 
-    await waitFor(() =>
-      expect(useNotificationStore.getState().notifications[0]?.title).toBe('Rename'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useNotificationStore.getState().notifications[0]?.title).toBe('Rename');
 
     // AC8：后端失败 ⇒ 资源地址 / 标题 / 布局一字未动
     expect(useEditorStore.getState().tabs).toBe(tabsBefore);
@@ -298,7 +319,10 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
   it('目标 FileRef 已打开：不调用后端 rename_path，两条 tab 都保持原样', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab('file-tab:1', `${ROOT_PATH}/main.ts`));
     useEditorStore.getState().addTab(makeFileTab('file-tab:2', `${ROOT_PATH}/taken.ts`));
@@ -306,9 +330,10 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
     renameViaContextMenu('main.ts', 'taken.ts');
 
-    await waitFor(() =>
-      expect(useNotificationStore.getState().notifications[0]?.message).toContain('already open'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useNotificationStore.getState().notifications[0]?.message).toContain('already open');
 
     // AC7：身份预检在 IPC 之前拦住（不是「先改名再回滚」）
     expect(callsOf('rename_path')).toHaveLength(0);
@@ -319,13 +344,19 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
   it('文件没有打开的 tab：改名成功且不报错（没有 tab 需要更新不是失败）', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     // 该 Workspace 没有 tab 空间（用户从未打开任何文件）。
     renameViaContextMenu('main.ts', 'app.ts');
 
     // 走到断点重读 = 已越过迁移步骤（迁移失败会抛错、断点永不重读）。
-    await waitFor(() => expect(callsOf('dap_get_breakpoints')).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(callsOf('dap_get_breakpoints')).toHaveLength(1);
 
     // 回归（2026-12-14 实测）：这里曾弹「the editor tabs could not be updated」假失败，
     // 把一次完全成功的改名报成需要用户「Reopen it」。
@@ -336,7 +367,10 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
   it('磁盘改名成功但新地址已被另一条 tab 占用：仍报错（真冲突不得静默）', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     // 只打开「目标地址」这条 tab，源文件没有 tab —— 预检（目标已打开）拦不到它，
     // 于是磁盘改名成功、迁移时才发现新地址撞上已有 tab。这是唯一真实的冲突形态。
@@ -345,10 +379,11 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
     renameViaContextMenu('main.ts', 'app.ts');
 
-    await waitFor(() =>
-      expect(useNotificationStore.getState().notifications[0]?.message).toContain(
-        'already open in the editor',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useNotificationStore.getState().notifications[0]?.message).toContain(
+      'already open in the editor',
     );
     // 冲突时迁移整体拒绝：已有 tab 一字未动（不是半迁移）
     expect(useEditorStore.getState().tabs).toBe(tabsBefore);
@@ -357,13 +392,19 @@ describe('文件树 Rename：失败与冲突时零写入', () => {
 
   it('成功后经唯一入口重读断点 projection（dap_get_breakpoints 恰好一次）', async () => {
     renderWrapper();
-    expect(await screen.findByText('main.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('main.ts')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab('file-tab:1', `${ROOT_PATH}/main.ts`));
 
     renameViaContextMenu('main.ts', 'app.ts');
 
-    await waitFor(() => expect(callsOf('dap_get_breakpoints')).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(callsOf('dap_get_breakpoints')).toHaveLength(1);
     // 项目身份与 rename 命令同源（后端断点迁移用的就是 workspace.project_id）
     expect(callsOf('dap_get_breakpoints')[0][1]).toMatchObject({ projectId: PROJECT_ID });
   });

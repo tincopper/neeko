@@ -1,6 +1,6 @@
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GIT_CHANGED_EVENT, GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';
@@ -157,18 +157,20 @@ describe('useGitChangeEditor', () => {
 
     expect(result.current.length).toBeGreaterThan(0);
 
-    await waitFor(() => {
-      // 绝对 tab.filePath 必须剥根为仓库相对路径（get_file_diff path_guard 拒绝绝对路径）
-      expect(mocks.getFileDiff).toHaveBeenCalledWith(
-        expect.objectContaining({ projectId: PROJECT_ID, worktreePath: WORKTREE }),
-        REPO_REL_PATH,
-        false,
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    // 绝对 tab.filePath 必须剥根为仓库相对路径（get_file_diff path_guard 拒绝绝对路径）
+    expect(mocks.getFileDiff).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: PROJECT_ID, worktreePath: WORKTREE }),
+      REPO_REL_PATH,
+      false,
+    );
     // 首拉完成但 view 为 null → 数据缓存在 hook 内
-    await waitFor(() => {
-      expect(mocks.getFileDiff).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mocks.getFileDiff).toHaveBeenCalledTimes(1);
 
     const view = new EditorView({
       state: EditorState.create({
@@ -180,9 +182,10 @@ describe('useGitChangeEditor', () => {
     epoch = 1;
     rerender();
 
-    await waitFor(() => {
-      expect(view.state.field(fileLineChangesField)).toEqual([{ line: 1, kind: 'added' }]);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(view.state.field(fileLineChangesField)).toEqual([{ line: 1, kind: 'added' }]);
     // 同 key 补派发不重复 fetch
     expect(mocks.getFileDiff).toHaveBeenCalledTimes(1);
 
@@ -202,13 +205,14 @@ describe('useGitChangeEditor', () => {
         editorViewRef,
       }),
     );
-    await waitFor(() => {
-      expect(mocks.getFileDiff).toHaveBeenCalledWith(
-        expect.objectContaining({ projectId: PROJECT_ID, worktreePath: wt }),
-        REPO_REL_PATH,
-        false,
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mocks.getFileDiff).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: PROJECT_ID, worktreePath: wt }),
+      REPO_REL_PATH,
+      false,
+    );
   });
 
   it('非 fs 身份（jdt:/dap-source:）→ 不触发 fetch', async () => {
@@ -221,7 +225,7 @@ describe('useGitChangeEditor', () => {
       }),
     );
     expect(result.current.length).toBeGreaterThan(0);
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
     expect(mocks.getFileDiff).not.toHaveBeenCalled();
   });
 
@@ -234,7 +238,7 @@ describe('useGitChangeEditor', () => {
         editorViewRef,
       }),
     );
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
     expect(mocks.getFileDiff).not.toHaveBeenCalled();
   });
 
@@ -247,10 +251,11 @@ describe('useGitChangeEditor', () => {
       useGitChangeEditor({ ...baseParams(true), editorViewRef, editorViewEpoch: epoch }),
     );
 
-    await waitFor(() => {
-      expect(mocks.getFileDiff).toHaveBeenCalled();
+    await act(async () => {
+      await flushMicrotasks();
     });
-    await new Promise((r) => setTimeout(r, 0));
+    expect(mocks.getFileDiff).toHaveBeenCalled();
+    await flushMicrotasks();
 
     const view = new EditorView({
       state: EditorState.create({ doc: 'x\n', extensions: result.current }),
@@ -259,9 +264,10 @@ describe('useGitChangeEditor', () => {
     epoch = 1;
     rerender();
 
-    await waitFor(() => {
-      expect(view.state.field(fileLineChangesField)).toEqual([]);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(view.state.field(fileLineChangesField)).toEqual([]);
     view.destroy();
   });
 });

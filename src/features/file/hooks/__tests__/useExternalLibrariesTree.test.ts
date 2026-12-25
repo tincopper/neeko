@@ -1,9 +1,10 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LspExternalRootSnapshotDto } from '@/features/lsp/api/lspApiTypes';
 import type { FileNode } from '@/shared/types';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const h = vi.hoisted(() => ({
   ensure: vi.fn(),
@@ -85,11 +86,12 @@ async function setup(dirs: Record<string, FileNode[]> = DIRS) {
       dirs,
     }),
   );
-  await waitFor(() => {
-    expect(view.result.current.rows.some((r) => r.node.path === EXTERNAL_LIBRARIES_ROOT_ID)).toBe(
-      true,
-    );
+  await act(async () => {
+    await flushMicrotasks();
   });
+  expect(view.result.current.rows.some((r) => r.node.path === EXTERNAL_LIBRARIES_ROOT_ID)).toBe(
+    true,
+  );
   return view;
 }
 
@@ -550,11 +552,12 @@ describe('useExternalLibrariesTree', () => {
         useExternalLibrariesTree({ projectId: PROJECT_ID, projectPath, dirs: DIRS }),
       { initialProps: { projectPath: '/repo' } },
     );
-    await waitFor(() => {
-      expect(view.result.current.rows.some((r) => r.node.path === EXTERNAL_LIBRARIES_ROOT_ID)).toBe(
-        true,
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(view.result.current.rows.some((r) => r.node.path === EXTERNAL_LIBRARIES_ROOT_ID)).toBe(
+      true,
+    );
     await act(async () => {
       await view.result.current.toggle(EXTERNAL_LIBRARIES_ROOT_ID);
     });
@@ -589,11 +592,12 @@ describe('useExternalLibrariesTree', () => {
     await act(async () => {
       release(null);
     });
-    await waitFor(() => {
-      expect(view.result.current.rows.some((r) => r.node.path === EXTERNAL_LIBRARIES_ROOT_ID)).toBe(
-        true,
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(view.result.current.rows.some((r) => r.node.path === EXTERNAL_LIBRARIES_ROOT_ID)).toBe(
+      true,
+    );
     // 新项目默认折叠（旧项目的展开态没有被带过来）
     expect(view.result.current.rows.some((r) => r.node.name === 'GOROOT-B')).toBe(false);
     expect(view.result.current.rows.some((r) => r.node.name === 'GOROOT-A')).toBe(false);
@@ -953,15 +957,19 @@ describe('useExternalLibrariesTree', () => {
     act(() => {
       void result.current.downloadSources(JAR);
     });
-    await waitFor(() => {
-      const row = result.current.rows.find((r) => r.node.path === JAR)?.node;
-      expect(row?.external?.downloading).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const row = result.current.rows.find((r) => r.node.path === JAR)?.node;
+    expect(row?.external?.downloading).toBe(true);
 
     await act(async () => {
       releaseDownload();
     });
-    await waitFor(() => expect(result.current.downloadingPath).toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.downloadingPath).toBeNull();
   });
 
   it('树视图列举必须传 filterExtensions: false（库内非源码文件也要能看到）', async () => {

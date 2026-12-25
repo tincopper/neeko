@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DiffSource } from '@/shared/types/git';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import DiffView from '../DiffView';
 import type { DiffResult } from '../types';
@@ -52,9 +53,10 @@ describe('Diff 截断提示（红线 4 封顶的用户可见面）', () => {
 
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
-    await waitFor(() => {
-      expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
   });
 
   it('should_not_show_notice_when_result_is_complete', async () => {
@@ -63,9 +65,10 @@ describe('Diff 截断提示（红线 4 封顶的用户可见面）', () => {
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
     // 行内容可能被高亮拆成多个 span，故按整体 textContent 判定（避免 getByText 拆词误判）
-    await waitFor(() => {
-      expect(document.body).toHaveTextContent('new-line');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(document.body).toHaveTextContent('new-line');
     expect(document.body).not.toHaveTextContent('Diff truncated');
   });
 
@@ -75,9 +78,10 @@ describe('Diff 截断提示（红线 4 封顶的用户可见面）', () => {
 
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
-    await waitFor(() => {
-      expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('No changes to display');
   });
 });

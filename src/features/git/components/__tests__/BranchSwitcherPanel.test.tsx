@@ -1,8 +1,9 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest';
 
 import type { GitBranchRef } from '@/shared/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 import BranchSwitcherPanel from '../BranchSwitcherPanel';
 
@@ -411,7 +412,10 @@ describe('分支菜单动作接线（menuActions / handlers）', () => {
     renderPanel({ handlers });
     fireEvent.contextMenu(screen.getByText('dev'));
     fireEvent.click(screen.getByText('Rename Branch...'));
-    const input = await screen.findByLabelText('New branch name');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const input = screen.getByLabelText('New branch name');
     expect(input).toHaveValue('dev');
     fireEvent.change(input, { target: { value: 'develop' } });
     fireEvent.click(screen.getByRole('button', { name: 'Rename Branch' }));
@@ -423,7 +427,10 @@ describe('分支菜单动作接线（menuActions / handlers）', () => {
     renderPanel({ handlers });
     fireEvent.contextMenu(screen.getByText('dev'));
     fireEvent.click(screen.getByText('Delete Branch'));
-    expect(await screen.findByText(/Delete branch/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Delete branch/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await vi.waitFor(() => expect(handlers.submitDelete).toHaveBeenCalledWith(DEV, false));
   });

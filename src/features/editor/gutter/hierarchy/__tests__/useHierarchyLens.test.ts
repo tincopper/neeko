@@ -5,11 +5,12 @@
  * `extraExtensions.length === 0` —— 那是「gutter 与今天逐字一致」在装配层的唯一表达。
  */
 import type { EditorView } from '@codemirror/view';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import type React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LspSessionState } from '@/features/lsp/store/lspStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useHierarchyLens } from '../useHierarchyLens';
 
@@ -148,13 +149,19 @@ describe('useHierarchyLens 装配门控', () => {
 
   it('全部门控成立 → 注册贡献并给出扩展', async () => {
     const { result } = render();
-    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).not.toHaveLength(0);
     expect(result.current.extraExtensions).toHaveLength(1);
   });
 
   it('重复渲染返回同一个装配对象（扩展世界不得因渲染而 reconfigure）', async () => {
     const { result, rerender } = render();
-    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).not.toHaveLength(0);
     const first = result.current;
     rerender({});
     expect(result.current).toBe(first);
@@ -166,7 +173,10 @@ describe('useHierarchyLens 装配门控', () => {
     // 否则「初始即空」会让 waitFor 立即通过（false-green）。
     mocks.probe.mockResolvedValue(false);
     const { result } = render();
-    await waitFor(() => expect(mocks.probe).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.probe).toHaveBeenCalledTimes(1);
     await act(async () => {
       await Promise.resolve();
     });
@@ -175,7 +185,10 @@ describe('useHierarchyLens 装配门控', () => {
 
   it('切换 projectPath / languageId → 能力判定立即回到未知（不沿用上一会话的 true）', async () => {
     const { result, rerender } = render();
-    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).not.toHaveLength(0);
 
     // 新会话 key 的探测悬空（永不 resolve）：若沿用旧会话的 `true`，贡献会一直挂着，
     // 即「不支持的语言上装配了一整套会发请求的 lens」。
@@ -207,7 +220,10 @@ describe('useHierarchyLens 装配门控', () => {
 
   it('lens 只装配无副作用的 findBackground（不得走带 preauth/预读的跳转通道）', async () => {
     const { result } = render();
-    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).not.toHaveLength(0);
     // Fix 1 的核心契约：调度器拿到的是后台查询，不是 findImplementations / findSuper
     //（后两者走 lsp_go_to_*，每次都会记账 preauth 并预读目标文件）。
     expect(captured.config?.findBackground).toBe(IMPLEMENTATION_API.findBackground);
@@ -221,19 +237,28 @@ describe('useHierarchyLens 装配门控', () => {
       '/repo': { go: { languageId: 'go', serverName: 'gopls', status: 'indexing' } },
     };
     render();
-    await waitFor(() => expect(mocks.probe).toHaveBeenCalledWith('/repo', 'go', 'indexing'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.probe).toHaveBeenCalledWith('/repo', 'go', 'indexing');
   });
 
   it('lens 注入与键位共用的 previewOf（Fix 3：候选列表在两个入口都有行文本）', async () => {
     const { result } = render();
-    await waitFor(() => expect(result.current.extraExtensions).not.toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).not.toHaveLength(0);
     // 同一份实现（身份相等），不是「另一个长得像的函数」—— 两处各写一份就会飘。
     expect(mocks.implementationParams?.previewOf).toBe(previewSentinel.fn);
   });
 
   it('活动态不进装配依赖：isActive 翻转不重建扩展世界（运行期门控）', async () => {
     const { result, rerender } = render({ isActive: true });
-    await waitFor(() => expect(result.current.extraExtensions).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).toHaveLength(1);
     const first = result.current.extraExtensions;
 
     rerender({ isActive: false });
@@ -244,7 +269,10 @@ describe('useHierarchyLens 装配门控', () => {
 
   it('活动态经 ref 交给 loader 的运行期门控（值变化即生效，不重建扩展）', async () => {
     const { result, rerender } = render({ isActive: false });
-    await waitFor(() => expect(result.current.extraExtensions).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.extraExtensions).toHaveLength(1);
     const isActiveOfConfig = captured.config?.isActive as () => boolean;
     expect(isActiveOfConfig()).toBe(false);
 

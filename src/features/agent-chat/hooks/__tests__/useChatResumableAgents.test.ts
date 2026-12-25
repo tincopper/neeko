@@ -1,6 +1,7 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import { createAgent } from '@/testing/factories';
 
 import { useChatResumableAgents } from '../useChatResumableAgents';
@@ -45,7 +46,10 @@ describe('useChatResumableAgents', () => {
   it('collects the agents that support chat resume', async () => {
     const { result } = renderHook(() => useChatResumableAgents(agents()));
 
-    await waitFor(() => expect(result.current.size).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.size).toBe(2);
     expect([...result.current].sort()).toEqual(['opencode', 'pi']);
     expect(result.current.has('claude-code')).toBe(false);
   });
@@ -53,7 +57,10 @@ describe('useChatResumableAgents', () => {
   it('queries every agent exactly once, in parallel', async () => {
     const { result } = renderHook(() => useChatResumableAgents(agents()));
 
-    await waitFor(() => expect(result.current.size).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.size).toBe(2);
     expect(supportsMock.mock.calls.map(([id]) => id).sort()).toEqual([
       'claude-code',
       'opencode',
@@ -69,12 +76,18 @@ describe('useChatResumableAgents', () => {
     const { result, rerender } = renderHook(({ list }) => useChatResumableAgents(list), {
       initialProps: { list: agents() },
     });
-    await waitFor(() => expect(result.current.size).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.size).toBe(2);
 
     rerender({ list: agents() });
     rerender({ list: agents() });
 
-    await waitFor(() => expect(result.current.size).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.size).toBe(2);
     expect(supportsMock).toHaveBeenCalledTimes(3);
   });
 
@@ -88,14 +101,20 @@ describe('useChatResumableAgents', () => {
     const { result, rerender } = renderHook(({ list }) => useChatResumableAgents(list), {
       initialProps: { list: agents() },
     });
-    await waitFor(() => expect(result.current.size).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.size).toBe(2);
     expect(supportsMock).toHaveBeenCalledTimes(3);
 
     // 同一个 pi，chat 命令换成 ACP（能力因此变化）。
     supportsMock.mockImplementation(async (id: string) => id === 'opencode');
     rerender({ list: agents('acp') });
 
-    await waitFor(() => expect(result.current.size).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.size).toBe(1);
     expect([...result.current]).toEqual(['opencode']);
   });
 

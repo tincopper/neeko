@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import AppModals from '@/app/AppModals';
@@ -9,6 +9,7 @@ import {
 import { resetLibraryState, useLibraryStore } from '@/features/library/store/libraryStore';
 import { AppProvider, TerminalInsertProvider } from '@/shared/contexts';
 import { useOverlayStore } from '@/shared/store/overlayStore';
+import { flushMicrotasks } from '@/testing/async';
 
 vi.mock('@/features/library/api/libraryApi', () => ({
   listPrompts: vi.fn().mockResolvedValue([]),
@@ -98,7 +99,10 @@ describe('AppModals — 全局弹窗宿主', () => {
 
     unmount();
 
-    await waitFor(() => expect(action).toBe('cancel'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(action).toBe('cancel');
     expect(useCloseConfirmStore.getState().pending).toBeNull();
     expect(useOverlayStore.getState().count).toBe(0);
   });

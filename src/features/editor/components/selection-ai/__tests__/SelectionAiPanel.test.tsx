@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types/agent';
+import { flushMicrotasks } from '@/testing/async';
 
 import type { AiDispatchTarget } from '../../../selection-ai/dispatchTarget';
 import SelectionAiPanel from '../SelectionAiPanel';
@@ -102,12 +103,13 @@ describe('SelectionAiPanel — 键盘', () => {
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'why is this?' } });
     fireEvent.keyDown(screen.getByLabelText('Question'), { key: 'Enter', metaKey: true });
 
-    await waitFor(() =>
-      expect(props.onAsk).toHaveBeenCalledWith(
-        { kind: 'chat-tab', tabId: 'c1' },
-        'why is this?',
-        true,
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onAsk).toHaveBeenCalledWith(
+      { kind: 'chat-tab', tabId: 'c1' },
+      'why is this?',
+      true,
     );
   });
 
@@ -135,12 +137,13 @@ describe('SelectionAiPanel — 快捷动作', () => {
 
     fireEvent.click(screen.getByRole('button', { name }));
 
-    await waitFor(() =>
-      expect(props.onQuickAction).toHaveBeenCalledWith(
-        name.toLowerCase(),
-        { kind: 'chat-tab', tabId: 'c1' },
-        true,
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onQuickAction).toHaveBeenCalledWith(
+      name.toLowerCase(),
+      { kind: 'chat-tab', tabId: 'c1' },
+      true,
     );
   });
 });
@@ -159,7 +162,10 @@ describe('SelectionAiPanel — 选区注释翻译入口', () => {
 
     fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
-    await waitFor(() => expect(props.onTranslateSelection).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onTranslateSelection).toHaveBeenCalledTimes(1);
     expect(props.onQuickAction).not.toHaveBeenCalled();
     expect(props.onAsk).not.toHaveBeenCalled();
   });
@@ -195,7 +201,10 @@ describe('SelectionAiPanel — 选区注释翻译入口', () => {
 
     fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('当前没有选中代码');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('当前没有选中代码');
     expect(props.onCollapse).not.toHaveBeenCalled();
     expect(props.onClose).not.toHaveBeenCalled();
   });
@@ -218,9 +227,10 @@ describe('SelectionAiPanel — 目标相关控件', () => {
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'hi' } });
     fireEvent.keyDown(screen.getByLabelText('Question'), { key: 'Enter', metaKey: true });
 
-    await waitFor(() =>
-      expect(props.onAsk).toHaveBeenCalledWith({ kind: 'chat-tab', tabId: 'c1' }, 'hi', false),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onAsk).toHaveBeenCalledWith({ kind: 'chat-tab', tabId: 'c1' }, 'hi', false);
   });
 });
 
@@ -276,7 +286,10 @@ describe('SelectionAiPanel — 失败可见', () => {
     fireEvent.change(screen.getByLabelText('Question'), { target: { value: 'q' } });
     fireEvent.keyDown(screen.getByLabelText('Question'), { key: 'Enter', metaKey: true });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('agent 未配置');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('agent 未配置');
     expect(props.onCollapse).not.toHaveBeenCalled();
   });
 });

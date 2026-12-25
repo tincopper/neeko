@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -69,6 +69,7 @@ vi.mock('../DebugRunDropdown', async () => {
 
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import DebugRunButton from '../DebugRunButton';
 
@@ -92,7 +93,10 @@ describe('DebugRunButton preflight gate', () => {
 
     fireEvent.click(screen.getByTitle(/^Debug:/));
 
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockSave).toHaveBeenCalled();
     expect(mockStart).not.toHaveBeenCalled();
   });
 
@@ -103,7 +107,10 @@ describe('DebugRunButton preflight gate', () => {
     fireEvent.click(screen.getByTitle('Launch configurations & entries'));
     fireEvent.click(screen.getByText('debug-entry'));
 
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockSave).toHaveBeenCalled();
     expect(mockDebugEntry).not.toHaveBeenCalled();
   });
 
@@ -114,7 +121,10 @@ describe('DebugRunButton preflight gate', () => {
     fireEvent.click(screen.getByTitle('Launch configurations & entries'));
     fireEvent.click(screen.getByText('run-entry'));
 
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockSave).toHaveBeenCalled();
     expect(mockRunEntry).not.toHaveBeenCalled();
   });
 
@@ -123,12 +133,13 @@ describe('DebugRunButton preflight gate', () => {
 
     fireEvent.click(screen.getByTitle(/^Debug:/));
 
-    await waitFor(() =>
-      expect(mockStart).toHaveBeenCalledWith(
-        'p1',
-        null,
-        expect.objectContaining({ projectId: 'p1', worktreePath: null }),
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockStart).toHaveBeenCalledWith(
+      'p1',
+      null,
+      expect.objectContaining({ projectId: 'p1', worktreePath: null }),
     );
   });
 
@@ -141,7 +152,10 @@ describe('DebugRunButton preflight gate', () => {
 
     fireEvent.click(screen.getByTitle(/^Debug:/));
 
-    await waitFor(() => expect(mockSave).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockSave).toHaveBeenCalled();
     expect(mockStart).not.toHaveBeenCalled();
   });
 });

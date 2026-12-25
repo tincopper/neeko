@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,7 @@ import { activeWorkspaceSession, useWorkspaceStore } from '@/shared/store/worksp
 import type { Tab } from '@/shared/types/tab';
 import { leaderTerminalTabTitle, teamBoardTabTitle } from '@/shared/utils/teamTabTitles';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import {
   createMemberStatus,
   createProject,
@@ -279,14 +280,23 @@ describe('TeamPanelWrapper — 改名同步 tab 标题', () => {
     render(<TeamPanelWrapper />);
 
     // 改名的第二入口在 `⋯` 菜单里（R1）；它走的仍是同一个 `handleStartRename`
-    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Team actions: refactor' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Team actions: refactor' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     // 编辑态在菜单卸载之后才开（焦点陷阱会抢走输入框焦点）
-    const input = await screen.findByRole('textbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: '新队名' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => expect(tabTitle('t-lead')).toBe(leaderTerminalTabTitle('新队名')));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabTitle('t-lead')).toBe(leaderTerminalTabTitle('新队名'));
     expect(tabTitle('team-board_tm_1')).toBe(teamBoardTabTitle('新队名'));
     expect(tabTitle('t-other')).toBe('npm test');
   });
@@ -328,20 +338,30 @@ describe('TeamPanelWrapper — 改名同步 tab 标题', () => {
     render(<TeamPanelWrapper />);
 
     // 返回列表（store 里那支 tm_1 仍是「当前队」，返回列表只是面板的局部导航态）。
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to list' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Rename team 另一个队' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Rename team 另一个队' }));
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: '新名字' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_rename', {
-        teamId: 'tm_2',
-        name: '新名字',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_rename', {
+      teamId: 'tm_2',
+      name: '新名字',
+    });
     // tm_2 的看板 tab 跟上（它按 `data.teamId` 认人，与快照无关）
-    await waitFor(() => expect(tabTitle('team-board_tm_2')).toBe(teamBoardTabTitle('新名字')));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabTitle('team-board_tm_2')).toBe(teamBoardTabTitle('新名字'));
     // tm_1 的队长终端**不能**被改名：它不属于被改名的那支队
     expect(tabTitle('t-lead')).toBe(leaderTerminalTabTitle('refactor'));
   });

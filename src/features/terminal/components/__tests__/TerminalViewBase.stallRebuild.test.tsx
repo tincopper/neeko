@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hideWebglRenderer } from '@/shared/utils/terminal';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import {
@@ -162,7 +163,10 @@ describe('TerminalViewBase：写流水线卡死的自愈不动会话', () => {
     };
 
     render(<TerminalViewBase strategy={strategy} tabAgentId={null} activeTabId="tA" />);
-    await waitFor(() => expect(requestedIds()).toEqual([[SESSION_ID]]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toEqual([[SESSION_ID]]);
 
     const entry = cache.get(CACHE_KEY);
     if (!entry) throw new Error('cache entry missing');
@@ -173,7 +177,10 @@ describe('TerminalViewBase：写流水线卡死的自愈不动会话', () => {
 
     // 后端送来一片输出：xterm 永远不回调（渲染这一侧卡死）
     pendingResolves.pop()?.(encodeFrames([{ id: SESSION_ID, data: encoder.encode('stream') }]));
-    await waitFor(() => expect(stuckWrite).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(stuckWrite).toHaveBeenCalledTimes(1);
 
     // 第一个窗口：只是起疑，什么都不该发生
     await vi.advanceTimersByTimeAsync(TERMINAL_WRITE_STALL_MS + 500);
@@ -200,10 +207,11 @@ describe('TerminalViewBase：写流水线卡死的自愈不动会话', () => {
       rows: 24,
     });
     // ④ 视图重挂到新模拟器（新元素回到文档，旧元素离开）
-    await waitFor(() => {
-      expect(entry.element.isConnected).toBe(true);
-      expect(oldElement.isConnected).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entry.element.isConnected).toBe(true);
+    expect(oldElement.isConnected).toBe(false);
     // ⑤ drain 仍在消费这条会话；新输出写进新终端
     expect(__eligibleTerminalDrainIdsForTest()).toEqual([SESSION_ID]);
     const freshWrite = vi.fn((_data: Uint8Array, cb?: () => void) => cb?.());
@@ -211,7 +219,10 @@ describe('TerminalViewBase：写流水线卡死的自愈不动会话', () => {
     pendingResolves.pop()?.(
       encodeFrames([{ id: SESSION_ID, data: encoder.encode('after rebuild') }]),
     );
-    await waitFor(() => expect(freshWrite).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(freshWrite).toHaveBeenCalledTimes(1);
     expect(decoder.decode(freshWrite.mock.calls[0]?.[0] as Uint8Array)).toBe('after rebuild');
   });
 
@@ -235,7 +246,10 @@ describe('TerminalViewBase：写流水线卡死的自愈不动会话', () => {
     const view = render(
       <TerminalViewBase strategy={strategy} tabAgentId={null} activeTabId="tA" />,
     );
-    await waitFor(() => expect(requestedIds()).toEqual([[SESSION_ID]]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toEqual([[SESSION_ID]]);
     const entry = cache.get(CACHE_KEY);
     if (!entry) throw new Error('cache entry missing');
     const wedged = entry.term as unknown as MockTerminal;
@@ -245,9 +259,15 @@ describe('TerminalViewBase：写流水线卡死的自愈不动会话', () => {
     expect(strategy.rebuildCallbacks.size).toBe(0);
     const stuckWrite = vi.fn();
     wedged.write = stuckWrite as unknown as MockTerminal['write'];
-    await waitFor(() => expect(pendingResolves.length).toBeGreaterThan(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(pendingResolves.length).toBeGreaterThan(0);
     pendingResolves.pop()?.(encodeFrames([{ id: SESSION_ID, data: encoder.encode('stream') }]));
-    await waitFor(() => expect(stuckWrite).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(stuckWrite).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(2 * TERMINAL_WRITE_STALL_MS + 1000);
 

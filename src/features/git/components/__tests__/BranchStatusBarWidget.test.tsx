@@ -8,7 +8,7 @@
  * 现在读写两侧共用 `WorkspaceSession.of(projectId, (worktreePath) ?? null).key`：主仓与 linked worktree 各显示
  * **自己那个单元**的待推送数 —— 这正是 ahead/behind 作为 per 工作树 事实的落地点。
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useGitStore } from '@/shared/store/gitStore';
@@ -16,6 +16,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 import BranchStatusBarWidget from '../BranchStatusBarWidget';
 
@@ -149,7 +150,10 @@ describe('BranchStatusBarWidget — 分支菜单（状态栏宿主：无 Pull/Pu
       { wrapper: createAppProviderWrapper() },
     );
     fireEvent.click(screen.getByTitle('Current branch: main'));
-    fireEvent.contextMenu(await screen.findByText('dev'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.contextMenu(screen.getByText('dev'));
     const disabled = (await screen.findAllByRole('menuitem'))
       .filter((item) => item.getAttribute('aria-disabled') === 'true')
       .map((item) => item.textContent);

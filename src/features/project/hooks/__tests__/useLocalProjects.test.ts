@@ -1,5 +1,5 @@
 import { open } from '@tauri-apps/plugin-dialog';
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { useLocalProjects } from '@/features/project/hooks/useLocalProjects';
@@ -11,6 +11,7 @@ import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import { useWorkspaceStore, type WorkspaceState } from '@/shared/store/workspaceStore';
 import type { Project } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
@@ -707,9 +708,10 @@ describe('useLocalProjects', () => {
       result.current.setActiveProjectId('p1');
     });
 
-    await waitFor(() => {
-      expect(result.current.activeProject?.name).toBe('同步测试');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.activeProject?.name).toBe('同步测试');
 
     act(() => {
       result.current.setActiveProjectId(null);

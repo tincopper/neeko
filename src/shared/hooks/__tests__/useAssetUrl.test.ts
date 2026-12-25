@@ -1,9 +1,10 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { ProjectEnvironment } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useAssetUrl } from '../useAssetUrl';
 
@@ -71,7 +72,10 @@ describe('useAssetUrl', () => {
     const { result } = renderHook(() => useAssetUrl('img/a.webp', '/repo/docs'));
     expect(result.current.loading).toBe(true);
 
-    await waitFor(() => expect(result.current.url).toBe('blob:mock/1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.url).toBe('blob:mock/1');
     expect(result.current.loading).toBe(false);
     // 相对路径 + 基准目录一起传给后端通道（不在前端拍平成绝对路径）
     expect(readFileBytesAll).toHaveBeenCalledWith(expect.anything(), 'img/a.webp', {
@@ -84,7 +88,10 @@ describe('useAssetUrl', () => {
     readFileBytesAll.mockResolvedValue(new Uint8Array([1]).buffer);
 
     const { result } = renderHook(() => useAssetUrl('img\\a.webp', '/repo/docs'));
-    await waitFor(() => expect(result.current.url).toBe('blob:mock/1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.url).toBe('blob:mock/1');
 
     expect(readFileBytesAll).toHaveBeenCalledWith(expect.anything(), 'img/a.webp', {
       base: '/repo/docs',
@@ -96,7 +103,10 @@ describe('useAssetUrl', () => {
     readFileBytesAll.mockResolvedValue(new Uint8Array([1]).buffer);
 
     const { result, unmount } = renderHook(() => useAssetUrl('/repo/a.png', '/repo'));
-    await waitFor(() => expect(result.current.url).toBe('blob:mock/1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.url).toBe('blob:mock/1');
 
     unmount();
     expect(globalThis.URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock/1');
@@ -107,7 +117,10 @@ describe('useAssetUrl', () => {
     readFileBytesAll.mockRejectedValue(new Error('Path is outside root directory'));
 
     const { result } = renderHook(() => useAssetUrl('/etc/passwd', '/repo'));
-    await waitFor(() => expect(result.current.error).toContain('outside root'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toContain('outside root');
     expect(result.current.url).toBeNull();
   });
 

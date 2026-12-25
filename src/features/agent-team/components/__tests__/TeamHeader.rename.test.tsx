@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -44,11 +44,16 @@ function renderHeader(overrides: Partial<React.ComponentProps<typeof TeamHeader>
  * `await`：编辑态在菜单**卸载之后**才开（菜单的焦点陷阱会把输入框的焦点抢走 → blur → 关掉）。
  */
 async function startEditing(): Promise<HTMLInputElement> {
+  // 编辑态在菜单卸载后（Radix 的 setTimeout(0) 回焦回调）才开：接管时钟推进它。
+  vi.useFakeTimers();
   fireEvent.pointerDown(
     screen.getByRole('button', { name: `Team actions: ${SNAPSHOT.team.name}` }),
   );
   fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
-  return (await screen.findByRole('textbox')) as HTMLInputElement;
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+  return screen.getByRole('textbox') as HTMLInputElement;
 }
 
 describe('TeamHeader — 行内改名', () => {

@@ -1,10 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextMenuItem } from '@/shared/components/ContextMenu';
 import type { GitBranchRef } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
@@ -133,8 +134,14 @@ describe('useBranchContextMenu', () => {
     const { view, commands, props } = setup();
     openMenuFor(view, local('dev'));
     await clickItem(view, 'Check Out');
-    await waitFor(() => expect(commands.checkoutBranch).toHaveBeenCalledWith(local('dev')));
-    await waitFor(() => expect(props.onRefresh).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.checkoutBranch).toHaveBeenCalledWith(local('dev'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onRefresh).toHaveBeenCalledTimes(1);
     expect(view.result.current.menu).toBeNull();
   });
 
@@ -145,7 +152,10 @@ describe('useBranchContextMenu', () => {
     const { view, props } = setup({ commands });
     openMenuFor(view, local('dev'));
     await clickItem(view, 'Check Out');
-    await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('checkout conflict', 'error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.notify).toHaveBeenCalledWith('checkout conflict', 'error');
     expect(props.onRefresh).not.toHaveBeenCalled();
   });
 

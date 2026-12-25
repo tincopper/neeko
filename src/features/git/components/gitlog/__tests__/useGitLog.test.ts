@@ -1,7 +1,8 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CommitEntry, ProjectCommands } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useGitLog } from '../useGitLog';
 
@@ -30,7 +31,7 @@ describe('useGitLog enabled gating', () => {
     const { commands, getCommitLog } = createCommands();
     renderHook(() => useGitLog(commands, false));
 
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(getCommitLog).not.toHaveBeenCalled();
   });
 
@@ -44,7 +45,10 @@ describe('useGitLog enabled gating', () => {
     expect(getCommitLog).not.toHaveBeenCalled();
 
     rerender({ enabled: true });
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(getCommitLog).toHaveBeenCalledTimes(1);
     expect(result.current.commits).toHaveLength(2);
     expect(result.current.hasMore).toBe(false);
@@ -56,7 +60,10 @@ describe('useGitLog enabled gating', () => {
       ({ enabled }: { enabled: boolean }) => useGitLog(commands, enabled),
       { initialProps: { enabled: true } },
     );
-    await waitFor(() => expect(result.current.commits).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.commits).toHaveLength(2);
 
     rerender({ enabled: false });
     expect(result.current.commits).toHaveLength(2);
@@ -69,7 +76,10 @@ describe('useGitLog enabled gating', () => {
       ({ enabled }: { enabled: boolean }) => useGitLog(commands, enabled),
       { initialProps: { enabled: true } },
     );
-    await waitFor(() => expect(result.current.commits).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.commits).toHaveLength(2);
 
     rerender({ enabled: false });
     act(() => {
@@ -79,19 +89,28 @@ describe('useGitLog enabled gating', () => {
     expect(getCommitLog).toHaveBeenCalledTimes(1);
 
     rerender({ enabled: true });
-    await waitFor(() => expect(getCommitLog).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getCommitLog).toHaveBeenCalledTimes(2);
     expect(result.current.commits).toHaveLength(2);
   });
 
   it('should_refresh_immediately_when_enabled', async () => {
     const { commands, getCommitLog } = createCommands();
     const { result } = renderHook(() => useGitLog(commands, true));
-    await waitFor(() => expect(result.current.commits).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.commits).toHaveLength(2);
 
     act(() => {
       result.current.refresh();
     });
-    await waitFor(() => expect(getCommitLog).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getCommitLog).toHaveBeenCalledTimes(2);
   });
 
   it('should_load_once_per_enable_cycle', async () => {
@@ -100,11 +119,14 @@ describe('useGitLog enabled gating', () => {
       ({ enabled }: { enabled: boolean }) => useGitLog(commands, enabled),
       { initialProps: { enabled: true } },
     );
-    await waitFor(() => expect(result.current.commits).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.commits).toHaveLength(2);
 
     // 同一次 enabled 期间不重复加载
     rerender({ enabled: true });
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(getCommitLog).toHaveBeenCalledTimes(1);
     expect(result.current.commits).toHaveLength(2);
   });
@@ -116,14 +138,23 @@ describe('useGitLog enabled gating', () => {
       ({ commands }: { commands: ProjectCommands }) => useGitLog(commands, true),
       { initialProps: { commands: first.commands } },
     );
-    await waitFor(() => expect(result.current.commits).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.commits).toHaveLength(2);
     expect(first.getCommitLog).toHaveBeenCalledTimes(1);
 
     // 切换 commands（切项目）：复位标记并自动重新加载新项目，旧数据被清空
     rerender({ commands: second.commands });
-    await waitFor(() => expect(second.getCommitLog).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(second.getCommitLog).toHaveBeenCalled();
     expect(second.getCommitLog).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(result.current.commits).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.commits).toHaveLength(1);
     expect(result.current.commits[0]?.hash).toBe('ccc');
   });
 });

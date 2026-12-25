@@ -95,6 +95,7 @@ import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useTaskStore } from '@/shared/store/taskStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { resetBottomPanels } from '@/testing/uiState';
 
 import { benchmarkDebugLabel, benchmarkRunLabel } from '../../languages/go/labels';
@@ -172,7 +173,10 @@ describe('useRunActions', () => {
         result.current.handleRun({ kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } }),
       );
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       const opts = mockStart.mock.calls[0][0];
       expect(opts.command).toBe(
         "pnpm vitest run 'src/a.test.ts' -t 'adds'" +
@@ -204,7 +208,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe(
         "RUSTC_BOOTSTRAP=1 cargo test 'parse_simple' -- -Z unstable-options --format=json --show-output",
       );
@@ -228,7 +235,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe(
         "go test -run '^TestAdd$' -json './pkg/math'",
       );
@@ -256,7 +266,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       // launcher（~/.neeko/ 缓存）+ --class-path（target/ 输出；无 Maven 产物时
       // 退化为仅 target/）+ 类/方法选择器 + reports-dir。
       expect(mockStart.mock.calls[0][0].command).toBe(
@@ -292,9 +305,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() =>
-        expect(useNotificationStore.getState().notifications.length).toBeGreaterThan(0),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(useNotificationStore.getState().notifications.length).toBeGreaterThan(0);
       expect(mockStart).not.toHaveBeenCalled();
       expect(
         useNotificationStore
@@ -326,17 +340,21 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       opts.onOutput('   Compiling neeko v0.1.0 (/tmp/proj)\nrunning 0 tests\n');
       opts.onExit(0);
 
-      await waitFor(() =>
-        expect(
-          useNotificationStore.getState().notifications.some((n) => n.title === 'Test Run'),
-        ).toBe(true),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(
+        useNotificationStore.getState().notifications.some((n) => n.title === 'Test Run'),
+      ).toBe(true);
       const warning = useNotificationStore
         .getState()
         .notifications.find((n) => n.title === 'Test Run');
@@ -365,7 +383,10 @@ describe('useRunActions', () => {
           testCase: { name: 'BenchmarkAdd', line: 4, lang: 'go', variant: 'benchmark' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       // 命令形态：-run 置空 + -bench 锚定 + -count=1
       expect(mockStart.mock.calls[0][0].command).toContain("-bench '^BenchmarkAdd$' -count=1");
 
@@ -385,10 +406,11 @@ describe('useRunActions', () => {
       );
       opts.onExit(0);
 
-      await waitFor(() =>
-        expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'BenchmarkAdd')?.status).toBe(
-          'passed',
-        ),
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'BenchmarkAdd')?.status).toBe(
+        'passed',
       );
       expect(
         useNotificationStore.getState().notifications.some((n) => n.title === 'Test Run'),
@@ -412,13 +434,19 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       opts.onOutput('error[E0432]: unresolved import `foo`\n');
       opts.onExit(101);
 
-      await waitFor(() => expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toBeNull());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toBeNull();
       expect(
         useNotificationStore.getState().notifications.some((n) => n.title === 'Test Run'),
       ).toBe(false);
@@ -440,7 +468,10 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       // spawn 前 beginRun：running 占位（gutter 半透明图标）
       expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toEqual({ status: 'running' });
 
@@ -459,12 +490,13 @@ describe('useRunActions', () => {
       );
       opts.onExit(0);
 
-      await waitFor(() =>
-        expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toEqual({
-          status: 'passed',
-          duration: 2,
-        }),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toEqual({
+        status: 'passed',
+        duration: 2,
+      });
     });
 
     it('should_land_failed_status_with_stdout_summary_and_drop_non_matching_events', async () => {
@@ -482,7 +514,10 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       opts.onOutput(
@@ -499,12 +534,13 @@ describe('useRunActions', () => {
       );
       opts.onExit(101);
 
-      await waitFor(() =>
-        expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toEqual({
-          status: 'failed',
-          message: 'assertion `left == right` failed',
-        }),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toEqual({
+        status: 'failed',
+        message: 'assertion `left == right` failed',
+      });
     });
 
     it('should_clear_running_state_when_output_has_no_libtest_events', async () => {
@@ -522,13 +558,19 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       opts.onOutput('error[E0432]: unresolved import\n');
       opts.onExit(101);
 
-      await waitFor(() => expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toBeNull());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toBeNull();
     });
 
     it('should_read_vitest_report_after_exit_and_align_describe_prefixed_name', async () => {
@@ -578,18 +620,22 @@ describe('useRunActions', () => {
       act(() =>
         result.current.handleRun({ kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       opts.onExit(1); // 失败用例 → vitest 退出码非 0，报告仍写
 
-      await waitFor(() =>
-        expect(statusForCase('proj-1', 'src/a.test.ts', 'adds')).toEqual({
-          status: 'failed',
-          duration: 3,
-          message: 'expected 2 to be 3',
-        }),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/a.test.ts', 'adds')).toEqual({
+        status: 'failed',
+        duration: 3,
+        message: 'expected 2 to be 3',
+      });
       // 报告经 run 根相对路径读取（rootPath = run cwd）
       expect(mockInvoke).toHaveBeenCalledWith('read_file_content', {
         workspace: expect.objectContaining({ projectId: 'proj-1' }),
@@ -614,10 +660,16 @@ describe('useRunActions', () => {
       act(() =>
         result.current.handleRun({ kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       mockStart.mock.calls[0][0].onExit(1);
 
-      await waitFor(() => expect(statusForCase('proj-1', 'src/a.test.ts', 'adds')).toBeNull());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/a.test.ts', 'adds')).toBeNull();
     });
 
     it('should_invalidate_running_marker_when_task_fails_to_start', async () => {
@@ -638,7 +690,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toBeNull());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'src/lib.rs', 'parse_simple')).toBeNull();
     });
 
     it('should_land_go_test2json_status_on_exit_for_go_cases', async () => {
@@ -656,7 +711,10 @@ describe('useRunActions', () => {
           testCase: { name: 'TestAdd', line: 3, lang: 'go' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       // spawn 前 beginRun：running 占位
       expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestAdd')).toEqual({
         status: 'running',
@@ -675,13 +733,14 @@ describe('useRunActions', () => {
       );
       opts.onExit(1);
 
-      await waitFor(() =>
-        expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestAdd')).toEqual({
-          status: 'failed',
-          duration: 2,
-          message: 'add_test.go:10: boom\n',
-        }),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestAdd')).toEqual({
+        status: 'failed',
+        duration: 2,
+        message: 'add_test.go:10: boom\n',
+      });
     });
 
     it('Go 子测试发现：运行父用例 → 发现的子测试全名入 store（P3 动态子测试）', async () => {
@@ -701,7 +760,10 @@ describe('useRunActions', () => {
           testCase: { name: 'TestTable', line: 3, lang: 'go' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       const line = (o: Record<string, unknown>) => JSON.stringify(o);
@@ -717,12 +779,13 @@ describe('useRunActions', () => {
       );
       opts.onExit(0);
 
-      await waitFor(() =>
-        expect(subtestsForCase('proj-1', 'pkg/math/add_test.go', 'TestTable')).toEqual([
-          'TestTable/positive',
-          'TestTable/zero',
-        ]),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(subtestsForCase('proj-1', 'pkg/math/add_test.go', 'TestTable')).toEqual([
+        'TestTable/positive',
+        'TestTable/zero',
+      ]);
       // 父级状态按源码名对齐；子测试不进 cases（无对应源码行）
       expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestTable')?.status).toBe('passed');
       expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestTable/zero')).toBeNull();
@@ -743,7 +806,10 @@ describe('useRunActions', () => {
           testCase: { name: 'BenchmarkAdd', line: 4, lang: 'go', variant: 'benchmark' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       const line = (o: Record<string, unknown>) => JSON.stringify(o);
@@ -756,9 +822,10 @@ describe('useRunActions', () => {
       );
       opts.onExit(0);
 
-      await waitFor(() =>
-        expect(subtestsForCase('proj-1', 'pkg/math/add_test.go', 'BenchmarkAdd')).toEqual([]),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(subtestsForCase('proj-1', 'pkg/math/add_test.go', 'BenchmarkAdd')).toEqual([]);
     });
 
     it('should_clear_go_running_state_when_output_has_no_test2json_events', async () => {
@@ -776,15 +843,19 @@ describe('useRunActions', () => {
           testCase: { name: 'TestAdd', line: 3, lang: 'go' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       const opts = mockStart.mock.calls[0][0];
       opts.onOutput('go: cannot find main module\n');
       opts.onExit(1);
 
-      await waitFor(() =>
-        expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestAdd')).toBeNull(),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(statusForCase('proj-1', 'pkg/math/add_test.go', 'TestAdd')).toBeNull();
     });
 
     it('should_read_junit_xml_after_exit_and_land_passed_status_for_java_cases', async () => {
@@ -829,7 +900,10 @@ describe('useRunActions', () => {
           testCase: { name: 'testAdd', line: 4, lang: 'java' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       // spawn 前 beginRun：running 占位
       expect(
         statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testAdd'),
@@ -839,11 +913,12 @@ describe('useRunActions', () => {
       opts.onOutput('... JUnit console text ...\n');
       opts.onExit(0);
 
-      await waitFor(() =>
-        expect(
-          statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testAdd'),
-        ).toEqual({ status: 'passed', duration: 2 }),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(
+        statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testAdd'),
+      ).toEqual({ status: 'passed', duration: 2 });
       // 报告经 run 根相对路径读取（rootPath = run cwd）
       expect(mockInvoke).toHaveBeenCalledWith('read_file_content', {
         workspace: expect.objectContaining({ projectId: 'proj-1' }),
@@ -894,19 +969,23 @@ describe('useRunActions', () => {
           testCase: { name: 'testFail', line: 7, lang: 'java' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
 
       mockStart.mock.calls[0][0].onExit(1); // 失败用例 → 退出码非 0，报告仍写
 
-      await waitFor(() =>
-        expect(
-          statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testFail'),
-        ).toEqual({
-          status: 'failed',
-          duration: 1,
-          message: 'expected 2 to be 3',
-        }),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(
+        statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testFail'),
+      ).toEqual({
+        status: 'failed',
+        duration: 1,
+        message: 'expected 2 to be 3',
+      });
     });
 
     it('should_clear_java_running_state_when_report_read_fails', async () => {
@@ -940,14 +1019,18 @@ describe('useRunActions', () => {
           testCase: { name: 'testAdd', line: 4, lang: 'java' },
         }),
       );
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       mockStart.mock.calls[0][0].onExit(1);
 
-      await waitFor(() =>
-        expect(
-          statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testAdd'),
-        ).toBeNull(),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(
+        statusForCase('proj-1', 'src/test/java/com/example/CalculatorTest.java', 'testAdd'),
+      ).toBeNull();
     });
   });
   describe('main 入口运行（gutter main-run 按钮）', () => {
@@ -963,7 +1046,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleRun({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe("go run './cmd/agent'");
       expect(mockStart.mock.calls[0][0].cwd).toBe('/tmp/proj');
       expect(useTaskStore.getState().consoleSessions).toHaveLength(1);
@@ -986,7 +1072,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleRun({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe("go run './cmd/agent'");
       expect(mockStart.mock.calls[0][0].cwd).toBe('/tmp/proj');
     });
@@ -1003,7 +1092,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleRun({ kind: 'main', entry: { line: 1, language: 'rust' } }));
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe('cargo run');
       expect(mockStart.mock.calls[0][0].cwd).toBe('/tmp/proj');
     });
@@ -1020,7 +1112,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleRun({ kind: 'main', entry: { line: 4, language: 'java' } }));
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe(
         "java -cp '/tmp/proj/target/classes:/tmp/proj/target/test-classes' com.example.App",
       );
@@ -1047,11 +1142,12 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleRun({ kind: 'main', entry: { line: 4, language: 'java' } }));
 
-      await waitFor(() =>
-        expect(
-          useNotificationStore.getState().notifications.some((n) => n.title === 'Java Run'),
-        ).toBe(true),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(
+        useNotificationStore.getState().notifications.some((n) => n.title === 'Java Run'),
+      ).toBe(true);
       expect(mockStart).not.toHaveBeenCalled();
     });
   });
@@ -1086,7 +1182,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       expect(mockStartOperation).toHaveBeenCalledWith(
         expect.objectContaining(nativeRequest('Debug main: cmd/agent', 'cmd/agent/main.go', 'go')),
         {
@@ -1113,7 +1212,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 3, language: 'go' } }));
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       expect(mockStartOperation).toHaveBeenCalledWith(
         expect.objectContaining(
           nativeRequest('Debug main: cmd/agent', '/tmp/proj/cmd/agent/main.go', 'go'),
@@ -1134,7 +1236,10 @@ describe('useRunActions', () => {
 
       act(() => result.current.handleDebug({ kind: 'main', entry: { line: 1, language: 'rust' } }));
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       expect(mockStartOperation).toHaveBeenCalledWith(
         expect.objectContaining(nativeRequest('Debug main: proj', 'src/main.rs', 'rust')),
         expect.objectContaining({ buildLabel: 'Building main binary…' }),
@@ -1166,7 +1271,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       const [request, opts] = mockStartOperation.mock.calls[0];
       expect(request).toMatchObject({
         projectId: 'proj-1',
@@ -1215,7 +1323,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       expect(mockStartOperation.mock.calls[0][0].label).toBe('Debug test: src-tauri::parse_simple');
       expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'debug_build_test_binary')).toEqual(
         [],
@@ -1248,7 +1359,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       const request = mockStartOperation.mock.calls[0][0];
       expect(request.worktreePath).toBe('/tmp/proj/.worktrees/fix-1');
       expect(request.label).toBe('Debug test: src-tauri::parse_simple');
@@ -1265,7 +1379,10 @@ describe('useRunActions', () => {
           testCase: { name: 'parse_simple', line: 1, lang: 'rust' },
         }),
       );
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       act(() =>
         result.current.handleDebug({
           kind: 'test',
@@ -1273,7 +1390,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(2);
       expect(mockStart).not.toHaveBeenCalled();
     });
 
@@ -1288,7 +1408,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(notifiedWith('cargo missing')).toBe(true));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(notifiedWith('cargo missing')).toBe(true);
       expect(mockPushLaunchConsole).toHaveBeenCalledWith(
         'proj-1',
         'err',
@@ -1339,7 +1462,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       const [request, opts] = mockStartOperation.mock.calls[0];
       expect(request).toMatchObject({
         label: 'Debug test: pkg/math.TestAdd',
@@ -1376,7 +1502,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       const request = mockStartOperation.mock.calls[0][0];
       expect(request.label).toBe('Debug test: pkg/math.TestAdd');
       expect(request.target.sourceFile).toBe('/tmp/proj/pkg/math/add_test.go');
@@ -1404,7 +1533,10 @@ describe('useRunActions', () => {
         }),
       );
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       const request = mockStartOperation.mock.calls[0][0];
       expect(request.label).toBe('Debug benchmark: pkg/math.BenchmarkAdd');
       expect(request.target).toMatchObject({ variant: 'benchmark', enrichment: overlay });
@@ -1438,7 +1570,10 @@ describe('useRunActions', () => {
 
       expect(mockBeforeStart).toHaveBeenCalledTimes(1);
       release(true);
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       expect(mockStartOperation).toHaveBeenCalledTimes(1);
     });
   });
@@ -1478,13 +1613,14 @@ describe('useRunActions', () => {
         }),
       );
       // 阻断：桩被拒绝 + 编译器原文可读（用户据此修代码），无 Task Console 会话
-      await waitFor(() =>
-        expect(
-          useNotificationStore
-            .getState()
-            .notifications.some((n) => n.message.includes('compilation failed')),
-        ).toBe(true),
-      );
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(
+        useNotificationStore
+          .getState()
+          .notifications.some((n) => n.message.includes('compilation failed')),
+      ).toBe(true);
       expect(mockStart).not.toHaveBeenCalled();
     });
   });
@@ -1580,13 +1716,19 @@ describe('useRunActions', () => {
       );
 
       act(() => result.current.menuItems[0].action());
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe(
         "RUSTC_BOOTSTRAP=1 cargo test 'parse_simple' -- -Z unstable-options --format=json --show-output",
       );
 
       act(() => result.current.menuItems[1].action());
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       expect(mockStartOperation.mock.calls[0][0].target).toMatchObject({
         kind: 'native',
         language: 'rust',
@@ -1690,7 +1832,10 @@ describe('useRunActions', () => {
       expect(debugItem.label).toBe("Debug 'Test TestTable/zero'");
       act(() => debugItem.action());
 
-      await waitFor(() => expect(mockStartOperation).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStartOperation).toHaveBeenCalledTimes(1);
       const [request, opts] = mockStartOperation.mock.calls[0];
       expect(request.target).toMatchObject({
         kind: 'native',
@@ -1729,12 +1874,13 @@ describe('useRunActions', () => {
       if (debugItem.separator === true) throw new Error('expected a subtest Debug item at index 4');
       act(() => debugItem.action());
 
-      await waitFor(() =>
-        expect(mockPushLaunchConsole).toHaveBeenCalledWith(
-          'proj-1',
-          'err',
-          expect.stringContaining('cannot find package'),
-        ),
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockPushLaunchConsole).toHaveBeenCalledWith(
+        'proj-1',
+        'err',
+        expect.stringContaining('cannot find package'),
       );
       expect(mockStart).not.toHaveBeenCalled();
     });
@@ -1764,7 +1910,10 @@ describe('useRunActions', () => {
       if (subItem.separator === true) throw new Error('expected a subtest menu item at index 3');
       act(() => subItem.action());
 
-      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockStart).toHaveBeenCalledTimes(1);
       expect(mockStart.mock.calls[0][0].command).toBe(
         "go test -run '^TestTable$/^\\Qwith.dot\\E$' -json './pkg/math'",
       );
@@ -2019,7 +2168,10 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
 
     // ② 运行父用例：test2json 报出子测试（终态事件）
     act(() => result.current.handleRun(goTarget));
-    await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockStart).toHaveBeenCalledTimes(1);
     const opts = mockStart.mock.calls[0][0];
     const g = (o: Record<string, unknown>) => JSON.stringify(o);
     opts.onOutput(
@@ -2030,12 +2182,13 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
       ].join('\n'),
     );
     opts.onExit(0);
-    await waitFor(() =>
-      expect(subtestsForCase('proj-1', 'pkg/math/add_test.go', 'TestTable')).toEqual([
-        'TestTable/positive',
-        'TestTable/zero',
-      ]),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(subtestsForCase('proj-1', 'pkg/math/add_test.go', 'TestTable')).toEqual([
+      'TestTable/positive',
+      'TestTable/zero',
+    ]);
 
     // ③ 再次打开：出现分隔条 + 每个子测试 Run/Debug 两条
     act(() => result.current.openMenu(goTarget, 10, 20));
@@ -2067,7 +2220,10 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
         result.current.handleRun({ kind: 'test', testCase: { name: 'adds', line: 2, lang: 'ts' } }),
       );
 
-      await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockBeforeStart).toHaveBeenCalled();
       expect(mockStart.mock.calls.length).toBe(startsBefore);
     });
 
@@ -2112,7 +2268,10 @@ describe('useRunActions — Go 子测试端到端（P3）', () => {
         }),
       );
 
-      await waitFor(() => expect(mockBeforeStart).toHaveBeenCalled());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(mockBeforeStart).toHaveBeenCalled();
       expect(mockInvoke.mock.calls.filter((c) => c[0] === 'debug_build_test_binary')).toEqual([]);
       expect(mockStartOperation).not.toHaveBeenCalled();
     });

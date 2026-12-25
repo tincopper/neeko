@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openInDefaultBrowser } from '@/features/browser/api/browserApi';
+import { flushMicrotasks } from '@/testing/async';
 
 import { updaterApi } from '../../api/updaterApi';
 import { useUpdaterStore } from '../../store/updaterStore';
@@ -90,11 +91,12 @@ describe('UpdateDialog', () => {
     expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
     expect(screen.getByText("What's new since v1.0.12")).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(
-        screen.getByText('12 releases · showing latest 2, v1.0.12 – v1.0.13'),
-      ).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(
+      screen.getByText('12 releases · showing latest 2, v1.0.12 – v1.0.13'),
+    ).toBeInTheDocument();
     expect(screen.getByText('Features 1')).toBeInTheDocument();
     expect(screen.getByText('Improvements 1')).toBeInTheDocument();
     expect(screen.getByText('Fixes 1')).toBeInTheDocument();
@@ -108,17 +110,19 @@ describe('UpdateDialog', () => {
   it('shows the latestNotes degradation notice', async () => {
     mockChangelog.mockResolvedValue({ ...changelog, source: 'latestNotes' });
     renderDialog(availableInPlace);
-    await waitFor(() => {
-      expect(screen.getByText("Showing the latest release's changelog only")).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText("Showing the latest release's changelog only")).toBeInTheDocument();
   });
 
   it('shows the changelog error state with a release page fallback', async () => {
     mockChangelog.mockRejectedValue({ message: 'rate limited' });
     renderDialog(availableInPlace);
-    await waitFor(() => {
-      expect(screen.getByText('Failed to load the changelog')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Failed to load the changelog')).toBeInTheDocument();
     expect(screen.getByText('rate limited')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Open releases page' })[0]);
     expect(mockOpenBrowser).toHaveBeenCalledWith(release.releaseUrl);

@@ -6,7 +6,7 @@
  */
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GIT_CHANGED_EVENT } from '@/shared/events';
@@ -119,12 +119,18 @@ describe('useGitBlameEditor', () => {
 
     mount({ view });
 
-    await waitFor(() => expect(mocks.getFileBlame).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.getFileBlame).toHaveBeenCalledTimes(1);
     expect(mocks.getFileBlame).toHaveBeenCalledWith(
       expect.objectContaining({ projectId: PROJECT_ID, worktreePath: null }),
       'src/a.ts',
     );
-    await waitFor(() => expect(view.state.field(gitBlameField)).toEqual(rows));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(view.state.field(gitBlameField)).toEqual(rows);
     view.destroy();
   });
 
@@ -143,7 +149,10 @@ describe('useGitBlameEditor', () => {
     ref.current = view;
     rerender({ enabled: true, epoch: 1 });
 
-    await waitFor(() => expect(mocks.getFileBlame).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.getFileBlame).toHaveBeenCalledTimes(1);
     view.destroy();
   });
 
@@ -182,30 +191,47 @@ describe('useGitBlameEditor', () => {
   });
 
   it('should_clear_rows_when_the_query_fails', async () => {
+    vi.useFakeTimers();
     const view = openView();
     mocks.getFileBlame.mockResolvedValueOnce([row()]);
     mount({ view });
-    await waitFor(() => expect(view.state.field(gitBlameField)).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(view.state.field(gitBlameField)).toHaveLength(1);
 
     mocks.getFileBlame.mockRejectedValueOnce(new Error('not a git repo'));
     mocks.listeners.get(GIT_CHANGED_EVENT)?.({ payload: { workspace_key: MAIN_KEY } });
 
-    await waitFor(() => expect(view.state.field(gitBlameField)).toEqual([]));
+    // git-changed 刷新走 300ms trailing debounce：推进假时钟到它落地。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(view.state.field(gitBlameField)).toEqual([]);
     view.destroy();
   });
 
   it('should_refetch_on_git_changed_for_the_same_workspace_only', async () => {
+    vi.useFakeTimers();
     mocks.getFileBlame.mockResolvedValue([row()]);
     const view = openView();
     mount({ view });
-    await waitFor(() => expect(mocks.getFileBlame).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.getFileBlame).toHaveBeenCalledTimes(1);
 
     mocks.listeners.get(GIT_CHANGED_EVENT)?.({ payload: { workspace_key: OTHER_KEY } });
-    await flushMicrotasks();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
     expect(mocks.getFileBlame).toHaveBeenCalledTimes(1);
 
     mocks.listeners.get(GIT_CHANGED_EVENT)?.({ payload: { workspace_key: MAIN_KEY } });
-    await waitFor(() => expect(mocks.getFileBlame).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(mocks.getFileBlame).toHaveBeenCalledTimes(2);
     view.destroy();
   });
 
@@ -222,10 +248,16 @@ describe('useGitBlameEditor', () => {
     mocks.getFileBlame.mockResolvedValue([]);
     const view = openView();
     const { unmount } = mount({ view });
-    await waitFor(() => expect(mocks.listeners.get(GIT_CHANGED_EVENT)).toBeTruthy());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.listeners.get(GIT_CHANGED_EVENT)).toBeTruthy();
 
     unmount();
-    await waitFor(() => expect(mocks.listeners.get(GIT_CHANGED_EVENT)).toBeUndefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.listeners.get(GIT_CHANGED_EVENT)).toBeUndefined();
     view.destroy();
   });
   it('git-changed 高频爆发 → 静默窗后只重拉一次（T3 防抖）', async () => {

@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ConversationViewer from '@/features/conversation/components/ConversationViewer';
 import type { ConversationMessage } from '@/features/conversation/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -68,6 +69,7 @@ afterEach(() => {
 
 describe('ConversationViewer on-demand paging', () => {
   it('loads the page containing a search hit that is outside the window', async () => {
+    vi.useFakeTimers();
     render(
       <ConversationViewer
         conversationId="pi:jump"
@@ -80,27 +82,36 @@ describe('ConversationViewer on-demand paging', () => {
     );
 
     // 首屏只有尾页
-    expect(await screen.findByText(/message 50/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/message 50/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /search in conversation/i }));
     fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'message' } });
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('search_conversation_messages', {
-        id: 'pi:jump',
-        query: 'message',
-      }),
-    );
+    // 会话内搜索有 200ms debounce：推进假时钟到请求落地。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('search_conversation_messages', {
+      id: 'pi:jump',
+      query: 'message',
+    });
     // 命中 seq=10 不在窗口内 → 必须按 seq 取定位页（offset = total - seq - 1）
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('get_conversation_messages', {
-        id: 'pi:jump',
-        offset: 89,
-        fromEnd: true,
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('get_conversation_messages', {
+      id: 'pi:jump',
+      offset: 89,
+      fromEnd: true,
+    });
     // 命中状态同步给搜索计数器（jsdom 里无法断言虚拟列表滚动位置）
-    await waitFor(() => expect(screen.getByTestId('search-count')).toHaveTextContent('1 / 1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('search-count')).toHaveTextContent('1 / 1');
   });
 
   it('loads the newest page first and pulls older pages on demand', async () => {
@@ -116,7 +127,10 @@ describe('ConversationViewer on-demand paging', () => {
     );
 
     // 首屏只要尾页：最新消息在，最早的不在
-    expect(await screen.findByText(/message 50/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/message 50/)).toBeInTheDocument();
     expect(screen.queryByText(/message 0$/)).not.toBeInTheDocument();
     expect(mockInvoke).toHaveBeenCalledWith('get_conversation_messages', {
       id: 'pi:paged',
@@ -126,12 +140,14 @@ describe('ConversationViewer on-demand paging', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /load older messages/i }));
 
-    expect(await screen.findByText(/message 0$/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/message 0$/)).toBeInTheDocument();
     // 拉完更早的页后按钮消失（窗口已到会话开头）
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('button', { name: /load older messages/i }),
-      ).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('button', { name: /load older messages/i })).not.toBeInTheDocument();
   });
 });

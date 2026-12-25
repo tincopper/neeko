@@ -1,12 +1,13 @@
 // eslint-disable-next-line no-restricted-imports -- 测试需直接断言 invoke 被调用（setup 已全局 mock）
 import { invoke } from '@tauri-apps/api/core';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { SequencedEvent, StreamEvent } from '@/shared/types/agentChat';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import AgentChatTabView, { clearMessageCache } from '../AgentChatTabView';
 
@@ -181,11 +182,17 @@ describe('AgentChatTabView × prompt 队列', () => {
 
   it('运行中提交进入队列，turn_end 后下一条自动发出', async () => {
     renderView();
-    await screen.findByTestId('agent-chat-tab');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('agent-chat-tab');
 
     typeIntoComposer('first prompt');
     fireEvent.click(screen.getByTitle('Send'));
-    await waitFor(() => expect(agentStreamCalls()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(agentStreamCalls()).toHaveLength(1);
     expect(seededPrompt()).toBe('first prompt');
 
     // 运行中空输入：只剩 Stop（没有可提交内容时不并排两个圆钮）
@@ -194,21 +201,33 @@ describe('AgentChatTabView × prompt 队列', () => {
 
     // 能力位到达前：有草稿时入口出现但禁用（fail-closed，不建假队列）
     typeIntoComposer('second prompt');
-    await waitFor(() => expect(screen.getByTitle('Queueing unavailable')).toBeDisabled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTitle('Queueing unavailable')).toBeDisabled();
 
     emitEvent(SESSION_START(true));
-    expect(await screen.findByTitle('Queue message')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTitle('Queue message')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('Queue message'));
 
     // 入队立即可见，且没有立刻发请求
-    expect(await screen.findByTestId('prompt-queue')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('prompt-queue')).toBeInTheDocument();
     expect(screen.getByText('second prompt')).toBeInTheDocument();
     expect(agentStreamCalls()).toHaveLength(1);
 
     // 回合结算 → 队首自动发送（同一会话续写）
     emitEvent({ type: 'turn_end', session_id: 's1', turn_id: 'turn-1', reason: 'completed' });
-    await waitFor(() => expect(agentStreamCalls()).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(agentStreamCalls()).toHaveLength(2);
     expect(seededPrompt()).toBe('second prompt');
     const sent = agentStreamCalls()[1][1] as {
       req: { sessionId?: string; workspace: WorkspaceSession };
@@ -217,22 +236,37 @@ describe('AgentChatTabView × prompt 队列', () => {
     expect(sent.req.workspace.key).toBe(TAB_KEY);
 
     // 队列项已被消费（不残留重复副本）
-    await waitFor(() => expect(screen.queryByTestId('prompt-queue')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId('prompt-queue')).not.toBeInTheDocument();
   });
 
   it('Stop 暂停队列：保留可见、不自动发送后续 prompt', async () => {
     renderView();
-    await screen.findByTestId('agent-chat-tab');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('agent-chat-tab');
 
     typeIntoComposer('first prompt');
     fireEvent.click(screen.getByTitle('Send'));
-    await waitFor(() => expect(agentStreamCalls()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(agentStreamCalls()).toHaveLength(1);
 
     emitEvent(SESSION_START(true));
     typeIntoComposer('second prompt');
-    expect(await screen.findByTitle('Queue message')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTitle('Queue message')).toBeInTheDocument();
     fireEvent.click(screen.getByTitle('Queue message'));
-    expect(await screen.findByTestId('prompt-queue')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('prompt-queue')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('Stop'));
     // Stop 会取消后端会话（manager 注销该 id）
@@ -251,17 +285,26 @@ describe('AgentChatTabView × prompt 队列', () => {
 
   it('能力位为 false：运行中按钮禁用，不产生自动队列', async () => {
     renderView();
-    await screen.findByTestId('agent-chat-tab');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('agent-chat-tab');
 
     typeIntoComposer('first prompt');
     fireEvent.click(screen.getByTitle('Send'));
-    await waitFor(() => expect(agentStreamCalls()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(agentStreamCalls()).toHaveLength(1);
 
     emitEvent(SESSION_START(false));
     // 空输入时没有发送入口；敲入草稿后入口出现并禁用（说明「排队不可用」）
     expect(screen.queryByTitle('Queueing unavailable')).not.toBeInTheDocument();
     typeIntoComposer('second prompt');
-    await waitFor(() => expect(screen.getByTitle('Queueing unavailable')).toBeDisabled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTitle('Queueing unavailable')).toBeDisabled();
     expect(screen.queryByTestId('prompt-queue')).not.toBeInTheDocument();
   });
 });

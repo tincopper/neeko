@@ -6,7 +6,7 @@
  * 2. 登录命令原文可见、可复制 —— Neeko 自己**不执行**它；
  * 3. 点链接走 `openInDefaultBrowser`（Tauri），不是 `<a href>` 裸跳（那会把 webview 带走）。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +14,7 @@ const browserApi = vi.hoisted(() => ({ openInDefaultBrowser: vi.fn() }));
 vi.mock('@/features/browser/api/browserApi', () => browserApi);
 
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 import { CliSetupHint } from '../CliSetupHint';
 
@@ -75,8 +76,14 @@ describe('CliSetupHint', () => {
     renderHint(props);
     await user.click(screen.getByRole('button', { name: /copy/i }));
 
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('gh auth login'));
-    expect(await screen.findByRole('button', { name: /copied/i })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(writeText).toHaveBeenCalledWith('gh auth login');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('button', { name: /copied/i })).toBeInTheDocument();
   });
 
   it('stays silent when the clipboard is unavailable', async () => {

@@ -10,7 +10,7 @@
  * 2. 记录失败**不回滚终端**，且仍然回报「已发起」（调用方据此刷新记录，用户才知道账到底记没记上）；
  * 3. 连点只开一个终端（同一 tick 的两次点击，`setState` 还没生效）。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const agentApi = vi.hoisted(() => ({ getAgent: vi.fn() }));
@@ -23,6 +23,7 @@ vi.mock('../../api/workItemsApi', () => workItemsApi);
 
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createAgent, createProject } from '@/testing/factories';
 
 import type { WorkItem } from '../../types';
@@ -180,7 +181,10 @@ describe('useRunSingleWorkItem — 成功链路', () => {
     act(() => {
       pending = result.current.run(item());
     });
-    await waitFor(() => expect(result.current.launching).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.launching).toBe(true);
 
     await act(async () => {
       release(createAgent({ id: 'opencode', name: 'OpenCode' }));

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,7 @@ import { useEditorStore } from '@/shared/store/editorStore';
 import type { FileNode } from '@/shared/types/file';
 import type { AgentCommandEntry } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import ChatComposer from '../ChatComposer';
 import { createCommandSource, createMentionSource } from '../paletteSources';
@@ -135,12 +136,16 @@ describe('ChatComposer × 富文本 composer', () => {
     typeText(editor, 'hello world');
     const dom = screen.getByRole('textbox');
 
-    await waitFor(() => expect(dom).toHaveTextContent(/hello world/));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(dom).toHaveTextContent(/hello world/);
     pressKey(dom, 'Enter');
 
-    await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith({ promptText: 'hello world', files: [] }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onSend).toHaveBeenCalledWith({ promptText: 'hello world', files: [] });
   });
 
   it('should keep the send button disabled while the editor is empty', async () => {
@@ -170,25 +175,35 @@ describe('ChatComposer × 富文本 composer', () => {
     const { editor } = renderComposer();
     typeText(editor, 'draft');
 
-    await waitFor(() => expect(screen.getByTitle('Send')).toBeEnabled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTitle('Send')).toBeEnabled();
   });
 
   it('should open the command palette for / and insert a command chip', async () => {
     const { onSend, editor } = renderComposer();
     typeText(editor, '/tr');
 
-    const listbox = await screen.findByRole('listbox', { name: '命令补全' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const listbox = screen.getByRole('listbox', { name: '命令补全' });
     expect(within(listbox).getAllByRole('option').length).toBeGreaterThan(0);
 
     fireEvent.click(within(listbox).getAllByRole('option')[0]);
 
     // chip 序列化回 `/name `（golden 形状），Enter 把它交给 onSend
     const dom = screen.getByRole('textbox');
-    await waitFor(() => expect(dom).toHaveTextContent(/trellis-continue/));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(dom).toHaveTextContent(/trellis-continue/);
     pressKey(dom, 'Enter');
-    await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith({ promptText: '/trellis-continue ', files: [] }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onSend).toHaveBeenCalledWith({ promptText: '/trellis-continue ', files: [] });
   });
 
   /**
@@ -199,19 +214,26 @@ describe('ChatComposer × 富文本 composer', () => {
     const { onSend, editor } = renderComposer({ sources: buildSources() });
     typeText(editor, '@ChatComposer');
 
-    const listbox = await screen.findByRole('listbox', { name: '文件补全' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const listbox = screen.getByRole('listbox', { name: '文件补全' });
     fireEvent.click(within(listbox).getAllByRole('option')[0]);
 
     const dom = screen.getByRole('textbox');
-    await waitFor(() => expect(dom).toHaveTextContent(/ChatComposer\.tsx/));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(dom).toHaveTextContent(/ChatComposer\.tsx/);
 
     pressKey(dom, 'Enter');
-    await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith({
-        promptText: '@src/features/agent-chat/components/ChatComposer.tsx ',
-        files: ['src/features/agent-chat/components/ChatComposer.tsx'],
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onSend).toHaveBeenCalledWith({
+      promptText: '@src/features/agent-chat/components/ChatComposer.tsx ',
+      files: ['src/features/agent-chat/components/ChatComposer.tsx'],
+    });
   });
 
   it('should not open a slash palette when the slash source is absent (AC1)', async () => {
@@ -219,7 +241,10 @@ describe('ChatComposer × 富文本 composer', () => {
     typeText(editor, '/tr');
 
     // 没有 slash 源 → 引擎不激活弹层（能力位门控，非「弹了再报错」）
-    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
   /**

@@ -1,9 +1,10 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FileChangedEvent } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/project';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import type { DiffResult } from '../types';
 import { useDiffData } from '../useDiffData';
@@ -93,9 +94,10 @@ describe('useDiffData refresh signals', () => {
         collapse: false,
       }),
     );
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('full-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('full-content');
     // collapse=false 应透传给后端命令
     expect(getFileDiff).toHaveBeenCalledWith('src/a.ts', false);
   });
@@ -103,20 +105,24 @@ describe('useDiffData refresh signals', () => {
   it('loads stash file diff via commands.getStashFileDiff', async () => {
     const getStashFileDiff = vi.fn().mockResolvedValue(makeDiff('stash-content'));
     const stashCommands = { getStashFileDiff } as unknown as ProjectCommands;
+    // diffSource / commands 必须是稳定引用：每次 render 新建会让 loadDiff 身份变化，
+    // effect 无限重拉（act 会一直等它收敛）。
+    const diffSource = {
+      workspace: WorkspaceSession.of('p1', null),
+      revision: { type: 'stash' as const, selector: 'stash@{0}' },
+    };
     const { result } = renderHook(() =>
       useDiffData({
         projectId: 'p1',
-        diffSource: {
-          workspace: WorkspaceSession.of('p1', null),
-          revision: { type: 'stash', selector: 'stash@{0}' },
-        },
+        diffSource,
         filePath: 'src/a.ts',
         commands: stashCommands,
       }),
     );
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('stash-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('stash-content');
     // stash diff 应走 getStashFileDiff（selector + filePath + collapse 透传）
     expect(getStashFileDiff).toHaveBeenCalledWith('stash@{0}', 'src/a.ts', true);
   });
@@ -136,14 +142,18 @@ describe('useDiffData refresh signals', () => {
         }),
       { initialProps: { collapse: true } },
     );
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('collapsed'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('collapsed');
 
     // 切到全量（collapse=false）：应重新请求
     getFileDiff.mockResolvedValueOnce(makeDiff('full'));
     rerender({ collapse: false });
-    await waitFor(() => expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('full'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('full');
     expect(getFileDiff).toHaveBeenCalledTimes(2);
     expect(getFileDiff).toHaveBeenLastCalledWith(filePath, false);
   });
@@ -159,9 +169,10 @@ describe('useDiffData refresh signals', () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
     // 文件内容变更事件 → 应重新请求并展示新内容
@@ -172,9 +183,10 @@ describe('useDiffData refresh signals', () => {
       }
     });
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('new-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('new-content');
     expect(getFileDiff).toHaveBeenCalledTimes(2);
   });
 
@@ -188,9 +200,10 @@ describe('useDiffData refresh signals', () => {
         commands,
       }),
     );
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
     // 其他文件变更 → 不应重新请求
@@ -201,7 +214,7 @@ describe('useDiffData refresh signals', () => {
     });
 
     // 给潜在的错误刷新留出微任务窗口，再断言没有新增请求
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(getFileDiff).toHaveBeenCalledTimes(1);
     expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
   });
@@ -217,9 +230,10 @@ describe('useDiffData refresh signals', () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
     // Git 面板刷新按钮 → 该项目应重新请求
@@ -230,9 +244,10 @@ describe('useDiffData refresh signals', () => {
       }
     });
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('new-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('new-content');
     expect(getFileDiff).toHaveBeenCalledTimes(2);
   });
 
@@ -247,9 +262,10 @@ describe('useDiffData refresh signals', () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
     // 其他项目刷新 → 不应重新请求
@@ -259,7 +275,7 @@ describe('useDiffData refresh signals', () => {
       }
     });
 
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(getFileDiff).toHaveBeenCalledTimes(1);
     expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
   });
@@ -286,9 +302,10 @@ describe('useDiffData stateless (no module cache)', () => {
         commands,
       }),
     );
-    await waitFor(() =>
-      expect(first.result.current.diffResult?.hunks[0].lines[0].Context).toBe('first'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current.diffResult?.hunks[0].lines[0].Context).toBe('first');
     first.unmount();
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
@@ -302,9 +319,10 @@ describe('useDiffData stateless (no module cache)', () => {
         commands,
       }),
     );
-    await waitFor(() =>
-      expect(second.result.current.diffResult?.hunks[0].lines[0].Context).toBe('fresh'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(second.result.current.diffResult?.hunks[0].lines[0].Context).toBe('fresh');
     expect(getFileDiff).toHaveBeenCalledTimes(2);
     second.unmount();
   });
@@ -320,9 +338,10 @@ describe('useDiffData stateless (no module cache)', () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
     // 仓库状态事件（路径无关）→ 应重新请求该文件 diff
@@ -333,9 +352,10 @@ describe('useDiffData stateless (no module cache)', () => {
       }
     });
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('status-refreshed'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('status-refreshed');
     expect(getFileDiff).toHaveBeenCalledTimes(2);
   });
 
@@ -350,9 +370,10 @@ describe('useDiffData stateless (no module cache)', () => {
       }),
     );
 
-    await waitFor(() =>
-      expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
     expect(getFileDiff).toHaveBeenCalledTimes(1);
 
     // 其他项目的仓库状态事件 → 不应重新请求
@@ -362,7 +383,7 @@ describe('useDiffData stateless (no module cache)', () => {
       }
     });
 
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(getFileDiff).toHaveBeenCalledTimes(1);
     expect(result.current.diffResult?.hunks[0].lines[0].Context).toBe('old-content');
   });

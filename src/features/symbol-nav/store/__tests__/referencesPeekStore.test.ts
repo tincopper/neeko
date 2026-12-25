@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DefinitionTargetContent } from '@/features/lsp/api/definitionTarget';
 import { loadDefinitionTargetContent } from '@/features/lsp/api/definitionTarget';
 import type { LspLocation } from '@/features/lsp/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import {
   PEEK_MAX_ITEMS,
@@ -209,9 +210,8 @@ describe('openPeek — 分组与标题', () => {
     expect(useReferencesPeekStore.getState().loading).toBe(true);
     useReferencesPeekStore.getState().close();
     gate.resolve(projectFile('q0\nq1'));
-    // 迟到响应落定后仍需多个 microtask 才走完 continuation：用 macrotask 确定性排空。
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
+    // 迟到响应落定后仍需多个 microtask 才走完 continuation：冲刷微任务确定性排空。
+    await flushMicrotasks();
     const s = useReferencesPeekStore.getState();
     expect(s.open).toBe(false);
     expect(items()).toEqual([]);

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/shared/contexts/AppContext', () => ({
@@ -8,6 +8,7 @@ vi.mock('@/shared/contexts/AppContext', () => ({
 import { RunPreflightProvider } from '@/shared/contexts/RunPreflightContext';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import DebugPanel from '../../components/DebugPanel';
 import { useDebugStore } from '../../store/debugStore';
@@ -185,7 +186,10 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
     const save = vi.fn(async () => false);
     renderWithPreflight(save, replay);
 
-    await waitFor(() => expect(save).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(save).toHaveBeenCalled();
     expect(replay).not.toHaveBeenCalled();
   });
 
@@ -194,9 +198,10 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
     const save = vi.fn(async () => true);
     renderWithPreflight(save, replay);
 
-    await waitFor(() =>
-      expect(useDebugStore.getState().sessionsById['rerun-session']).toBeDefined(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useDebugStore.getState().sessionsById['rerun-session']).toBeDefined();
   });
 
   it('保存期间切换单元则放弃重放', async () => {
@@ -207,7 +212,10 @@ describe('DebugPanel Rerun — 保存门与单元一致性', () => {
     });
     renderWithPreflight(save, replay);
 
-    await waitFor(() => expect(save).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(save).toHaveBeenCalled();
     expect(replay).not.toHaveBeenCalled();
   });
 });

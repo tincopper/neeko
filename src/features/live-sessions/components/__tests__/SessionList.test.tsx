@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { SessionState, SessionView } from '@/shared/types/liveSessions';
 import { DEFAULT_AGENT_ICON, getAgentIconSrc } from '@/shared/utils/agents';
+import { flushMicrotasks } from '@/testing/async';
 
 import SessionList from '../SessionList';
 
@@ -488,7 +489,10 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     const row = screen.getByRole('listitem');
     const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    await screen.findByRole('menuitem', { name: 'Rename' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('menuitem', { name: 'Rename' });
 
     expect(screen.getByTestId('session-row-actions')).toHaveClass(
       'opacity-100',
@@ -526,6 +530,7 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
   });
 
   it('菜单 Escape 关闭后行不再高亮', async () => {
+    vi.useFakeTimers();
     render(
       <SessionList
         sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
@@ -537,16 +542,15 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
 
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    await screen.findByRole('menuitem', { name: 'Rename' });
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
     expect(row).toHaveClass('bg-bg-hover');
 
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument(),
-    );
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument();
     // 让 Radix 卸载后的 onCloseAutoFocus（setTimeout 回焦）跑完，再断言无残留。
+    // runOnlyPendingTimers：只跑当前已排队的回焦定时器，不追它后续自排的定时器。
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.runOnlyPendingTimersAsync();
     });
 
     expect(row).not.toHaveClass('bg-bg-hover');
@@ -554,6 +558,7 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
   });
 
   it('点外部关闭菜单后行不再高亮', async () => {
+    vi.useFakeTimers();
     render(
       <SessionList
         sessions={[session({ sessionId: 's1', title: '修复登录竞态' })]}
@@ -565,17 +570,21 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
 
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    await screen.findByRole('menuitem', { name: 'Rename' });
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
     expect(row).toHaveClass('bg-bg-hover');
+
+    // Radix 在打开后的 setTimeout(0) 上挂 outside-pointerdown 监听：先推进这一拍，
+    // 否则下面的外部点击落在监听挂载之前，菜单不会关。
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
 
     fireEvent.pointerDown(document.body);
     fireEvent.click(document.body);
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument(),
-    );
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.runOnlyPendingTimersAsync();
     });
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument();
 
     expect(row).not.toHaveClass('bg-bg-hover');
     expect(screen.getByTestId('session-row-actions')).not.toHaveClass('opacity-100');
@@ -593,7 +602,10 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
 
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
 
     const input = screen.getByDisplayValue('修复登录竞态');
     fireEvent.change(input, { target: { value: '新名字' } });
@@ -617,7 +629,10 @@ describe('SessionList — 行尾元信息与 hover 工具栏', () => {
     const trigger = screen.getByRole('button', { name: 'Session actions: 修复登录竞态' });
 
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
 
     const input = screen.getByDisplayValue('修复登录竞态');
     fireEvent.keyDown(input, { key: 'Escape' });
@@ -648,8 +663,14 @@ describe('SessionList — 工具栏菜单的视觉契约', () => {
       ctrlKey: false,
     });
 
-    const rename = await screen.findByRole('menuitem', { name: 'Rename' });
-    const remove = await screen.findByRole('menuitem', { name: 'Delete' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const rename = screen.getByRole('menuitem', { name: 'Rename' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const remove = screen.getByRole('menuitem', { name: 'Delete' });
     // 破坏性动作单独着色 —— 这是「删除压在一组操作最下面」的视觉判据之一。
     expect(remove).toHaveClass('text-accent-red');
     expect(rename).not.toHaveClass('text-accent-red');

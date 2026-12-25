@@ -10,7 +10,7 @@
  * 变异验证：把 hook 里的 `if (!enabled || !agentId)` 改成只判 agentId →
  * 「不查询」用例红。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const listAgentCommandsMock = vi.fn();
@@ -18,6 +18,8 @@ const listAgentCommandsMock = vi.fn();
 vi.mock('../../api/agentChatApi', () => ({
   listAgentCommands: (...args: unknown[]) => listAgentCommandsMock(...args),
 }));
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { useAgentCommands } from '../useAgentCommands';
 
@@ -44,14 +46,20 @@ describe('useAgentCommands', () => {
   it('should return the command list when enabled', async () => {
     listAgentCommandsMock.mockResolvedValue(PI_COMMANDS);
     const { result } = renderHook(() => useAgentCommands('query-agent', true));
-    await waitFor(() => expect(result.current).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toHaveLength(2);
     expect(listAgentCommandsMock).toHaveBeenCalledWith('query-agent', undefined);
   });
 
   it('should cache per agent id across remounts (session-lifetime)', async () => {
     listAgentCommandsMock.mockResolvedValue(PI_COMMANDS);
     const first = renderHook(() => useAgentCommands('cache-agent', true));
-    await waitFor(() => expect(first.result.current).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current).toHaveLength(2);
 
     // 卸载重挂：同 agentId 命中缓存，不再发起第二次查询。
     const second = renderHook(() => useAgentCommands('cache-agent', true));
@@ -61,7 +69,10 @@ describe('useAgentCommands', () => {
     // 不同 agentId 是独立缓存槽，必须各查各的。
     listAgentCommandsMock.mockResolvedValue([]);
     const other = renderHook(() => useAgentCommands('other-agent', true));
-    await waitFor(() => expect(other.result.current).toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(other.result.current).toHaveLength(0);
     expect(listAgentCommandsMock).toHaveBeenCalledTimes(2);
   });
 
@@ -90,25 +101,34 @@ describe('useAgentCommands — 缓存按 (agent, 项目) 分键', () => {
     listAgentCommandsMock.mockResolvedValue([{ name: 'a' }]);
 
     const first = renderHook(() => useAgentCommands('shared-agent', true, '/proj/a'));
-    await waitFor(() => expect(first.result.current).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current).toHaveLength(1);
     expect(listAgentCommandsMock).toHaveBeenCalledWith('shared-agent', '/proj/a');
 
     // 换项目：命令集可能不同，必须重新查（不能命中上一个项目的缓存）
     const second = renderHook(() => useAgentCommands('shared-agent', true, '/proj/b'));
-    await waitFor(() =>
-      expect(listAgentCommandsMock).toHaveBeenCalledWith('shared-agent', '/proj/b'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listAgentCommandsMock).toHaveBeenCalledWith('shared-agent', '/proj/b');
     expect(second.result.current).toHaveLength(1);
   });
 
   it('should reuse the cache for the same (agent, project) pair', async () => {
     listAgentCommandsMock.mockResolvedValue([{ name: 'a' }]);
     const first = renderHook(() => useAgentCommands('cached-agent', true, '/proj/x'));
-    await waitFor(() => expect(first.result.current).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current).toHaveLength(1);
     const callsAfterFirst = listAgentCommandsMock.mock.calls.length;
 
     renderHook(() => useAgentCommands('cached-agent', true, '/proj/x'));
-    await new Promise((r) => setTimeout(r, 20));
+    await act(async () => {
+      await flushMicrotasks();
+    });
     expect(listAgentCommandsMock.mock.calls.length).toBe(callsAfterFirst);
   });
 });
@@ -133,7 +153,10 @@ describe('useAgentCommands — 空结果恒等性', () => {
   it('should return the same empty array for a loaded-but-empty agent', async () => {
     listAgentCommandsMock.mockResolvedValue([]);
     const { result } = renderHook(() => useAgentCommands('empty-agent', true));
-    await waitFor(() => expect(listAgentCommandsMock).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listAgentCommandsMock).toHaveBeenCalled();
     const first = result.current;
     expect(first).toHaveLength(0);
   });

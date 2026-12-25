@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LSP_DIAG_EVENT, LSP_SESSION_EVENT } from '@/shared/events';
+import { flushMicrotasks } from '@/testing/async';
 
 import { __resetLspEventStreamForTests } from '../../lspEventStream';
 import type { LspDiagnostic } from '../../types';
@@ -30,9 +31,7 @@ function emit(
 }
 
 function flushDiagBatch(): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, 0);
-  });
+  return flushMicrotasks();
 }
 
 describe('lspStore diagnostics burst coalescing (P1)', () => {

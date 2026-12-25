@@ -8,7 +8,7 @@
  * 4. GitHub 开关与 Tasks 共用同一偏好 key；
  * 5. Linear token 提交后立即从输入框消失，且页面不渲染密钥。
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -43,6 +43,7 @@ vi.mock('@/shared/api/integrationsApi', () => ({
 
 import { useProjectStore } from '@/shared/store/projectStore';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 
 import IntegrationsPanel from '../IntegrationsPanel';
@@ -82,7 +83,10 @@ describe('IntegrationsPanel', () => {
     renderPanel();
 
     expect(screen.getByRole('heading', { name: 'Integrations' })).toBeInTheDocument();
-    expect(await screen.findByText('Local Tasks')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Local Tasks')).toBeInTheDocument();
     expect(screen.getByText('GitHub')).toBeInTheDocument();
     expect(screen.getByText('GitLab')).toBeInTheDocument();
     expect(screen.getByText('Linear')).toBeInTheDocument();
@@ -99,7 +103,10 @@ describe('IntegrationsPanel', () => {
     });
 
     renderPanel();
-    await screen.findByText('Local Tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Local Tasks');
 
     // 项目名 / 路径 / 仓库绑定都不得出现。
     expect(screen.queryByText(/neeko/)).not.toBeInTheDocument();
@@ -115,7 +122,10 @@ describe('IntegrationsPanel', () => {
 
     renderPanel();
 
-    expect(await screen.findByText('GitHub CLI (gh) is not installed')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('GitHub CLI (gh) is not installed')).toBeInTheDocument();
     expect(
       screen.getByRole('switch', { name: 'Enable GitHub pull requests in Tasks' }),
     ).toBeDisabled();
@@ -129,8 +139,11 @@ describe('IntegrationsPanel', () => {
 
     renderPanel();
 
+    await act(async () => {
+      await flushMicrotasks();
+    });
     expect(
-      await screen.findByText('GitLab CLI (glab) is not logged in (run: glab auth login)'),
+      screen.getByText('GitLab CLI (glab) is not logged in (run: glab auth login)'),
     ).toBeInTheDocument();
   });
 
@@ -138,7 +151,10 @@ describe('IntegrationsPanel', () => {
     const user = userEvent.setup();
     renderPanel();
 
-    const toggle = await screen.findByRole('switch', {
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const toggle = screen.getByRole('switch', {
       name: 'Enable GitHub pull requests in Tasks',
     });
     expect(toggle).not.toBeChecked();
@@ -162,7 +178,10 @@ describe('IntegrationsPanel', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(input).toHaveValue(''));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(input).toHaveValue('');
     expect(mocks.linearConnect).toHaveBeenCalledWith('lin_api_secret_value');
     // 密钥不得出现在文档里（含成功提示）。
     expect(document.body).not.toHaveTextContent(/lin_api_secret_value/);
@@ -182,8 +201,14 @@ describe('IntegrationsPanel', () => {
     await user.type(input, 'bad-key');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(input).toHaveValue(''));
-    expect(await screen.findByRole('status')).toHaveTextContent(
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(input).toHaveValue('');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(
       'Linear API key is invalid or lacks access',
     );
     expect(document.body).not.toHaveTextContent('bad-key');
@@ -217,14 +242,32 @@ describe('IntegrationsPanel', () => {
     const user = userEvent.setup();
     renderPanel();
 
-    await screen.findByText('Local Tasks');
-    await waitFor(() => expect(mocks.probeGithubCli).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mocks.linearStatus).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Local Tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.probeGithubCli).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.linearStatus).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: 'Check again' }));
 
-    await waitFor(() => expect(mocks.probeGithubCli).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(mocks.probeGlabCli).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(mocks.linearStatus).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.probeGithubCli).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.probeGlabCli).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.linearStatus).toHaveBeenCalledTimes(2);
   });
 });

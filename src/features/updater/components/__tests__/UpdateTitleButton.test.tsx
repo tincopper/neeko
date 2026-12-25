@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { updaterApi } from '../../api/updaterApi';
 import { useUpdaterStore } from '../../store/updaterStore';
@@ -77,9 +79,10 @@ describe('UpdateTitleButton', () => {
     fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
     expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
     expect(screen.getByText("What's new since v1.0.12")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText('crash on quit')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('crash on quit')).toBeInTheDocument();
   });
 
   it('skips the version and hides itself', () => {
@@ -113,9 +116,10 @@ describe('UpdateTitleButton', () => {
     fireEvent.click(screen.getByRole('button', { name: /Update available/ }));
     expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByText('Update to v1.0.13')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByText('Update to v1.0.13')).not.toBeInTheDocument();
   });
 
   it('does not render the entry for skipped versions', () => {

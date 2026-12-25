@@ -3,7 +3,7 @@
  * 派发"注册进 aiActionRegistry，诊断 UI（Problems 面板 / 编辑器 hover popup）由此
  * 跨面板触达（B1：agent 自己改文件，宿主只传上下文）。
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -14,6 +14,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import type { FileTab } from '@/shared/types';
 import { tabIdentityOf, fileRefFromLspUri } from '@/shared/utils/fileRef';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useFileEditorState } from '../useFileEditorState';
 
@@ -144,7 +145,10 @@ describe('useFileEditorState · AI 动作登记（aiActionRegistry）', () => {
     expect(sent).toBe(true);
     // terminal 端口唯一入口：taskCommand 与 buildAgentPromptCommand 输出一致
     //（PTY 直接执行 taskCommand，打开 opencode CLI 并预填 prompt，交互 TUI 形态）
-    await waitFor(() => expect(createTaskTerminal).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(createTaskTerminal).toHaveBeenCalledTimes(1);
     expect(createTaskTerminal).toHaveBeenCalledWith('p1', {
       agentId: 'opencode',
       agentName: 'OpenCode',

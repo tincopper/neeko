@@ -348,7 +348,10 @@ describe('FileEditor 组合冒烟（装配接线）', () => {
     renderEditor();
 
     // 门控（干净基线）成立 → hook 拉取 → StateField → 装饰；任一环断掉这里就找不到文案。
-    const widget = await screen.findByText(/Alice/);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const widget = screen.getByText(/Alice/);
     expect(widget).toHaveAttribute('title', expect.stringContaining('first commit'));
   });
 
@@ -370,7 +373,10 @@ describe('FileEditor 组合冒烟（装配接线）', () => {
 
     renderEditor(makeTab({ initialPreviewMode: 'preview' }));
 
-    expect(await screen.findByText(/Bob/)).toHaveAttribute(
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Bob/)).toHaveAttribute(
       'title',
       expect.stringContaining('second commit'),
     );

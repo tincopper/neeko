@@ -1,4 +1,4 @@
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as searchApi from '@/features/search/api/searchApi';
@@ -35,6 +35,7 @@ function mockPage(requestId = 'req-1') {
 describe('useSearch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers();
     runMock.mockResolvedValue(mockPage());
     stopMock.mockResolvedValue(undefined);
   });
@@ -46,9 +47,9 @@ describe('useSearch', () => {
     expect(runMock).not.toHaveBeenCalled();
 
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 320));
+      await vi.advanceTimersByTimeAsync(300);
     });
-    await waitFor(() => expect(runMock).toHaveBeenCalledTimes(1));
+    expect(runMock).toHaveBeenCalledTimes(1);
     expect(runMock).toHaveBeenCalledWith(
       expect.objectContaining({
         workspace: WS,
@@ -65,7 +66,7 @@ describe('useSearch', () => {
 
     act(() => result.current.setQuery('   '));
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 350));
+      await vi.runAllTimersAsync();
     });
 
     expect(runMock).not.toHaveBeenCalled();
@@ -76,7 +77,7 @@ describe('useSearch', () => {
 
     act(() => result.current.setQuery('foo'));
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 350));
+      await vi.runAllTimersAsync();
     });
 
     expect(runMock).not.toHaveBeenCalled();
@@ -87,7 +88,7 @@ describe('useSearch', () => {
 
     act(() => result.current.setQuery('foo'));
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 320));
+      await vi.advanceTimersByTimeAsync(300);
     });
 
     unmount();
@@ -100,10 +101,9 @@ describe('useSearch', () => {
 
     act(() => result.current.setQuery('foo'));
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 320));
+      await vi.advanceTimersByTimeAsync(300);
     });
 
-    await waitFor(() => expect(runMock).toHaveBeenCalledTimes(1));
     // 回归钉：曾经传裸 projectId（后端直取 project.path）⇒ worktree 视图扫到主仓，
     // 且结果相对主仓根、点击打开却相对单元根解析（两种基准）。
     expect(runMock.mock.calls[0][0].workspace).toBe(wt);
@@ -118,13 +118,13 @@ describe('useSearch', () => {
 
     act(() => result.current.setQuery('foo'));
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 320));
+      await vi.advanceTimersByTimeAsync(300);
     });
     expect(result.current.committed).toBe('foo');
 
     rerender({ ws: wtB });
     // 结果、查询与已提交状态一并归零：旧结果里混着旧根的相对路径。
-    await waitFor(() => expect(result.current.committed).toBe(''));
+    expect(result.current.committed).toBe('');
     expect(result.current.query).toBe('');
     expect(result.current.fileGroups).toEqual([]);
   });
@@ -146,7 +146,7 @@ describe('useSearch', () => {
     // 1.2s 内每 60ms 重渲一次（对象每次都是新的），始终没有 300ms 静默窗口
     for (let i = 0; i < 20; i++) {
       await act(async () => {
-        await new Promise((r) => setTimeout(r, 60));
+        await vi.advanceTimersByTimeAsync(60);
       });
       rerender({ ws: WorkspaceSession.of('p-1', null) });
     }

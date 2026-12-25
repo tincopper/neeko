@@ -1,10 +1,11 @@
-import { render as renderRTL, waitFor } from '@testing-library/react';
+import { act, render as renderRTL } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FilesPanel from '@/features/file/components/FilesPanel';
 import { useFileStore } from '@/features/file/store';
 import type { DirTreeResult } from '@/shared/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 /**
  * 同一目标不得被展开两次。
@@ -68,9 +69,14 @@ describe('FilesPanel — 展开目标只走一条链路（不重复 IPC）', () 
       />,
     );
 
-    await waitFor(() => expect(requested).toContain('src/deep'));
-    // 给第二条链路留出触发窗口（effect 是异步的）
-    await new Promise((r) => setTimeout(r, 200));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requested).toContain('src/deep');
+    // 两条链路都只由 effect 驱动：act 刷完副作用即终态，不需要时间窗口。
+    await act(async () => {
+      await flushMicrotasks();
+    });
 
     const counts = requested.reduce<Record<string, number>>((acc, dir) => {
       acc[dir] = (acc[dir] ?? 0) + 1;

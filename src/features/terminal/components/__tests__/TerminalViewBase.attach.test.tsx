@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { emit } from '@tauri-apps/api/event';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { __resetTerminalDrainMultiplexForTest } from '../../api/terminalDrainMultiplex';
@@ -151,6 +152,7 @@ afterEach(() => {
 
 describe('接回是 attach-only（探针失败不新建）', () => {
   it('探针 false：不新建会话、显示失效提示、不启写管线、不自动拉起 agent', async () => {
+    vi.useFakeTimers();
     mockBackend(false);
     const cache = new Map<string, CacheEntry>();
 
@@ -163,12 +165,19 @@ describe('接回是 attach-only（探针失败不新建）', () => {
       />,
     );
 
-    expect(await screen.findByTestId('terminal-attach-failed')).toHaveTextContent(
+    // 探针是 mock 的 resolved promise：冲刷微任务即到「失效」终态。
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('terminal-attach-failed')).toHaveTextContent(
       'This session has ended.',
     );
 
-    // 让「自动拉起」那条 setTimeout(agentDelayMs) 有机会跑 —— 否则「零 emit」可能只是没到点。
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // 跑到「无任何待执行定时器」：自动拉起若排了 setTimeout(agentDelayMs) 会在这里执行，
+    // 于是「零 emit」是穷举结论，而不是「20ms 内还没到点」。
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
 
     // ① 关键判据：零新建（新建出来的是一条没有团队 MCP / 凭证的裸 CLI）
     expect(createSessionMock).not.toHaveBeenCalled();
@@ -195,13 +204,14 @@ describe('接回是 attach-only（探针失败不新建）', () => {
     );
 
     // drain 挂到**既有**会话 id 上 = 接回成功（ready 之后才会订阅）；接回即前台（无后台标记）
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
-        sessionIds: [ATTACH_ID],
-        backgroundIds: [],
-        timeoutMs: expect.any(Number),
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
+      sessionIds: [ATTACH_ID],
+      backgroundIds: [],
+      timeoutMs: expect.any(Number),
+    });
 
     expect(createSessionMock).not.toHaveBeenCalled();
     expect(screen.queryByTestId('terminal-attach-failed')).not.toBeInTheDocument();
@@ -222,14 +232,18 @@ describe('接回是 attach-only（探针失败不新建）', () => {
       <TerminalViewBase strategy={makeStrategy(cache)} tabAgentId={AGENT_ID} activeTabId="tA" />,
     );
 
-    await waitFor(() => expect(createSessionMock).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
-        sessionIds: [FRESH_ID],
-        backgroundIds: [],
-        timeoutMs: expect.any(Number),
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(createSessionMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(invokeMock).toHaveBeenCalledWith('terminal_drain_wait_multi', {
+      sessionIds: [FRESH_ID],
+      backgroundIds: [],
+      timeoutMs: expect.any(Number),
+    });
 
     expect(screen.queryByTestId('terminal-attach-failed')).not.toBeInTheDocument();
     expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();

@@ -8,7 +8,7 @@
  *
  * 只 mock 三个真 IPC 入口：agent 列表 / agent 配置 / 工作项 api。
  */
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { activeWorkspaceSession } from '@/shared/store/workspaceStore';
 import type { SessionState, SessionView } from '@/shared/types/liveSessions';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createAgent, createProject } from '@/testing/factories';
 
 import type { TeamRunRefreshResult, TeamRunTarget, WorkItem, WorkItemRun } from '../../types';
@@ -209,7 +210,10 @@ describe('WorkItemRunsSection — agent 下拉', () => {
     mountSection();
 
     const select = screen.getByRole('combobox', { name: 'Select agent' });
-    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
     expect(within(select).getByRole('option', { name: 'OpenCode' })).toBeInTheDocument();
     expect(within(select).queryByRole('option', { name: 'Mock' })).not.toBeInTheDocument();
     expect(select).toHaveValue('opencode');
@@ -222,7 +226,10 @@ describe('WorkItemRunsSection — agent 下拉', () => {
     mountSection();
 
     const select = screen.getByRole('combobox', { name: 'Select agent' });
-    await waitFor(() => expect(select).toHaveValue('custom'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(select).toHaveValue('custom');
     expect(within(select).getByRole('option', { name: 'custom' })).toBeInTheDocument();
   });
 
@@ -231,7 +238,10 @@ describe('WorkItemRunsSection — agent 下拉', () => {
     mountSection();
 
     const select = screen.getByRole('combobox', { name: 'Select agent' });
-    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Run with agent' })).toBeEnabled();
   });
 
@@ -247,11 +257,17 @@ describe('WorkItemRunsSection — agent 下拉', () => {
     mountSection();
 
     const select = screen.getByRole('combobox', { name: 'Select agent' });
-    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(select).getAllByRole('option')).toHaveLength(2);
     await user.selectOptions(select, 'claude');
     await user.click(screen.getByRole('button', { name: 'Run with agent' }));
 
-    await waitFor(() => expect(agentApi.getAgent).toHaveBeenCalledWith('claude'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(agentApi.getAgent).toHaveBeenCalledWith('claude');
   });
 
   it('没有绑定项目：Run 置灰并说明原因（没有 tab 空间可落）', () => {
@@ -271,7 +287,10 @@ describe('WorkItemRunsSection — Run with agent 全链路', () => {
     await user.click(screen.getByRole('button', { name: 'Run with agent' }));
 
     // 1) 终端真的建起来了，且命令里带着工作项的标题（指令前置）。
-    await waitFor(() => expect(tabsInSpace()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabsInSpace()).toHaveLength(1);
     const [tab] = tabsInSpace();
     expect(tab.data.kind).toBe('terminal');
     if (tab.data.kind === 'terminal') {
@@ -280,7 +299,10 @@ describe('WorkItemRunsSection — Run with agent 全链路', () => {
     }
 
     // 2) 记录的指针就是这个 tab（terminal tab id，不是 PTY session id）。
-    await waitFor(() => expect(api.recordWorkItemRun).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.recordWorkItemRun).toHaveBeenCalledTimes(1);
     expect(api.recordWorkItemRun).toHaveBeenCalledWith(
       expect.objectContaining({
         workItemId: 'wi_1',
@@ -292,13 +314,19 @@ describe('WorkItemRunsSection — Run with agent 全链路', () => {
     );
 
     // 3) 列表重读一次，新记录出现在 UI 上。
-    await waitFor(() => expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
     api.listWorkItemRuns.mockResolvedValue([
       run({ ref: { kind: 'session', id: tab.id, sub: null } }),
     ]);
     await user.click(screen.getByRole('button', { name: 'Refresh runs' }));
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     expect(within(list).getByText('OpenCode')).toBeInTheDocument();
 
     // 4) 记录指向的 tab 还在 ⇒ Open 可点（跳转本身由下面那条用例钉住）。
@@ -312,16 +340,20 @@ describe('WorkItemRunsSection — Run with agent 全链路', () => {
 
     await user.click(screen.getByRole('button', { name: 'Run with agent' }));
 
-    await waitFor(() =>
-      expect(showToast).toHaveBeenCalledWith(
-        'Run started, but recording failed: Invalid input: only single',
-        'error',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(showToast).toHaveBeenCalledWith(
+      'Run started, but recording failed: Invalid input: only single',
+      'error',
     );
     // 终端还在（关掉一个人的会话比没记上账更糟）。
     expect(tabsInSpace()).toHaveLength(1);
     // 刷新仍然发生：用户要能看到库里到底有没有。
-    await waitFor(() => expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
   });
 
   it('agent 缺命令：toast + 不建终端 + 不刷新记录', async () => {
@@ -333,11 +365,12 @@ describe('WorkItemRunsSection — Run with agent 全链路', () => {
 
     await user.click(screen.getByRole('button', { name: 'Run with agent' }));
 
-    await waitFor(() =>
-      expect(showToast).toHaveBeenCalledWith(
-        'That agent is not installed or has no command',
-        'error',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(showToast).toHaveBeenCalledWith(
+      'That agent is not installed or has no command',
+      'error',
     );
     expect(tabsInSpace()).toHaveLength(0);
     expect(api.listWorkItemRuns).toHaveBeenCalledTimes(1);
@@ -369,7 +402,10 @@ describe('WorkItemRunsSection — 执行状态来源', () => {
 
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const row = within(list).getByRole('listitem');
     expect(within(row).getByText('Awaiting approval')).toBeInTheDocument();
     expect(within(row).queryByText('Completed')).not.toBeInTheDocument();
@@ -385,7 +421,10 @@ describe('WorkItemRunsSection — 执行状态来源', () => {
 
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const row = within(list).getByRole('listitem');
     expect(within(row).queryByText('No longer available')).not.toBeInTheDocument();
     expect(within(row).queryByText('Completed')).not.toBeInTheDocument();
@@ -399,7 +438,10 @@ describe('WorkItemRunsSection — 执行状态来源', () => {
 
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const row = within(list).getByRole('listitem');
     expect(within(row).getByText('No longer available')).toBeInTheDocument();
   });
@@ -416,7 +458,10 @@ describe('WorkItemRunsSection — 动作区（2026-11-28）', () => {
     api.listWorkItemRuns.mockResolvedValue([run()]);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const row = within(list).getByRole('listitem');
 
     // 一个动作区，两颗按钮都在里面（不拆到行两端）。
@@ -443,7 +488,10 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     api.listWorkItemRuns.mockResolvedValue([run()]);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const open = within(list).getByRole('button', { name: 'Open' });
     expect(open).toBeDisabled();
     expect(open).toHaveAttribute('title', 'That session is closed');
@@ -470,7 +518,10 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
 
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const open = within(list).getByRole('button', { name: 'Open' });
     expect(open).toBeEnabled();
     await user.click(open);
@@ -485,7 +536,10 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     ]);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
     // 连「Open」与「Open team」两个名字都不给：flow 这一档今天没有可跳的目标。
     expect(within(list).queryByRole('button', { name: /^Open/ })).not.toBeInTheDocument();
@@ -501,9 +555,18 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     const onOpenTeam = vi.fn();
     mountSection(vi.fn(), PROJECT_ID, onOpenTeam);
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
-    const open = await within(list).findByRole('button', { name: 'Open team' });
-    await waitFor(() => expect(open).toBeEnabled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const open = within(list).getByRole('button', { name: 'Open team' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(open).toBeEnabled();
     await user.click(open);
 
     // 地址原样交出去：`projectId` 是**团队自己的**（`p_team`），与面板的 `p1` 不同。
@@ -518,8 +581,14 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     api.listWorkItemRuns.mockResolvedValue([teamRun()]);
     mountSection(vi.fn(), PROJECT_ID, vi.fn());
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
-    expect(await within(list).findByText('Team no longer available')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(list).getByText('Team no longer available')).toBeInTheDocument();
     expect(within(list).getByText('No longer available')).toBeInTheDocument();
     expect(within(list).queryByText('Failed')).not.toBeInTheDocument();
     const open = within(list).getByRole('button', { name: 'Open team' });
@@ -536,7 +605,10 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     ]);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     expect(within(list).getByText('· Stale')).toBeInTheDocument();
     await user.click(within(list).getByRole('button', { name: 'Refresh run snapshot' }));
 
@@ -551,11 +623,18 @@ describe('WorkItemRunsSection — 跳转按钮', () => {
     } satisfies TeamRunRefreshResult);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
-    const open = await within(list).findByRole('button', { name: 'Open team' });
-    await waitFor(() =>
-      expect(open).toHaveAttribute('title', 'The team panel is not available here'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const open = within(list).getByRole('button', { name: 'Open team' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(open).toHaveAttribute('title', 'The team panel is not available here');
   });
 });
 
@@ -564,7 +643,10 @@ describe('WorkItemRunsSection — 密度与层级（2026-11-27 重排）', () =>
     api.listWorkItemRuns.mockResolvedValue([run(), run({ id: 'run_2' })]);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     expect(list).toHaveClass('bg-bg-tertiary', 'gap-1', 'rounded-md');
     expect(list).not.toHaveClass('divide-y');
     expect(list).not.toHaveClass('border');
@@ -574,7 +656,10 @@ describe('WorkItemRunsSection — 密度与层级（2026-11-27 重排）', () =>
     api.listWorkItemRuns.mockResolvedValue([run()]);
     mountSection();
 
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const [row] = within(list).getAllByRole('listitem');
     expect(row).toHaveClass('items-center');
     expect(row).not.toHaveClass('flex-col');
@@ -586,7 +671,10 @@ describe('WorkItemRunsSection — 密度与层级（2026-11-27 重排）', () =>
     api.listWorkItemRuns.mockResolvedValue([run(), run({ id: 'run_2' })]);
     mountSection();
 
-    const heading = await screen.findByRole('heading', { level: 4, name: /Runs/ });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const heading = screen.getByRole('heading', { level: 4, name: /Runs/ });
     // JSX 里的换行不会变成空格：断言归一化后的文本（`Runs` + 计数）。
     expect(heading.textContent?.replace(/\s+/g, '')).toBe('Runs(2)');
   });
@@ -600,7 +688,10 @@ describe('WorkItemRunsSection — Dispatch to team', () => {
     });
 
     const lead = screen.getByRole('combobox', { name: 'Select lead CLI' });
-    await waitFor(() => expect(within(lead).getAllByRole('option')).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(lead).getAllByRole('option')).toHaveLength(1);
     expect(within(lead).getByRole('option', { name: 'claude-code' })).toBeInTheDocument();
     // 被拒的那个 CLI 不进候选（`refusal !== null` 的行前端不展示 —— 后端也不会放行）。
     expect(within(lead).queryByRole('option', { name: 'omp' })).not.toBeInTheDocument();
@@ -627,7 +718,10 @@ describe('WorkItemRunsSection — Dispatch to team', () => {
       }),
     );
     // 记录是跨端的另一份事实：不重读就不会出现在列表里。
-    expect(await screen.findByText('team')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('team')).toBeInTheDocument();
     expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
   });
 
@@ -648,7 +742,10 @@ describe('WorkItemRunsSection — Dispatch to team', () => {
 
     await user.click(screen.getByRole('button', { name: 'Dispatch to team' }));
 
-    await waitFor(() => expect(showToast).toHaveBeenCalledWith(warning, 'error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(showToast).toHaveBeenCalledWith(warning, 'error');
     expect(api.listWorkItemRuns).toHaveBeenCalledTimes(2);
   });
 
@@ -709,8 +806,14 @@ describe('WorkItemRunsSection — 原始 transcript', () => {
     const onOpenTranscript = vi.fn();
     mountWithTranscript(onOpenTranscript);
 
-    const button = await screen.findByRole('button', { name: 'Open transcript' });
-    await waitFor(() => expect(button).toBeEnabled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const button = screen.getByRole('button', { name: 'Open transcript' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(button).toBeEnabled();
     await userEvent.click(button);
 
     expect(onOpenTranscript).toHaveBeenCalledWith({
@@ -723,7 +826,10 @@ describe('WorkItemRunsSection — 原始 transcript', () => {
   it('CLI 还没上报 nativeSessionId：置灰，并指出「去设置里开 hook」这条出路', async () => {
     mountWithTranscript(vi.fn(), null);
 
-    const button = await screen.findByRole('button', { name: 'Open transcript' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const button = screen.getByRole('button', { name: 'Open transcript' });
     expect(button).toBeDisabled();
     // 文案必须区分「还没上报」与「查过了没有」——后者会让人以为这条执行什么都没留下，
     // 而真相是「打开一个开关就能看」（hook 主开关默认关，见 notification/types.rs）。
@@ -744,7 +850,10 @@ describe('WorkItemRunsSection — 原始 transcript', () => {
     useLiveSessionsStore.getState().apply({ version: 1, sessions: [liveSession('running')] });
     render(<WorkItemRunsSection item={item()} projectId={PROJECT_ID} showToast={vi.fn()} />);
 
-    const button = await screen.findByRole('button', { name: 'Open transcript' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const button = screen.getByRole('button', { name: 'Open transcript' });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute('title', expect.stringContaining('not available here'));
   });

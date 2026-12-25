@@ -1,5 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { loadOnboardingState, saveOnboardingState } from '../../api/onboardingApi';
 import { useProjectOnboarding } from '../useProjectOnboarding';
@@ -27,9 +29,10 @@ describe('useProjectOnboarding', () => {
       updatedAt: 123,
     });
     const { result } = renderHook(() => useProjectOnboarding('p1'));
-    await waitFor(() => {
-      expect(result.current.state?.completedSteps).toEqual(['terminal']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state?.completedSteps).toEqual(['terminal']);
     expect(mockLoad).toHaveBeenCalledWith('p1');
   });
 
@@ -40,9 +43,10 @@ describe('useProjectOnboarding', () => {
 
   it('should_mark_step_complete', async () => {
     const { result } = renderHook(() => useProjectOnboarding('p1'));
-    await waitFor(() => {
-      expect(result.current.state).toBeNull();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state).toBeNull();
     await act(async () => {
       await result.current.markStepComplete('terminal');
     });
@@ -61,9 +65,10 @@ describe('useProjectOnboarding', () => {
       updatedAt: 0,
     });
     const { result } = renderHook(() => useProjectOnboarding('p1'));
-    await waitFor(() => {
-      expect(result.current.state?.completedSteps).toEqual(['terminal']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state?.completedSteps).toEqual(['terminal']);
     await act(async () => {
       await result.current.markStepComplete('terminal');
     });
@@ -88,9 +93,10 @@ describe('useProjectOnboarding', () => {
       updatedAt: 0,
     });
     const { result } = renderHook(() => useProjectOnboarding('p1'));
-    await waitFor(() => {
-      expect(result.current.state?.dismissed).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state?.dismissed).toBe(true);
     await act(async () => {
       await result.current.undismissOnboarding();
     });
@@ -99,9 +105,10 @@ describe('useProjectOnboarding', () => {
 
   it('should_include_worktree_path_in_key', async () => {
     renderHook(() => useProjectOnboarding('p1', '/wt/feature'));
-    await waitFor(() => {
-      expect(mockLoad).toHaveBeenCalledWith('p1::/wt/feature');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockLoad).toHaveBeenCalledWith('p1::/wt/feature');
   });
 
   it('should_not_load_when_project_id_is_null', () => {

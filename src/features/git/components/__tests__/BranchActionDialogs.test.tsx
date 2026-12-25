@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { GitBranchRef } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { BranchActionDialogs, type BranchActionDialogState } from '../BranchActionDialogs';
 
@@ -48,22 +49,27 @@ describe('BranchActionDialogs', () => {
     fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: '  feat/x ' } });
     expect(create).toBeEnabled();
     fireEvent.click(create);
-    await waitFor(() =>
-      expect(handlers.submitNewBranchFrom).toHaveBeenCalledWith(
-        remote('origin', 'feature'),
-        'feat/x',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(handlers.submitNewBranchFrom).toHaveBeenCalledWith(
+      remote('origin', 'feature'),
+      'feat/x',
     );
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('new-branch-from: Enter submits', async () => {
     const { handlers } = setup({ kind: 'new-branch-from', branch: local('dev') });
     fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: 'feat/y' } });
     fireEvent.submit(screen.getByLabelText('Branch name').form as HTMLFormElement);
-    await waitFor(() =>
-      expect(handlers.submitNewBranchFrom).toHaveBeenCalledWith(local('dev'), 'feat/y'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(handlers.submitNewBranchFrom).toHaveBeenCalledWith(local('dev'), 'feat/y');
   });
 
   it('new-branch-from: failed submit keeps dialog open (no onClose)', async () => {
@@ -73,7 +79,10 @@ describe('BranchActionDialogs', () => {
     );
     fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: 'feat/z' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Branch' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -87,10 +96,14 @@ describe('BranchActionDialogs', () => {
     fireEvent.change(screen.getByLabelText('New branch name'), { target: { value: '  develop ' } });
     expect(renameBtn).toBeEnabled();
     fireEvent.click(renameBtn);
-    await waitFor(() =>
-      expect(handlers.submitRename).toHaveBeenCalledWith(local('dev'), 'develop'),
-    );
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(handlers.submitRename).toHaveBeenCalledWith(local('dev'), 'develop');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('delete: phase one confirms, ok closes', async () => {
@@ -98,19 +111,34 @@ describe('BranchActionDialogs', () => {
     expect(screen.getByText(/Delete branch/)).toBeInTheDocument();
     expect(screen.getByText('dev')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(handlers.submitDelete).toHaveBeenCalledWith(local('dev'), false));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(handlers.submitDelete).toHaveBeenCalledWith(local('dev'), false);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('delete: unmerged switches to force phase, second submit uses force=true', async () => {
     const submitDelete = vi.fn().mockResolvedValueOnce('unmerged').mockResolvedValueOnce('ok');
     const { onClose } = setup({ kind: 'delete', branch: local('dev') }, { submitDelete });
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    expect(await screen.findByText(/尚未合并/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/尚未合并/)).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Force Delete' }));
-    await waitFor(() => expect(submitDelete).toHaveBeenCalledWith(local('dev'), true));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(submitDelete).toHaveBeenCalledWith(local('dev'), true);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('delete: error keeps dialog open in phase one', async () => {
@@ -119,7 +147,10 @@ describe('BranchActionDialogs', () => {
       { submitDelete: vi.fn().mockResolvedValue('error') },
     );
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Force Delete' })).not.toBeInTheDocument();
   });
@@ -132,10 +163,14 @@ describe('BranchActionDialogs', () => {
     fireEvent.change(screen.getByLabelText('Worktree path'), { target: { value: ' /tmp/wt ' } });
     expect(btn).toBeEnabled();
     fireEvent.click(btn);
-    await waitFor(() =>
-      expect(handlers.submitCheckoutInNewWorktree).toHaveBeenCalledWith(local('dev'), '/tmp/wt'),
-    );
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(handlers.submitCheckoutInNewWorktree).toHaveBeenCalledWith(local('dev'), '/tmp/wt');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('busy state disables buttons while submit pending', async () => {
@@ -149,9 +184,10 @@ describe('BranchActionDialogs', () => {
     );
     fireEvent.change(screen.getByLabelText('Branch name'), { target: { value: 'feat/busy' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create Branch' }));
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Create Branch' })).toBeDisabled(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('button', { name: 'Create Branch' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     resolveSubmit(true);
   });

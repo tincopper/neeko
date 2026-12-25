@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { invalidateAgentModels } from '@/features/agent';
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types/agent';
+import { flushMicrotasks } from '@/testing/async';
 
 import type { AiDispatchTarget } from '../../../selection-ai/dispatchTarget';
 import DispatchTargetPicker from '../DispatchTargetPicker';
@@ -100,7 +101,10 @@ describe('DispatchTargetPicker — 分组与目标切换', () => {
     expect(screen.getByRole('option', { name: 'Claude' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Plain CLI' })).not.toBeInTheDocument();
 
-    expect(await screen.findByLabelText('Model')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByLabelText('Model')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'M1' })).toBeInTheDocument();
   });
 
@@ -158,7 +162,10 @@ describe('DispatchTargetPicker — 分组与目标切换', () => {
       />,
     );
 
-    fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'm1' } });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'm1' } });
     expect(onChange).toHaveBeenCalledWith({ kind: 'new-chat', agentId: 'claude', modelId: 'm1' });
   });
 });
@@ -177,7 +184,10 @@ describe('DispatchTargetPicker — 模型目录四态', () => {
     listAgentModels.mockResolvedValue({ kind: 'session-scoped' });
     renderWithModelState();
 
-    expect(await screen.findByText(/session/i)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/session/i)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -185,7 +195,10 @@ describe('DispatchTargetPicker — 模型目录四态', () => {
     listAgentModels.mockResolvedValue({ kind: 'unsupported' });
     renderWithModelState();
 
-    expect(await screen.findByText(/does not support model selection/i)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/does not support model selection/i)).toBeInTheDocument();
   });
 
   it('error → 显示失败原因并可重试', async () => {
@@ -193,11 +206,17 @@ describe('DispatchTargetPicker — 模型目录四态', () => {
     listAgentModels.mockResolvedValueOnce({ kind: 'available', models: [] });
     renderWithModelState();
 
-    const alert = await screen.findByRole('alert');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('ipc broke');
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(listAgentModels).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listAgentModels).toHaveBeenCalledTimes(2);
   });
 
   it('加载中 → 显示 Loading', () => {

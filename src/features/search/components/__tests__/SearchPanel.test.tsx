@@ -59,15 +59,17 @@ function mockPage() {
   };
 }
 
-async function settle(ms = 350) {
+async function settle() {
+  // 搜索防抖 300ms：推进假时钟到「无任何待执行定时器」，不靠真实时间。
   await act(async () => {
-    await new Promise((r) => setTimeout(r, ms));
+    await vi.runAllTimersAsync();
   });
 }
 
 describe('SearchPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers();
     runMock.mockResolvedValue(mockPage());
     stopMock.mockResolvedValue(undefined);
   });
@@ -85,7 +87,7 @@ describe('SearchPanel', () => {
     await settle();
     expect(runMock).toHaveBeenCalledTimes(1);
     // File name is shown in the file header
-    await expect(screen.findByText('a.rs')).resolves.toBeInTheDocument();
+    expect(screen.getByText('a.rs')).toBeInTheDocument();
   });
 
   it('空 query 不触发搜索', async () => {
@@ -100,7 +102,7 @@ describe('SearchPanel', () => {
 
     fireEvent.change(screen.getByLabelText('Search project files'), { target: { value: 'foo' } });
     await settle();
-    await screen.findByText('a.rs');
+    expect(screen.getByText('a.rs')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Clear search'));
     expect(screen.getByLabelText('Search project files')).toHaveValue('');

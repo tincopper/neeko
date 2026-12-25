@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { LaunchableAgent, TeamOptions } from '@/shared/types/team';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import {
   createAgent,
   createLaunchableAgent,
@@ -137,16 +138,26 @@ function lastStartPayload(): {
 /** 面板挂载后要先等两条读命令落地（按钮与配置区都按它们渲染）。 */
 async function waitForPanelReady(): Promise<void> {
   // 队长入口问的是**队长**判据（多一条「能不能收到角色 preamble」），不是成员判据。
-  await waitFor(() =>
-    expect(mockInvoke).toHaveBeenCalledWith('team_launchable_agents', { role: 'lead' }),
-  );
-  await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('team_options', { teamId: null }));
-  await waitFor(() => expect(screen.queryByText(/Loading team defaults…/)).not.toBeInTheDocument());
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  expect(mockInvoke).toHaveBeenCalledWith('team_launchable_agents', { role: 'lead' });
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  expect(mockInvoke).toHaveBeenCalledWith('team_options', { teamId: null });
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  expect(screen.queryByText(/Loading team defaults…/)).not.toBeInTheDocument();
 }
 
 /** 等配置表单真正渲染出来（草稿要从 `defaults` 播种后才不是 `null`）。 */
 async function waitForConfigForm(): Promise<HTMLElement> {
-  return screen.findByRole('spinbutton', { name: /Member limit/ });
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  return screen.getByRole('spinbutton', { name: /Member limit/ });
 }
 
 const PI_REFUSAL =
@@ -219,19 +230,20 @@ describe('TeamLaunchPanel — 能力面（team_launchable_agents）', () => {
     fireEvent.click(screen.getByRole('button', { name: /Codex/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
-        // 环境归属来自激活项目（v16），不是从 `projectPath` 猜出来的。
-        projectId: 'p1',
-        agentId: 'codex',
-        projectPath: PROJECT_PATH,
-        // 主 checkout ⇒ 工作区身份的工作树维度是 `null`（不是「未知」）。
-        workspaceWorktree: null,
-        name: null,
-        // 一个字都没改 ⇒ 载荷里没有任何覆盖项（不是一份抄来的默认值）。
-        config: {},
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
+      // 环境归属来自激活项目（v16），不是从 `projectPath` 猜出来的。
+      projectId: 'p1',
+      agentId: 'codex',
+      projectPath: PROJECT_PATH,
+      // 主 checkout ⇒ 工作区身份的工作树维度是 `null`（不是「未知」）。
+      workspaceWorktree: null,
+      name: null,
+      // 一个字都没改 ⇒ 载荷里没有任何覆盖项（不是一份抄来的默认值）。
+      config: {},
+    });
   });
 
   /**
@@ -275,7 +287,10 @@ describe('TeamLaunchPanel — 能力面（team_launchable_agents）', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
 
-    await waitFor(() => expect(startCalls()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(startCalls()).toHaveLength(1);
     expect(lastStartPayload().name).toBe('求和小队');
   });
 
@@ -295,17 +310,18 @@ describe('TeamLaunchPanel — 能力面（team_launchable_agents）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
-        projectId: 'p1',
-        agentId: 'claude-code',
-        // 根是**执行落点**、worktreePath 是**身份**：同一个激活单元，两半必须都对上。
-        projectPath: WORKTREE,
-        workspaceWorktree: WORKTREE,
-        name: null,
-        config: {},
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
+      projectId: 'p1',
+      agentId: 'claude-code',
+      // 根是**执行落点**、worktreePath 是**身份**：同一个激活单元，两半必须都对上。
+      projectPath: WORKTREE,
+      workspaceWorktree: WORKTREE,
+      name: null,
+      config: {},
+    });
   });
 
   it('默认选中第一个**可启动的**（被拒的行排在前面也不抢默认值）', async () => {
@@ -319,27 +335,29 @@ describe('TeamLaunchPanel — 能力面（team_launchable_agents）', () => {
     render(<TeamLaunchPanel />);
     await waitForPanelReady();
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: /Claude Code/ })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('button', { name: /Claude Code/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
     expect(screen.getByRole('button', { name: /Pi/ })).not.toHaveAttribute('aria-pressed');
 
     await waitForConfigForm();
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
-        projectId: 'p1',
-        agentId: 'claude-code',
-        projectPath: PROJECT_PATH,
-        // 主 checkout ⇒ 工作区身份的工作树维度是 `null`（不是「未知」）。
-        workspaceWorktree: null,
-        name: null,
-        config: {},
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
+      projectId: 'p1',
+      agentId: 'claude-code',
+      projectPath: PROJECT_PATH,
+      // 主 checkout ⇒ 工作区身份的工作树维度是 `null`（不是「未知」）。
+      workspaceWorktree: null,
+      name: null,
+      config: {},
+    });
   });
 
   it('全部被拒：主按钮禁用并说明原因，点击也不发启动请求', async () => {
@@ -394,13 +412,19 @@ describe('TeamLaunchPanel — 能力面（team_launchable_agents）', () => {
     render(<TeamLaunchPanel />);
 
     // 两条读命令都可能失败：这里只关心「清单那一侧」的原文与重试。
-    expect(await screen.findByText(MANAGER_DOWN)).toBeVisible();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(MANAGER_DOWN)).toBeVisible();
     expect(screen.queryByRole('list', { name: 'Launchable CLIs' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start session as lead' })).toBeDisabled();
 
     // 首次拉取就失败时也必须能重试（否则用户只能重开面板）。
     fireEvent.click(screen.getByRole('button', { name: 'Re-check' }));
-    expect(await screen.findByRole('button', { name: /Claude Code/ })).toBeEnabled();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('button', { name: /Claude Code/ })).toBeEnabled();
     expect(screen.queryByText(MANAGER_DOWN)).not.toBeInTheDocument();
   });
 
@@ -544,7 +568,10 @@ describe('TeamLaunchPanel — 团队配置（team_options）', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Codex' }));
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
 
-    await waitFor(() => expect(startCalls()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(startCalls()).toHaveLength(1);
 
     const payload = lastStartPayload();
     // 键集合就是判据：未改动的字段**不得**出现在 config 里（否则等于把后端默认值抄成常量）。
@@ -563,7 +590,10 @@ describe('TeamLaunchPanel — 团队配置（team_options）', () => {
 
     for (const invalid of ['0', '9']) {
       fireEvent.change(limit, { target: { value: invalid } });
-      expect(await screen.findByText(/limit must be between 1\.\.8/)).toBeVisible();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(screen.getByText(/limit must be between 1\.\.8/)).toBeVisible();
       expect(limit).toHaveAttribute('aria-invalid', 'true');
 
       const cta = screen.getByRole('button', { name: 'Start session as lead' });
@@ -598,7 +628,10 @@ describe('TeamLaunchPanel — 团队配置（team_options）', () => {
 
     // 风险提示只是呈现；选择本身要真的进载荷。
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
-    await waitFor(() => expect(startCalls()).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(startCalls()).toHaveLength(1);
     expect(lastStartPayload().config).toEqual({ defaultApprovalPolicy: 'bypass' });
   });
 
@@ -635,10 +668,14 @@ describe('TeamLaunchPanel — 团队配置（team_options）', () => {
     optionsFail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Reload team defaults' }));
 
-    expect(await screen.findByRole('spinbutton', { name: /Member limit/ })).toHaveValue(4);
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Start session as lead' })).toBeEnabled(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('spinbutton', { name: /Member limit/ })).toHaveValue(4);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('button', { name: 'Start session as lead' })).toBeEnabled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

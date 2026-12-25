@@ -1,5 +1,5 @@
 // Unit tests for usePaneAgents: agent installation status + filtering
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +14,7 @@ vi.mock('@/features/agent/api/agentApi', () => ({
 }));
 
 import type { AgentConfig, Tab } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { usePaneAgents } from '../usePaneAgents';
 
@@ -86,9 +87,10 @@ describe('usePaneAgents', () => {
     };
     const { result } = renderHook(() => usePaneAgents(params));
 
-    await waitFor(() => {
-      expect(result.current.installedEnabledAgents.length).toBeGreaterThanOrEqual(0);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.installedEnabledAgents.length).toBeGreaterThanOrEqual(0);
 
     // After mock resolves, only opencode should be in installedEnabledAgents
     expect(mockCheckAgentsInstalled).toHaveBeenCalledWith(['opencode', 'claude'], 'p1');
@@ -99,9 +101,10 @@ describe('usePaneAgents', () => {
 
     renderHook(() => usePaneAgents(defaultParams));
 
-    await waitFor(() => {
-      expect(mockCheckAgentsInstalled).toHaveBeenCalledWith(['opencode', 'claude', 'gemini'], 'p1');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockCheckAgentsInstalled).toHaveBeenCalledWith(['opencode', 'claude', 'gemini'], 'p1');
   });
 
   /** tab 图标回答「这条终端是哪个 agent」，不是「现在能不能启动它」。

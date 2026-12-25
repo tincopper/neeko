@@ -1,11 +1,12 @@
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TaskDetail } from '@/shared/types/team';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import TeamTaskCenterView from '../TeamTaskCenterView';
@@ -97,7 +98,10 @@ describe('TeamTaskCenterView — 线上载荷', () => {
     renderView();
 
     // 开工文档（markdown 真渲染，标题不带 `#`）
-    expect(await screen.findByRole('heading', { name: '派活正文' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('heading', { name: '派活正文' })).toBeInTheDocument();
 
     const trace = screen.getByRole('region', { name: 'Activity log' });
     // 每一条审计行都要出现（claim / update 都在，最新在前）
@@ -116,7 +120,10 @@ describe('TeamTaskCenterView — 线上载荷', () => {
     );
     renderView();
 
-    expect(await screen.findByText('No steps recorded yet.')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('No steps recorded yet.')).toBeInTheDocument();
     // 空轨迹不许挂截断提示（永远亮着的提示等于没有提示）
     expect(screen.getByRole('region', { name: 'Activity log' })).not.toHaveTextContent(
       '(showing the latest',
@@ -130,7 +137,10 @@ describe('TeamTaskCenterView — 线上载荷', () => {
     });
     renderView();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('boom');
   });
 
   it('手动重新读取在快速完成后保持 300ms 的按钮反馈租约', async () => {
@@ -145,7 +155,10 @@ describe('TeamTaskCenterView — 线上载荷', () => {
       });
     });
     renderView();
-    await screen.findByRole('heading', { name: '派活正文' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('heading', { name: '派活正文' });
 
     vi.useFakeTimers();
     try {
@@ -185,10 +198,16 @@ describe('TeamTaskCenterView — 线上载荷', () => {
     });
     renderView();
 
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reload task details' }));
 
-    expect(await screen.findByRole('heading', { name: '派活正文' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('heading', { name: '派活正文' })).toBeInTheDocument();
     // 重试成功后旧错误必须消失
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -216,7 +235,10 @@ describe('TeamTaskCenterView — 重试动作', () => {
     });
     renderView();
 
-    const retryButton = await screen.findByTestId('task-retry');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const retryButton = screen.getByTestId('task-retry');
     fireEvent.click(retryButton);
 
     expect(mockInvoke).toHaveBeenCalledWith('team_task_retry', {
@@ -225,7 +247,10 @@ describe('TeamTaskCenterView — 重试动作', () => {
       assignee: null,
     });
     // 详情是自持数据（不进 store）：重试成功后必须 reload 一次，否则界面停在旧状态。
-    await waitFor(() => expect(detailLoads).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(detailLoads).toBe(2);
   });
 
   it('不可重试（in_progress）详情不渲染重试按钮 —— 不做灰按钮', async () => {
@@ -234,7 +259,10 @@ describe('TeamTaskCenterView — 重试动作', () => {
     );
     renderView();
 
-    expect(await screen.findByRole('heading', { name: '派活正文' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('heading', { name: '派活正文' })).toBeInTheDocument();
     expect(screen.queryByTestId('task-retry')).not.toBeInTheDocument();
   });
 
@@ -248,7 +276,10 @@ describe('TeamTaskCenterView — 重试动作', () => {
     });
     renderView();
 
-    fireEvent.click(await screen.findByTestId('task-retry'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByTestId('task-retry'));
 
     const alerts = await screen.findAllByRole('alert');
     expect(alerts.some((a) => a.textContent?.includes('task tm_1/t1 is done'))).toBe(true);
@@ -282,9 +313,10 @@ describe('TeamTaskCenterView — 交接改引用制（R6）', () => {
     expect(chips[0]).toHaveTextContent('/tmp/team/tm_1/share/report.md');
     expect(screen.getByText('abc123')).toBeInTheDocument();
     fireEvent.click(chips[0]);
-    await waitFor(() =>
-      expect(mockWriteText).toHaveBeenCalledWith('/tmp/team/tm_1/share/report.md'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockWriteText).toHaveBeenCalledWith('/tmp/team/tm_1/share/report.md');
   });
 
   it('summaryTruncated（老数据）给出可见提示', async () => {
@@ -299,7 +331,10 @@ describe('TeamTaskCenterView — 交接改引用制（R6）', () => {
     );
     renderView();
 
-    expect(await screen.findByText('(truncated at 4KB)')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('(truncated at 4KB)')).toBeInTheDocument();
   });
 });
 
@@ -349,10 +384,16 @@ describe('TeamTaskCenterView — 步骤轨迹翻页', () => {
     wirePaging({ '4': { events: [step(3), step(2)], hasMore: true } });
     renderView();
 
-    const trace = await screen.findByRole('region', { name: 'Activity log' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const trace = screen.getByRole('region', { name: 'Activity log' });
     expect(trace).toHaveTextContent('step-5');
 
-    const button = await screen.findByRole('button', { name: /load earlier steps/i });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const button = screen.getByRole('button', { name: /load earlier steps/i });
     await userEvent.click(button);
 
     // 追加：已加载的仍在，更早的接在尾部
@@ -371,11 +412,15 @@ describe('TeamTaskCenterView — 步骤轨迹翻页', () => {
     wirePaging({ '4': { events: [step(3)], hasMore: false } });
     renderView();
 
-    await userEvent.click(await screen.findByRole('button', { name: /load earlier steps/i }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    await userEvent.click(screen.getByRole('button', { name: /load earlier steps/i }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /load earlier steps/i })).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('button', { name: /load earlier steps/i })).not.toBeInTheDocument();
   });
 
   it('翻页失败保留已加载的行，并给出可重试的错误', async () => {
@@ -392,12 +437,21 @@ describe('TeamTaskCenterView — 步骤轨迹翻页', () => {
     });
     renderView();
 
-    const trace = await screen.findByRole('region', { name: 'Activity log' });
-    await userEvent.click(await screen.findByRole('button', { name: /load earlier steps/i }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const trace = screen.getByRole('region', { name: 'Activity log' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    await userEvent.click(screen.getByRole('button', { name: /load earlier steps/i }));
 
     // 已加载的行不许被一次失败清空
     expect(trace).toHaveTextContent('step-5');
-    expect(await screen.findByRole('alert')).toHaveTextContent('boom');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('boom');
     // 按钮还在（可重试）
     expect(screen.getByRole('button', { name: /load earlier steps/i })).toBeInTheDocument();
   });

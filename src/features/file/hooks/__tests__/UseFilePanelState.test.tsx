@@ -1,9 +1,10 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useFileStore } from '@/features/file/store';
 import type { DirTreeResult } from '@/shared/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useFilePanelState } from '../useFilePanelState';
 import type { UseFilePanelStateParams } from '../useFilePanelState';
@@ -75,9 +76,10 @@ describe('useFilePanelState — 展开即加载（不变量）', () => {
       result.current.startCreating('packages/dsh-neeko', 'file');
     });
 
-    await waitFor(() => {
-      expect(requested).toContain('packages/dsh-neeko');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(requested).toContain('packages/dsh-neeko');
     expect(expanded()).toContain('packages/dsh-neeko');
   });
 

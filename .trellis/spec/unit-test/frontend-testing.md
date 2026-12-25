@@ -431,15 +431,27 @@ describe('useToast', () => {
 });
 ```
 
-### 异步测试
+### 异步测试（确定性优先）
 
-对异步操作（如 `invoke`）触发的状态变更使用 `waitFor`：
+**禁止**用真实时钟等待结果：`await new Promise((r) => setTimeout(r, N))` 是**采样**而不是证明 ——
+`sleep(700); expect(x).not.toHaveBeenCalled()` 只说明「700ms 内没发生」，第二次请求晚到 701ms 时
+用例照样绿；满载时 `setTimeout(0)` 还可能被拖到断言之后，造成「一轮红一轮绿」。护栏
+`check_test_wall_clock_waits` 拦截 `new Promise` 包裹 `setTimeout` / `setInterval` 的形态。
 
-```typescript
-await waitFor(() => {
-  expect(result.current.config.fontSize).toBe(16);
-});
-```
+按异步来源选择推进方式：
+
+| 异步来源 | 推进方式 |
+| --- | --- |
+| 定时器（debounce / retry / rAF / Radix `setTimeout(0)`） | `vi.useFakeTimers()` + `runAllTimersAsync()` / `advanceTimersByTime()` |
+| Promise 链 / effect 收敛 / MutationObserver | `flushMicrotasks()`（`src/testing/async.ts`） |
+| 需要控制「谁先完成」的竞态 | `deferred()`（同文件），由用例决定何时兑现 |
+| React 状态更新 | `await act(async () => { await flushMicrotasks(); })` 后断言终态 |
+
+**否定断言必须穷举**：用假定时器跑到「无任何待执行定时器」，才是「不会发生」的完整证明；
+`runAllTimersAsync()` 把队列清空，比任何固定 sleep 都强。
+
+`waitFor` / `findBy*` 只用于**真实外部边界**（Tauri IPC、动态 import、浏览器 API），并在用例
+注释里写明边界是什么；能 mock 成可控 promise 时不要轮询。
 
 对同步状态更新使用 `act`：
 
@@ -595,7 +607,7 @@ expect(activeTabId()).toBe(B_TAB);
 
 **判定准则**：写完交错用例后，**在缺陷代码（或临时移除守卫 / 让守卫恒真）上跑一次**——必须是红的。不红就先怀疑时序（断言早于迟到链）或断言面选错了，而不是宣布「bug 不存在」。
 
-**禁止**：用 `await` 顺序或调用次序模仿交错（那只是顺序执行，测不出竞态）；用 `sleep` 凑时序（不稳定且掩盖问题根源）。
+**禁止**：用 `await` 顺序或调用次序模仿交错（那只是顺序执行，测不出竞态）；用 `sleep` 凑时序（不稳定且掩盖问题根源，护栏 `check_test_wall_clock_waits` 拦截）。
 
 ### 10. 用例全绿但整轮判红：卸载副作用跑到了环境销毁之后
 

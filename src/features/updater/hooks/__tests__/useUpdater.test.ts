@@ -1,6 +1,8 @@
 import { listen } from '@tauri-apps/api/event';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { updaterApi } from '../../api/updaterApi';
 import { useUpdaterStore } from '../../store/updaterStore';
@@ -51,15 +53,19 @@ describe('useUpdaterBridge', () => {
   it('reads the initial snapshot on mount', async () => {
     mockGetStatus.mockResolvedValue(available);
     renderHook(() => useUpdaterBridge());
-    await waitFor(() => {
-      expect(useUpdaterStore.getState().status).toEqual(available);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(useUpdaterStore.getState().status).toEqual(available);
   });
 
   it('replaces the snapshot when an event arrives', async () => {
     mockGetStatus.mockResolvedValue({ kind: 'idle' });
     renderHook(() => useUpdaterBridge());
-    await waitFor(() => expect(mockGetStatus).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockGetStatus).toHaveBeenCalled();
 
     act(() => {
       emitted?.({ payload: { kind: 'ready', release } });
@@ -70,9 +76,15 @@ describe('useUpdaterBridge', () => {
   it('unsubscribes on unmount', async () => {
     mockGetStatus.mockResolvedValue({ kind: 'idle' });
     const { unmount } = renderHook(() => useUpdaterBridge());
-    await waitFor(() => expect(mockGetStatus).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockGetStatus).toHaveBeenCalled();
     unmount();
-    await waitFor(() => expect(unsubscribe).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(unsubscribe).toHaveBeenCalled();
   });
 });
 

@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { runConfigWrite, __resetConfigWriteGateForTests } from '@/shared/utils/configWriteGate';
+import { flushMicrotasks } from '@/testing/async';
 
-/** 让出一拍事件循环，便于制造交叠窗口。 */
-const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+/** 冲刷微任务，便于制造交叠窗口（不占真实时钟）。 */
+const tick = () => flushMicrotasks();
 
 describe('configWriteGate', () => {
   beforeEach(() => __resetConfigWriteGateForTests());

@@ -1,7 +1,8 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { createManagedSkill } from '../../../../testing/factories';
@@ -96,18 +97,20 @@ describe('AgentSkillContent', () => {
 
   it('activeAgentId 为 null 时显示空状态提示', async () => {
     render(<AgentSkillContent setDialog={vi.fn()} />);
-    await waitFor(() => {
-      expect(screen.getByText(/Select an agent/i)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(/Select an agent/i)).toBeInTheDocument();
   });
 
   it('渲染选中 agent 的名称和技能数', async () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByText('OpenCode')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
     // Count badge in header
     expect(screen.getByText('2')).toBeInTheDocument();
     expect(screen.getByText(/2 \/ 1 managed \/ 1 synced/i)).toBeInTheDocument();
@@ -117,9 +120,10 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByText('git-helper')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('git-helper')).toBeInTheDocument();
     expect(screen.getByText('code-formatter')).toBeInTheDocument();
     expect(screen.getByText('Git helper')).toBeInTheDocument();
   });
@@ -128,9 +132,10 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByText('Synced')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Synced')).toBeInTheDocument();
     // managed shows "In library"; local badge + source filter both render "Local"
     expect(screen.getByText('In library')).toBeInTheDocument();
     expect(screen.getAllByText('Local').length).toBeGreaterThanOrEqual(2);
@@ -143,9 +148,10 @@ describe('AgentSkillContent', () => {
     });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('agent-skill-library-disabled-git-helper')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('agent-skill-library-disabled-git-helper')).toBeInTheDocument();
     expect(screen.queryByText('Synced')).not.toBeInTheDocument();
   });
 
@@ -163,9 +169,10 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'empty-agent' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('agent-skill-empty')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('agent-skill-empty')).toBeInTheDocument();
     expect(screen.getByText(/No local skills found/i)).toBeInTheDocument();
     // Header + empty CTA both show Add Skill
     const addButtons = screen.getAllByRole('button', { name: /Add Skill/i });
@@ -176,9 +183,10 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'nonexistent' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByText(/Select an agent/i)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(/Select an agent/i)).toBeInTheDocument();
   });
 
   it('搜索可过滤 agent skills', async () => {
@@ -186,9 +194,10 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByText('git-helper')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('git-helper')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/Search agent skills/i), 'formatter');
     expect(screen.queryByText('git-helper')).not.toBeInTheDocument();
@@ -200,12 +209,16 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByText('OpenCode')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Add Skill/i }));
-    const dialog = await screen.findByTestId('import-to-agent-dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByTestId('import-to-agent-dialog');
     expect(within(dialog).getByText(/Add from Library/i)).toBeInTheDocument();
     // extra-skill is importable (not yet on agent)
     expect(within(dialog).getByText('extra-skill')).toBeInTheDocument();
@@ -218,9 +231,10 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('agent-skill-card-git-helper')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('agent-skill-card-git-helper')).toBeInTheDocument();
 
     await user.click(screen.getByLabelText(/List view/i));
     // List view still shows skill names
@@ -234,9 +248,10 @@ describe('AgentSkillContent', () => {
 
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('agent-skill-card-git-helper')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('agent-skill-card-git-helper')).toBeInTheDocument();
 
     // Batch bar hidden until multi-select is enabled
     expect(screen.queryByTestId('agent-skill-batch-bar')).not.toBeInTheDocument();
@@ -254,12 +269,16 @@ describe('AgentSkillContent', () => {
     expect(screen.getByTestId('agent-skill-selected-count')).toHaveTextContent('2 selected');
 
     await user.click(screen.getByTestId('agent-skill-bulk-remove'));
-    const confirmBtn = await screen.findByRole('button', { name: /Remove selected/i });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const confirmBtn = screen.getByRole('button', { name: /Remove selected/i });
     await user.click(confirmBtn);
 
-    await waitFor(() => {
-      expect(mockRemoveSkillFromAgent).toHaveBeenCalledWith('opencode', '/skills/git-helper', 's1');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockRemoveSkillFromAgent).toHaveBeenCalledWith('opencode', '/skills/git-helper', 's1');
     expect(mockRemoveSkillFromAgent).toHaveBeenCalledWith(
       'opencode',
       '/skills/code-formatter',
@@ -272,16 +291,18 @@ describe('AgentSkillContent', () => {
     useSkillStore.setState({ activeAgentId: 'opencode' });
     render(<AgentSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('agent-skill-multi-select-toggle')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('agent-skill-multi-select-toggle')).toBeInTheDocument();
     await user.click(screen.getByTestId('agent-skill-multi-select-toggle'));
 
     await user.type(screen.getByLabelText(/Search agent skills/i), 'git');
-    await waitFor(() => {
-      expect(screen.getByText('git-helper')).toBeInTheDocument();
-      expect(screen.queryByText('code-formatter')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('git-helper')).toBeInTheDocument();
+    expect(screen.queryByText('code-formatter')).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId('agent-skill-select-all'));
     expect(screen.getByTestId('agent-skill-selected-count')).toHaveTextContent('1 selected');

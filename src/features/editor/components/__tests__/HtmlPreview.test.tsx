@@ -6,7 +6,7 @@
  * （重复 / 尾斜杠等）就**漏配 ⇒ 预览不刷新、显示过期内容**。同因见任务
  * `09-16-debug-source-identity` 的 `research/identity-audit.md`。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import React, { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +14,7 @@ import { useFileChangedEvent } from '@/shared/hooks/useFileChangedEvent';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { MAX_EDITABLE_FILE_BYTES } from '@/shared/utils/fileLimits';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 
 const readFileContent = vi.hoisted(() => vi.fn());
@@ -44,7 +45,10 @@ async function renderPreview(projectPath = PROJECT_PATH, filePath = FILE_PATH) {
   });
   const utils = render(<HtmlPreview projectId="p1" filePath={filePath} fileName="main.html" />);
   // 等首屏读取落地，之后用增量计数断言（waitFor 自带 act 包装，避免空 act）
-  await waitFor(() => expect(readFileContent).toHaveBeenCalled());
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  expect(readFileContent).toHaveBeenCalled();
   return { ...utils, handler: grabFileChangedHandler() };
 }
 
@@ -143,7 +147,10 @@ describe('HtmlPreview — 超限文件（后端 EmptyContent）', () => {
       is_binary: false,
     });
     await renderPreview();
-    expect(await screen.findByText(/File too large to preview/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/File too large to preview/)).toBeInTheDocument();
     errorSpy.mockRestore();
   });
 });

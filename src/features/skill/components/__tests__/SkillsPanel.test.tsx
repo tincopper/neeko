@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { createManagedSkill, createProject, createTagGroup } from '../../../../testing/factories';
@@ -49,18 +50,20 @@ describe('SkillsPanel — 导航', () => {
   it('渲染两个视图切换按钮', async () => {
     render(<SkillsPanel />);
     // 等待 mount 后异步加载完成（同时 flush 其 setState）
-    await waitFor(() => {
-      expect(screen.getByText('Installed')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Installed')).toBeInTheDocument();
     expect(screen.getByText('Marketplace')).toBeInTheDocument();
   });
 
   it('点击 Marketplace 切换 activeSkillView', async () => {
     useSkillStore.setState({ activeSkillView: 'local' });
     render(<SkillsPanel />);
-    await waitFor(() => {
-      expect(screen.getByText('Marketplace')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Marketplace')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Marketplace'));
     expect(useSkillStore.getState().activeSkillView).toBe('marketplace');
   });
@@ -71,9 +74,10 @@ describe('SkillsPanel — 导航', () => {
       activeTagGroupIds: ['tg1'],
     });
     render(<SkillsPanel />);
-    await waitFor(() => {
-      expect(screen.getByText('Installed')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Installed')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Installed'));
     expect(useSkillStore.getState().activeTagGroupIds).toEqual([]);
   });
@@ -83,16 +87,23 @@ describe('SkillsPanel — 导航', () => {
       skills: [createManagedSkill({ id: 's1' }), createManagedSkill({ id: 's2' })],
     });
     render(<SkillsPanel />);
-    await waitFor(() => {
-      expect(screen.getByText('2')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('2')).toBeInTheDocument();
   });
 
   it('点击 Agents 中的 agent 设置 activeAgentId 和 activeSkillView', async () => {
     render(<SkillsPanel />);
     // Agent 分组默认折叠：先点击标题展开
-    fireEvent.click(await screen.findByText('Agents'));
-    const agentBtn = await screen.findByText('OpenCode');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Agents'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const agentBtn = screen.getByText('OpenCode');
     fireEvent.click(agentBtn);
     expect(useSkillStore.getState().activeAgentId).toBe('opencode');
     expect(useSkillStore.getState().activeSkillView).toBe('agents');
@@ -114,10 +125,16 @@ describe('SkillsPanel — 导航', () => {
     render(<SkillsPanel />);
 
     // Agent 分组默认折叠：先点击标题展开
-    fireEvent.click(await screen.findByText('Agents'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Agents'));
 
     // Tag → Agent: clears tag
-    fireEvent.click(await screen.findByText('OpenCode'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('OpenCode'));
     expect(useSkillStore.getState().activeSkillView).toBe('agents');
     expect(useSkillStore.getState().activeAgentId).toBe('opencode');
     expect(useSkillStore.getState().activeTagGroupIds).toEqual([]);
@@ -151,13 +168,17 @@ describe('SkillsPanel — 导航', () => {
     render(<SkillsPanel />);
 
     // Projects 分组默认折叠：先点击标题展开
-    fireEvent.click(await screen.findByText('Projects'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Projects'));
 
     expect(screen.getByText('neeko')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-disk-count-proj-1')).toHaveTextContent('2');
-      expect(screen.getByTestId('project-skill-group-count-proj-1')).toHaveTextContent('3g');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-disk-count-proj-1')).toHaveTextContent('2');
+    expect(screen.getByTestId('project-skill-group-count-proj-1')).toHaveTextContent('3g');
     expect(screen.getByTestId('project-skill-row-proj-1')).toHaveAttribute(
       'title',
       expect.stringMatching(/2 skills on disk · 3 tag groups bound/i),
@@ -176,12 +197,16 @@ describe('SkillsPanel — 导航', () => {
     render(<SkillsPanel />);
 
     // Projects 分组默认折叠：先点击标题展开
-    fireEvent.click(await screen.findByText('Projects'));
-
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-disk-count-proj-1')).toHaveTextContent('0');
-      expect(screen.getByTestId('project-skill-group-count-proj-1')).toHaveTextContent('0g');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    fireEvent.click(screen.getByText('Projects'));
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('project-skill-disk-count-proj-1')).toHaveTextContent('0');
+    expect(screen.getByTestId('project-skill-group-count-proj-1')).toHaveTextContent('0g');
   });
 
   it('项目 skills 数量加载失败时通知用户并标记计数', async () => {
@@ -195,11 +220,15 @@ describe('SkillsPanel — 导航', () => {
     render(<SkillsPanel />);
 
     // Projects 分组默认折叠：先点击标题展开
-    fireEvent.click(await screen.findByText('Projects'));
-
-    await waitFor(() => {
-      expect(screen.getByTitle(/scan failed/i)).toHaveTextContent('!');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    fireEvent.click(screen.getByText('Projects'));
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTitle(/scan failed/i)).toHaveTextContent('!');
     expect(useNotificationStore.getState().notifications[0]?.message).toMatch(
       /Failed to load project skill counts/i,
     );

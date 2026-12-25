@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import { createTeamSnapshot, createTeam } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
@@ -142,7 +143,10 @@ describe('useTeamDelete', () => {
     act(() => {
       pending = result.current.remove('tm_1', 'refactor');
     });
-    await waitFor(() => expect(result.current.deletingTeamId).toBe('tm_1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.deletingTeamId).toBe('tm_1');
 
     await act(async () => {
       release?.();
@@ -169,7 +173,10 @@ describe('useTeamDelete', () => {
       first = result.current.remove('tm_a', 'a');
       second = result.current.remove('tm_b', 'b');
     });
-    await waitFor(() => expect(releases).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(releases).toHaveLength(2);
     // 最后发起的那个是「正在删」的那个（单值字段的既定语义）
     expect(result.current.deletingTeamId).toBe('tm_b');
 

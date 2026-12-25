@@ -6,7 +6,7 @@
  * 2. 已经开着 / 已经问过 ⇒ 不出现（提示条不是常驻广告）；
  * 3. 保存失败 ⇒ **不收起**（假装记住会让用户以为「已经答应过」，下次再问时更困惑）。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,6 +21,7 @@ import {
 } from '@/features/notification/api/notificationApi';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '@/shared/types/notification';
+import { flushMicrotasks } from '@/testing/async';
 
 import AgentHooksHint from '../AgentHooksHint';
 
@@ -44,7 +45,10 @@ describe('AgentHooksHint', () => {
     vi.mocked(getNotificationSettings).mockResolvedValue(settings());
     mount();
 
-    const hint = await screen.findByTestId('agent-hooks-hint');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const hint = screen.getByTestId('agent-hooks-hint');
     expect(hint).toHaveTextContent('cannot read live status, titles or resume');
     expect(screen.getByRole('button', { name: 'Enable' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Not now' })).toBeInTheDocument();
@@ -54,7 +58,10 @@ describe('AgentHooksHint', () => {
     vi.mocked(getNotificationSettings).mockResolvedValue(settings({ cliHooks: true }));
     mount();
 
-    await waitFor(() => expect(getNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getNotificationSettings).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('agent-hooks-hint')).not.toBeInTheDocument();
   });
 
@@ -62,33 +69,51 @@ describe('AgentHooksHint', () => {
     vi.mocked(getNotificationSettings).mockResolvedValue(settings({ cliHooksPrompted: true }));
     mount();
 
-    await waitFor(() => expect(getNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getNotificationSettings).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('agent-hooks-hint')).not.toBeInTheDocument();
   });
 
   it('点 Enable ⇒ 同时写「同意」与「问过」，提示条收起', async () => {
     vi.mocked(getNotificationSettings).mockResolvedValue(settings());
     mount();
-    await screen.findByTestId('agent-hooks-hint');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('agent-hooks-hint');
 
     await userEvent.click(screen.getByRole('button', { name: 'Enable' }));
 
-    await waitFor(() => expect(saveNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(saveNotificationSettings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(saveNotificationSettings).mock.calls[0][0]).toMatchObject({
       cliHooks: true,
       cliHooksPrompted: true,
     });
-    await waitFor(() => expect(screen.queryByTestId('agent-hooks-hint')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId('agent-hooks-hint')).not.toBeInTheDocument();
   });
 
   it('点 Not now ⇒ 只写「问过」，主开关保持关', async () => {
     vi.mocked(getNotificationSettings).mockResolvedValue(settings());
     mount();
-    await screen.findByTestId('agent-hooks-hint');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('agent-hooks-hint');
 
     await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
 
-    await waitFor(() => expect(saveNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(saveNotificationSettings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(saveNotificationSettings).mock.calls[0][0]).toMatchObject({
       cliHooks: false,
       cliHooksPrompted: true,
@@ -100,13 +125,17 @@ describe('AgentHooksHint', () => {
     vi.mocked(getNotificationSettings).mockResolvedValue(settings());
     vi.mocked(saveNotificationSettings).mockRejectedValueOnce(new Error('disk'));
     mount();
-    await screen.findByTestId('agent-hooks-hint');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('agent-hooks-hint');
 
     await userEvent.click(screen.getByRole('button', { name: 'Enable' }));
 
-    await waitFor(() =>
-      expect(useNotificationStore.getState().notifications[0]).toMatchObject({ type: 'error' }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useNotificationStore.getState().notifications[0]).toMatchObject({ type: 'error' });
     expect(screen.getByTestId('agent-hooks-hint')).toBeInTheDocument();
   });
 });

@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/features/agent/types';
 import ConversationPanel from '@/features/conversation/components/ConversationPanel';
 import type { ConversationMeta } from '@/features/conversation/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -87,10 +88,11 @@ describe('ConversationPanel', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Auth refactor')).toBeInTheDocument();
-      expect(screen.getByText('Ship release')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Auth refactor')).toBeInTheDocument();
+    expect(screen.getByText('Ship release')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ship' } });
 
@@ -122,9 +124,10 @@ describe('ConversationPanel', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Auth refactor')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Auth refactor')).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByTitle('Open in Agent Chat')[0]);
     expect(onChatResumeConversation).toHaveBeenCalledTimes(1);
@@ -144,9 +147,10 @@ describe('ConversationPanel', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Ship release')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Ship release')).toBeInTheDocument();
 
     // The agent filter chip is the pressable (aria-pressed) button labelled Codex,
     // distinct from the conversation rows which are also role=button.
@@ -156,10 +160,11 @@ describe('ConversationPanel', () => {
     fireEvent.click(codexChip!);
 
     // Agent filter reloads a project-scoped page from the backend.
-    await waitFor(() => {
-      expect(screen.queryByText('Auth refactor')).not.toBeInTheDocument();
-      expect(screen.getByText('Ship release')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByText('Auth refactor')).not.toBeInTheDocument();
+    expect(screen.getByText('Ship release')).toBeInTheDocument();
   });
 
   it('shows clear-filters when nothing matches', async () => {
@@ -174,9 +179,10 @@ describe('ConversationPanel', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Auth refactor')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Auth refactor')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzzz-no-match' } });
 
@@ -197,9 +203,10 @@ describe('ConversationPanel', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Auth refactor')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Auth refactor')).toBeInTheDocument();
 
     const box = screen.getByRole('searchbox') as HTMLInputElement;
     fireEvent.change(box, { target: { value: 'ship' } });
@@ -222,9 +229,10 @@ describe('ConversationPanel', () => {
       />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Ship release')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Ship release')).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ship' } });
 

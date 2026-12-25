@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -14,6 +14,7 @@ import type { SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 import type { TeamSnapshot, TeamSummary } from '@/shared/types/team';
 import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createMemberStatus, createTeamSnapshot, createTeamSummary } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
@@ -138,17 +139,20 @@ function renderList(
 async function expand(row: HTMLElement): Promise<void> {
   const button = expandButton(row);
   if (button.getAttribute('aria-expanded') === 'false') fireEvent.click(button);
-  await waitFor(() => {
-    expect(screen.getByRole('list', { name: 'Team members' })).toBeInTheDocument();
+  await act(async () => {
+    await flushMicrotasks();
   });
+  // 多个队可以同时展开：判据是「至少有一个成员列表」，不是「恰好一个」。
+  expect(screen.getAllByRole('list', { name: 'Team members' }).length).toBeGreaterThan(0);
 }
 
 async function collapse(row: HTMLElement): Promise<void> {
   const button = expandButton(row);
   if (button.getAttribute('aria-expanded') === 'true') fireEvent.click(button);
-  await waitFor(() => {
-    expect(screen.queryByRole('list', { name: 'Team members' })).not.toBeInTheDocument();
+  await act(async () => {
+    await flushMicrotasks();
   });
+  expect(screen.queryByRole('list', { name: 'Team members' })).not.toBeInTheDocument();
 }
 
 const snapshotInvocations = () => mockInvoke.mock.calls.filter(([cmd]) => cmd === 'team_snapshot');
@@ -400,7 +404,10 @@ describe('ProjectTeamList — 展开成员（AC3 / AC4）', () => {
     });
 
     // 标脏之后必须有东西再去拉它 —— 否则界面永远停在脉冲前那一版（只有折叠/展开才自愈）
-    await waitFor(() => expect(snapshotInvocations()).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(snapshotInvocations()).toHaveLength(2);
     expect(memberRow('w1')).toBeInTheDocument();
     expect(screen.queryByText('old')).not.toBeInTheDocument();
   });
@@ -411,7 +418,10 @@ describe('ProjectTeamList — 展开成员（AC3 / AC4）', () => {
 
     fireEvent.click(expandButton(teamRow('refactor')));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('endpoint down');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('endpoint down');
   });
 
   it('成员行显示「成员名 · 会话标题」，同一队的两个成员会话跨单元也各自对得上', async () => {

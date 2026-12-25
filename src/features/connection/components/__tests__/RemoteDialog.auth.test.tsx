@@ -7,13 +7,14 @@
  * 重启后该表为空 ⇒ 点 SSH 分组头的「+」永远报 `Credentials are required`，
  * 且路径自动补全也一并失效（它同样依赖 `getCurrentAuth()`）。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { AuthMethod, Project } from '@/shared/types';
 import { remoteConnectionKey } from '@/shared/utils/connectionIdentity';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
@@ -62,6 +63,7 @@ beforeEach(() => {
 
 describe('RemoteDialog · 已有服务器的凭据取自 environment.auth（B2）', () => {
   it('重启后（没有任何内存凭据表）仍能带上 environment.auth 做路径补全', async () => {
+    vi.useFakeTimers();
     seed({ KeyFile: '/home/dev/.ssh/id_ed25519' });
     mockRemoteCalls();
 
@@ -75,27 +77,31 @@ describe('RemoteDialog · 已有服务器的凭据取自 environment.auth（B2�
       />,
     );
 
-    // 进入 add-project 步骤后输入路径 → 补全请求必须带上 environment.auth
-    const input = await screen.findByPlaceholderText('/home/user/my-project');
+    // 进入 add-project 步骤后输入路径 → 补全请求必须带上 environment.auth。
+    // 连接身份由 mount effect 的 Promise.resolve().then 落地，先冲刷微任务。
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const input = screen.getByPlaceholderText('/home/user/my-project');
     fireEvent.change(input, { target: { value: '/home/dev/' } });
 
-    await waitFor(
-      () => {
-        expect(invokeMock).toHaveBeenCalledWith(
-          'list_remote_directories',
-          expect.objectContaining({
-            host: 'box.example.com',
-            port: 22,
-            username: 'dev',
-            auth: { KeyFile: '/home/dev/.ssh/id_ed25519' },
-          }),
-        );
-      },
-      { timeout: 3000 },
+    // 补全请求有 400ms debounce：推进假时钟到它落地。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(invokeMock).toHaveBeenCalledWith(
+      'list_remote_directories',
+      expect.objectContaining({
+        host: 'box.example.com',
+        port: 22,
+        username: 'dev',
+        auth: { KeyFile: '/home/dev/.ssh/id_ed25519' },
+      }),
     );
   });
 
   it('environment.auth 为 Unset 时不发补全请求（缺凭据是合法状态，不是空密码）', async () => {
+    vi.useFakeTimers();
     seed('Unset');
     mockRemoteCalls();
 
@@ -109,11 +115,13 @@ describe('RemoteDialog · 已有服务器的凭据取自 environment.auth（B2�
       />,
     );
 
-    // 等到对话框进入 add-project 步骤（路径输入框出现），输入路径后仍不得发列目录请求
-    const input = await screen.findByPlaceholderText('/home/user/my-project');
+    // 对话框进入 add-project 步骤（路径输入框出现），输入路径后仍不得发列目录请求
+    const input = screen.getByPlaceholderText('/home/user/my-project');
     fireEvent.change(input, { target: { value: '/home/dev/' } });
-    // 防抖 400ms：等足够久以确认「不是还没到点」
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    // 防抖 400ms：推进假时钟到「无任何待执行定时器」，证明不是「还没到点」。
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
     expect(invokeMock).not.toHaveBeenCalledWith('list_remote_directories', expect.anything());
   });
 });
@@ -146,11 +154,17 @@ describe('RemoteDialog · 已有服务器沿用它的「记住凭据」策略', 
       />,
     );
 
-    const pathInput = await screen.findByPlaceholderText('/home/user/my-project');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const pathInput = screen.getByPlaceholderText('/home/user/my-project');
     fireEvent.change(pathInput, { target: { value: '/srv/worker-2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
-    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onAdd).toHaveBeenCalledTimes(1);
     return onAdd.mock.calls[0][0];
   }
 

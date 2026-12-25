@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNotificationStore } from '@/shared/store/notificationStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import SelectionAiTrigger, { platformShortcutLabel } from '../SelectionAiTrigger';
 import { SELECTION_TRANSLATE_LABEL } from '../SelectionTranslateButton';
@@ -98,10 +99,11 @@ describe('SelectionAiTrigger — 翻译入口', () => {
 
     fireEvent.click(screen.getByRole('button', { name: SELECTION_TRANSLATE_LABEL }));
 
-    await waitFor(() => {
-      const notifications = useNotificationStore.getState().notifications;
-      expect(notifications).toHaveLength(1);
-      expect(notifications[0]).toMatchObject({ type: 'error', message: '当前文件不支持注释翻译' });
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const notifications = useNotificationStore.getState().notifications;
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({ type: 'error', message: '当前文件不支持注释翻译' });
   });
 });

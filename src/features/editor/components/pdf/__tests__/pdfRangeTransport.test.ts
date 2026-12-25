@@ -5,6 +5,7 @@ import {
   normalizeRange,
   type DataRangeTransportLike,
 } from '@/features/editor/components/pdf/pdfRangeTransport';
+import { flushMicrotasks } from '@/testing/async';
 
 function fakeTransport(): DataRangeTransportLike & {
   onDataRange: ReturnType<typeof vi.fn>;
@@ -15,8 +16,6 @@ function fakeTransport(): DataRangeTransportLike & {
   };
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-
 describe('bindRangeTransport', () => {
   it('requestDataRange 翻译成取字节并回填同一区间', async () => {
     const transport = fakeTransport();
@@ -24,7 +23,7 @@ describe('bindRangeTransport', () => {
     bindRangeTransport(transport, fetchRange);
 
     transport.requestDataRange(10, 13);
-    await tick();
+    await flushMicrotasks();
 
     expect(fetchRange).toHaveBeenCalledWith(10, 13);
     expect(transport.onDataRange).toHaveBeenCalledWith(10, new Uint8Array([1, 2, 3]));
@@ -46,7 +45,7 @@ describe('bindRangeTransport', () => {
     // 后发先至
     resolvers[200](new Uint8Array([2]));
     resolvers[100](new Uint8Array([1]));
-    await tick();
+    await flushMicrotasks();
 
     expect(transport.onDataRange).toHaveBeenNthCalledWith(1, 200, new Uint8Array([2]));
     expect(transport.onDataRange).toHaveBeenNthCalledWith(2, 100, new Uint8Array([1]));
@@ -58,7 +57,7 @@ describe('bindRangeTransport', () => {
     bindRangeTransport(transport, () => Promise.reject(new Error('boom')), { onError });
 
     transport.requestDataRange(4, 8);
-    await tick();
+    await flushMicrotasks();
 
     expect(transport.onDataRange).toHaveBeenCalledWith(4, null);
     expect(onError).toHaveBeenCalledWith(expect.any(Error), 4);
@@ -78,7 +77,7 @@ describe('bindRangeTransport', () => {
     transport.requestDataRange(0, 4);
     abort();
     resolveLate(new Uint8Array([9]));
-    await tick();
+    await flushMicrotasks();
 
     expect(transport.onDataRange).not.toHaveBeenCalled();
   });
@@ -90,7 +89,7 @@ describe('bindRangeTransport', () => {
     abort();
 
     transport.requestDataRange(0, 4);
-    await tick();
+    await flushMicrotasks();
 
     expect(fetchRange).not.toHaveBeenCalled();
   });

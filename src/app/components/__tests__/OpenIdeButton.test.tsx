@@ -1,9 +1,10 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import OpenIdeButton from '@/app/components/OpenIdeButton';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { Project } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = invoke as unknown as ReturnType<typeof vi.fn>;
@@ -59,9 +60,10 @@ describe('OpenIdeButton', () => {
   it('行点击 → 调 setProjectIde（持久化），不调 openIde', async () => {
     render(<OpenIdeButton />);
     // 等待 mount 后异步 load_config 完成（同时 flush 其 setState）
-    await waitFor(() => {
-      expect(screen.getByTitle('Select IDE')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTitle('Select IDE')).toBeInTheDocument();
     openDropdown();
 
     // 找到 IntelliJ IDEA 行（不是 button，是 div）
@@ -75,9 +77,10 @@ describe('OpenIdeButton', () => {
 
   it('行右侧 ▶ 按钮点击 → 调 openIde（一次性），不调 setProjectIde', async () => {
     render(<OpenIdeButton />);
-    await waitFor(() => {
-      expect(screen.getByTitle('Select IDE')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTitle('Select IDE')).toBeInTheDocument();
     openDropdown();
 
     const runButton = screen.getByLabelText('Open IntelliJ IDEA now');
@@ -89,9 +92,10 @@ describe('OpenIdeButton', () => {
 
   it('▶ 按钮点击不会冒泡触发行的 setProjectIde', async () => {
     render(<OpenIdeButton />);
-    await waitFor(() => {
-      expect(screen.getByTitle('Select IDE')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTitle('Select IDE')).toBeInTheDocument();
     openDropdown();
 
     const runButton = screen.getByLabelText('Open GoLand now');
@@ -104,9 +108,10 @@ describe('OpenIdeButton', () => {
 
   it('主按钮（左侧 IDE 名）点击 → 用当前默认 selected_ide 调 openIde', async () => {
     render(<OpenIdeButton />);
-    await waitFor(() => {
-      expect(screen.getByTitle('Open in IDE (GoLand)')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTitle('Open in IDE (GoLand)')).toBeInTheDocument();
 
     // 主按钮 title 使用展示名（GoLand）
     const mainButton = screen.getByTitle('Open in IDE (GoLand)');
@@ -127,9 +132,10 @@ describe('OpenIdeButton', () => {
     });
 
     render(<OpenIdeButton />);
-    await waitFor(() => {
-      expect(screen.getByTitle('Open in IDE (VS Code)')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTitle('Open in IDE (VS Code)')).toBeInTheDocument();
 
     const mainButton = screen.getByTitle('Open in IDE (VS Code)');
     const img = within(mainButton).queryByTestId('ide-icon');
@@ -151,8 +157,9 @@ describe('OpenIdeButton', () => {
 
     fireEvent.click(screen.getByText('IntelliJ IDEA'));
 
-    await waitFor(() => {
-      expect(screen.queryByText('IntelliJ IDEA')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByText('IntelliJ IDEA')).not.toBeInTheDocument();
   });
 });

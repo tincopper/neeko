@@ -8,6 +8,7 @@ import { AppProvider, TerminalInsertProvider } from '@/shared/contexts';
 import { ConnectionProjectProvider } from '@/shared/contexts/ConnectionProjectContext';
 import { useAppViewStore } from '@/shared/store/appViewStore';
 import { useOverlayStore } from '@/shared/store/overlayStore';
+import { flushMicrotasks } from '@/testing/async';
 import { createConnectionProjectValue } from '@/testing/factories';
 
 // Center views stubbed: the test cares about「宿主是否依赖中心视图提供渲染点」, not the views themselves.
@@ -80,7 +81,10 @@ describe('prompt 弹窗宿主与中心视图解耦', () => {
       // 前置：normal 视图 Library 子树常驻但隐藏；settings 视图整体卸载中心子树。
       // 两种情形都不允许弹窗依赖 Library 提供渲染点。
       if (appView === 'normal') {
-        const library = await screen.findByTestId('view-library');
+        await act(async () => {
+          await flushMicrotasks();
+        });
+        const library = screen.getByTestId('view-library');
         // eslint-disable-next-line testing-library/no-node-access
         expect(library.parentElement?.classList.contains('hidden')).toBe(true);
       } else {

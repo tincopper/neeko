@@ -1,10 +1,12 @@
 /**
  * `BoardView`：列来自 `plan.stages`（不是写死的五列）、卡片按 store 顺序落列、列头计数、`plan=null` 不画列。
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import type { StagePlan, WorkItem } from '../../types';
 import { toLocalTask, type TaskItem } from '../../viewModel';
@@ -281,7 +283,10 @@ describe('BoardView — 右键 Move to 透传到宿主（design §11.5 方式三
     );
 
     fireEvent.contextMenu(screen.getByRole('button', { name: 'Open work item 工作项 wi_2' }));
-    const menu = await screen.findByRole('menu');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const menu = screen.getByRole('menu');
     await user.click(within(menu).getByRole('menuitem', { name: 'Done' }));
 
     expect(onMove).toHaveBeenCalledWith('wi_2', 'Done');

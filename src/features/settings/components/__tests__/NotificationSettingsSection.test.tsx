@@ -9,7 +9,7 @@
  * 逐 CLI 覆盖表的**纯函数**判定（`readSourceOverrides` / `enabledSourcesFor`）在
  * `CliHooksSection.test.tsx` 单独覆盖。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,6 +40,7 @@ import { loadConfig, saveConfig } from '@/features/settings/api/settingsApi';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '@/shared/types/notification';
 import type { HookInstallStatus } from '@/shared/types/notification';
+import { flushMicrotasks } from '@/testing/async';
 
 import NotificationSettingsSection from '../NotificationSettingsSection';
 
@@ -65,7 +66,10 @@ function setupSettings() {
 
 async function renderLoaded() {
   render(<NotificationSettingsSection />);
-  await screen.findByRole('switch', { name: 'Enable notifications' });
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  screen.getByRole('switch', { name: 'Enable notifications' });
 }
 
 describe('NotificationSettingsSection', () => {
@@ -94,7 +98,10 @@ describe('NotificationSettingsSection', () => {
     await renderLoaded();
     const user = userEvent.setup();
     await user.click(screen.getByRole('switch', { name: 'Enable notifications' }));
-    await waitFor(() => expect(saveNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(saveNotificationSettings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(saveNotificationSettings).mock.calls[0][0]).toMatchObject({
       enabled: false,
       actionRequired: true,
@@ -106,7 +113,10 @@ describe('NotificationSettingsSection', () => {
     await renderLoaded();
     const user = userEvent.setup();
     await user.click(screen.getByLabelText('Agent needs approval'));
-    await waitFor(() => expect(saveNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(saveNotificationSettings).toHaveBeenCalledTimes(1);
     const saved = vi.mocked(saveNotificationSettings).mock.calls[0][0];
     expect(saved.eventOverrides['agent.approval_requested']).toBe(false);
     expect(saved.actionRequired).toBe(true);
@@ -122,12 +132,16 @@ describe('NotificationSettingsSection', () => {
 
     await user.click(screen.getByRole('switch', { name: 'Enable notifications' }));
     // 失败回滚会再次 getNotificationSettings：初始加载 1 次 + 回滚 1 次
-    await waitFor(() => expect(getNotificationSettings).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'Enable notifications' })).toHaveAttribute(
-        'data-state',
-        'checked',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getNotificationSettings).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('switch', { name: 'Enable notifications' })).toHaveAttribute(
+      'data-state',
+      'checked',
     );
   });
 });

@@ -1,9 +1,10 @@
-import { fireEvent, render as renderRTL, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as renderRTL, screen, within, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLibraryStore } from '@/features/library/store/libraryStore';
 import type { PromptResource } from '@/shared/types/library';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 import PromptListSection from '../PromptListSection';
 
@@ -51,13 +52,19 @@ describe('PromptListSection — 删除流', () => {
 
     fireEvent.click(screen.getByTitle('Delete'));
 
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete prompt?')).toBeInTheDocument();
     expect(within(dialog).getByText('Alpha')).toBeInTheDocument();
     expect(deletePrompt).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deletePrompt).toHaveBeenCalledWith('id-Alpha'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(deletePrompt).toHaveBeenCalledWith('id-Alpha');
   });
 
   it('取消确认框 → 不删除', async () => {
@@ -67,10 +74,16 @@ describe('PromptListSection — 删除流', () => {
     render(<PromptListSection />);
 
     fireEvent.click(screen.getByTitle('Delete'));
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     expect(deletePrompt).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

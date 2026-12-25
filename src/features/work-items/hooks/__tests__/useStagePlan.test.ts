@@ -4,7 +4,7 @@
  * 要钉住的只有一件事 —— **全局只拉一次**（`work_item_stage_plan` 是常量，两个组件同时挂载
  * 不该打两次 IPC），以及拉不到时 `plan` 保持 `null`、`loading` 归位（调用方据此不画轨道）。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('../../api/workItemsApi', () => api);
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { useWorkItemsStore } from '../../store/workItemsStore';
 import type { StagePlan } from '../../types';
@@ -53,7 +55,10 @@ describe('useStagePlan', () => {
       resolve(PLAN);
     });
 
-    await waitFor(() => expect(first.result.current.plan).toEqual(PLAN));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current.plan).toEqual(PLAN);
     expect(second.result.current.plan).toEqual(PLAN);
     expect(first.result.current.loading).toBe(false);
   });
@@ -75,7 +80,10 @@ describe('useStagePlan', () => {
 
     const { result } = renderHook(() => useStagePlan());
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(result.current.plan).toBeNull();
   });
 });

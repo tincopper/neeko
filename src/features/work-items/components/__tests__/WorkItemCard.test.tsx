@@ -9,10 +9,12 @@
  * 这里**不做拖拽**（HTML5 `dataTransfer` 在 jsdom 里不可靠，会产出脆弱测试）：
  * design §4.5 已把拖拽标为「未来支持"，§11.5 只是把三种入口并列。
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import type { StagePlan, WorkItem } from '../../types';
 import { toLocalTask, type TaskItem } from '../../viewModel';
@@ -60,7 +62,10 @@ async function openMenu(
 
   fireEvent.contextMenu(screen.getByRole('button', { name: /Open work item/ }));
 
-  return screen.findByRole('menu');
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  return screen.getByRole('menu');
 }
 
 describe('WorkItemCard — 右键 Move to', () => {
@@ -84,7 +89,10 @@ describe('WorkItemCard — 右键 Move to', () => {
 
     await user.click(within(menu).getByRole('menuitem', { name: 'In Progress' }));
 
-    await waitFor(() => expect(onMove).toHaveBeenCalledWith('wi_1', 'In Progress'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onMove).toHaveBeenCalledWith('wi_1', 'In Progress');
   });
 
   it('阶段轨还没拿到（plan=null）时菜单里是置灰说明，不是一个能点的目标', async () => {

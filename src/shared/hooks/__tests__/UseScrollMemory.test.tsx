@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   __resetScrollMemoryForTest,
@@ -7,6 +7,7 @@ import {
   readScrollMemory,
   writeScrollMemory,
 } from '@/shared/utils/scrollMemory';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useScrollMemory } from '../useScrollMemory';
 
@@ -77,16 +78,16 @@ function installCapturingRO() {
   };
 }
 
-/** 等一帧：覆盖 hook 内的 rAF 兜底恢复。 */
+/** 推一帧：rAF 由假定时器驱动（16ms/帧），不靠真实帧。 */
 const nextFrame = () =>
   act(async () => {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await vi.advanceTimersByTimeAsync(16);
   });
 
-/** 等微任务 + 宏任务队列：覆盖 MutationObserver 回调。 */
+/** 冲刷微任务：MutationObserver 回调在微任务里交付。 */
 const flush = () =>
   act(async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
   });
 
 function Harness({ scrollKey, enabled = true }: { scrollKey: string | null; enabled?: boolean }) {
@@ -96,6 +97,7 @@ function Harness({ scrollKey, enabled = true }: { scrollKey: string | null; enab
 
 describe('useScrollMemory', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     __resetScrollMemoryForTest();
   });
 

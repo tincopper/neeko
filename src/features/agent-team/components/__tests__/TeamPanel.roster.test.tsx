@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { flushMicrotasks } from '@/testing/async';
 import {
   createAgent,
   createMemberStatus,
@@ -548,18 +549,22 @@ describe('花名册 — 恢复会话（第三态）', () => {
       within(rowOf('backend')).getByRole('button', { name: 'Resume session: backend' }),
     );
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
-        teamId: 'tm_1',
-        memberId: 'w1@tm_1',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
+      teamId: 'tm_1',
+      memberId: 'w1@tm_1',
+    });
     // 恢复**不**接管一个不存在的 PTY，也**不**降级成只读历史（这里重取的快照仍没有进程：
     // 后端还没在成员行上写 terminalId ⇒ 没有可接管的东西）。
     expect(onOpenTerminal).not.toHaveBeenCalled();
     expect(onOpenHistory).not.toHaveBeenCalled();
     // 结果必须被说出来（四个桶的一句话；这里是「恢复了 1 个」）。
-    await waitFor(() => expect(onShowToast).toHaveBeenCalledWith('Resumed 1 members', 'info'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onShowToast).toHaveBeenCalledWith('Resumed 1 members', 'info');
   });
 
   /**
@@ -600,9 +605,10 @@ describe('花名册 — 恢复会话（第三态）', () => {
     );
 
     // 句柄是**新铸的**（`term-w1-new`）：拿旧 id 去接管会得到用户报的「会话 id 找不到」。
-    await waitFor(() =>
-      expect(onOpenTerminal).toHaveBeenCalledWith('term-w1-new', 'backend', 'qoder', 'p1'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onOpenTerminal).toHaveBeenCalledWith('term-w1-new', 'backend', 'qoder', 'p1');
     expect(onOpenTerminal).toHaveBeenCalledTimes(1);
   });
 
@@ -623,21 +629,28 @@ describe('花名册 — 恢复会话（第三态）', () => {
     render(<TeamPanel onShowToast={vi.fn()} />);
 
     // 低频入口在 `⋯` 菜单里（R1）：开菜单 → 「改名」，双入口共用同一个 handleStartRename
-    fireEvent.pointerDown(await screen.findByRole('button', { name: 'Team actions: refactor' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Team actions: refactor' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
 
     // 编辑态：输入框预填当前名字（菜单卸载之后才挂载）
-    const input = await screen.findByRole('textbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const input = screen.getByRole('textbox');
     expect(input).toHaveValue('refactor');
     fireEvent.change(input, { target: { value: '  新队名  ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_rename', {
-        teamId: 'tm_1',
-        name: '新队名',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_rename', {
+      teamId: 'tm_1',
+      name: '新队名',
+    });
   });
 
   it('封存 + 有原生 id：只有「查看记录」，没有「恢复会话」（意图不许被撤销）', () => {
@@ -711,12 +724,13 @@ describe('面板头 — 恢复团队', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Team actions: refactor' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Resume team' }));
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
-        teamId: 'tm_1',
-        memberId: null,
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
+      teamId: 'tm_1',
+      memberId: null,
+    });
   });
 
   /**
@@ -760,11 +774,12 @@ describe('面板头 — 恢复团队', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Resume team' }));
 
     // 等这次恢复整个落地（花名册已按新快照重画成可点），再断言一个 tab 都没开。
-    await waitFor(() =>
-      expect(
-        within(rowOf('backend')).getByRole('button', { name: 'Open session: backend' }),
-      ).toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(
+      within(rowOf('backend')).getByRole('button', { name: 'Open session: backend' }),
+    ).toBeInTheDocument();
     expect(onOpenTerminal).not.toHaveBeenCalled();
   });
 
@@ -845,19 +860,21 @@ describe('恢复失败 — 后端原文必须看得见', () => {
     );
 
     // 原文照抄（不是一句「操作失败」）：它说的是「封存了，去建新队」。
-    expect(
-      await screen.findByText(/is sealed; a sealed team cannot be resumed/),
-    ).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/is sealed; a sealed team cannot be resumed/)).toBeInTheDocument();
     expect(onShowToast).toHaveBeenCalledWith(
       'Conflict: team `tm_1` is sealed; a sealed team cannot be resumed',
       'error',
     );
 
     // onSettled ⇒ 快照重取（失败也可能已经改了别的成员；按钮的可用性只能由快照回答）。
-    await waitFor(() =>
-      expect(
-        mockInvoke.mock.calls.filter(([cmd]) => cmd === 'team_snapshot').length,
-      ).toBeGreaterThan(before),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'team_snapshot').length).toBeGreaterThan(
+      before,
     );
   });
 });

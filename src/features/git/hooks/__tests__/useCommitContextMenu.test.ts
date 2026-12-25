@@ -1,10 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CommitEntry } from '@/features/git/types';
 import type { ContextMenuItem } from '@/shared/components/ContextMenu';
 import type { ProjectCommands } from '@/shared/types/activeProject';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const mocks = vi.hoisted(() => ({
   insertToSessionAgent: vi.fn(),
@@ -134,9 +135,10 @@ describe('useCommitContextMenu', () => {
   it('reads HEAD hash and enables Undo Commit on the HEAD commit', async () => {
     const { view, commit } = setup();
     openMenuFor(view, commit);
-    await waitFor(() => {
-      expect(item(view.result.current.items, 'Undo Commit...').disabled).toBeFalsy();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(item(view.result.current.items, 'Undo Commit...').disabled).toBeFalsy();
   });
 
   it('copies the full revision hash', async () => {
@@ -151,29 +153,45 @@ describe('useCommitContextMenu', () => {
     openMenuFor(view, commit);
     await click(view, 'Cherry-Pick');
 
-    await waitFor(() => expect(commands.cherryPick).toHaveBeenCalledWith(HEAD_HASH));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.cherryPick).toHaveBeenCalledWith(HEAD_HASH);
     expect(props.onRefresh).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(commands.getHeadHash.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.getHeadHash.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
   it('checks out a detached revision and reverts', async () => {
     const { view, commit, commands } = setup();
     openMenuFor(view, commit);
     await click(view, 'Checkout Revision');
-    await waitFor(() => expect(commands.checkoutDetached).toHaveBeenCalledWith(HEAD_HASH));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.checkoutDetached).toHaveBeenCalledWith(HEAD_HASH);
 
     await click(view, 'Revert Commit');
-    await waitFor(() => expect(commands.revert).toHaveBeenCalledWith(HEAD_HASH));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.revert).toHaveBeenCalledWith(HEAD_HASH);
   });
 
   it('undoes the HEAD commit', async () => {
     const { view, commit, commands } = setup();
     openMenuFor(view, commit);
-    await waitFor(() => {
-      expect(item(view.result.current.items, 'Undo Commit...').disabled).toBeFalsy();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(item(view.result.current.items, 'Undo Commit...').disabled).toBeFalsy();
     await click(view, 'Undo Commit...');
-    await waitFor(() => expect(commands.undoCommit).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.undoCommit).toHaveBeenCalledTimes(1);
   });
 
   it('notifies an error and does not refresh when a write fails', async () => {
@@ -184,7 +202,10 @@ describe('useCommitContextMenu', () => {
     openMenuFor(view, commit);
     await click(view, 'Cherry-Pick');
 
-    await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('cherry-pick conflict', 'error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.notify).toHaveBeenCalledWith('cherry-pick conflict', 'error');
     expect(props.onRefresh).not.toHaveBeenCalled();
   });
 
@@ -211,15 +232,17 @@ describe('useCommitContextMenu', () => {
     openMenuFor(view, commit);
     await click(view, 'Add to Agent Context');
 
-    await waitFor(() =>
-      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
-        `Commit: ${HEAD_HASH}\nfeat: add commit menu`,
-        'commit context',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+      `Commit: ${HEAD_HASH}\nfeat: add commit menu`,
+      'commit context',
     );
-    await waitFor(() =>
-      expect(mocks.notify).toHaveBeenCalledWith('Copied commit context to clipboard', 'info'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.notify).toHaveBeenCalledWith('Copied commit context to clipboard', 'info');
   });
 
   it('navigates to the parent and child commits in the loaded list', async () => {

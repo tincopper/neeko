@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { render, waitFor } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import {
@@ -149,17 +150,20 @@ async function mountReady(cache: Map<string, CacheEntry>, fontSize = 13) {
       activeTabId="tA"
     />,
   );
-  await waitFor(() =>
-    expect(invokeMock).toHaveBeenCalledWith(
-      'terminal_drain_wait_multi',
-      expect.objectContaining({ sessionIds: [SESSION_ID] }),
-    ),
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  expect(invokeMock).toHaveBeenCalledWith(
+    'terminal_drain_wait_multi',
+    expect.objectContaining({ sessionIds: [SESSION_ID] }),
   );
   return view;
 }
 
 describe('TerminalViewBase：会话生命周期与瞬态 props 解耦', () => {
   it('改字号只同步字体并重新 fit，不重跑生命周期 effect', async () => {
+    // fit 由 rAF + 120ms trailing 调度：接管时钟推进它。
+    vi.useFakeTimers();
     const cache = new Map<string, CacheEntry>();
     const view = await mountReady(cache);
     const entry = cache.get(CACHE_KEY);
@@ -186,7 +190,10 @@ describe('TerminalViewBase：会话生命周期与瞬态 props 解耦', () => {
     expect(lifecycleTraces()).toEqual(before);
 
     // ③ fit 的结果照常同步到 PTY（字体触发源仍然有效）
-    await waitFor(() => expect(resizeMock).toHaveBeenCalledWith(SESSION_ID, 64, 20));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120);
+    });
+    expect(resizeMock).toHaveBeenCalledWith(SESSION_ID, 64, 20);
     expect(lifecycleTraces()).toEqual({ ...before, wakes: before.wakes });
   });
 
@@ -209,7 +216,10 @@ describe('TerminalViewBase：会话生命周期与瞬态 props 解耦', () => {
       />,
     );
     // 会话还在创建中（createSession 未返回）：回调身份变了
-    await waitFor(() => expect(createSessionMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(createSessionMock).toHaveBeenCalledTimes(1);
     const latest = vi.fn();
     view.rerender(
       <TerminalViewBase
@@ -223,11 +233,17 @@ describe('TerminalViewBase：会话生命周期与瞬态 props 解耦', () => {
     resolveSession(SESSION_ID);
 
     // 只建了一条会话；回调取最新身份（回调是事件出口，读 ref，不是 effect 依赖）
-    await waitFor(() => expect(latest).toHaveBeenCalledWith(SESSION_ID));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(latest).toHaveBeenCalledWith(SESSION_ID);
     expect(createSessionMock).toHaveBeenCalledTimes(1);
     expect(first).not.toHaveBeenCalled();
     expect(glMocks.showWebglRenderer).not.toHaveBeenCalled();
     expect(glMocks.hideWebglRenderer).not.toHaveBeenCalled();
-    await waitFor(() => expect(__eligibleTerminalDrainIdsForTest()).toEqual([SESSION_ID]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(__eligibleTerminalDrainIdsForTest()).toEqual([SESSION_ID]);
   });
 });

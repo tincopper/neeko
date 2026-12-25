@@ -2,10 +2,11 @@
  * 注释翻译失败详情对话框（R3.3）：
  * 展示上下文与逐条失败字段，支持复制全部/单条并反馈成功/失败。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 import type { CommentFailureDetail } from '../../comment/failureDetails';
 import type { CommentTranslationDiagnosticReport } from '../../hooks/commentTranslationDiagnostics';
@@ -114,11 +115,17 @@ describe('CommentTranslationFailureDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '复制全部诊断' }));
 
-    await waitFor(() => expect(navWrite).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(navWrite).toHaveBeenCalledTimes(1);
     const copied = navWrite.mock.calls[0]?.[0] as string;
     expect(copied).toContain('/repo/src/a.ts');
     expect(copied).toContain('"attempts": 2');
-    expect(await screen.findByText('已复制')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('已复制')).toBeInTheDocument();
   });
 
   it('copies a single failure as a focused report', async () => {
@@ -128,11 +135,17 @@ describe('CommentTranslationFailureDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '复制第 1 条诊断' }));
 
-    await waitFor(() => expect(navWrite).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(navWrite).toHaveBeenCalledTimes(1);
     const copied = navWrite.mock.calls[0]?.[0] as string;
     expect(copied).toContain('// use {0}');
     expect(copied).not.toContain('transport prose');
-    expect(await screen.findByText('已复制')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('已复制')).toBeInTheDocument();
   });
 
   it('shows failure feedback when both clipboard paths fail', async () => {
@@ -145,7 +158,10 @@ describe('CommentTranslationFailureDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '复制全部诊断' }));
 
-    expect(await screen.findByText('复制失败')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('复制失败')).toBeInTheDocument();
     expect(showToast).toHaveBeenCalledWith('Failed to copy diagnostics to clipboard', 'error');
   });
 

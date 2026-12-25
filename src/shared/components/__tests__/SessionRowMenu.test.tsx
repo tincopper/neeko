@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import SessionRowMenu from '@/shared/components/SessionRowMenu';
@@ -56,38 +56,37 @@ describe('SessionRowMenu — 菜单项按能力渲染', () => {
 });
 
 describe('SessionRowMenu — 关闭时的焦点归还', () => {
-  /** Radix 的 `onCloseAutoFocus` 走 `setTimeout(0)` 的卸载后回焦。 */
-  const settle = () =>
-    act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+  /** Radix 的 `onCloseAutoFocus` 走 `setTimeout(0)` 的卸载后回焦：用假时钟推进到终态。 */
+  const settle = async () => {
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+  };
 
   it('指针打开 ⇒ 关闭时不把焦点抢回触发按钮（避免 focus-within 常亮）', async () => {
+    vi.useFakeTimers();
     render(<SessionRowMenu sessionTitle="A" onRename={vi.fn()} />);
     const trigger = screen.getByRole('button', { name: 'Session actions: A' });
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    await screen.findByRole('menuitem', { name: 'Rename' });
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument(),
-    );
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument();
     await settle();
 
     expect(trigger).not.toHaveFocus();
   });
 
   it('键盘打开 ⇒ 关闭时仍回焦触发按钮（a11y 不退化）', async () => {
+    vi.useFakeTimers();
     render(<SessionRowMenu sessionTitle="A" onRename={vi.fn()} />);
     const trigger = screen.getByRole('button', { name: 'Session actions: A' });
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'Enter' });
-    await screen.findByRole('menuitem', { name: 'Rename' });
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
 
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument(),
-    );
+    expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument();
     await settle();
 
     expect(trigger).toHaveFocus();

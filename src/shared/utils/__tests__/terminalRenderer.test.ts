@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
+
 import {
   RENDERER_EVENT_CANVAS,
   RENDERER_EVENT_RECOVERY,
@@ -107,10 +109,16 @@ async function loadModule() {
   return await import('../terminal');
 }
 
-/** 拍平恢复链中的异步 import / 微任务链。 */
+/**
+ * 冲刷恢复链：微任务 + 动态 import 的模块加载。
+ * `setImmediate` 是确定性的「下一拍」（不依赖时长，不是 sleep），用于让 `await import()`
+ * 的模块加载落地 —— 它不受微任务冲刷影响。
+ */
 async function flushAsync() {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushMicrotasks();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  await flushMicrotasks();
+  await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
 /** stub canvas 2d/webgl 探测。 */

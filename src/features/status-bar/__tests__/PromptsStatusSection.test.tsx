@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PromptDialogHost } from '@/features/library';
@@ -14,6 +14,7 @@ import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import type { PromptResource } from '@/shared/types/library';
 import type { Tab } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 const hoisted = vi.hoisted(() => ({
   toast: vi.fn(),
   api: { current: {} as TerminalInsertApi },
@@ -278,14 +279,20 @@ describe('PromptsStatusSection', () => {
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.click(screen.getByTestId('prompts-status-row-p3'));
 
-    expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Fill Variables')).toBeInTheDocument();
     expect(insertToCurrentInput).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText('name'), { target: { value: 'tom' } });
     fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     // 结算在 `.then` 微任务里：必须等它跑完，否则断言早于投递。
-    await waitFor(() => expect(insertToCurrentInput).toHaveBeenCalledWith('hi tom'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(insertToCurrentInput).toHaveBeenCalledWith('hi tom');
     expect(useLibraryStore.getState().variableRequest).toBeNull();
     expect(hoisted.toast).not.toHaveBeenCalled();
   });
@@ -304,7 +311,10 @@ describe('PromptsStatusSection', () => {
     fireEvent.click(screen.getByTestId('prompts-status-chip'));
     fireEvent.click(screen.getByTestId('prompts-status-row-p3'));
 
-    expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Fill Variables')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(insertToCurrentInput).not.toHaveBeenCalled();
@@ -332,7 +342,10 @@ describe('PromptsStatusSection', () => {
       );
       fireEvent.click(screen.getByTestId('prompts-status-chip'));
       fireEvent.click(screen.getByTestId('prompts-status-row-p3'));
-      expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(screen.getByText('Fill Variables')).toBeInTheDocument();
 
       if (closePath === 'cancel') {
         fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -345,7 +358,10 @@ describe('PromptsStatusSection', () => {
         fireEvent.pointerDown(document.body);
       }
 
-      await waitFor(() => expect(useLibraryStore.getState().variableRequest).toBeNull());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(useLibraryStore.getState().variableRequest).toBeNull();
       expect(insertToCurrentInput).not.toHaveBeenCalled();
       expect(recordUsage).not.toHaveBeenCalled();
     },

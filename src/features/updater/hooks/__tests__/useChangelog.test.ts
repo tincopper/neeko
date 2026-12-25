@@ -1,5 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { updaterApi } from '../../api/updaterApi';
 import type { Changelog } from '../../types';
@@ -57,21 +59,23 @@ describe('useChangelog', () => {
     mockChangelog.mockResolvedValue(changelog);
     const { result } = renderHook(() => useChangelog(true));
     expect(result.current.state.status).toBe('loading');
-    await waitFor(() => {
-      expect(result.current.state).toEqual({ status: 'ready', changelog });
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state).toEqual({ status: 'ready', changelog });
     expect(mockChangelog).toHaveBeenCalledTimes(1);
   });
 
   it('surfaces the error message on failure', async () => {
     mockChangelog.mockRejectedValue({ message: 'rate limited' });
     const { result } = renderHook(() => useChangelog(true));
-    await waitFor(() => {
-      expect(result.current.state).toEqual({
-        status: 'error',
-        changelog: null,
-        message: 'rate limited',
-      });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state).toEqual({
+      status: 'error',
+      changelog: null,
+      message: 'rate limited',
     });
   });
 
@@ -111,12 +115,18 @@ describe('useChangelog', () => {
     const { result, rerender } = renderHook(({ enabled }) => useChangelog(enabled), {
       initialProps: { enabled: true },
     });
-    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.status).toBe('ready');
 
     rerender({ enabled: false });
     expect(result.current.state.status).toBe('idle');
     rerender({ enabled: true });
-    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.status).toBe('ready');
     expect(mockChangelog).toHaveBeenCalledTimes(2);
   });
 
@@ -125,14 +135,18 @@ describe('useChangelog', () => {
       .mockResolvedValueOnce(changelog)
       .mockResolvedValueOnce({ ...changelog, totalVersions: 5 });
     const { result } = renderHook(() => useChangelog(true));
-    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.status).toBe('ready');
 
     act(() => {
       result.current.reload();
     });
-    await waitFor(() => {
-      expect(result.current.state.changelog?.totalVersions).toBe(5);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state.changelog?.totalVersions).toBe(5);
     expect(mockChangelog).toHaveBeenCalledTimes(2);
   });
 });

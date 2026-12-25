@@ -1,4 +1,4 @@
-import { render as rtlRender, screen, waitFor } from '@testing-library/react';
+import { render as rtlRender, screen, act } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,7 @@ import { initialSkillState, useSkillStore } from '@/features/skill/store';
 import { AppProvider, VisibilityScope } from '@/shared/contexts';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { AppConfig } from '@/shared/types/settings';
+import { flushMicrotasks } from '@/testing/async';
 import { expectNoGlobalSideEffectsOnMount } from '@/testing/mountInvariance';
 
 import LibraryPanel from '../LibraryPanel';
@@ -83,9 +84,15 @@ describe('LibraryPanel — 内部分栏（统一标准）', () => {
     render(<LibraryPanel />);
 
     // 导航岛：SkillsPanel（Skill views 导航）与详情岛同时挂载
-    expect(await screen.findByLabelText('Skill views')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByLabelText('Skill views')).toBeInTheDocument();
     // 分隔条：react-resizable-panels Separator（role=separator）即拖拽手柄
-    expect(await screen.findByRole('separator')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('separator')).toBeInTheDocument();
   });
   it('挂载 Library 子树不改写全局主题/根级 CSS 变量', () => {
     document.documentElement.setAttribute('data-theme', 'light');
@@ -99,13 +106,19 @@ describe('LibraryPanel — 内部分栏（统一标准）', () => {
   it('隐藏态（visible=false）不拉取 prompts：常驻挂载不花启动期 IPC', async () => {
     renderInScope(false);
     // 子树确实挂载了（导航岛在），但拉取被可见性门控
-    await screen.findByLabelText('Skill views');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByLabelText('Skill views');
     expect(mockListPrompts).not.toHaveBeenCalled();
   });
 
   it('变为可见时拉取一次（首进 / 再次激活的后台刷新由可见性驱动）', async () => {
     const { rerender } = renderInScope(false);
-    await screen.findByLabelText('Skill views');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByLabelText('Skill views');
     expect(mockListPrompts).not.toHaveBeenCalled();
 
     rerender(
@@ -115,16 +128,28 @@ describe('LibraryPanel — 内部分栏（统一标准）', () => {
         </VisibilityScope>
       </AppProvider>,
     );
-    await waitFor(() => expect(mockListPrompts).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockListPrompts).toHaveBeenCalled();
   });
 
   it('导航列与详情列挂载稳定的面板 id（尺寸持久化与布局锚点）', async () => {
     render(<LibraryPanel />);
-    await screen.findByLabelText('Skill views');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByLabelText('Skill views');
 
     // v4 用 flex 因子而非内联百分比表达尺寸（jsdom 无布局不可断言宽度本身）；
     // 此处锁定面板身份：id 拼写错误会直接破坏布局与持久化。
-    expect(await screen.findByTestId('library-nav')).toBeInTheDocument();
-    expect(await screen.findByTestId('library-detail')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('library-nav')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('library-detail')).toBeInTheDocument();
   });
 });

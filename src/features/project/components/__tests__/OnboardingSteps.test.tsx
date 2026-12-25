@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { OnboardingSteps } from '../OnboardingSteps';
 
@@ -63,7 +64,10 @@ describe('OnboardingSteps - agent split button', () => {
   it('should_open_dropdown_when_clicking_chevron', async () => {
     render(<OnboardingSteps {...defaultProps} />);
     fireEvent.click(screen.getByTitle('Choose another agent'));
-    expect(await screen.findByText('Claude Code')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
   });
 
   it('should_open_dropdown_when_clicking_main_area_without_default_agent', async () => {
@@ -74,14 +78,20 @@ describe('OnboardingSteps - agent split button', () => {
     fireEvent.click(screen.getByText('Start AI Agent Session'));
     // Without a default agent, the main click should open the dropdown, not call onStepAction.
     expect(onStepAction).not.toHaveBeenCalled();
-    expect(await screen.findByText('Claude Code')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
   });
 
   it('should_select_agent_from_dropdown', async () => {
     const onSelectAgent = vi.fn();
     render(<OnboardingSteps {...defaultProps} onSelectAgent={onSelectAgent} />);
     fireEvent.click(screen.getByTitle('Choose another agent'));
-    fireEvent.click(await screen.findByText('Gemini'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Gemini'));
     expect(onSelectAgent).toHaveBeenCalledWith(expect.objectContaining({ id: 'gemini' }));
   });
 

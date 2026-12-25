@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hideWebglRenderer, showWebglRenderer } from '@/shared/utils/terminal';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import {
@@ -179,7 +180,10 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
         activeTabId="tA"
       />,
     );
-    await waitFor(() => expect(requestedIds()).toEqual([['session-A']]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toEqual([['session-A']]);
     view.unmount();
 
     // ① 分离态只属于「关 tab + 后台运行」：切走不得让后端开始丢字节
@@ -189,7 +193,10 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
 
     // ② 请求集合变更时后端以空返回应答、前端按最新集合重发 —— 隐藏会话必须仍在集合里
     resolveLatestWait(new ArrayBuffer(0));
-    await waitFor(() => expect(requestedIds()).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toHaveLength(2);
     expect(requestedIds()[1]).toEqual(['session-A']);
     expect(requestedBackgroundIds()[1]).toEqual(['session-A']);
 
@@ -199,10 +206,16 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
     const write = vi.fn((_data: Uint8Array, cb?: () => void) => cb?.());
     entry.term.write = write;
     resolveLatestWait(encodeFrames([{ id: 'session-A', data: encoder.encode('hidden output') }]));
-    await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(write).toHaveBeenCalledTimes(1);
     expect(decoder.decode(write.mock.calls[0]![0] as Uint8Array)).toBe('hidden output');
     // 消化后继续续挂（不是写完一次就断），且仍是后台身份
-    await waitFor(() => expect(requestedIds()).toHaveLength(3));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toHaveLength(3);
     expect(requestedIds()[2]).toEqual(['session-A']);
     expect(requestedBackgroundIds()[2]).toEqual(['session-A']);
   });
@@ -218,7 +231,10 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
         activeTabId="tA"
       />,
     );
-    await waitFor(() => expect(requestedIds()).toEqual([['session-A']]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toEqual([['session-A']]);
 
     view.rerender(
       <TerminalViewBase
@@ -227,11 +243,17 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
         activeTabId="tB"
       />,
     );
-    await waitFor(() => expect(createSessionMock).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(createSessionMock).toHaveBeenCalledTimes(2);
 
     expect(detachCalls()).toHaveLength(0);
     resolveLatestWait(new ArrayBuffer(0));
-    await waitFor(() => expect(requestedIds()).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toHaveLength(2);
     expect(requestedIds()[1]).toEqual(['session-A', 'session-B']);
     // 切走的 A 带后台标记，新激活的 B 是前台
     expect(requestedBackgroundIds()[1]).toEqual(['session-A']);
@@ -244,18 +266,27 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
     const view = render(
       <TerminalViewBase strategy={strategy} tabAgentId={null} activeTabId="tA" />,
     );
-    await waitFor(() => expect(requestedIds()).toEqual([['session-A']]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toEqual([['session-A']]);
     view.unmount();
 
     render(<TerminalViewBase strategy={strategy} tabAgentId={null} activeTabId="tA" />);
-    await waitFor(() => expect(screen.queryByText('Connecting...')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();
 
     expect(createSessionMock).toHaveBeenCalledTimes(1);
     expect(detachCalls()).toHaveLength(0);
     expect(__eligibleTerminalDrainIdsForTest()).toEqual(['session-A']);
     // 切回 = 重新可见：恢复前台身份（后端积压立即放行），而不是继续按时延预算
     resolveLatestWait(new ArrayBuffer(0));
-    await waitFor(() => expect(requestedIds()).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toHaveLength(2);
     expect(requestedIds()[1]).toEqual(['session-A']);
     expect(requestedBackgroundIds()[1]).toEqual([]);
   });
@@ -267,7 +298,10 @@ describe('隐藏终端无损消费（切 tab 回归）', () => {
     const view = render(
       <TerminalViewBase strategy={strategy} tabAgentId={null} activeTabId="tA" />,
     );
-    await waitFor(() => expect(requestedIds()).toEqual([['session-A']]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requestedIds()).toEqual([['session-A']]);
     const entry = cache.get(CACHE_KEY_A);
     if (!entry) throw new Error('cache entry missing');
     const term = entry.term;

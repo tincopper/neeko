@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import {
   createMemberDetail,
   createMemberStatus,
@@ -109,7 +110,10 @@ describe('抽屉焦点 — 成员详情', () => {
     renderPanel();
     focusAndClick(openMemberButton());
 
-    const dialog = await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Member details: frontend' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     // 焦点进入抽屉（第一个可聚焦元素 = 头部「关闭」）
     expect(within(dialog).getByRole('button', { name: 'Close member details' })).toHaveFocus();
@@ -119,15 +123,19 @@ describe('抽屉焦点 — 成员详情', () => {
     renderPanel();
     const trigger = openMemberButton();
     focusAndClick(trigger);
-    await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     fireEvent.keyDown(document, { key: 'Escape' });
 
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('dialog', { name: 'Member details: frontend' }),
-      ).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(
+      screen.queryByRole('dialog', { name: 'Member details: frontend' }),
+    ).not.toBeInTheDocument();
     // 归还焦点：不还的话 Tab 会从文档开头重新走（用户丢掉「我刚才在哪」）
     expect(trigger).toHaveFocus();
   });
@@ -135,7 +143,10 @@ describe('抽屉焦点 — 成员详情', () => {
   it('Tab 陷阱：焦点不会漏回背后那层', async () => {
     renderPanel();
     focusAndClick(openMemberButton());
-    const dialog = await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     // 把焦点人为放到抽屉外（背后那一行），下一次 Tab 必须被拉回抽屉的第一个可聚焦元素
     const trigger = openMemberButton();
@@ -151,15 +162,19 @@ describe('抽屉焦点 — 成员详情', () => {
     renderPanel();
     const trigger = openMemberButton();
     focusAndClick(trigger);
-    const dialog = await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close member details' }));
 
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('dialog', { name: 'Member details: frontend' }),
-      ).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(
+      screen.queryByRole('dialog', { name: 'Member details: frontend' }),
+    ).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
   });
 });

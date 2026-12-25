@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +7,7 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import {
   createClosedReply,
   createLaunchableAgent,
@@ -144,7 +145,10 @@ describe('TeamPanel — 团队列表', () => {
 
     render(<TeamPanel />);
 
-    await screen.findByText('running-team');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('running-team');
     const activeBadge = within(rowOf('tm_active')).getByText('Running');
     const closingBadge = within(rowOf('tm_closing')).getByText('Closing');
     const sealedBadge = within(rowOf('tm_closed')).getByText('Sealed');
@@ -191,7 +195,10 @@ describe('TeamPanel — 团队列表', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
     const row = rowOf('tm_1');
 
     // 数字来自载荷（不是前端数的：列表里没有花名册与任务行）
@@ -213,7 +220,10 @@ describe('TeamPanel — 团队列表', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
 
     expect(within(listRegion()).getByText('Showing the latest 50 teams')).toBeInTheDocument();
   });
@@ -226,7 +236,10 @@ describe('TeamPanel — 团队列表', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
 
     expect(within(listRegion()).queryByText(/Showing the latest/)).not.toBeInTheDocument();
   });
@@ -247,15 +260,24 @@ describe('TeamPanel — 团队列表', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('beta');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('beta');
     fireEvent.click(screen.getByRole('button', { name: openLabel('beta') }));
 
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBe('tm_2'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBe('tm_2');
     // 打开的是**那一行**的 id（不是列表里的第一行）
     expect(mockInvoke).toHaveBeenCalledWith('team_snapshot', { teamId: 'tm_2' });
     expect(mockInvoke).not.toHaveBeenCalledWith('team_snapshot', { teamId: 'tm_1' });
     // 视图切到那个队（花名册出现了，列表收起来了）
-    expect(await screen.findByRole('region', { name: 'Member roster' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('region', { name: 'Member roster' })).toBeInTheDocument();
   });
 
   it('sealed 行只读：没有「关闭」按钮，只有「查看」', async () => {
@@ -277,7 +299,10 @@ describe('TeamPanel — 团队列表', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('finished');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('finished');
 
     const closedRow = rowOf('tm_closed');
     expect(
@@ -302,6 +327,8 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
   });
 
   it('列表态（没有打开的队）收到脉冲 → team_list 被重取；返列表看到的是最新清单', async () => {
+    // 脉冲刷新引擎用 setTimeout(0) 合并：接管时钟跑到队列空。
+    vi.useFakeTimers();
     let teams = [createTeamSummary({ teamId: 'tm_1', name: 'alpha' })];
     mockInvoke.mockImplementation(async (cmd) => {
       if (cmd === 'team_role_list') return { roles: [], truncated: false }; // 角色库（v19）：面板挂载时拉一次
@@ -310,7 +337,10 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('alpha');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('alpha');
     expect(countCalls('team_list')).toBe(1);
     // 列表态的前提：没有打开任何队（这正是修之前订阅被关掉的那一态）
     expect(useTeamStore.getState().teamId).toBeNull();
@@ -322,7 +352,12 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
     ];
     emitPulse(1);
 
-    expect(await screen.findByText('beta')).toBeInTheDocument();
+    // 脉冲 → usePulseRefresh effect → team_list 重取：多跳 promise + 订阅回调，
+    // 用 setImmediate 走到下一拍再冲刷。
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(screen.getByText('beta')).toBeInTheDocument();
     expect(countCalls('team_list')).toBe(2);
   });
 
@@ -341,7 +376,10 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('No teams yet — start one as the lead');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('No teams yet — start one as the lead');
 
     vi.useFakeTimers();
     try {
@@ -380,14 +418,20 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('No teams yet — start one as the lead');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('No teams yet — start one as the lead');
     expect(countCalls('team_list')).toBe(1);
 
     // 没有错误也要有刷新入口：事件订阅断了 / 用户就是想确认一眼时，这是唯一的手动路径
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reload team list' }));
 
-    await waitFor(() => expect(countCalls('team_list')).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_list')).toBe(2);
   });
 
   it('同一个队的成员数：列表行与面板头是同一个数（后端口径，不含队长）', async () => {
@@ -414,11 +458,17 @@ describe('TeamPanel — 列表的失效源（F1）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
     expect(within(rowOf('tm_1')).getByText('2 members')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: openLabel('refactor') }));
-    await screen.findByRole('region', { name: 'Member roster' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('region', { name: 'Member roster' });
 
     // 修之前这里是「3 成员」（`members.length` 含队长）—— 同一个队两个成员数
     expect(screen.getByText('2 members')).toBeInTheDocument();
@@ -442,7 +492,10 @@ describe('TeamPanel — 空态 / 加载 / 失败', () => {
 
     render(<TeamPanel />);
 
-    expect(await screen.findByText('No teams yet — start one as the lead')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('No teams yet — start one as the lead')).toBeInTheDocument();
   });
 
   it('加载中不显示空态（「还没问到」不是「一个都没有」）', async () => {
@@ -454,7 +507,10 @@ describe('TeamPanel — 空态 / 加载 / 失败', () => {
 
     render(<TeamPanel />);
 
-    await waitFor(() => expect(countCalls('team_list')).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_list')).toBe(1);
     expect(screen.getByText('Loading team list…')).toBeInTheDocument();
     expect(screen.queryByText('No teams yet — start one as the lead')).not.toBeInTheDocument();
   });
@@ -472,14 +528,20 @@ describe('TeamPanel — 空态 / 加载 / 失败', () => {
 
     render(<TeamPanel />);
 
-    const alert = await screen.findByRole('alert');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Failed to open the team database');
     expect(screen.queryByText('No teams yet — start one as the lead')).not.toBeInTheDocument();
 
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
-    expect(await screen.findByText('refactor')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('refactor')).toBeInTheDocument();
     expect(countCalls('team_list')).toBe(2);
   });
 });
@@ -498,9 +560,15 @@ describe('TeamPanel — 关闭团队', () => {
   /** 打开 tm_1（列表 → 「打开」），返回后 store 里 teamId 已是 tm_1。 */
   async function openFirstTeam(): Promise<void> {
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
     fireEvent.click(screen.getByRole('button', { name: openLabel('refactor') }));
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBe('tm_1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBe('tm_1');
   }
 
   /** 打开面板头的 `⋯` 菜单（团队视图里的注销入口，R1 后不再是一枚常驻按钮）。 */
@@ -525,7 +593,10 @@ describe('TeamPanel — 关闭团队', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Close team/ }));
 
     // 二次确认：后果在按下去之前就写清楚（不靠关闭成功后的 notes 才揭示）
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Close team "refactor"?')).toBeInTheDocument();
     expect(
       within(dialog).getByText(/`graceful` is not implemented this cycle/),
@@ -538,13 +609,23 @@ describe('TeamPanel — 关闭团队', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close team' }));
 
     // 整队关闭：memberId 显式 null（`Option<String>` 的「没给」由后端一步判定）
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_close', { teamId: 'tm_1', memberId: null }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_close', { teamId: 'tm_1', memberId: null });
     // 成功 ⇒ 面板回到列表
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBeNull());
-    await waitFor(() => expect(countCalls('team_list')).toBeGreaterThan(listCallsBefore));
-    expect(await screen.findByRole('region', { name: 'Existing teams' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBeNull();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_list')).toBeGreaterThan(listCallsBefore);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('region', { name: 'Existing teams' })).toBeInTheDocument();
   });
 
   it('关闭失败：不清 store（团队仍在 closing），显示后端原文，并重取快照 + 列表', async () => {
@@ -573,10 +654,19 @@ describe('TeamPanel — 关闭团队', () => {
     snapshot = closingSnapshot;
 
     openTeamMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Close team/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Close team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('menuitem', { name: /Close team/ }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close team' }));
 
-    const alert = await screen.findByRole('alert');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(
       'Conflict: team `tm_1` is still closing; `w1@tm_1`: the pty did not exit',
     );
@@ -584,19 +674,34 @@ describe('TeamPanel — 关闭团队', () => {
     // 失败不清 store：团队还是那个队（停在 closing），不是空面板
     expect(useTeamStore.getState().teamId).toBe('tm_1');
     // 快照与列表都重取过（closing 必须看得见）
-    await waitFor(() => expect(countCalls('team_snapshot')).toBeGreaterThan(snapshotCallsBefore));
-    await waitFor(() => expect(countCalls('team_list')).toBeGreaterThan(listCallsBefore));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_snapshot')).toBeGreaterThan(snapshotCallsBefore);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_list')).toBeGreaterThan(listCallsBefore);
 
     // 重取回来的确实是 closing：横幅 + 重试入口
+    await act(async () => {
+      await flushMicrotasks();
+    });
     expect(
-      await screen.findByText('Team is closing — some members did not shut down'),
+      screen.getByText('Team is closing — some members did not shut down'),
     ).toBeInTheDocument();
 
     // 重试走同一条关闭路径（不再弹第二次确认之外的分支）
     closeFailing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry closing' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Close team' }));
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBeNull();
   });
 
   it('closing 快照：顶部横幅 + 「重试关闭」', async () => {
@@ -614,8 +719,11 @@ describe('TeamPanel — 关闭团队', () => {
 
     render(<TeamPanel />);
 
+    await act(async () => {
+      await flushMicrotasks();
+    });
     expect(
-      await screen.findByText('Team is closing — some members did not shut down'),
+      screen.getByText('Team is closing — some members did not shut down'),
     ).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry closing' })).toBeInTheDocument();
   });
@@ -630,7 +738,10 @@ describe('TeamPanel — 关闭团队', () => {
     });
 
     render(<TeamPanel />);
-    const roster = await screen.findByRole('region', { name: 'Member roster' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const roster = screen.getByRole('region', { name: 'Member roster' });
     expect(roster).toBeInTheDocument();
     expect(
       screen.queryByText('Team is closing — some members did not shut down'),
@@ -652,11 +763,17 @@ describe('TeamPanel — 关闭团队', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByRole('region', { name: 'Member roster' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('region', { name: 'Member roster' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
 
-    expect(await screen.findByRole('region', { name: 'Existing teams' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('region', { name: 'Existing teams' })).toBeInTheDocument();
     // 团队还是打开着的那个（返回列表是导航，不是关闭）
     expect(useTeamStore.getState().teamId).toBe('tm_1');
     expect(useTeamStore.getState().snapshot).not.toBeNull();
@@ -688,7 +805,10 @@ describe('TeamPanel — 删除团队（team_delete）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('finished');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('finished');
 
     // closed 行：查看 + 删除
     expect(
@@ -721,12 +841,18 @@ describe('TeamPanel — 删除团队（team_delete）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('finished');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('finished');
     const listCallsBefore = countCalls('team_list');
 
     fireEvent.click(screen.getByRole('button', { name: deleteLabel('finished') }));
 
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete team "finished"?')).toBeInTheDocument();
     // 后果在按下去之前就说清：不可撤销 / 级联删掉成员与审计 / worktree 保留
     expect(within(dialog).getByText(/nothing is recoverable/)).toBeInTheDocument();
@@ -737,12 +863,19 @@ describe('TeamPanel — 删除团队（team_delete）', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete team' }));
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_delete', { teamId: 'tm_closed' }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_delete', { teamId: 'tm_closed' });
     // 成功后重取列表：那一行真的消失了
-    await waitFor(() => expect(countCalls('team_list')).toBeGreaterThan(listCallsBefore));
-    await waitFor(() => expect(screen.queryByText('finished')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_list')).toBeGreaterThan(listCallsBefore);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByText('finished')).not.toBeInTheDocument();
   });
 
   it('删除失败：显示后端原文，且**不**清掉 store 里打开着的队', async () => {
@@ -756,19 +889,34 @@ describe('TeamPanel — 删除团队（team_delete）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('finished');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('finished');
 
     // 先打开另一个队（证明「删的不是当前队」时不该把面板清掉）
     fireEvent.click(screen.getByRole('button', { name: openLabel('still-open') }));
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBe('tm_open'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBe('tm_open');
     fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
-    await screen.findByText('finished');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('finished');
 
     fireEvent.click(screen.getByRole('button', { name: deleteLabel('finished') }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete team' }));
 
     // 后端原文原样显示（它说的是「先关闭」，不是「操作失败」）
-    expect(await screen.findByRole('alert')).toHaveTextContent('still owns member processes');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('still owns member processes');
     // 删的不是当前打开的队 ⇒ store 不清（关闭侧的判据同一条）
     expect(useTeamStore.getState().teamId).toBe('tm_open');
   });
@@ -792,11 +940,20 @@ describe('TeamPanel — 删除团队（team_delete）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('alpha');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('alpha');
 
     fireEvent.click(screen.getByRole('button', { name: deleteLabel('alpha') }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete team' }));
-    await waitFor(() => expect(releaseDelete).not.toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(releaseDelete).not.toBeNull();
 
     // 正在删 alpha ⇒ 只有 alpha 那行的按钮置灰；beta 不受影响
     expect(
@@ -823,15 +980,27 @@ describe('TeamPanel — 删除团队（team_delete）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
     fireEvent.click(screen.getByRole('button', { name: viewLabel('refactor') }));
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBe('tm_1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBe('tm_1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
     fireEvent.click(screen.getByRole('button', { name: deleteLabel('refactor') }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete team' }));
 
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBeNull();
     expect(useTeamStore.getState().snapshot).toBeNull();
   });
 });
@@ -851,18 +1020,27 @@ describe('TeamPanel — 列表页的上下分栏（队长入口 | 已有团队�
     });
 
     render(<TeamPanel />);
-    await screen.findByRole('region', { name: 'Existing teams' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('region', { name: 'Existing teams' });
 
     // 列表态是主面：创建是一个**按钮**（旧的上下分栏把建队表单常驻首屏，已退役）。
     fireEvent.click(screen.getByRole('button', { name: 'New team' }));
 
     // 推入创建态：队长选择在场，列表退场 —— 两个视图互斥，不再上下并存。
-    expect(await screen.findByRole('region', { name: 'New team' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('region', { name: 'New team' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Existing teams' })).not.toBeInTheDocument();
 
     // ← 返回 = 退栈回列表（导航，不清任何数据）。
     fireEvent.click(screen.getByRole('button', { name: 'Back to team list' }));
-    expect(await screen.findByRole('region', { name: 'Existing teams' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('region', { name: 'Existing teams' })).toBeInTheDocument();
   });
 
   it('列表区自己滚动：标题与刷新按钮留在原地（行区才是滚动容器）', async () => {
@@ -878,7 +1056,10 @@ describe('TeamPanel — 列表页的上下分栏（队长入口 | 已有团队�
     });
 
     render(<TeamPanel />);
-    await screen.findByText('team-0');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('team-0');
 
     const list = listRegion();
     // 行区是唯一的滚动容器（`data-testid` 是稳定钩子：类名会随样式调整而变）。
@@ -922,14 +1103,26 @@ describe('TeamPanel — 错误归属（关闭 vs 删除）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
 
     fireEvent.click(screen.getByRole('button', { name: closeLabel('refactor') }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Close team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close team' }));
 
     // 用户全程没离开列表页（关闭的是列表行上那个队，不是当前打开的队）
-    await waitFor(() => expect(useTeamStore.getState().teamId).toBeNull());
-    expect(await screen.findByRole('alert')).toHaveTextContent('the pty did not exit');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useTeamStore.getState().teamId).toBeNull();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('the pty did not exit');
   });
 
   it('删除失败的错误贴在列表区（不是面板顶部通栏），且不给「重试」按钮', async () => {
@@ -944,12 +1137,21 @@ describe('TeamPanel — 错误归属（关闭 vs 删除）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('refactor');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('refactor');
     fireEvent.click(screen.getByRole('button', { name: 'Delete team refactor' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete team' }));
 
     // 错误在「已有团队」区域**内部**：删除入口就在那些行上
-    const alerted = await within(listRegion()).findByRole('alert');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const alerted = within(listRegion()).getByRole('alert');
     expect(alerted).toHaveTextContent('still owns members');
 
     // 不给重试按钮：重试的方式是先关闭那个队，不是再按一次删除。
@@ -975,17 +1177,32 @@ describe('TeamPanel — 错误归属（关闭 vs 删除）', () => {
     });
 
     render(<TeamPanel />);
-    await screen.findByText('finished');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('finished');
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete team finished' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete team' }));
-    await within(listRegion()).findByText(/delete refused/);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(listRegion()).getByText(/delete refused/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: closeLabel('still-open') }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Close team' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close team' }));
 
     // 等**两条**都落地（`findAllByRole` 在第一条出现时就解析，会读到中间态）。
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getAllByRole('alert')).toHaveLength(2);
 
     // 两条都在：删除那条不会被关闭那条顶掉（这正是「按视图二选一」槽位的反例）。
     const text = screen
@@ -1030,7 +1247,10 @@ describe('TeamPanel — 列表行内重命名', () => {
   it('点「重命名」→ 输入新名 → Enter ⇒ team_rename(teamId, 裁过的名字) + 重取列表', async () => {
     mockListWith('running-team');
     render(<TeamPanel />);
-    await screen.findByText('running-team');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('running-team');
     const pullsBefore = countCalls('team_list');
 
     fireEvent.click(screen.getByRole('button', { name: renameLabel('running-team') }));
@@ -1041,20 +1261,27 @@ describe('TeamPanel — 列表行内重命名', () => {
     fireEvent.change(input, { target: { value: '  求和小队  ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_rename', {
-        teamId: 'tm_1',
-        name: '求和小队',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_rename', {
+      teamId: 'tm_1',
+      name: '求和小队',
+    });
     // 名字的真相仍是 `team_list`：这条动作自己收尾，不指望脉冲顺手帮它
-    await waitFor(() => expect(countCalls('team_list')).toBeGreaterThan(pullsBefore));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_list')).toBeGreaterThan(pullsBefore);
   });
 
   it('Esc 取消 ⇒ 零调用（名字没改，后端不该收到任何东西）', async () => {
     mockListWith('running-team');
     render(<TeamPanel />);
-    await screen.findByText('running-team');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('running-team');
 
     fireEvent.click(screen.getByRole('button', { name: renameLabel('running-team') }));
     fireEvent.change(within(rowOf('tm_1')).getByRole('textbox'), {
@@ -1069,7 +1296,10 @@ describe('TeamPanel — 列表行内重命名', () => {
   it('清空后 Enter ⇒ 不发请求（空名不是名字，后端也会拒）', async () => {
     mockListWith('running-team');
     render(<TeamPanel />);
-    await screen.findByText('running-team');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('running-team');
 
     fireEvent.click(screen.getByRole('button', { name: renameLabel('running-team') }));
     const input = within(rowOf('tm_1')).getByRole('textbox');

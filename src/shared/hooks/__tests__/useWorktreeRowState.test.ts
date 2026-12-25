@@ -1,7 +1,8 @@
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { useWorktreeRowState } from '@/shared/hooks/useWorktreeRowState';
+import { flushMicrotasks } from '@/testing/async';
 
 const WT = '/repo/.worktrees/dev';
 
@@ -130,7 +131,10 @@ describe('useWorktreeRowState — worktree 行交互状态机（本地/WSL/SSH �
         await result.current.confirmRemove(WT, 'dev');
       });
       // 域侧自行处理失败（本地弹 toast / 远端 console.error），状态机只保证收尾。
-      await waitFor(() => expect(result.current.deleting).toBeNull());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(result.current.deleting).toBeNull();
     });
 
     it('dismissConfirmDelete 关弹窗', async () => {

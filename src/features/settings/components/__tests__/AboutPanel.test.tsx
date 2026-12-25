@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import type { AppInfo } from '@/shared/types/app';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import AboutPanel from '../AboutPanel';
@@ -29,14 +30,20 @@ describe('AboutPanel', () => {
   it('渲染应用名称与版本号', async () => {
     mockInvoke.mockResolvedValue(mockAppInfo);
     render(<AboutPanel />);
-    expect(await screen.findByText('Neeko')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Neeko')).toBeInTheDocument();
     expect(screen.getByText('1.0.6')).toBeInTheDocument();
   });
 
   it('展示全部版本元数据字段', async () => {
     mockInvoke.mockResolvedValue(mockAppInfo);
     render(<AboutPanel />);
-    await screen.findByText('Neeko');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Neeko');
     expect(screen.getByText('com.neeko.desktop')).toBeInTheDocument();
     expect(screen.getByText('2.10.3')).toBeInTheDocument();
     expect(screen.getByText('macos')).toBeInTheDocument();
@@ -54,7 +61,10 @@ describe('AboutPanel', () => {
       copyright: null,
     });
     render(<AboutPanel />);
-    await screen.findByText('Neeko');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Neeko');
     expect(screen.getByText('1.0.6')).toBeInTheDocument();
     expect(screen.queryByText('Multi-project AI agent session manager')).not.toBeInTheDocument();
   });
@@ -62,7 +72,10 @@ describe('AboutPanel', () => {
   it('加载失败显示错误信息与重试按钮', async () => {
     mockInvoke.mockRejectedValue(new Error('boom'));
     render(<AboutPanel />);
-    expect(await screen.findByText(/failed to load app information/i)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/failed to load app information/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
   });
 
@@ -70,8 +83,14 @@ describe('AboutPanel', () => {
     mockInvoke.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(mockAppInfo);
     const user = (await import('@testing-library/user-event')).default;
     render(<AboutPanel />);
-    const retry = await screen.findByRole('button', { name: /retry/i });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const retry = screen.getByRole('button', { name: /retry/i });
     await user.click(retry);
-    expect(await screen.findByText('Neeko')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Neeko')).toBeInTheDocument();
   });
 });

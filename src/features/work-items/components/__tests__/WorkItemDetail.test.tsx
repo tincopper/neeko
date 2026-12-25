@@ -8,7 +8,7 @@
  * 陈旧标记的用例把 `Date.now` 钉住（`mockReturnValue`）：「现在"是这条判据的第二个输入，
  * 用真时钟写 `capturedAt = Date.now() - 90_000` 也能过，但那是在测时钟而不是测判据。
  */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,7 @@ vi.mock('../../api/workItemsApi', () => api);
 vi.mock('../../../agent/api/agentApi', () => agentApi);
 
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import type { StagePlan, WorkItem, WorkItemRun } from '../../types';
 import { toLocalTask, type TaskItem } from '../../viewModel';
@@ -141,7 +142,10 @@ describe('WorkItemDetail — 字段', () => {
       'step',
     );
 
-    expect(await within(detail).findByText('No runs yet')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(detail).getByText('No runs yet')).toBeInTheDocument();
   });
 
   it('Not set的字段显示占位，不显示假的 P3 / 空标签', async () => {
@@ -153,7 +157,10 @@ describe('WorkItemDetail — 字段', () => {
     expect(within(detail).getByText('(no description)')).toBeInTheDocument();
     expect(within(detail).queryByText('P3')).not.toBeInTheDocument();
 
-    expect(await within(detail).findByText('No runs yet')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(detail).getByText('No runs yet')).toBeInTheDocument();
   });
 });
 
@@ -166,7 +173,10 @@ describe('WorkItemDetail — 工作台信息架构', () => {
     expect(within(detail).getByRole('region', { name: 'Work item metadata' })).toBeInTheDocument();
     expect(within(detail).getByRole('region', { name: 'Description' })).toBeInTheDocument();
     expect(within(detail).getByRole('region', { name: 'Execution activity' })).toBeInTheDocument();
-    expect(await within(detail).findByText('No runs yet')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(within(detail).getByText('No runs yet')).toBeInTheDocument();
   });
 });
 
@@ -181,10 +191,16 @@ describe('WorkItemDetail — 执行区', () => {
     // 两档不可用的理由不同，所以不共用一句话：`team` 缺的是「此刻没有能当队长的 CLI」
     // （本文件的 `invoke` 是空桩 ⇒ 候选清单为空），`flow` 缺的是引擎本身。
     // 候选清单是异步拉的（`team_launchable_agents`）——「为什么灰」的那句话在清单落地后才渲染。
-    expect(await screen.findByText(/No CLI can lead a team right now/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/No CLI can lead a team right now/)).toBeInTheDocument();
     expect(screen.getByText(/the fixed-flow engine is not implemented/)).toBeInTheDocument();
 
-    expect(await screen.findByText('No runs yet')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('No runs yet')).toBeInTheDocument();
   });
 
   it('渲染执行区：mode 徽标 + 状态 + 摘要', async () => {
@@ -197,7 +213,10 @@ describe('WorkItemDetail — 执行区', () => {
     useLiveSessionsStore.getState().apply({ version: 1, sessions: [] });
     renderDetail();
 
-    expect(await screen.findByText('single')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('single')).toBeInTheDocument();
     expect(screen.getByText('No longer available')).toBeInTheDocument();
     expect(screen.getByText('claude · 正在写测试')).toBeInTheDocument();
     expect(screen.queryByText('No runs yet')).not.toBeInTheDocument();
@@ -207,7 +226,10 @@ describe('WorkItemDetail — 执行区', () => {
     api.listWorkItemRuns.mockRejectedValue(new Error('run store is corrupted'));
     renderDetail();
 
-    expect(await screen.findByText('run store is corrupted')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('run store is corrupted')).toBeInTheDocument();
     expect(screen.getByText('P1')).toBeInTheDocument();
   });
 
@@ -227,7 +249,10 @@ describe('WorkItemDetail — 执行区', () => {
     renderDetail();
 
     // 按行断言（而不是按文本找元素再爬 DOM）：标记属于**那一行**，不是整块执行区。
-    const list = await screen.findByRole('list', { name: 'Runs' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('list', { name: 'Runs' });
     const [oldRow, newRow] = within(list).getAllByRole('listitem');
 
     expect(within(oldRow).getByText('旧快照')).toBeInTheDocument();
@@ -248,14 +273,20 @@ describe('WorkItemDetail — 执行区', () => {
     ]);
     renderDetail();
 
-    expect(await screen.findByText('待观察')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('待观察')).toBeInTheDocument();
     expect(screen.queryByText('· Stale')).not.toBeInTheDocument();
 
     // 两分钟后再刷新：同一个 capturedAt 已经超出阈值 ⇒ 标记出现（刷新会重读时钟）。
     now += 120_000;
     await user.click(screen.getByRole('button', { name: 'Refresh runs' }));
 
-    expect(await screen.findByText('· Stale')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('· Stale')).toBeInTheDocument();
   });
 });
 
@@ -276,7 +307,10 @@ describe('WorkItemDetail — 阶段轨', () => {
 describe('WorkItemDetail — 表面（2026-11-03）', () => {
   it('header / footer 不使用横向分割线，详情区使用表面层级', async () => {
     renderDetail();
-    await screen.findByRole('heading', { name: /修复登录/ });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('heading', { name: /修复登录/ });
 
     const banners = screen.getAllByRole('banner');
     const footer = screen.getByRole('contentinfo');

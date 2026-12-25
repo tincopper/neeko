@@ -2,6 +2,7 @@ import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PromptResource } from '@/shared/types/library';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useInsertPromptToWorkspace } from '../useInsertPromptToWorkspace';
 
@@ -203,7 +204,7 @@ describe('useInsertPromptToWorkspace', () => {
     const { result } = renderHook(() => useInsertPromptToWorkspace());
 
     result.current(prompt);
-    await new Promise((r) => setTimeout(r, 0));
+    await flushMicrotasks();
 
     expect(hoisted.toast).not.toHaveBeenCalledWith('Prompt copied to clipboard', 'info');
   });

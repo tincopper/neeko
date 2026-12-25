@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,6 +28,7 @@ import type { AgentConfig } from '@/shared/types/agent';
 import type { SessionView } from '@/shared/types/liveSessions';
 import type { ConversationMeta } from '@/shared/types/session';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
@@ -101,10 +102,11 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
   it('列表与扫描都只拿 projectId（不是路径）', async () => {
     render(<ConversationsPanelWrapper />);
 
-    await waitFor(() => {
-      expect(listScopes().length).toBeGreaterThan(0);
-      expect(scanPayloads().length).toBeGreaterThan(0);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(listScopes().length).toBeGreaterThan(0);
+    expect(scanPayloads().length).toBeGreaterThan(0);
 
     // 项目级 = 该项目的**全部**工作区（后端按注册根解析），所以这里没有路径。
     expect(listScopes()).toEqual(expect.arrayContaining([{ kind: 'project', projectId: P1 }]));
@@ -116,9 +118,10 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
   it('同一项目内切换工作区：不重拉列表（范围没变）', async () => {
     render(<ConversationsPanelWrapper />);
 
-    await waitFor(() => {
-      expect(listScopes().length).toBeGreaterThan(0);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(listScopes().length).toBeGreaterThan(0);
     const listCallsBefore = listScopes().length;
     const scanCallsBefore = scanPayloads().length;
 
@@ -136,17 +139,19 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
   it('换项目才重拉，且用新项目的身份', async () => {
     render(<ConversationsPanelWrapper />);
 
-    await waitFor(() => {
-      expect(listScopes()).toEqual(expect.arrayContaining([{ kind: 'project', projectId: P1 }]));
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(listScopes()).toEqual(expect.arrayContaining([{ kind: 'project', projectId: P1 }]));
 
     await act(async () => {
       setActiveProject(P2, '/repo/other');
     });
 
-    await waitFor(() => {
-      expect(listScopes()).toEqual(expect.arrayContaining([{ kind: 'project', projectId: P2 }]));
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(listScopes()).toEqual(expect.arrayContaining([{ kind: 'project', projectId: P2 }]));
   });
 
   it('没有激活项目：空态理由可见，且一次 list / scan 都不发', async () => {
@@ -155,7 +160,10 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
     render(<ConversationsPanelWrapper />);
 
     // 置灰必须有**可见文字理由**（空态句，而不是一个啥也不显示的空白面板）。
-    expect(await screen.findByText('No project selected')).toBeVisible();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('No project selected')).toBeVisible();
     expect(listScopes()).toEqual([]);
     expect(scanPayloads()).toEqual([]);
   });
@@ -211,9 +219,12 @@ describe('ConversationsPanelWrapper — 历史按项目身份归属', () => {
     });
     const tabKey = activeWorkspaceSession(P1).key;
     render(<ConversationsPanelWrapper />);
+    await act(async () => {
+      await flushMicrotasks();
+    });
     return {
       // 行内动作在 hover 才显形（opacity 0），但 DOM 里始终存在，可直接点击。
-      button: await screen.findByTitle('Open in Agent Chat'),
+      button: screen.getByTitle('Open in Agent Chat'),
       tabKey,
       chatTabs: () => useEditorStore.getState().tabs[tabKey]?.tabs ?? [],
     };

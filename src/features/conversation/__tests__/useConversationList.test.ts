@@ -1,8 +1,9 @@
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { useConversationList } from '@/features/conversation/hooks/useConversationList';
 import type { ConversationMeta, ScanReport } from '@/features/conversation/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -101,9 +102,10 @@ describe('useConversationList', () => {
     const { result } = renderHook(() => useConversationList('p1', true));
 
     // After first list (hydrate), rows are visible while scan still pending.
-    await waitFor(() => {
-      expect(result.current.conversations).toHaveLength(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.conversations).toHaveLength(2);
     expect(result.current.refreshing).toBe(true);
     expect(result.current.loading).toBe(false);
     expect(listCalls).toBeGreaterThanOrEqual(1);
@@ -117,9 +119,10 @@ describe('useConversationList', () => {
 
     resolveScan([scanReport({ sessionsFound: 1 })]);
 
-    await waitFor(() => {
-      expect(result.current.refreshing).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.refreshing).toBe(false);
     expect(result.current.conversations).toHaveLength(2);
     expect(result.current.total).toBe(2);
     expect(result.current.hasMore).toBe(false);
@@ -142,19 +145,21 @@ describe('useConversationList', () => {
 
     const { result } = renderHook(() => useConversationList('p1', true));
 
-    await waitFor(() => {
-      expect(result.current.refreshing).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.refreshing).toBe(true);
     // Empty cache: stay in hard-loading so UI shows skeleton, not "No conversations yet".
     expect(result.current.conversations).toEqual([]);
     expect(result.current.loading).toBe(true);
 
     resolveScan([]);
 
-    await waitFor(() => {
-      expect(result.current.refreshing).toBe(false);
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.loading).toBe(false);
   });
 
   it('filters by agentId when provided', async () => {
@@ -166,22 +171,23 @@ describe('useConversationList', () => {
 
     renderHook(() => useConversationList('p1', true, 'claude-code'));
 
-    await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith('scan_conversations', {
-        agentId: undefined,
-        projectId: 'p1',
-      });
-      expect(mockInvoke).toHaveBeenCalledWith(
-        'list_conversations',
-        expect.objectContaining({
-          // 范围是单值判别联合：项目级显式声明，没有「两个可选过滤参数」并存。
-          scope: { kind: 'project', projectId: 'p1' },
-          agentId: 'claude-code',
-          offset: 0,
-          limit: 40,
-        }),
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockInvoke).toHaveBeenCalledWith('scan_conversations', {
+      agentId: undefined,
+      projectId: 'p1',
+    });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      'list_conversations',
+      expect.objectContaining({
+        // 范围是单值判别联合：项目级显式声明，没有「两个可选过滤参数」并存。
+        scope: { kind: 'project', projectId: 'p1' },
+        agentId: 'claude-code',
+        offset: 0,
+        limit: 40,
+      }),
+    );
   });
 
   it('passes projectId on scan for project-scoped discovery', async () => {
@@ -193,11 +199,12 @@ describe('useConversationList', () => {
 
     renderHook(() => useConversationList('p1', true));
 
-    await waitFor(() => {
-      expect(mockInvoke).toHaveBeenCalledWith('scan_conversations', {
-        agentId: undefined,
-        projectId: 'p1',
-      });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('scan_conversations', {
+      agentId: undefined,
+      projectId: 'p1',
     });
   });
 
@@ -216,10 +223,11 @@ describe('useConversationList', () => {
 
     const { result } = renderHook(() => useConversationList('p1', true));
 
-    await waitFor(() => {
-      expect(result.current.refreshing).toBe(false);
-      expect(result.current.conversations).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.conversations).toHaveLength(1);
 
     await act(async () => {
       await result.current.forceRefresh();
@@ -248,11 +256,12 @@ describe('useConversationList', () => {
 
     const { result } = renderHook(() => useConversationList('p1', true));
 
-    await waitFor(() => {
-      expect(result.current.refreshing).toBe(false);
-      expect(result.current.conversations).toHaveLength(2);
-      expect(result.current.hasMore).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.conversations).toHaveLength(2);
+    expect(result.current.hasMore).toBe(true);
 
     const scanCallsBefore = mockInvoke.mock.calls.filter(
       ([c]) => c === 'scan_conversations',
@@ -291,9 +300,10 @@ describe('useConversationList', () => {
 
     const { result } = renderHook(() => useConversationList('p1', true));
 
-    await waitFor(() => {
-      expect(result.current.refreshing).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.refreshing).toBe(false);
 
     await act(async () => {});
 
@@ -307,10 +317,11 @@ describe('useConversationList', () => {
 
     const { result } = renderHook(() => useConversationList('p1', true));
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
-      expect(result.current.refreshing).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.refreshing).toBe(false);
 
     expect(result.current.conversations).toEqual([]);
     expect(result.current.error).toBeTruthy();

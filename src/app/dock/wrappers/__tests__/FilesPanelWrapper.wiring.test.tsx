@@ -1,4 +1,4 @@
-import { fireEvent, render as renderRTL, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render as renderRTL, screen, within } from '@testing-library/react';
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +43,7 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { DirTreeResult, Project, Tab } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { createDirNode as dirNode, createFileNode as fileNode } from '@/testing/factories';
 
 const ROOT_PATH = '/demo';
@@ -192,18 +193,19 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
     renderWrapper();
 
     // 首屏根目录加载
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     // 用户在编辑器里打开 src/deep/a.ts（唯一权威 = tab 空间）
     useEditorStore.getState().addTab(makeFileTab());
 
     // tab 变化驱动:祖先链展开 + 加载 + 高亮
-    await waitFor(
-      () => {
-        expect(screen.getByText('a.ts')).toBeInTheDocument();
-      },
-      { timeout: 3000 },
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('a.ts')).toBeInTheDocument();
 
     const row = findRow('a.ts');
     // aria-selected 反映高亮态（可访问性契约）
@@ -217,12 +219,18 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
 
   it('打开 file tab 后：头部仍显示项目名与项目路径（不跟随文件切换）', async () => {
     renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab());
 
     // 树行已高亮（接线生效）—— 但头部身份恒为项目
-    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-active', 'true'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(findRow('a.ts')).toHaveAttribute('data-active', 'true');
     expect(screen.getByText('demo')).toBeInTheDocument();
     expect(screen.getByText(ROOT_PATH)).toBeInTheDocument();
     expect(screen.queryByText('src/deep/a.ts')).not.toBeInTheDocument();
@@ -230,40 +238,49 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
 
   it('深于预扫深度的祖先目录被真正加载（联动与加载同源，无需再点一次）', async () => {
     renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeFileTab());
 
     // src/deep 从未预扫 → 必须由联动触发 loadDir（只改展开态会得到「展开但空白」）
-    await waitFor(
-      () => {
-        expect(useFileStore.getState().loadStates['src/deep']).toBe('loaded');
-      },
-      { timeout: 3000 },
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useFileStore.getState().loadStates['src/deep']).toBe('loaded');
     expect(useFileStore.getState().expandedDirs.has('src/deep')).toBe(true);
   });
 
   it('切走 tab（无 file tab）后：data-active 退场（aria-selected 还含选中态，不作判据）', async () => {
     renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     const tab = makeFileTab();
     useEditorStore.getState().addTab(tab);
-    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-active', 'true'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(findRow('a.ts')).toHaveAttribute('data-active', 'true');
 
     // 关闭该 tab → 无 file tab → locateTargetPath 为 null
     useEditorStore.getState().closeTab(TAB_KEY, tab.id);
 
-    await waitFor(() => {
-      const rows = screen.queryAllByRole('treeitem');
-      const row = rows.find((r) => r.textContent?.replace(/\s+/g, ' ').trim() === 'a.ts');
-      if (!row) return; // 行可能因祖先折叠而不渲染
-      // aria-selected = isActive || isSelected，选择态可能仍为 true；
-      // 名字色在高亮行恒为中性色（不随激活变）。所以只看激活态本身的契约：
-      // data-active 退场 = is_active 真的关掉了 —— 那才是本次接线的作用面。
-      expect(row).not.toHaveAttribute('data-active');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const rows = screen.queryAllByRole('treeitem');
+    const row = rows.find((r) => r.textContent?.replace(/\s+/g, ' ').trim() === 'a.ts');
+    // 行可能因祖先折叠而不渲染 —— 但那是渲染缺失，不是「高亮退场」，必须区分。
+    expect(row).toBeDefined();
+    // aria-selected = isActive || isSelected，选择态可能仍为 true；
+    // 名字色在高亮行恒为中性色（不随激活变）。所以只看激活态本身的契约：
+    // data-active 退场 = is_active 真的关掉了 —— 那才是本次接线的作用面。
+    expect(row).not.toHaveAttribute('data-active');
   });
 
   it('点击面板外的 tab 按钮切换工作区 tab 时，也自动定位到新文件', async () => {
@@ -297,25 +314,40 @@ describe('FilesPanel 生产接线：激活文件来自 tab 空间（Block-1 护�
         'A',
       ),
     );
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(tabA);
-    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-selected', 'true'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(findRow('a.ts')).toHaveAttribute('data-selected', 'true');
 
     useEditorStore.getState().addTab(tabB);
-    await waitFor(() => expect(findRow('b.ts')).toHaveAttribute('data-selected', 'true'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(findRow('b.ts')).toHaveAttribute('data-selected', 'true');
 
     fireEvent.click(screen.getByTestId('activate-tab-a'));
 
     // data-selected 才是定位选中态（aria-selected 含 is_active，恒真，不作判据）。
-    await waitFor(() => expect(findRow('a.ts')).toHaveAttribute('data-selected', 'true'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(findRow('a.ts')).toHaveAttribute('data-selected', 'true');
   });
 });
 
 describe('FilesPanel 生产接线：新建后自动在编辑器打开', () => {
   it('新建文件成功后以相对路径打开该文件（右键入口）', async () => {
     const { onFileSelect } = renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     fireEvent.contextMenu(screen.getByText('src'));
     fireEvent.click(screen.getByText('New File'));
@@ -323,24 +355,36 @@ describe('FilesPanel 生产接线：新建后自动在编辑器打开', () => {
     fireEvent.change(input, { target: { value: 'new.ts' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith('src/new.ts'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onFileSelect).toHaveBeenCalledWith('src/new.ts');
   });
 
   it('新建文件成功后以相对路径打开该文件（头部按钮入口）', async () => {
     const { onFileSelect } = renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('New File'));
     const input = screen.getByPlaceholderText('filename');
     fireEvent.change(input, { target: { value: 'root.ts' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => expect(onFileSelect).toHaveBeenCalledWith('root.ts'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onFileSelect).toHaveBeenCalledWith('root.ts');
   });
 
   it('新建目录不触发编辑器打开', async () => {
     const { onFileSelect } = renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('New Folder'));
     const input = screen.getByPlaceholderText('folder name');
@@ -348,9 +392,10 @@ describe('FilesPanel 生产接线：新建后自动在编辑器打开', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     // 创建命令发出后仍不应打开任何文件
-    await waitFor(() =>
-      expect(invokeSpy).toHaveBeenCalledWith('create_directory', expect.anything()),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(invokeSpy).toHaveBeenCalledWith('create_directory', expect.anything());
     expect(onFileSelect).not.toHaveBeenCalled();
   });
 });
@@ -358,14 +403,18 @@ describe('FilesPanel 生产接线：新建后自动在编辑器打开', () => {
 describe('FilesPanel 生产接线：目录交互仍正常（确保接线改造无回归）', () => {
   it('点击目录行展开后能看到子项（基础交互）', async () => {
     renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('src'));
 
-    await waitFor(() => {
-      const list = within(screen.getByTestId('scroll-list'));
-      expect(list.getByText('deep')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const list = within(screen.getByTestId('scroll-list'));
+    expect(list.getByText('deep')).toBeInTheDocument();
   });
 });
 
@@ -428,16 +477,23 @@ describe('FilesPanel 生产接线：外部库当前文件定位', () => {
     });
 
     renderWrapper();
-    expect(await screen.findByText('src')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('src')).toBeInTheDocument();
     // 外部根快照到达后渲染 External Libraries 顶层节点
-    expect(await screen.findByText('External Libraries')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('External Libraries')).toBeInTheDocument();
 
     useEditorStore.getState().addTab(makeExternalFileTab(GO_FILE));
 
     // 自动定位：展开 External Libraries → GOROOT → fmt → print.go 并选中
-    await waitFor(() => expect(findRow('print.go')).toHaveAttribute('data-selected', 'true'), {
-      timeout: 3000,
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(findRow('print.go')).toHaveAttribute('data-selected', 'true');
     expect(invokeSpy).toHaveBeenCalledWith(
       'lsp_list_external_root_files',
       expect.objectContaining({ rootPath: GO_ROOT, subpath: 'fmt' }),

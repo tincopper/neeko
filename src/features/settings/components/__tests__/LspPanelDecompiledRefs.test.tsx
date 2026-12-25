@@ -4,7 +4,7 @@
  * 盯的是**一条链路**而不是一个纯函数：UI 改动 → 落盘 → `lsp_push_settings_change`。
  * 缺了后半段，设置虽然保存了但要重启会话才生效 —— 那正是本次要消除的痛点。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -40,6 +40,7 @@ vi.mock('@/shared/store/projectStore', () => ({
 }));
 
 import type { AppConfig } from '@/features/settings/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import LspPanel from '../LspPanel';
 
@@ -81,13 +82,17 @@ describe('LspPanel — decompiled references toggle', () => {
     await userEvent.click(decompiledRefsSwitch());
 
     // 落盘在前（设置不能因为推送失败而丢失）
-    await waitFor(() => expect(onConfigChange).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onConfigChange).toHaveBeenCalledTimes(1);
     // 推送紧随其后，且只推服务器设置子树（不推纯前端策略）
-    await waitFor(() =>
-      expect(mockPushSettingsChange).toHaveBeenCalledWith('/proj/java-demo', {
-        java: { references: { includeDecompiledSources: true } },
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockPushSettingsChange).toHaveBeenCalledWith('/proj/java-demo', {
+      java: { references: { includeDecompiledSources: true } },
+    });
 
     // **单一事实源**：落盘的路径必须与推送的路径逐字一致。
     // 历史上两者各用一套键（落盘 `includeDecompiledReferences`、后端读
@@ -114,7 +119,10 @@ describe('LspPanel — decompiled references toggle', () => {
 
     await userEvent.click(decompiledRefsSwitch());
 
-    await waitFor(() => expect(onConfigChange).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onConfigChange).toHaveBeenCalled();
     expect(mockPushSettingsChange).not.toHaveBeenCalled();
   });
 });

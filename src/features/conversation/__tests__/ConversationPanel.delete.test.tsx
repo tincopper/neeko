@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/features/agent/types';
 import ConversationPanel from '@/features/conversation/components/ConversationPanel';
 import type { ConversationMeta } from '@/features/conversation/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -85,9 +86,10 @@ describe('ConversationPanel delete orchestration', () => {
 
     fireEvent.click(screen.getAllByTitle('Delete')[0]);
 
-    await waitFor(() => {
-      expect(screen.queryByText('Auth refactor')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByText('Auth refactor')).not.toBeInTheDocument();
     // 另一行仍在（不是清空列表）。
     expect(screen.getByText('Ship release')).toBeInTheDocument();
     expect(onDelete).toHaveBeenCalledTimes(1);
@@ -105,9 +107,10 @@ describe('ConversationPanel delete orchestration', () => {
     await screen.findAllByText('Auth refactor');
     fireEvent.click(screen.getAllByTitle('Delete')[0]);
 
-    await waitFor(() => {
-      expect(onDelete).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(onDelete).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Auth refactor')).toBeInTheDocument();
     expect(screen.getByText('Ship release')).toBeInTheDocument();
   });

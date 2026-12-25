@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { useTeamResume } from '../useTeamResume';
@@ -184,7 +185,10 @@ describe('useTeamResume', () => {
     });
 
     // 只有第一次真的发了请求（第二次在闸门处被丢掉）
-    await waitFor(() => expect(releases).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(releases).toHaveLength(1);
     expect(mockInvoke.mock.calls.filter(([cmd]) => cmd === 'team_resume')).toHaveLength(1);
 
     await act(async () => {

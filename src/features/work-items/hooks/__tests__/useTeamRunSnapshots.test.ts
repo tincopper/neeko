@@ -1,9 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ refreshWorkItemTeamRun: vi.fn() }));
 
 vi.mock('../../api/workItemsApi', () => api);
+
+import { flushMicrotasks } from '@/testing/async';
 
 import type { TeamRunRefreshResult, WorkItemRun } from '../../types';
 import { useTeamRunSnapshots } from '../useTeamRunSnapshots';
@@ -43,16 +45,20 @@ describe('useTeamRunSnapshots', () => {
     });
 
     const { result: hook } = renderHook(() => useTeamRunSnapshots(['run_1', 'run_2']));
-    await waitFor(() => expect(hook.current.byRunId.run_2?.target?.teamId).toBe('team-run_2'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(hook.current.byRunId.run_2?.target?.teamId).toBe('team-run_2');
 
     partialFailure = true;
     act(() => {
       hook.current.refresh();
     });
 
-    await waitFor(() =>
-      expect(hook.current.byRunId.run_1?.run.snapshot.label).toBe('run_1 updated'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(hook.current.byRunId.run_1?.run.snapshot.label).toBe('run_1 updated');
     expect(hook.current.byRunId.run_2?.run.snapshot.label).toBe('run_2 initial');
     expect(hook.current.byRunId.run_2?.target?.teamId).toBe('team-run_2');
   });
@@ -64,7 +70,10 @@ describe('useTeamRunSnapshots', () => {
 
     const { result: hook } = renderHook(() => useTeamRunSnapshots(['run_legacy']));
 
-    await waitFor(() => expect(hook.current.byRunId.run_legacy).toBeDefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(hook.current.byRunId.run_legacy).toBeDefined();
     expect(hook.current.byRunId.run_legacy.target).toBeNull();
     expect(hook.current.byRunId.run_legacy.run.snapshot.state).toBe('unknown');
     expect(hook.current.byRunId.run_legacy.run.snapshot.label).toBe('No longer available');
@@ -79,10 +88,16 @@ describe('useTeamRunSnapshots', () => {
       ({ ids }: { ids: readonly string[] }) => useTeamRunSnapshots(ids),
       { initialProps: { ids: ['run_old'] } },
     );
-    await waitFor(() => expect(hook.current.byRunId.run_old).toBeDefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(hook.current.byRunId.run_old).toBeDefined();
 
     rerender({ ids: ['run_new'] });
-    await waitFor(() => expect(hook.current.byRunId.run_new).toBeDefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(hook.current.byRunId.run_new).toBeDefined();
     expect(hook.current.byRunId.run_old).toBeUndefined();
   });
 });

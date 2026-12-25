@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import DiffView from '../DiffView';
 import type { DiffResult } from '../types';
@@ -57,9 +58,10 @@ describe('DiffView — Open File 按钮（跳转对应文件）', () => {
   it('点击 Open File → openProjectFile 打开对应项目文件', async () => {
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
-    await waitFor(() => {
-      expect(screen.getByTitle('Open File')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTitle('Open File')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('Open File'));
 

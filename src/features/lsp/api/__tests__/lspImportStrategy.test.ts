@@ -16,6 +16,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
+
 import {
   applyImportStrategyToOption,
   getLspImportStrategy,
@@ -82,8 +84,6 @@ function rustLikeOption() {
     },
   } as unknown as StrategyCompletionOption;
 }
-
-const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe('parseImportStrategy', () => {
   it('合法三态原样通过', () => {
@@ -225,7 +225,7 @@ describe('never 策略', () => {
     applyImportStrategyToOption(option, 'never', { confirm });
     const { view } = makeView();
     (option.apply as (v: unknown, c: unknown, f: number, t: number) => void)(view, {}, 1, 4);
-    await flush();
+    await flushMicrotasks();
     expect(confirm).not.toHaveBeenCalled();
   });
 });
@@ -246,7 +246,7 @@ describe('ask 策略', () => {
 
     const { view, calls } = makeView();
     (option.apply as (v: unknown, c: unknown, f: number, t: number) => void)(view, {}, 1, 4);
-    await flush();
+    await flushMicrotasks();
 
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(calls).toHaveLength(1);
@@ -261,7 +261,7 @@ describe('ask 策略', () => {
 
     const { view, calls } = makeView();
     (option.apply as (v: unknown, c: unknown, f: number, t: number) => void)(view, {}, 1, 4);
-    await flush();
+    await flushMicrotasks();
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual([{ insert: 'Println' }]);
@@ -282,8 +282,8 @@ describe('ask 策略', () => {
 
     const { view, calls } = makeView();
     (option.apply as (v: unknown, c: unknown, f: number, t: number) => void)(view, {}, 0, 4);
-    await flush();
-    await flush();
+    await flushMicrotasks();
+    await flushMicrotasks();
 
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(resolve.mock.calls[0][0]).toBe(option);
@@ -309,8 +309,8 @@ describe('ask 策略', () => {
 
     const { view, calls } = makeView();
     (option.apply as (v: unknown, c: unknown, f: number, t: number) => void)(view, {}, 0, 4);
-    await flush();
-    await flush();
+    await flushMicrotasks();
+    await flushMicrotasks();
 
     expect(confirm).not.toHaveBeenCalled();
     expect(calls).toHaveLength(1);
@@ -333,7 +333,7 @@ describe('ask 策略', () => {
       7,
       9,
     );
-    await flush();
+    await flushMicrotasks();
 
     expect(seen[0]).toEqual([view, completion, 7, 9]);
   });

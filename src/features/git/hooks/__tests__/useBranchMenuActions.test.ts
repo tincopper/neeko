@@ -1,8 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { GitBranchRef } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
+import { flushMicrotasks } from '@/testing/async';
 
 const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
@@ -111,8 +112,14 @@ describe('useBranchMenuActions', () => {
     await act(async () => {
       view.result.current?.onMergeBranch(remote('origin', 'feature'));
     });
-    await waitFor(() => expect(commands.mergeBranch).toHaveBeenCalledWith('origin/feature'));
-    await waitFor(() => expect(props.onRefresh).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.mergeBranch).toHaveBeenCalledWith('origin/feature');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onRefresh).toHaveBeenCalledTimes(1);
   });
 
   it('onRebaseBranch rebases onto branchRefLabel; failure notifies without refresh', async () => {
@@ -121,8 +128,14 @@ describe('useBranchMenuActions', () => {
     await act(async () => {
       view.result.current?.onRebaseBranch(local('dev'));
     });
-    await waitFor(() => expect(commands.rebaseBranch).toHaveBeenCalledWith('dev'));
-    await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith('conflict', 'error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(commands.rebaseBranch).toHaveBeenCalledWith('dev');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.notify).toHaveBeenCalledWith('conflict', 'error');
     expect(props.onRefresh).not.toHaveBeenCalled();
   });
 

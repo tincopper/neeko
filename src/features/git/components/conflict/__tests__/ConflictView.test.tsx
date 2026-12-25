@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConflictStages } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/project';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 // 避免真实订阅（file-changed / git-status-snapshot / Git 刷新）
 vi.mock('@/shared/hooks/useFileChangedEvent', () => ({ useFileChangedEvent: () => {} }));
@@ -94,7 +95,10 @@ describe('ConflictView — 三侧只读展示', () => {
     };
     renderView('f.txt', du);
 
-    expect(await screen.findByText('（我方已删除）')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('（我方已删除）')).toBeInTheDocument();
     // 不可区域合并 ⇒ 不渲染区域列表
     expect(screen.queryByText(/Region 1/)).not.toBeInTheDocument();
   });
@@ -113,7 +117,10 @@ describe('ConflictView — 三侧只读展示', () => {
     };
     renderView('img.bin', binary);
 
-    expect(await screen.findByText(/not text-mergeable/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/not text-mergeable/)).toBeInTheDocument();
     expect(screen.queryByText(/Region 1/)).not.toBeInTheDocument();
     // 二进制内容不解码 → 绝不渲染乱码
     expect(screen.queryByText(/base line/)).not.toBeInTheDocument();
@@ -122,7 +129,10 @@ describe('ConflictView — 三侧只读展示', () => {
   it('shows a convergence notice (not an error) when the read rejects (R10)', async () => {
     renderView('f.txt', new Error('no unmerged'));
 
-    expect(await screen.findByText(/Conflict resolved/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Conflict resolved/)).toBeInTheDocument();
     expect(screen.queryByText(/^Error/)).not.toBeInTheDocument();
   });
 
@@ -154,7 +164,10 @@ describe('ConflictView — 三侧只读展示', () => {
     renderView('f.txt', notMergeableDespiteKind);
 
     // 不可区域合并 ⇒ 渲染不透明状态卡（kind 为 both_modified 时的诚实文案），不渲染区域列表
-    expect(await screen.findByText('Region-mergeable conflict')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Region-mergeable conflict')).toBeInTheDocument();
     expect(screen.queryByText(/Region 1/)).not.toBeInTheDocument();
   });
 
@@ -169,7 +182,10 @@ describe('ConflictView — 三侧只读展示', () => {
     };
     renderView('f.txt', mergedSacrificed);
 
-    expect(await screen.findByText(/Region 1/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Region 1/)).toBeInTheDocument();
     expect(screen.getAllByText('our line').length).toBeGreaterThan(0);
     // 截断必须上浮到 UI（红线 4 的用户可见面）
     expect(screen.getByText(/truncated/i)).toBeInTheDocument();
@@ -178,7 +194,10 @@ describe('ConflictView — 三侧只读展示', () => {
   it('opens the conflicted file in the editor via the escape hatch', async () => {
     renderView('f.txt', BOTH_MODIFIED);
 
-    const btn = await screen.findByTitle('Open File');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const btn = screen.getByTitle('Open File');
     btn.click();
     expect(mockOpenProjectFile).toHaveBeenCalledWith({ projectId: 'p1', filePath: 'f.txt' });
   });
@@ -188,7 +207,10 @@ describe('ConflictView — 三侧只读展示', () => {
   it('renders per-region Accept Ours/Theirs/Both for a region-mergeable conflict', async () => {
     renderView('f.txt', BOTH_MODIFIED);
 
-    expect(await screen.findByText('Accept Ours')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Accept Ours')).toBeInTheDocument();
     expect(screen.getByText('Accept Theirs')).toBeInTheDocument();
     expect(screen.getByText('Accept Both')).toBeInTheDocument();
     // 区域可合并的 kind（UU/AA）也提供整文件二选一（与区域草稿互斥，PRD AC：UU 支持整文件）。
@@ -199,15 +221,22 @@ describe('ConflictView — 三侧只读展示', () => {
   it('applies a whole-file resolution for a region-mergeable (UU) conflict', async () => {
     const { resolveConflict } = renderView('f.txt', BOTH_MODIFIED);
 
-    (await screen.findByText('Take Theirs')).click();
-    (await screen.findByText('Apply')).click();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Take Theirs'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Apply'));
 
-    await waitFor(() =>
-      expect(resolveConflict).toHaveBeenCalledWith('f.txt', {
-        kind: 'whole_file',
-        take: 'theirs',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(resolveConflict).toHaveBeenCalledWith('f.txt', {
+      kind: 'whole_file',
+      take: 'theirs',
+    });
   });
 
   it('applies a whole-file resolution from the toolbar (modify_delete)', async () => {
@@ -223,10 +252,19 @@ describe('ConflictView — 三侧只读展示', () => {
     };
     const { resolveConflict } = renderView('f.txt', du);
 
-    (await screen.findByText('Take Theirs')).click();
-    (await screen.findByText('Apply')).click();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Take Theirs'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.click(screen.getByText('Apply'));
 
-    await screen.findByText(/Conflict resolved|Take Theirs/);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText(/Conflict resolved|Take Theirs/);
     expect(resolveConflict).toHaveBeenCalledWith('f.txt', {
       kind: 'whole_file',
       take: 'theirs',
@@ -247,7 +285,10 @@ describe('ConflictView — 三侧只读展示', () => {
     renderView('a.txt', rr);
 
     // 等渲染完成（不透明卡）后确认没有决议按钮。
-    await screen.findByText('Rename/rename conflict — not region-mergeable');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Rename/rename conflict — not region-mergeable');
     expect(screen.queryByText('Take Ours')).not.toBeInTheDocument();
     expect(screen.queryByText('Take Theirs')).not.toBeInTheDocument();
   });

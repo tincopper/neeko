@@ -1,7 +1,7 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -16,6 +16,7 @@ import {
   __setSharedCommentCacheForTests,
   useCommentTranslateActions,
 } from '@/features/editor/hooks/useCommentTranslateActions';
+import { deferred, flushMicrotasks } from '@/testing/async';
 
 // turn 由 createTauriTurn 提供（内部走 IPC）；测试替换掉它。
 const runMock = vi.fn();
@@ -142,20 +143,18 @@ describe('useCommentTranslateActions', () => {
       await Promise.resolve();
     });
 
-    await waitFor(() => {
-      expect(view.state.field(commentTranslationField, false)?.mode).toBe('off');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(view.state.field(commentTranslationField, false)?.mode).toBe('off');
     // 切模式不重新请求
     expect(runMock.mock.calls.length).toBe(callsAfterFirst);
   });
 
   it('should stop an in-flight job by aborting the signal', async () => {
-    runMock.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(() => resolve(JSON.stringify(['x'])), 50);
-        }),
-    );
+    // 用 deferred 构造「挂起的在飞请求」，不靠真实 50ms 延迟模拟慢响应。
+    const gate = deferred<string>();
+    runMock.mockImplementation(() => gate.promise);
     const { rendered } = setup('// some prose here\n');
 
     let startPromise: Promise<void> | undefined;
@@ -165,13 +164,15 @@ describe('useCommentTranslateActions', () => {
     act(() => {
       rendered.result.current.stop();
     });
+    gate.resolve(JSON.stringify(['x']));
     await act(async () => {
       await startPromise;
     });
 
-    await waitFor(() => {
-      expect(rendered.result.current.state.running).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(rendered.result.current.state.running).toBe(false);
   });
 
   it('should clear translations when the document content changes', async () => {
@@ -190,10 +191,11 @@ describe('useCommentTranslateActions', () => {
     view.dispatch({ changes: { from: view.state.doc.length, insert: 'const b = 2;' } });
     rendered.rerender({ content: edited });
 
-    await waitFor(() => {
-      const field = ref.current?.state.field(commentTranslationField, false);
-      expect(field?.entries ?? []).toHaveLength(0);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const field = ref.current?.state.field(commentTranslationField, false);
+    expect(field?.entries ?? []).toHaveLength(0);
   });
 
   it('should surface the code-segment count in state (U2 可观测性)', async () => {
@@ -227,9 +229,10 @@ describe('useCommentTranslateActions', () => {
       await rendered.result.current.start();
     });
 
-    await waitFor(() => {
-      expect(rendered.result.current.state.running).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(rendered.result.current.state.running).toBe(false);
   });
 });
 
@@ -294,8 +297,8 @@ describe('useCommentTranslateActions / 单组重试端到端（R6.6）', () => {
 
     await act(async () => {
       chip!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      // 点击触发的是 async 流程（hook 内部 void 掉 promise），等它跑完
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // 点击触发的是 async 流程（hook 内部 void 掉 promise），冲刷微任务等它跑完
+      await flushMicrotasks();
     });
 
     // ① 只请求被重试组
@@ -406,7 +409,7 @@ describe('useCommentTranslateActions / 视图晚绑定（注册表存引用而�
     expect(chip).not.toBeNull();
     await act(async () => {
       chip!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flushMicrotasks();
     });
 
     expect(runMock.mock.calls.length).toBeGreaterThan(0);
@@ -519,9 +522,10 @@ describe('useCommentTranslateActions / 渐进、模式与作用域（R1.2/R1.5�
       started = rendered.result.current.start();
     });
     // 等缓存/视图初始化后进入 turn
-    await waitFor(() => {
-      expect(runMock).toHaveBeenCalled();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(runMock).toHaveBeenCalled();
     await act(async () => {
       rendered.result.current.setMode('inline');
     });
@@ -777,7 +781,10 @@ describe('useCommentTranslateActions / 选区翻译控制器注册表（R4）', 
     act(() => {
       firstPromise = controller.translateRange({ startLine: 1, endLine: 1 });
     });
-    await waitFor(() => expect(runMock).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(runMock).toHaveBeenCalled();
     expect(controller.isRunning()).toBe(true);
 
     let second: Awaited<ReturnType<typeof controller.translateRange>> | undefined;

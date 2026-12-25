@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ConversationViewer from '@/features/conversation/components/ConversationViewer';
 import type { ConversationMessage } from '@/features/conversation/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -79,6 +80,7 @@ afterEach(() => {
 
 describe('ConversationViewer in-session search', () => {
   it('shows match counter and navigates results', async () => {
+    vi.useFakeTimers();
     render(
       <ConversationViewer
         conversationId="claude-code:abc"
@@ -90,9 +92,10 @@ describe('ConversationViewer in-session search', () => {
       { wrapper: createAppProviderWrapper() },
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(/user message 4/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(/user message 4/)).toBeInTheDocument();
 
     const openSearchBtn = screen.getByRole('button', { name: /search in conversation/i });
     fireEvent.click(openSearchBtn);
@@ -100,10 +103,12 @@ describe('ConversationViewer in-session search', () => {
     const searchBox = screen.getByPlaceholderText(/search/i);
     fireEvent.change(searchBox, { target: { value: 'reply' } });
 
-    // 40 messages → 20 assistant "reply" matches.
-    await waitFor(() => {
-      expect(screen.getByTestId('search-count')).toHaveTextContent('1 / 20');
+    // 40 messages → 20 assistant "reply" matches。
+    // 会话内搜索有 200ms debounce：推进假时钟到请求落地。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
     });
+    expect(screen.getByTestId('search-count')).toHaveTextContent('1 / 20');
 
     const nextBtn = screen.getByRole('button', { name: /next match/i });
     fireEvent.click(nextBtn);

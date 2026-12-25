@@ -33,9 +33,6 @@ function flashLines(view: EditorView): number[] {
   return out;
 }
 
-/** 等定时器到期（用真实定时器 + 极短 flashMs，与既有用例一致）。 */
-const tick = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe('navigateCaret', () => {
   it('should_clamp_line_and_col_to_doc', () => {
     const view = makeView('hello\nworld\n');
@@ -62,12 +59,13 @@ describe('navigateCaret', () => {
     view.destroy();
   });
 
-  it('flash_auto_clears_after_flashMs', async () => {
+  it('flash_auto_clears_after_flashMs', () => {
+    vi.useFakeTimers();
     const view = makeView('a1\na2\n');
     applyNavigateCaret(view, 2, 0, { flashMs: 10 });
     expect(flashLines(view)).toEqual([2]);
 
-    await tick();
+    vi.advanceTimersByTime(10);
     expect(flashLines(view)).toEqual([]);
     view.destroy();
   });
@@ -78,7 +76,8 @@ describe('navigateCaret', () => {
    * 旧实现用一个模块级单例定时器：后一次导航会 `clearTimeout` 掉前一个视图的清理，
    * 于是先被导航到的视图永久保留 `cm-nav-flash-line`（表现为"退出调试后还留一层蓝底"）。
    */
-  it('another_view_flash_must_not_cancel_this_view_clear', async () => {
+  it('another_view_flash_must_not_cancel_this_view_clear', () => {
+    vi.useFakeTimers();
     const a = makeView('a1\na2\n');
     const b = makeView('b1\nb2\n');
 
@@ -87,7 +86,7 @@ describe('navigateCaret', () => {
     expect(flashLines(a)).toEqual([2]);
     expect(flashLines(b)).toEqual([2]);
 
-    await tick();
+    vi.advanceTimersByTime(10);
     expect(flashLines(a)).toEqual([]);
     expect(flashLines(b)).toEqual([]);
 
@@ -95,7 +94,8 @@ describe('navigateCaret', () => {
     b.destroy();
   });
 
-  it('re_flashing_the_same_view_moves_the_highlight', async () => {
+  it('re_flashing_the_same_view_moves_the_highlight', () => {
+    vi.useFakeTimers();
     const view = makeView('1\n2\n3\n');
     applyNavigateCaret(view, 1, 0, { flashMs: 50 });
     expect(flashLines(view)).toEqual([1]);
@@ -104,7 +104,7 @@ describe('navigateCaret', () => {
     applyNavigateCaret(view, 3, 0, { flashMs: 50 });
     expect(flashLines(view)).toEqual([3]);
 
-    await tick(80);
+    vi.advanceTimersByTime(50);
     expect(flashLines(view)).toEqual([]);
     view.destroy();
   });

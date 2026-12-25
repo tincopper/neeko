@@ -6,7 +6,7 @@
  * 换了个父组件（`NotificationSettingsSection` → 本组件）。文件面同步（`applyCliHooks`）
  * 与逐 CLI 覆盖仍然只在 `CliHooksSection` 里，两者的契约没有变 —— 变的是谁提供 master。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -36,6 +36,7 @@ import { loadConfig, saveConfig } from '@/features/settings/api/settingsApi';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '@/shared/types/notification';
 import type { HookInstallStatus } from '@/shared/types/notification';
+import { flushMicrotasks } from '@/testing/async';
 
 import AgentHooksSettingsSection from '../AgentHooksSettingsSection';
 
@@ -67,7 +68,10 @@ function setup() {
 
 async function renderLoaded() {
   render(<AgentHooksSettingsSection />);
-  await screen.findByRole('switch', { name: MASTER });
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  screen.getByRole('switch', { name: MASTER });
 }
 
 describe('AgentHooksSettingsSection', () => {
@@ -90,8 +94,14 @@ describe('AgentHooksSettingsSection', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('switch', { name: MASTER }));
 
-    await waitFor(() => expect(saveNotificationSettings).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(applyCliHooks).toHaveBeenCalledWith(true, ['pi']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(saveNotificationSettings).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(applyCliHooks).toHaveBeenCalledWith(true, ['pi']);
   });
 
   /**
@@ -111,7 +121,10 @@ describe('AgentHooksSettingsSection', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('switch', { name: MASTER }));
 
-    await waitFor(() => expect(saveNotificationSettings).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(saveNotificationSettings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(saveNotificationSettings).mock.calls[0][0]).toMatchObject({
       cliHooks: true,
       eventOverrides: { 'agent.turn_completed': false },
@@ -129,12 +142,10 @@ describe('AgentHooksSettingsSection', () => {
 
     await user.click(screen.getByRole('switch', { name: MASTER }));
 
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: MASTER })).toHaveAttribute(
-        'data-state',
-        'unchecked',
-      ),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('switch', { name: MASTER })).toHaveAttribute('data-state', 'unchecked');
     expect(latestNotification()).toMatchObject({ type: 'error' });
   });
 });

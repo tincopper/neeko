@@ -1,6 +1,6 @@
 // eslint-disable-next-line no-restricted-imports -- 测试需直接断言 invoke 被调用（setup 已全局 mock）
 import { invoke } from '@tauri-apps/api/core';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readFileContent } from '@/features/file/api/fileApi';
@@ -224,7 +224,10 @@ async function renderView(projectId = 'test-project') {
       data={BASE_DATA}
     />,
   );
-  await screen.findByTestId('agent-chat-tab');
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  screen.getByTestId('agent-chat-tab');
   return utils;
 }
 
@@ -308,11 +311,15 @@ describe('AgentChatTabView', () => {
         }
       />,
     );
-    await screen.findByTestId('agent-chat-tab');
-
-    await waitFor(() => {
-      expect(screen.getByTestId('restore-banner')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    screen.getByTestId('agent-chat-tab');
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('restore-banner')).toBeInTheDocument();
     expect(screen.getByText(/正在恢复会话/)).toBeInTheDocument();
     // composer 整个消失（而不是禁用）—— 它是「会话已就绪」的入口
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
@@ -328,9 +335,10 @@ describe('AgentChatTabView', () => {
   it('composer 包含模型选择器与参数选择器按钮', async () => {
     await renderView();
 
-    await waitFor(() => {
-      expect(screen.getByText('OpenCode')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
     expect(screen.getByTitle('Send')).toBeInTheDocument();
     // 模式与档位选择器**不**从硬编码常量渲染：会话没有下发
     // `category: "mode"` / `"thought_level"` 时它们整个消失，
@@ -366,9 +374,10 @@ describe('AgentChatTabView', () => {
     typeIntoComposer('hello agent');
     fireEvent.click(screen.getByTitle('Send'));
 
-    await waitFor(() => {
-      expect(screen.getByText('hello agent')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('hello agent')).toBeInTheDocument();
     // 用户消息带 24 小时制时间戳（如 "14:32"，无 AM/PM）
     expect(screen.getByText(/\d{2}:\d{2}/)).toBeInTheDocument();
     expect(screen.queryByText(/(AM|PM)/)).not.toBeInTheDocument();
@@ -598,9 +607,10 @@ describe('AgentChatTabView', () => {
     const links = within(workedCard).getAllByTestId('file-path-link');
     expect(links).toHaveLength(1);
     fireEvent.click(links[0]);
-    await waitFor(() => {
-      expect(editorMock.addTab).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(editorMock.addTab).toHaveBeenCalledTimes(1);
     const [tab] = editorMock.addTab.mock.calls[0];
     expect(tab.data).toMatchObject({ filePath: '/proj/src/auth/session.ts' });
   });
@@ -636,9 +646,10 @@ describe('AgentChatTabView', () => {
     // eslint-disable-next-line testing-library/no-node-access, testing-library/no-container -- 结构关系断言（DOM 层级）必须用 closest/querySelector
     expect(links[0].closest('.tool-group-body')).not.toBeNull();
     fireEvent.click(links[0]);
-    await waitFor(() => {
-      expect(editorMock.addTab).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(editorMock.addTab).toHaveBeenCalledTimes(1);
     const [tab] = editorMock.addTab.mock.calls[0];
     expect(tab.data).toMatchObject({ filePath: '/proj/src/a.ts' });
   });
@@ -775,9 +786,10 @@ describe('AgentChatTabView', () => {
 
     fireEvent.click(screen.getByTestId('file-path-link'));
 
-    await waitFor(() => {
-      expect(editorMock.addTab).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(editorMock.addTab).toHaveBeenCalledTimes(1);
     const [tab] = editorMock.addTab.mock.calls[0];
     expect(tab.scope).toEqual({ kind: 'workspace', session: mkSession('test-project') });
     expect(tab).toMatchObject({
@@ -816,9 +828,10 @@ describe('AgentChatTabView', () => {
 
       fireEvent.click(screen.getByTestId('file-path-link'));
 
-      await waitFor(() => {
-        expect(editorMock.addTab).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await flushMicrotasks();
       });
+      expect(editorMock.addTab).toHaveBeenCalledTimes(1);
       const [tab] = editorMock.addTab.mock.calls[0];
       expect(tab.scope).toEqual({
         kind: 'workspace',
@@ -873,12 +886,13 @@ describe('AgentChatTabView', () => {
 
     fireEvent.click(screen.getByTestId('file-path-link'));
 
-    await waitFor(() => {
-      expect(editorMock.activateTab).toHaveBeenCalledWith(
-        WorkspaceSession.of('test-project', null).key,
-        existingId,
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(editorMock.activateTab).toHaveBeenCalledWith(
+      WorkspaceSession.of('test-project', null).key,
+      existingId,
+    );
     expect(editorMock.addTab).not.toHaveBeenCalled();
   });
 
@@ -1093,24 +1107,26 @@ describe('AgentChatTabView', () => {
     typeIntoComposer('hi');
     fireEvent.click(screen.getByTitle('Send'));
 
-    await waitFor(() => {
-      const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === 'agent_stream');
-      expect(call).toBeDefined();
-      // invoke 第二参是 `{ req }`（命令签名 agent_stream(req, state, app_handle)）
-      const req = (call?.[1] as { req?: { sessionId?: string } }).req;
-      expect(req).toBeDefined();
-      // 关键断言：发送携带新 agent 的会话 id，不得复用旧 agent 的 s1
-      expect(req?.sessionId).toBe('s2');
-      expect(req?.sessionId).not.toBe('s1');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === 'agent_stream');
+    expect(call).toBeDefined();
+    // invoke 第二参是 `{ req }`（命令签名 agent_stream(req, state, app_handle)）
+    const req = (call?.[1] as { req?: { sessionId?: string } }).req;
+    expect(req).toBeDefined();
+    // 关键断言：发送携带新 agent 的会话 id，不得复用旧 agent 的 s1
+    expect(req?.sessionId).toBe('s2');
+    expect(req?.sessionId).not.toBe('s1');
   });
 
   it('composer 不渲染调试用的模型计数残留', async () => {
     await renderView();
 
-    await waitFor(() => {
-      expect(screen.getByText('OpenCode')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
     expect(screen.queryByText(/\d+ models/)).not.toBeInTheDocument();
   });
 
@@ -1173,7 +1189,10 @@ describe('AgentChatTabView', () => {
           data={BASE_DATA}
         />,
       );
-      await waitFor(() => expect(composerAt()).toBeTruthy());
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(composerAt()).toBeTruthy();
       return utils;
     }
 
@@ -1269,7 +1288,10 @@ describe('AgentChatTabView', () => {
    */
   it('registers the event listener once and renders the models from session_start', async () => {
     await renderView();
-    await waitFor(() => expect(mockListen).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockListen).toHaveBeenCalled();
 
     // 根因：监听器不得因渲染而重建
     expect(mockListen).toHaveBeenCalledTimes(1);
@@ -1315,7 +1337,10 @@ describe('AgentChatTabView', () => {
     typeIntoComposer('hello');
     fireEvent.click(screen.getByTitle('Send'));
 
-    expect(await screen.findByTestId('working-indicator')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('working-indicator')).toBeInTheDocument();
     // 旧文案不得再出现
     expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
   });
@@ -1360,13 +1385,17 @@ describe('AgentChatTabView', () => {
         data={data}
       />,
     );
-    await screen.findByTestId('agent-chat-tab');
-
-    await waitFor(() => {
-      expect(
-        vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open'),
-      ).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    screen.getByTestId('agent-chat-tab');
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open')).toHaveLength(
+      1,
+    );
     // 会话尚未落定：不得抢跑发 agent_stream（更不能带 sessionId=None）
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream')).toHaveLength(0);
 
@@ -1375,13 +1404,14 @@ describe('AgentChatTabView', () => {
       await flushMicrotasks();
     });
 
-    await waitFor(() => {
-      const calls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream');
-      expect(calls).toHaveLength(1);
-      const req = (calls[0][1] as { req: { sessionId?: string; prompt: string } }).req;
-      expect(req.sessionId).toBe('sid-open');
-      expect(req.prompt).toBe('race prompt');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const calls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream');
+    expect(calls).toHaveLength(1);
+    const req = (calls[0][1] as { req: { sessionId?: string; prompt: string } }).req;
+    expect(req.sessionId).toBe('sid-open');
+    expect(req.prompt).toBe('race prompt');
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open')).toHaveLength(
       1,
     );
@@ -1424,16 +1454,23 @@ describe('AgentChatTabView', () => {
         data={data}
       />,
     );
-    await screen.findByTestId('agent-chat-tab');
-    await waitFor(() => {
-      expect(
-        vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open'),
-      ).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    screen.getByTestId('agent-chat-tab');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open')).toHaveLength(
+      1,
+    );
 
     typeIntoComposer('manual prompt');
     fireEvent.click(screen.getByTitle('Send'));
-    expect(await screen.findByText('manual prompt')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('manual prompt')).toBeInTheDocument();
     // 会话未落定前不得发出 agent_stream（更不能带 sessionId=None）
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream')).toHaveLength(0);
 
@@ -1442,13 +1479,14 @@ describe('AgentChatTabView', () => {
       await flushMicrotasks();
     });
 
-    await waitFor(() => {
-      const calls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream');
-      expect(calls).toHaveLength(1);
-      const req = (calls[0][1] as { req: { sessionId?: string; prompt: string } }).req;
-      expect(req.sessionId).toBe('sid-open');
-      expect(req.prompt).toBe('manual prompt');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const calls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_stream');
+    expect(calls).toHaveLength(1);
+    const req = (calls[0][1] as { req: { sessionId?: string; prompt: string } }).req;
+    expect(req.sessionId).toBe('sid-open');
+    expect(req.prompt).toBe('manual prompt');
     expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'agent_chat_open')).toHaveLength(
       1,
     );

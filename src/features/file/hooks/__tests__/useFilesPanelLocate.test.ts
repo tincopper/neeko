@@ -1,5 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import type { ExternalLocateTarget, FileTreeLocateTarget } from '../../types';
 import { useFilesPanelLocate } from '../useFilesPanelLocate';
@@ -88,7 +90,10 @@ describe('useFilesPanelLocate', () => {
     const { rerender } = renderHook((props: Params) => useFilesPanelLocate(props), {
       initialProps: makeProps({ ...base, target: FS_TARGET }),
     });
-    await waitFor(() => expect(locateExternal).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(locateExternal).toHaveBeenCalledTimes(1);
     expect(locateExternal).toHaveBeenLastCalledWith(FS_TARGET);
 
     // 同值新对象（对象身份变化但签名相同）→ 不重复定位
@@ -98,7 +103,10 @@ describe('useFilesPanelLocate', () => {
     // 换路径 → 再次定位
     const nextTarget = { ...FS_TARGET, path: '/usr/local/go/src/fmt/fmt.go' };
     rerender(makeProps({ ...base, target: nextTarget }));
-    await waitFor(() => expect(locateExternal).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(locateExternal).toHaveBeenCalledTimes(2);
     expect(locateExternal).toHaveBeenLastCalledWith(nextTarget);
   });
 
@@ -128,14 +136,20 @@ describe('useFilesPanelLocate', () => {
     expect(result.current.locateSignal).toBe(0);
 
     rerender(makeProps({ ...base, target: FS_TARGET }));
-    await waitFor(() => expect(locateExternal).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(locateExternal).toHaveBeenCalledTimes(1);
     expect(result.current.locateSignal).toBe(1);
 
     act(() => result.current.handleLocate());
     expect(result.current.locateSignal).toBe(2);
 
     rerender(makeProps({ ...base, target: ARCHIVE_TARGET }));
-    await waitFor(() => expect(locateExternal).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(locateExternal).toHaveBeenCalledTimes(3);
     expect(result.current.locateSignal).toBe(3);
   });
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Hoisted mocks for API layer ────────────────────────────────────────────
@@ -65,6 +65,7 @@ vi.mock('@/shared/store/projectStore', () => ({
 
 import { useTaskStore } from '@/shared/store/taskStore';
 import type { TaskConfig, TaskRun } from '@/shared/types/task';
+import { flushMicrotasks } from '@/testing/async';
 
 import TaskRunButton from '../components/TaskRunButton';
 
@@ -110,7 +111,10 @@ describe('TaskRunButton — dropdown status icon', () => {
   // Uses getAllByRole + filter to avoid direct DOM node access (.closest).
   async function openDropdown() {
     fireEvent.click(screen.getByTitle('Task list'));
-    await screen.findByText('Saved');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Saved');
   }
 
   function findRowByText(text: string): HTMLElement {
@@ -122,7 +126,10 @@ describe('TaskRunButton — dropdown status icon', () => {
 
   it('should show green play icon for idle task in dropdown', async () => {
     render(<TaskRunButton />);
-    await waitFor(() => expect(mockLoadConfigs).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockLoadConfigs).toHaveBeenCalled();
 
     await openDropdown();
     const buildRow = findRowByText('build');
@@ -136,7 +143,10 @@ describe('TaskRunButton — dropdown status icon', () => {
     });
 
     render(<TaskRunButton />);
-    await waitFor(() => expect(mockLoadConfigs).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockLoadConfigs).toHaveBeenCalled();
 
     await openDropdown();
     const devRow = findRowByText('dev');
@@ -150,7 +160,10 @@ describe('TaskRunButton — dropdown status icon', () => {
     });
 
     render(<TaskRunButton />);
-    await waitFor(() => expect(mockLoadConfigs).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockLoadConfigs).toHaveBeenCalled();
 
     await openDropdown();
     const devRow = findRowByText('dev');
@@ -165,7 +178,10 @@ describe('TaskRunButton — dropdown status icon', () => {
     });
 
     render(<TaskRunButton />);
-    await waitFor(() => expect(mockLoadConfigs).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockLoadConfigs).toHaveBeenCalled();
 
     await openDropdown();
 
@@ -184,7 +200,10 @@ describe('TaskRunButton — dropdown status icon', () => {
     });
 
     render(<TaskRunButton />);
-    await waitFor(() => expect(mockLoadConfigs).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockLoadConfigs).toHaveBeenCalled();
 
     await openDropdown();
     const devRow = findRowByText('dev');

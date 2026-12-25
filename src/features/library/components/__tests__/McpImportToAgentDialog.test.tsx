@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { McpServer } from '@/shared/types/mcpServer';
+import { flushMicrotasks } from '@/testing/async';
 
 import McpImportToAgentDialog from '../McpImportToAgentDialog';
 
@@ -48,9 +49,10 @@ describe('McpImportToAgentDialog', () => {
     expect(screen.getByText('Select all (2)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Deploy (2)' }));
-    await waitFor(() => {
-      expect(props.onImport).toHaveBeenCalledWith(['id-fs', 'id-db']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(props.onImport).toHaveBeenCalledWith(['id-fs', 'id-db']);
   });
 
   it('传输过滤 chip 缩窄列表（stdio 项被 http 过滤移除）', () => {

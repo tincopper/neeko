@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -6,6 +6,7 @@ import type {
   ConsoleLinkSpan,
   ResolvedConsoleLink,
 } from '@/shared/utils/console-links/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import ConsoleLinkText from '../ConsoleLinkText';
 
@@ -28,18 +29,27 @@ describe('ConsoleLinkText', () => {
     const session = makeSession(async () => target);
     render(<ConsoleLinkText text="error at src/main.rs:10" session={session} />);
 
-    const link = await screen.findByRole('link', { name: 'src/main.rs:10' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const link = screen.getByRole('link', { name: 'src/main.rs:10' });
     expect(link).toBeInTheDocument();
 
     fireEvent.click(link);
     expect(session.activate).not.toHaveBeenCalled();
 
     fireEvent.click(link, { metaKey: true });
-    await waitFor(() => expect(session.activate).toHaveBeenCalledWith(target));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(session.activate).toHaveBeenCalledWith(target);
 
     session.activate.mockClear();
     fireEvent.click(link, { ctrlKey: true });
-    await waitFor(() => expect(session.activate).toHaveBeenCalledWith(target));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(session.activate).toHaveBeenCalledWith(target);
   });
 
   it('resolve 返回 null 时保持纯文本，不渲染链接', async () => {
@@ -77,7 +87,10 @@ describe('ConsoleLinkText', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
 
     pending[1]({ ...target, filePath: 'src/b.ts', line: 2 });
-    const link = await screen.findByRole('link', { name: 'src/b.ts:2' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const link = screen.getByRole('link', { name: 'src/b.ts:2' });
     expect(link).toBeInTheDocument();
   });
 });

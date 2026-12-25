@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useLibraryStore } from '@/features/library/store/libraryStore';
 import { useMcpStore } from '@/features/library/store/mcpStore';
 import type { McpServer } from '@/shared/types/mcpServer';
+import { flushMicrotasks } from '@/testing/async';
 
 import McpListSection from '../McpListSection';
 
@@ -50,13 +51,19 @@ describe('McpListSection — 删除流', () => {
 
     fireEvent.click(screen.getByTitle('Delete'));
 
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('Delete MCP server?')).toBeInTheDocument();
     expect(within(dialog).getByText('Alpha')).toBeInTheDocument();
     expect(deleteMcpServer).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(deleteMcpServer).toHaveBeenCalledWith('id-Alpha'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(deleteMcpServer).toHaveBeenCalledWith('id-Alpha');
   });
 
   it('取消确认框 → 不删除', async () => {
@@ -66,10 +73,16 @@ describe('McpListSection — 删除流', () => {
     render(<McpListSection />);
 
     fireEvent.click(screen.getByTitle('Delete'));
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     expect(deleteMcpServer).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

@@ -1,10 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { findFileTabByPath } from '@/shared/utils/fileTabIdentity';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const { readFileContentMock } = vi.hoisted(() => ({
   readFileContentMock: vi.fn(),
@@ -95,9 +96,10 @@ describe('useFileViewTabOps.openFile — FilesPanel 链路 canonical 化', () =>
       await result.current.openFile('src/a.ts');
     });
 
-    await waitFor(() => {
-      expect(tabsOf(WT)).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(tabsOf(WT)).toHaveLength(1);
   });
 
   /**

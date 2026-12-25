@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CommitDetail, CommitEntry, CommitFileChange, GitRefTree } from '@/features/git/types';
@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { ConnectionContext } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
 import { WorkspaceSession, type ProjectId, type WorkspaceKey } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 vi.mock('@/shared/hooks/useCopyToClipboard', () => ({
   useCopyToClipboard: () => vi.fn().mockResolvedValue(true),
@@ -141,7 +142,10 @@ describe('GitLogPanel', () => {
     const { commands, mocks } = makeCommands();
     renderPanel(commands);
 
-    expect(await screen.findByTestId('commit-row-h1')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('commit-row-h1')).toBeInTheDocument();
     expect(screen.getByTestId('git-log-panel')).toBeInTheDocument();
     expect(screen.getByTestId('git-log-panel')).toHaveTextContent('Git Log');
     expect(screen.getByTestId('ref-row-head')).toHaveAttribute('aria-selected', 'true');
@@ -157,29 +161,45 @@ describe('GitLogPanel', () => {
         limit: 50,
       }),
     );
-    await waitFor(() =>
-      expect(screen.getByTestId('detail-header')).toHaveTextContent('feat: first'),
-    );
-    await waitFor(() => expect(screen.getByTestId('detail-branches')).toHaveTextContent('main'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('detail-header')).toHaveTextContent('feat: first');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('detail-branches')).toHaveTextContent('main');
     expect(screen.getByTestId('commit-row-h1')).toHaveAttribute('aria-selected', 'true');
   });
 
   it('right-clicking a commit row opens the shared context menu and runs a P0 action', async () => {
     const { commands, mocks } = makeCommands();
     renderPanel(commands);
-    const row = await screen.findByTestId('commit-row-h2');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const row = screen.getByTestId('commit-row-h2');
 
     fireEvent.contextMenu(row, { clientX: 50, clientY: 60 });
-    expect(await screen.findByTestId('context-menu')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('context-menu')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Cherry-Pick'));
-    await waitFor(() => expect(mocks.cherryPick).toHaveBeenCalledWith('h2'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.cherryPick).toHaveBeenCalledWith('h2');
   });
 
   it('double-clicking a file opens a diff tab in the main workspace and keeps the panel open', async () => {
     const { commands } = makeCommands();
     renderPanel(commands);
-    expect(await screen.findByTestId('file-row-src/app.ts')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('file-row-src/app.ts')).toBeInTheDocument();
 
     fireEvent.doubleClick(screen.getByTestId('file-row-src/app.ts'));
     const { diffTab, activeIds } = findActiveDiffTab();
@@ -196,7 +216,10 @@ describe('GitLogPanel', () => {
   it('multi-selected files double-click opens a combined diff of the subset', async () => {
     const { commands } = makeCommands();
     renderPanel(commands);
-    expect(await screen.findByTestId('file-row-README.md')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('file-row-README.md')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('file-row-src/app.ts'));
     fireEvent.click(screen.getByTestId('file-row-README.md'), { metaKey: true });
@@ -210,28 +233,39 @@ describe('GitLogPanel', () => {
   it('clicking a ref in the sidebar filters by that revision', async () => {
     const { commands, mocks } = makeCommands();
     renderPanel(commands);
-    await screen.findByTestId('ref-group-locals');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('ref-group-locals');
     fireEvent.click(screen.getByTestId('ref-group-locals'));
-    expect(await screen.findByTestId('ref-row-side')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('ref-row-side')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('ref-row-side'));
-    await waitFor(() =>
-      expect(mocks.queryCommitLog).toHaveBeenLastCalledWith(
-        expect.objectContaining({ revision: 'side', ref_scope: null, skip: 0 }),
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.queryCommitLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ revision: 'side', ref_scope: null, skip: 0 }),
     );
   });
 
   it('branch filter menu switches the query to local branch scope', async () => {
     const { commands, mocks } = makeCommands();
     renderPanel(commands);
-    await screen.findByTestId('commit-row-h1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('commit-row-h1');
     expect(screen.getByTestId('log-filter-branch')).toHaveTextContent('Branch HEAD');
     fireEvent.click(screen.getByTestId('log-filter-branch'));
     fireEvent.click(screen.getByTestId('branch-filter-local-scope'));
-    await waitFor(() =>
-      expect(mocks.queryCommitLog).toHaveBeenLastCalledWith(
-        expect.objectContaining({ revision: null, ref_scope: 'local', skip: 0 }),
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mocks.queryCommitLog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ revision: null, ref_scope: 'local', skip: 0 }),
     );
     expect(screen.getByTestId('log-filter-branch')).toHaveTextContent('Branch Local');
   });
@@ -239,7 +273,10 @@ describe('GitLogPanel', () => {
   it('uses the standard Resizable split handles for sidebar and detail', async () => {
     const { commands } = makeCommands();
     renderPanel(commands);
-    await screen.findByTestId('commit-row-h1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('commit-row-h1');
     const sidebarHandle = screen.getByLabelText('Resize ref sidebar');
     const detailHandle = screen.getByLabelText('Resize commit detail');
     expect(sidebarHandle).toHaveClass('cursor-col-resize');
@@ -271,7 +308,10 @@ describe('GitLogPanel', () => {
   it('workspace change resets old data and reloads from the new workspace commands', async () => {
     const { commands } = makeCommands();
     const { rerender } = renderPanel(commands, W1);
-    expect(await screen.findByTestId('commit-row-h1')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('commit-row-h1')).toBeInTheDocument();
 
     const next = makeCommands({
       commits: [
@@ -298,7 +338,10 @@ describe('GitLogPanel', () => {
         checkoutPath={null}
       />,
     );
-    expect(await screen.findByTestId('commit-row-n1')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('commit-row-n1')).toBeInTheDocument();
     expect(screen.queryByTestId('commit-row-h1')).not.toBeInTheDocument();
     expect(next.mocks.queryCommitLog).toHaveBeenCalled();
   });

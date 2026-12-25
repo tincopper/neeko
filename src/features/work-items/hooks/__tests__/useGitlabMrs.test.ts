@@ -14,7 +14,7 @@
  * `.trellis/spec/frontend/component-guidelines.md` 判据六）。本 hook 的契约是**门控**
  * （`availability` + 发不发请求），测试就钉这两件。
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,6 +30,7 @@ vi.mock('@/features/git', async (importOriginal) => ({
 
 import { VisibilityScope } from '@/shared/contexts';
 import type { PRListItem } from '@/shared/types/git';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useGitlabMrs } from '../useGitlabMrs';
 
@@ -59,7 +60,10 @@ async function mount(isGitlabWorkspace = true, projectId: string | null = 'p1') 
     wrapper,
   });
   if (projectId !== null) {
-    await waitFor(() => expect(rendered.result.current.availability).not.toBe('checking'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.availability).not.toBe('checking');
   }
   return rendered;
 }
@@ -75,7 +79,10 @@ describe('useGitlabMrs', () => {
   it('GitLab 仓库 + glab ready ⇒ 拉一次并映射成 gitlab 来源', async () => {
     const rendered = await mount();
 
-    await waitFor(() => expect(rendered.result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.items).toHaveLength(1);
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
     expect(rendered.result.current.items[0].source).toBe('gitlab');
     expect(rendered.result.current.items[0].id).toBe('gitlab:mr:42');
@@ -97,7 +104,10 @@ describe('useGitlabMrs', () => {
 
     const rendered = await mount();
 
-    await waitFor(() => expect(rendered.result.current.availability).toBe('blocked'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.availability).toBe('blocked');
     expect(gitApi.listPrs).not.toHaveBeenCalled();
   });
 
@@ -112,7 +122,10 @@ describe('useGitlabMrs', () => {
   it('同一 Workspace 重复渲染只拉一次（去重不靠渲染次数）', async () => {
     const rendered = await mount();
 
-    await waitFor(() => expect(rendered.result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.items).toHaveLength(1);
     rendered.rerender();
     rendered.rerender();
 
@@ -121,12 +134,18 @@ describe('useGitlabMrs', () => {
 
   it('失败保留同槽旧列表，并把原因挂到 error', async () => {
     const rendered = await mount();
-    await waitFor(() => expect(rendered.result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.items).toHaveLength(1);
 
     gitApi.listPrs.mockRejectedValueOnce('network down');
     rendered.result.current.refresh();
 
-    await waitFor(() => expect(rendered.result.current.error).toContain('network down'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.error).toContain('network down');
     // 一次抖动不该清空看板：旧列表仍在。
     expect(rendered.result.current.items).toHaveLength(1);
   });

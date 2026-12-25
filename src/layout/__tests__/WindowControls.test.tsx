@@ -1,6 +1,8 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import WindowControls from '../WindowControls';
 
@@ -27,7 +29,10 @@ describe('WindowControls', () => {
     render(<WindowControls />);
 
     // flush isMaximized 的异步 resolve（waitFor 内部走 act，避免未包裹的 state 更新）
-    await waitFor(() => expect(isMaximized).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(isMaximized).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByTitle('Close'));
 

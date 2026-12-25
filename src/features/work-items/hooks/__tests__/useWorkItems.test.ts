@@ -5,11 +5,12 @@
  * 并把动作转发出去（失败不吞）。IPC 形状与状态迁移分别由 `workItemsApi.test.ts` /
  * `workItemsStore.test.ts` 钉住。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { VisibilityScope } from '@/shared/contexts';
+import { flushMicrotasks } from '@/testing/async';
 
 const api = vi.hoisted(() => ({
   getStagePlan: vi.fn(),
@@ -75,7 +76,10 @@ describe('useWorkItems — 读面', () => {
 
     const { result } = renderHook(() => useWorkItems('p1'));
 
-    await waitFor(() => expect(ids(result.current.items)).toEqual(['wi_1']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(ids(result.current.items)).toEqual(['wi_1']);
     expect(api.listWorkItems).toHaveBeenCalledTimes(1);
     expect(api.listWorkItems).toHaveBeenCalledWith('p1');
     expect(result.current.loading).toBe(false);
@@ -104,10 +108,16 @@ describe('useWorkItems — 读面', () => {
     const { result, rerender } = renderHook(({ id }: { id: string | null }) => useWorkItems(id), {
       initialProps: { id: 'p1' },
     });
-    await waitFor(() => expect(ids(result.current.items)).toEqual(['wi_1']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(ids(result.current.items)).toEqual(['wi_1']);
 
     rerender({ id: 'p2' });
-    await waitFor(() => expect(ids(result.current.items)).toEqual(['wi_9']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(ids(result.current.items)).toEqual(['wi_9']);
 
     rerender({ id: 'p1' });
     // 切回来时**立刻**是旧数据（不是空列表）：槽位按项目留着，请求在后台补
@@ -121,7 +131,10 @@ describe('useWorkItems — 读面', () => {
 
     const { result } = renderHook(() => useWorkItems('p1'));
 
-    await waitFor(() => expect(result.current.error).toBe('Storage error: db locked'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toBe('Storage error: db locked');
     expect(result.current.items).toEqual([]);
     // 失败过的空槽位**不**算加载中（否则错误态永远转圈）
     expect(result.current.loading).toBe(false);
@@ -131,7 +144,10 @@ describe('useWorkItems — 读面', () => {
     api.listWorkItems.mockResolvedValue([item('wi_1')]);
 
     const { result } = renderHook(() => useWorkItems('p1'));
-    await waitFor(() => expect(ids(result.current.items)).toEqual(['wi_1']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(ids(result.current.items)).toEqual(['wi_1']);
 
     // 槽位被清掉（项目切换 / reset 后重新问）：列表空、error 空，但这不是「没有工作项」
     act(() => {
@@ -159,7 +175,10 @@ describe('useWorkItems — 动作面', () => {
     api.transitionWorkItem.mockRejectedValue(new Error('Invalid input: cannot move to Done'));
 
     const { result } = renderHook(() => useWorkItems('p1'));
-    await waitFor(() => expect(ids(result.current.items)).toEqual(['wi_1']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(ids(result.current.items)).toEqual(['wi_1']);
 
     await act(async () => {
       await expect(result.current.actions.transition('wi_1', 'Done')).rejects.toThrow(
@@ -175,7 +194,10 @@ describe('useWorkItems — 动作面', () => {
     api.listWorkItems.mockResolvedValue([item('wi_1'), item('wi_2', { updatedAt: 5 })]);
 
     const { result } = renderHook(() => useWorkItems('p1'));
-    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(2);
 
     await act(async () => {
       await result.current.actions.remove('wi_1');
@@ -226,7 +248,10 @@ describe('useWorkItems — 可见性门控（VisibilityScope 契约）', () => {
 
     visible = true;
     rerender();
-    await waitFor(() => expect(api.listWorkItems).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.listWorkItems).toHaveBeenCalledTimes(1);
     expect(api.listWorkItems).toHaveBeenCalledWith('p1');
   });
 });

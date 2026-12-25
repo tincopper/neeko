@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { useMcpStore } from '@/features/library/store/mcpStore';
@@ -33,6 +33,7 @@ function makePage(servers: string[], nextCursor: string | null) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers();
   useMcpStore.setState({
     mcpView: 'marketplace',
     searchQuery: '',
@@ -50,9 +51,10 @@ describe('McpMarketplaceContent — 翻页', () => {
 
     render(<McpMarketplaceContent />);
 
-    await waitFor(() => {
-      expect(screen.getByText('fs')).toBeInTheDocument();
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(screen.getByText('fs')).toBeInTheDocument();
 
     const nextButton = screen.getByTitle('Next page');
     expect(nextButton).toBeEnabled();
@@ -61,9 +63,10 @@ describe('McpMarketplaceContent — 翻页', () => {
 
     fireEvent.click(nextButton);
 
-    await waitFor(() => {
-      expect(screen.getByText('db')).toBeInTheDocument();
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(screen.getByText('db')).toBeInTheDocument();
     expect(screen.queryByText('fs')).not.toBeInTheDocument();
     expect(screen.getByText(/Page 2 · 1 server/)).toBeInTheDocument();
 
@@ -79,9 +82,10 @@ describe('McpMarketplaceContent — 翻页', () => {
 
     render(<McpMarketplaceContent />);
 
-    await waitFor(() => {
-      expect(screen.getByText('No servers available')).toBeInTheDocument();
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(screen.getByText('No servers available')).toBeInTheDocument();
   });
 
   it('perPage 选择切换后以新 limit 重新取第一页', async () => {
@@ -91,15 +95,17 @@ describe('McpMarketplaceContent — 翻页', () => {
 
     render(<McpMarketplaceContent />);
 
-    await waitFor(() => {
-      expect(screen.getByText('a')).toBeInTheDocument();
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(screen.getByText('a')).toBeInTheDocument();
 
     fireEvent.change(screen.getByTitle('Per page'), { target: { value: '40' } });
 
-    await waitFor(() => {
-      expect(screen.getByText('b')).toBeInTheDocument();
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(screen.getByText('b')).toBeInTheDocument();
     expect(mockInvoke).toHaveBeenLastCalledWith(
       'search_mcp_registry_cmd',
       expect.objectContaining({ limit: 40, cursor: null }),
@@ -128,17 +134,19 @@ describe('McpMarketplaceContent — 安装流程', () => {
 
     render(<McpMarketplaceContent />);
 
-    await waitFor(() => {
-      expect(screen.getByText('fs')).toBeInTheDocument();
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(screen.getByText('fs')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
-    await waitFor(() => {
-      expect(useMcpStore.getState().installOpen).toBe(true);
-      expect(useMcpStore.getState().mcpDraft).not.toBeNull();
-      expect(useMcpStore.getState().mcpInstallSummary?.title).toBe('fs');
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+    expect(useMcpStore.getState().installOpen).toBe(true);
+    expect(useMcpStore.getState().mcpDraft).not.toBeNull();
+    expect(useMcpStore.getState().mcpInstallSummary?.title).toBe('fs');
     // 安装走独立对话框，不再打开完整编辑表单
     expect(useMcpStore.getState().editorOpen).toBe(false);
   });

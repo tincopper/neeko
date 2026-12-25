@@ -12,7 +12,7 @@
  * 5. 恢复（外部接管）必须换代 + 收掉旧会话，且 `bindSession` 是唯一写入点。
  * 6. 重挂载（首次落定但 tab 已带 session）**保留**会话：既不清也不重开。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { deferred, flushMicrotasks } from '@/testing/async';
@@ -44,7 +44,10 @@ describe('useAgentSessionLifecycle', () => {
   it('opens a silent session when the agent first settles', async () => {
     renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
 
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
     expect(vi.mocked(openAgentChat).mock.calls[0][0]).toMatchObject({ agentId: 'pi' });
   });
 
@@ -69,15 +72,24 @@ describe('useAgentSessionLifecycle', () => {
     );
 
     // 等首个静默会话建好（此时 sessionIdRef = sid-new）
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
 
     act(() => {
       rerender({ agentId: 'opencode' });
     });
 
-    await waitFor(() => expect(cancelAgentStream).toHaveBeenCalledWith('sid-new'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(cancelAgentStream).toHaveBeenCalledWith('sid-new');
     // 取消与新会话各发生一次，顺序由 discardSession 的结构保证
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(2);
   });
 
   /** 值没变（重复渲染）→ 不重复开会话、不误取消。 */
@@ -87,7 +99,10 @@ describe('useAgentSessionLifecycle', () => {
         useAgentSessionLifecycle({ ...baseParams, agentId: props.agentId }),
       { initialProps: { agentId: 'pi' } },
     );
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
 
     act(() => {
       rerender({ agentId: 'pi' });
@@ -120,18 +135,27 @@ describe('useAgentSessionLifecycle', () => {
       { initialProps: { agentId: 'pi' } },
     );
 
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1)); // A 在途
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1); // A 在途
 
     act(() => {
       rerender({ agentId: 'opencode' }); // discard A(尚无 id) + 发起 B
     });
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(2)); // B 在途
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(2); // B 在途
 
     await act(async () => {
       fastB.resolve('sid-b');
       await flushMicrotasks();
     });
-    await waitFor(() => expect(result.current.sessionIdRef.current).toBe('sid-b'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.sessionIdRef.current).toBe('sid-b');
 
     await act(async () => {
       slowA.resolve('sid-a'); // A 迟到
@@ -251,8 +275,14 @@ describe('useAgentSessionLifecycle', () => {
       rerender({ agentId: 'opencode' });
     });
 
-    await waitFor(() => expect(cancelAgentStream).toHaveBeenCalledWith('sid-restored'));
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(cancelAgentStream).toHaveBeenCalledWith('sid-restored');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalled();
   });
 
   /**
@@ -267,7 +297,10 @@ describe('useAgentSessionLifecycle', () => {
       useAgentSessionLifecycle({ ...baseParams, agentId: 'pi', modelId: 'deepseek-flash' }),
     );
 
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
     expect(vi.mocked(openAgentChat).mock.calls[0][0]).toMatchObject({
       modelId: 'deepseek-flash',
     });
@@ -276,7 +309,10 @@ describe('useAgentSessionLifecycle', () => {
   /** 未选模型 → 不传 `modelId`（让 agent 用默认，而不是传 `undefined` 字符串）。 */
   it('omits modelId when no model is selected', async () => {
     renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
     expect(vi.mocked(openAgentChat).mock.calls[0][0].modelId).toBeUndefined();
   });
 
@@ -286,7 +322,10 @@ describe('useAgentSessionLifecycle', () => {
     vi.mocked(openAgentChat).mockImplementationOnce(() => slow.promise);
     const { result } = renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
 
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
     let first!: Promise<string>;
     let second!: Promise<string>;
     act(() => {
@@ -310,7 +349,10 @@ describe('useAgentSessionLifecycle', () => {
     vi.mocked(openAgentChat).mockImplementationOnce(() => slow.promise);
     const { result } = renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
 
-    await waitFor(() => expect(openAgentChat).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(openAgentChat).toHaveBeenCalledTimes(1);
     let token: SessionToken | undefined;
     act(() => {
       token = result.current.prepareExternalSession('pi');
@@ -335,7 +377,10 @@ describe('useAgentSessionLifecycle', () => {
 
     renderHook(() => useAgentSessionLifecycle({ ...baseParams, agentId: 'pi' }));
 
-    await waitFor(() => expect(warn).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(warn).toHaveBeenCalled();
     warn.mockRestore();
   });
 });

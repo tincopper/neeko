@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
@@ -7,6 +7,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import type { AgentConfig } from '@/shared/types/agent';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 
 const { setProjectAgentsMock } = vi.hoisted(() => ({
@@ -86,7 +87,10 @@ describe('useChatAgentSelection', () => {
     );
 
     expect(result.current.selectedAgent.id).toBe('pi');
-    await waitFor(() => expect(tabAgentId()).toBe('pi'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabAgentId()).toBe('pi');
   });
 
   it('项目没有首选时回落到全局首项', () => {
@@ -112,7 +116,10 @@ describe('useChatAgentSelection', () => {
         projectId: PROJECT_ID,
       }),
     );
-    await waitFor(() => expect(tabAgentId()).toBe('pi'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(tabAgentId()).toBe('pi');
 
     act(() => result.current.selectAgent('opencode'));
 

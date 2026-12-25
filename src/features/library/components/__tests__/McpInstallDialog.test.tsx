@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
@@ -7,6 +7,7 @@ import type {
 } from '@/features/library/api/libraryApi';
 import { useMcpStore } from '@/features/library/store/mcpStore';
 import { useProjectStore } from '@/shared/store/projectStore';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import McpInstallDialog from '../McpInstallDialog';
@@ -105,21 +106,22 @@ describe('McpInstallDialog — 精简安装对话框', () => {
     fireEvent.change(apiKeyInput, { target: { value: 'sk-123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
-    await waitFor(() => {
-      expect(createMcpServer).toHaveBeenCalledWith({
-        name: 'com.example/fs',
-        description: 'Filesystem access over MCP',
-        command: 'npx',
-        url: null,
-        args: ['-y', '@modelcontextprotocol/server-filesystem'],
-        env: { LOG_LEVEL: 'info', API_KEY: 'sk-123' },
-        transport: 'stdio',
-        scope: 'global',
-        projectId: null,
-        sourceRegistry: 'registry.modelcontextprotocol.io',
-        sourceRef: 'com.example/fs',
-        tags: [],
-      });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(createMcpServer).toHaveBeenCalledWith({
+      name: 'com.example/fs',
+      description: 'Filesystem access over MCP',
+      command: 'npx',
+      url: null,
+      args: ['-y', '@modelcontextprotocol/server-filesystem'],
+      env: { LOG_LEVEL: 'info', API_KEY: 'sk-123' },
+      transport: 'stdio',
+      scope: 'global',
+      projectId: null,
+      sourceRegistry: 'registry.modelcontextprotocol.io',
+      sourceRef: 'com.example/fs',
+      tags: [],
     });
   });
 
@@ -164,16 +166,17 @@ describe('McpInstallDialog — 精简安装对话框', () => {
     fireEvent.change(screen.getByLabelText(/API_KEY/), { target: { value: 'sk-123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
 
-    await waitFor(() => {
-      expect(createMcpServer).toHaveBeenCalledWith(
-        expect.objectContaining({
-          name: 'com.example/fs',
-          command: '',
-          url: 'https://api.example.com/mcp',
-          transport: 'http',
-        }),
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(createMcpServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'com.example/fs',
+        command: '',
+        url: 'https://api.example.com/mcp',
+        transport: 'http',
+      }),
+    );
   });
 
   it('关闭按钮调用 closeMcpInstall 并清空 draft', () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useEditorStore } from '@/shared/store/editorStore';
@@ -6,6 +6,7 @@ import { useNotificationStore } from '@/shared/store/notificationStore';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import type { DiffSource } from '@/shared/types/git';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import DiffView from '../DiffView';
 import type { DiffResult } from '../types';
@@ -92,9 +93,10 @@ describe('DiffView AI review (sendToAgent path)', () => {
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
     // 等 diff 渲染完成，工具栏 Review 按钮可用
-    await waitFor(() => {
-      expect(screen.getByLabelText('Review this change')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByLabelText('Review this change')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Review this change'));
     expect(screen.getByRole('dialog', { name: 'AI review options' })).toBeInTheDocument();
@@ -120,9 +122,10 @@ describe('DiffView AI review (sendToAgent path)', () => {
   it('should_send_selection_review_without_instruction_when_empty', async () => {
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
-    await waitFor(() => {
-      expect(screen.getByLabelText('Review this change')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByLabelText('Review this change')).toBeInTheDocument();
 
     // 选中一行（Added 行），直接出现 inline 输入条（VSCode 风格）
     // 3 行 × 3 个可点击单元（old 行号、new 行号、内容），共 9 个
@@ -132,7 +135,10 @@ describe('DiffView AI review (sendToAgent path)', () => {
     fireEvent.click(lineCells[8]);
 
     // inline 输入条直接出现，placeholder 提示选区 review
-    const input = await screen.findByPlaceholderText(/review .* selected line/i);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const input = screen.getByPlaceholderText(/review .* selected line/i);
     expect(input).toBeInTheDocument();
 
     // 不输入指令，直接提交（点提交按钮）
@@ -158,17 +164,19 @@ describe('DiffView AI review (sendToAgent path)', () => {
 
     render(<DiffView projectId="p1" diffSource={DIFF_SOURCE} filePath="src/a.ts" />);
 
-    await waitFor(() => {
-      expect(screen.getByLabelText('Review this change')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByLabelText('Review this change')).toBeInTheDocument();
 
     fireEvent.click(screen.getByLabelText('Review this change'));
     fireEvent.click(screen.getByRole('button', { name: 'Submit review' }));
 
     expect(insertToTerminalTarget).not.toHaveBeenCalled();
-    await waitFor(() => {
-      const notifications = useNotificationStore.getState().notifications;
-      expect(notifications.some((n) => n.title === 'No agent terminal open')).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const notifications = useNotificationStore.getState().notifications;
+    expect(notifications.some((n) => n.title === 'No agent terminal open')).toBe(true);
   });
 });

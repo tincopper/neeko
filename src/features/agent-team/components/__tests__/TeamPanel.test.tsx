@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,7 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import {
   createAgent,
   createLaunchableAgent,
@@ -124,42 +125,57 @@ describe('TeamPanel — 空态队长入口', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New team' }));
 
     // 候选只来自后端清单：`agentStore` 里那个禁用且不在清单里的 agent 不会出现在面板上。
-    await screen.findByRole('button', { name: /Claude Code/ });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('button', { name: /Claude Code/ });
     expect(screen.queryByRole('button', { name: /Disabled Agent/ })).not.toBeInTheDocument();
     expect(screen.getByText(WORKTREE_PATH)).toBeInTheDocument();
 
     // 选第二个候选：证明 agentId 来自用户选择，而不是硬编码第一个
-    const codexRow = await screen.findByRole('button', { name: /Codex/ });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const codexRow = screen.getByRole('button', { name: /Codex/ });
     fireEvent.click(codexRow);
-    await waitFor(() => expect(codexRow).toHaveAttribute('aria-pressed', 'true'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(codexRow).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
-        // 项目 = 激活项目；路径 = 激活单元的**工作树根**。两者不是同一件事。
-        projectId: 'p1',
-        agentId: 'codex',
-        projectPath: WORKTREE_PATH,
-        // 同一个激活单元的**身份**维度：根是执行落点，worktree 是 Workspace 身份。
-        workspaceWorktree: WORKTREE_PATH,
-        name: null,
-        // 默认值一个字都没改 ⇒ 没有任何覆盖项。
-        config: {},
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('start_team_session', {
+      // 项目 = 激活项目；路径 = 激活单元的**工作树根**。两者不是同一件事。
+      projectId: 'p1',
+      agentId: 'codex',
+      projectPath: WORKTREE_PATH,
+      // 同一个激活单元的**身份**维度：根是执行落点，worktree 是 Workspace 身份。
+      workspaceWorktree: WORKTREE_PATH,
+      name: null,
+      // 默认值一个字都没改 ⇒ 没有任何覆盖项。
+      config: {},
+    });
     // 派生自 workspaceRootOf（不是裸 projectPath）
     expect(WORKTREE_PATH).not.toBe(PROJECT_PATH);
 
     // 成功后：拉快照 + 用后端给的 terminalId 接管队长终端（标题用快照里的队名）
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_snapshot', { teamId: 'tm_1' }),
-    );
-    await waitFor(() =>
-      // 队长 tab 的图标来源：随建队响应回来的 `leadAgentId`（不从快照里找）。
-      expect(onOpenLeaderTerminal).toHaveBeenCalledWith(session, 'Lead · refactor', 'claude-code'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_snapshot', { teamId: 'tm_1' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    // 队长 tab 的图标来源：随建队响应回来的 `leadAgentId`（不从快照里找）。
+    expect(onOpenLeaderTerminal).toHaveBeenCalledWith(session, 'Lead · refactor', 'claude-code');
     expect(onShowToast).toHaveBeenCalled();
-    expect(await screen.findByText('refactor')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('refactor')).toBeInTheDocument();
   });
 
   it('失败时显示后端拒绝原因原文（不改写、不吞掉）', async () => {
@@ -179,10 +195,16 @@ describe('TeamPanel — 空态队长入口', () => {
     render(<TeamPanel />);
     // 创建流在推入视图里：先按「新建团队」（导航重排，2026-11-08）。
     fireEvent.click(screen.getByRole('button', { name: 'New team' }));
-    await screen.findByRole('button', { name: /Gemini|gemini/ });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('button', { name: /Gemini|gemini/ });
     fireEvent.click(screen.getByRole('button', { name: 'Start session as lead' }));
 
-    const alert = await screen.findByRole('alert');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(
       'Unsupported: agent `gemini` cannot reach the team tool surface',
     );
@@ -376,9 +398,10 @@ describe('TeamPanel — 任务详情（红线 4：点开才拉）', () => {
     const onOpenTaskTab = vi.fn();
     render(<TeamPanel onOpenTaskTab={onOpenTaskTab} />);
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_snapshot', { teamId: 'tm_1' }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_snapshot', { teamId: 'tm_1' });
     // 面板**不发** team_task_detail：详情的读取移进了中央 tab（挂载时才拉）。
     expect(mockInvoke.mock.calls.some(([cmd]) => cmd === 'team_task_detail')).toBe(false);
 

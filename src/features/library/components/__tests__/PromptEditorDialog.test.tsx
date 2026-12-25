@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetLibraryState, useLibraryStore } from '@/features/library/store/libraryStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { PromptResource } from '@/shared/types/library';
+import { flushMicrotasks } from '@/testing/async';
 
 import PromptEditorDialog from '../PromptEditorDialog';
 
@@ -94,7 +95,10 @@ describe('PromptEditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Prompt' }));
 
-    await waitFor(() => expect(savePrompt).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(savePrompt).toHaveBeenCalledTimes(1);
     expect(savePrompt).toHaveBeenCalledWith({
       name: 'Review',
       description: null,
@@ -118,7 +122,10 @@ describe('PromptEditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Prompt' }));
 
-    await waitFor(() => expect(savePrompt).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(savePrompt).toHaveBeenCalled();
     expect(savePrompt.mock.calls[0][0].variables).toEqual([
       { name: 'branch', required: false },
       { name: 'projectPath', required: false },
@@ -137,7 +144,10 @@ describe('PromptEditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Prompt' }));
 
-    await waitFor(() => expect(savePrompt).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(savePrompt).toHaveBeenCalled();
     expect(savePrompt.mock.calls[0][0].slash).toBe('codereview');
   });
 
@@ -149,7 +159,10 @@ describe('PromptEditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Prompt' }));
 
-    await waitFor(() => expect(savePrompt).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(savePrompt).toHaveBeenCalled();
     expect(savePrompt.mock.calls[0][0]).toMatchObject({ scope: 'project', projectId: 'proj-1' });
   });
 
@@ -176,7 +189,10 @@ describe('PromptEditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Prompt' }));
 
-    await waitFor(() => expect(savePrompt).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(savePrompt).toHaveBeenCalled();
     expect(savePrompt.mock.calls[0][0].kind).toBe('command');
   });
 
@@ -202,7 +218,10 @@ describe('PromptEditorDialog', () => {
     fireEvent.change(contentInput(), { target: { value: 'changed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
 
-    await waitFor(() => expect(updatePrompt).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(updatePrompt).toHaveBeenCalledTimes(1);
     expect(updatePrompt).toHaveBeenCalledWith(
       'p1',
       expect.objectContaining({ favorite: true, content: 'changed', name: 'Review' }),
@@ -218,7 +237,10 @@ describe('PromptEditorDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create Prompt' }));
 
-    expect(await screen.findByText(/disk full/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/disk full/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create Prompt' })).toBeEnabled();
     expect(useLibraryStore.getState().editorOpen).toBe(true);
     expect(refreshPrompts).not.toHaveBeenCalled();

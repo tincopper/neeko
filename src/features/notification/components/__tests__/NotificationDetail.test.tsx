@@ -1,10 +1,11 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { NotificationDetail } from '@/features/notification/components/NotificationDetail';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { Notification } from '@/shared/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 const mockNotification: Notification = {
   id: 'n1',
@@ -38,11 +39,12 @@ describe('NotificationDetail', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Copy/i }));
 
-    await waitFor(() => {
-      expect(writeTextMock).toHaveBeenCalledWith(
-        expect.stringContaining('[Test Error]\nSomething went wrong.'),
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(writeTextMock).toHaveBeenCalledWith(
+      expect.stringContaining('[Test Error]\nSomething went wrong.'),
+    );
     expect(screen.getByText('Copied')).toBeInTheDocument();
   });
 
@@ -55,12 +57,13 @@ describe('NotificationDetail', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Copy/i }));
 
-    await waitFor(() => {
-      expect(addSpy).toHaveBeenCalledWith({
-        type: 'error',
-        title: 'Copy failed',
-        message: 'Clipboard is not available. Please select and copy the text manually.',
-      });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(addSpy).toHaveBeenCalledWith({
+      type: 'error',
+      title: 'Copy failed',
+      message: 'Clipboard is not available. Please select and copy the text manually.',
     });
   });
 });

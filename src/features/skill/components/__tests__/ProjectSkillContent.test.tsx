@@ -1,8 +1,9 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setAgentLoader, useAgentStore } from '@/shared/store/agentStore';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { createManagedSkill, createTagGroup } from '../../../../testing/factories';
@@ -116,17 +117,19 @@ describe('ProjectSkillContent', () => {
     useProjectStore.setState({ activeProjectId: null, activeProject: null });
     render(<ProjectSkillContent setDialog={vi.fn()} />);
     // 等待 mount 后异步加载完成（同时 flush 其 setState）
-    await waitFor(() => {
-      expect(screen.getByText(/No project selected/i)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(/No project selected/i)).toBeInTheDocument();
   });
 
   it('shows empty project skills with add CTA', async () => {
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-empty')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-empty')).toBeInTheDocument();
     expect(screen.getByText(/No skills in this project/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Add from Library/i })).toBeInTheDocument();
     expect(screen.getByText(/No skills in this project/i)).toBeInTheDocument();
@@ -138,12 +141,16 @@ describe('ProjectSkillContent', () => {
     const user = userEvent.setup();
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-empty')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-empty')).toBeInTheDocument();
 
     await user.click(screen.getAllByRole('button', { name: /Add Skill/i })[0]);
-    const dialog = await screen.findByTestId('import-to-project-dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByTestId('import-to-project-dialog');
     expect(dialog).toBeInTheDocument();
     expect(dialog).toHaveTextContent(/Add from Library/i);
     expect(dialog).toHaveTextContent(/Target/i);
@@ -213,9 +220,10 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
     expect(screen.getByText('Strict review')).toBeInTheDocument();
     expect(screen.getAllByText(/In library/i).length).toBeGreaterThan(0);
     // no file-count badge next to title
@@ -278,10 +286,11 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-help')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-help')).toBeInTheDocument();
 
     const agentFilter = screen.getByRole('group', { name: /Filter by agent/i });
     await user.click(within(agentFilter).getByRole('button', { name: 'Claude Code' }));
@@ -296,9 +305,10 @@ describe('ProjectSkillContent', () => {
     mockGetProjectTagGroups.mockResolvedValue([]);
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('bound-tag-groups-section')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('bound-tag-groups-section')).toBeInTheDocument();
     expect(screen.getByTestId('bound-tag-groups-empty')).toBeInTheDocument();
     expect(screen.getByTestId('bound-tag-groups-manage')).toBeInTheDocument();
   });
@@ -309,9 +319,10 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('bound-tag-group-tg-1')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('bound-tag-group-tg-1')).toBeInTheDocument();
     expect(screen.getByTestId('bound-tag-group-tg-1')).toHaveTextContent('Backend');
     expect(screen.getByTestId('bound-tag-group-tg-1')).toHaveTextContent('4');
     expect(screen.queryByTestId('bound-tag-groups-empty')).not.toBeInTheDocument();
@@ -369,28 +380,34 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('bound-tag-groups-manage')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('bound-tag-groups-manage')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('bound-tag-groups-manage'));
-    const dialog = await screen.findByTestId('bind-tag-groups-dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByTestId('bind-tag-groups-dialog');
     expect(dialog).toBeInTheDocument();
 
     await user.click(within(dialog).getByText('Backend'));
     await user.click(within(dialog).getByRole('button', { name: /Bind 1 group/i }));
 
-    await waitFor(() => {
-      expect(mockSetProjectTagGroups).toHaveBeenCalledWith('proj-1', ['tg-1'], project.path);
+    await act(async () => {
+      await flushMicrotasks();
     });
-    await waitFor(() => {
-      expect(mockGetSkillsForTagGroup).toHaveBeenCalledWith('tg-1');
-      expect(mockImportSkillsToProject).toHaveBeenCalledWith(
-        project.path,
-        expect.arrayContaining(['s1', 's2']),
-        ['claude-code'],
-      );
+    expect(mockSetProjectTagGroups).toHaveBeenCalledWith('proj-1', ['tg-1'], project.path);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockGetSkillsForTagGroup).toHaveBeenCalledWith('tg-1');
+    expect(mockImportSkillsToProject).toHaveBeenCalledWith(
+      project.path,
+      expect.arrayContaining(['s1', 's2']),
+      ['claude-code'],
+    );
     // Must not include other capable agents
     const importCall = mockImportSkillsToProject.mock.calls.at(-1);
     expect(importCall?.[2]).toEqual(['claude-code']);
@@ -410,17 +427,22 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('bound-tag-groups-manage')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('bound-tag-groups-manage')).toBeInTheDocument();
     await user.click(screen.getByTestId('bound-tag-groups-manage'));
-    const dialog = await screen.findByTestId('bind-tag-groups-dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByTestId('bind-tag-groups-dialog');
     await user.click(within(dialog).getByText('Backend'));
     await user.click(within(dialog).getByRole('button', { name: /Bind 1 group/i }));
 
-    await waitFor(() => {
-      expect(mockSetProjectTagGroups).toHaveBeenCalledWith('proj-1', ['tg-1'], project.path);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockSetProjectTagGroups).toHaveBeenCalledWith('proj-1', ['tg-1'], project.path);
     expect(mockImportSkillsToProject).not.toHaveBeenCalled();
   });
 
@@ -495,21 +517,26 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('bound-tag-group-tg-1')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('bound-tag-group-tg-1')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('bound-tag-groups-manage'));
-    const dialog = await screen.findByTestId('bind-tag-groups-dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByTestId('bind-tag-groups-dialog');
     // Uncheck Backend (already bound) — leave only Frontend
     await user.click(within(dialog).getByText('Backend'));
     await user.click(within(dialog).getByRole('button', { name: /Bind 1 group/i }));
 
     // setProjectTagGroups is called with project path for backend reconcile
-    await waitFor(() => {
-      expect(mockSetProjectTagGroups).toHaveBeenCalledWith('proj-1', ['tg-2'], project.path);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockSetProjectTagGroups).toHaveBeenCalledWith('proj-1', ['tg-2'], project.path);
     // Frontend no longer calls remove — backend handles it
     expect(mockRemoveSkillFromProject).not.toHaveBeenCalled();
   });
@@ -580,27 +607,31 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-help')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-help')).toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(screen.getByTestId('bound-tag-group-tg-1')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('bound-tag-group-tg-1')).toBeInTheDocument();
 
     // Filter to Backend → only code-review
     await user.click(within(screen.getByTestId('bound-tag-group-tg-1')).getByRole('button'));
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
-      expect(screen.queryByTestId('project-skill-card-help')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-code-review')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-skill-card-help')).not.toBeInTheDocument();
 
     // All groups clears filter
     await user.click(screen.getByTestId('bound-tag-group-filter-all'));
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-help')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-help')).toBeInTheDocument();
   });
 
   it('filters disk skills by source type (import folds into local)', async () => {
@@ -704,48 +735,53 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-local-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-git-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-unmanaged')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-local-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-git-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-unmanaged')).toBeInTheDocument();
 
     const sourceBar = screen.getByTestId('project-skill-source-filter');
     expect(sourceBar).toBeInTheDocument();
 
     // Local: local + import + unmanaged
     await user.click(within(sourceBar).getByRole('button', { name: /Local/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-local-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-import-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-unmanaged')).toBeInTheDocument();
-      expect(screen.queryByTestId('project-skill-card-git-skill')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('project-skill-card-market-skill')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-local-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-import-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-unmanaged')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-skill-card-git-skill')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('project-skill-card-market-skill')).not.toBeInTheDocument();
 
     // Git
     await user.click(within(sourceBar).getByRole('button', { name: /^Git$/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-git-skill')).toBeInTheDocument();
-      expect(screen.queryByTestId('project-skill-card-local-skill')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('project-skill-card-unmanaged')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-git-skill')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-skill-card-local-skill')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('project-skill-card-unmanaged')).not.toBeInTheDocument();
 
     // skills.sh
     await user.click(within(sourceBar).getByRole('button', { name: /skills\.sh/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-market-skill')).toBeInTheDocument();
-      expect(screen.queryByTestId('project-skill-card-git-skill')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-market-skill')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-skill-card-git-skill')).not.toBeInTheDocument();
 
     // All restores
     await user.click(within(sourceBar).getByRole('button', { name: /^All$/i }));
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-card-local-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-git-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-market-skill')).toBeInTheDocument();
-      expect(screen.getByTestId('project-skill-card-unmanaged')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-card-local-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-git-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-market-skill')).toBeInTheDocument();
+    expect(screen.getByTestId('project-skill-card-unmanaged')).toBeInTheDocument();
   });
 
   it('shows project target agent chips and tag groups on skill cards', async () => {
@@ -807,14 +843,14 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-agent-chip-claude-code')).toHaveTextContent(
-        /Claude Code/i,
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-tags-code-review')).toHaveTextContent('Backend');
+    expect(screen.getByTestId('project-agent-chip-claude-code')).toHaveTextContent(/Claude Code/i);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-tags-code-review')).toHaveTextContent('Backend');
     // Only linked agents shown (unlinked capable agents no longer appear)
     expect(screen.queryByTestId('project-skill-agent-code-review-codex')).not.toBeInTheDocument();
     expect(screen.getByTestId('project-skill-agent-code-review-claude-code')).toHaveAttribute(
@@ -871,7 +907,10 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    const agentBtn = await screen.findByTestId('project-skill-agent-code-review-claude-code');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const agentBtn = screen.getByTestId('project-skill-agent-code-review-claude-code');
     expect(agentBtn).toHaveAttribute('data-linked', 'true');
     expect(agentBtn).toHaveAttribute('data-enabled', 'true');
     // Must not dim solely because selected_agents is empty
@@ -932,9 +971,10 @@ describe('ProjectSkillContent', () => {
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
     // Linked agent still shown
-    await waitFor(() => {
-      expect(screen.getByTestId('project-skill-agent-code-review-claude-code')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-skill-agent-code-review-claude-code')).toBeInTheDocument();
     // Unlinked capable agent no longer shown on card
     expect(screen.queryByTestId('project-skill-agent-code-review-codex')).not.toBeInTheDocument();
   });
@@ -979,15 +1019,17 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-agent-chip-codex')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-agent-chip-codex')).toBeInTheDocument();
 
     await user.click(screen.getByTestId('project-agent-chip-codex'));
 
-    await waitFor(() => {
-      expect(mockSetProjectAgents).toHaveBeenCalledWith('proj-1', ['codex']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockSetProjectAgents).toHaveBeenCalledWith('proj-1', ['codex']);
     expect(useProjectStore.getState().activeProject?.selected_agents).toEqual(['codex']);
   });
 
@@ -1030,9 +1072,10 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-agent-chip-codex')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-agent-chip-codex')).toBeInTheDocument();
     expect(screen.queryByTestId('project-agent-chip-claude-code')).not.toBeInTheDocument();
   });
 
@@ -1074,9 +1117,10 @@ describe('ProjectSkillContent', () => {
 
     render(<ProjectSkillContent setDialog={vi.fn()} />);
 
-    await waitFor(() => {
-      expect(screen.getByTestId('project-agent-chips-toggle')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('project-agent-chips-toggle')).toBeInTheDocument();
 
     const chips = screen.getByTestId('project-agent-chips');
     expect(chips).toHaveAttribute('data-expanded', 'false');

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { CommitEntry } from '@/features/git/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { CommitActionDialogs } from '../CommitActionDialogs';
 
@@ -50,7 +51,10 @@ describe('CommitActionDialogs', () => {
     expect(create).toBeEnabled();
     fireEvent.click(create);
 
-    await waitFor(() => expect(props.onSubmitNewBranch).toHaveBeenCalledWith('feature/menu'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onSubmitNewBranch).toHaveBeenCalledWith('feature/menu');
   });
 
   it('creates a tag with name, message and closes via Cancel', async () => {
@@ -64,7 +68,10 @@ describe('CommitActionDialogs', () => {
     fireEvent.change(screen.getByLabelText('Tag message'), { target: { value: 'release' } });
     fireEvent.click(create);
 
-    await waitFor(() => expect(props.onSubmitNewTag).toHaveBeenCalledWith('v1.0.0', 'release'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onSubmitNewTag).toHaveBeenCalledWith('v1.0.0', 'release');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(props.onClose).toHaveBeenCalled();
@@ -77,7 +84,10 @@ describe('CommitActionDialogs', () => {
     expect(screen.getByLabelText('Mixed')).toBeChecked();
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    await waitFor(() => expect(props.onSubmitReset).toHaveBeenCalledWith('mixed'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onSubmitReset).toHaveBeenCalledWith('mixed');
   });
 
   it('marks the hard reset as destructive and submits hard when selected', async () => {
@@ -90,6 +100,9 @@ describe('CommitActionDialogs', () => {
     expect(reset).toHaveClass('bg-accent-red');
     fireEvent.click(reset);
 
-    await waitFor(() => expect(props.onSubmitReset).toHaveBeenCalledWith('hard'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onSubmitReset).toHaveBeenCalledWith('hard');
   });
 });

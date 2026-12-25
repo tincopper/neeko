@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { GitStatusSnapshot, Worktree } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createSessionView, createTeamList, createTeamSummary } from '@/testing/factories';
 import { createProjectActionsWrapper } from '@/testing/ProjectActionsTestUtils';
 
@@ -93,7 +94,10 @@ function renderList(
 
 async function clickRemoveAndConfirm(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByTitle('Remove worktree and branch'));
-  await user.click(await screen.findByRole('button', { name: /^Remove$/ }));
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  await user.click(screen.getByRole('button', { name: /^Remove$/ }));
 }
 
 beforeEach(() => {
@@ -216,7 +220,10 @@ describe('WorktreeList — 待 push 提交数（与 local 行逐字同一条读�
     seedActiveUnit();
     useGitStore.setState({ aheadBehind: { [WT_KEY]: { ahead: 3, behind: 0 } } });
     renderList();
-    expect(await screen.findByText('↑3')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('↑3')).toBeInTheDocument();
   });
 });
 
@@ -228,8 +235,14 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     renderList();
     await clickRemoveAndConfirm(userEvent.setup());
 
-    await waitFor(() => expect(api.removeWorktree).toHaveBeenCalledWith(PROJECT_ID, WT_PATH));
-    await waitFor(() => expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.removeWorktree).toHaveBeenCalledWith(PROJECT_ID, WT_PATH);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined();
     expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBeNull();
   });
 
@@ -239,7 +252,10 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     renderList();
     await clickRemoveAndConfirm(userEvent.setup());
 
-    await waitFor(() => expect(api.deleteUnitSessions).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.deleteUnitSessions).toHaveBeenCalledTimes(1);
     // 地址对象是唯一入参：单元归属判据就是地址本身，不是两个可独立错配的散参。
     expect(api.deleteUnitSessions).toHaveBeenCalledWith(
       WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
@@ -259,7 +275,10 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     renderList(onShowToast);
     await clickRemoveAndConfirm(userEvent.setup());
 
-    await waitFor(() => expect(onShowToast).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onShowToast).toHaveBeenCalled();
     expect(onShowToast.mock.calls[0]?.[1]).toBe('error');
     expect(String(onShowToast.mock.calls[0]?.[0])).toContain('team-member sessions');
     expect(api.removeWorktree).not.toHaveBeenCalled();
@@ -274,7 +293,10 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     renderList();
     await clickRemoveAndConfirm(userEvent.setup());
 
-    await waitFor(() => expect(api.removeWorktree).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.removeWorktree).toHaveBeenCalled();
     expect(useProjectStore.getState().statuses[WT_KEY]).toBeDefined();
     expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBe(WT_PATH);
   });
@@ -293,7 +315,10 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     await user.type(input, 'renamed');
     await user.keyboard('{Enter}');
 
-    await waitFor(() => expect(api.renameWorktree).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.renameWorktree).toHaveBeenCalled();
     const [, oldPath, newPath] = api.renameWorktree.mock.calls[0] as unknown as [
       string,
       string,
@@ -301,13 +326,17 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     ];
     expect(oldPath).toBe(WT_PATH);
     expect(newPath).toBe('/repo/.worktrees/renamed');
-    await waitFor(() =>
-      expect(api.moveUnit).toHaveBeenCalledWith(
-        WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
-        newPath,
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.moveUnit).toHaveBeenCalledWith(
+      WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
+      newPath,
     );
-    await waitFor(() => expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined();
     expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBe(canonicalNewPath);
   });
 
@@ -326,7 +355,10 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     await user.type(input, 'renamed');
     await user.keyboard('{Enter}');
 
-    await waitFor(() => expect(api.moveUnit).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.moveUnit).toHaveBeenCalled();
     expect(api.moveUnit).toHaveBeenCalledWith(
       WorkspaceSession.of(PROJECT_ID, WT_PATH ?? null),
       '/repo/.worktrees/renamed',
@@ -351,12 +383,18 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     await user.type(input, 'renamed');
     await user.keyboard('{Enter}');
 
-    await waitFor(() => expect(onShowToast).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onShowToast).toHaveBeenCalled();
     expect(onShowToast.mock.calls[0]?.[1]).toBe('error');
     expect(String(onShowToast.mock.calls[0]?.[0])).toContain('path is gone');
     // 旧身份已不存在（树真的改名了）：槽位作废、激活态回落主仓。
     // 没拿到后端铸造的 canonical ⇒ 绝不把前端派生串写成身份（红线 8/12）。
-    await waitFor(() => expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useProjectStore.getState().statuses[WT_KEY]).toBeUndefined();
     expect(useWorkspaceStore.getState().byProject[PROJECT_ID]?.activePath).toBeNull();
   });
 
@@ -373,7 +411,10 @@ describe('WorktreeList — 单元生命周期收口（R2.4 / I1-b）', () => {
     await user.type(input, 'renamed');
     await user.keyboard('{Enter}');
 
-    await waitFor(() => expect(onShowToast).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onShowToast).toHaveBeenCalled();
     expect(onShowToast.mock.calls[0]?.[1]).toBe('error');
     expect(api.moveUnit).not.toHaveBeenCalled();
     expect(useProjectStore.getState().statuses[WT_KEY]).toBeDefined();

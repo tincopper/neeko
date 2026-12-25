@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/live-sessions/api/liveSessionsApi', async (importOriginal) => ({
@@ -21,6 +21,7 @@ import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import type { SessionView } from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 import { WorkspaceSession, type ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createTeamList, createTeamSummary } from '@/testing/factories';
 import { createProjectActionsWrapper } from '@/testing/ProjectActionsTestUtils';
 
@@ -98,7 +99,10 @@ describe('UnitSessionList — 点击会话行', () => {
     fireEvent.click(screen.getByText('修复登录竞态'));
 
     // 单元落回后才激活 tab（切项目序列是 async）⇒ 断言走 waitFor 等结算。
-    await waitFor(() => expect(activeTabId()).toBe('tab-1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(activeTabId()).toBe('tab-1');
   });
 
   it('映射键丢了 ⇒ 认领那条孤儿 tab（把 id 补回去）并激活，不新建', async () => {
@@ -109,7 +113,10 @@ describe('UnitSessionList — 点击会话行', () => {
     renderList(KEY);
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(activeTabId()).toBe('tab-orphan'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(activeTabId()).toBe('tab-orphan');
     const tabs = useEditorStore.getState().tabs[KEY]?.tabs ?? [];
     expect(tabs).toHaveLength(before ?? 0);
     expect(tabs[0].data.kind === 'terminal' && tabs[0].data.ptySessionId).toBe('pty-1');
@@ -121,7 +128,10 @@ describe('UnitSessionList — 点击会话行', () => {
     renderList(KEY);
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1);
     const tabs = useEditorStore.getState().tabs[KEY]?.tabs ?? [];
     expect(tabs[0].data.kind).toBe('terminal');
     expect(tabs[0].data.kind === 'terminal' && tabs[0].data.agentId).toBe('claude-code');
@@ -135,7 +145,10 @@ describe('UnitSessionList — 点击会话行', () => {
     renderList(KEY);
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1);
     const tab = useEditorStore.getState().tabs[KEY]?.tabs[0];
     expect(tab?.data.kind === 'terminal' && tab.data.attachSessionId).toBe('pty-1');
     expect(tab?.data.kind === 'terminal' && tab.data.taskCommand).toBeUndefined();
@@ -158,7 +171,10 @@ describe('UnitSessionList — 点击会话行', () => {
     renderList(KEY);
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1);
     const tab = useEditorStore.getState().tabs[KEY]?.tabs[0];
     expect(tab?.data.kind).toBe('terminal');
     expect(tab?.data.kind === 'terminal' && tab.data.taskCommand).toBe('claude --resume native-42');
@@ -169,7 +185,10 @@ describe('UnitSessionList — 点击会话行', () => {
     renderList(KEY);
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useEditorStore.getState().tabs[KEY]?.tabs).toHaveLength(1);
     const tab = useEditorStore.getState().tabs[KEY]?.tabs[0];
     expect(tab?.data.kind === 'terminal' && tab.data.taskCommand).toBeUndefined();
   });
@@ -190,10 +209,16 @@ describe('UnitSessionList — 跨项目会话行（「点了没反应」的修�
     });
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(useProjectStore.getState().activeProjectId).toBe('p1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useProjectStore.getState().activeProjectId).toBe('p1');
     expect(onSelectProject).toHaveBeenCalledWith('p1');
     expect(useWorkspaceStore.getState().byProject['p1']?.activePath).toBe('/proj-wt');
-    await waitFor(() => expect(activeTabId()).toBe('tab-1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(activeTabId()).toBe('tab-1');
   });
 });
 
@@ -340,7 +365,10 @@ describe('UnitSessionList — 先亮出单元再激活', () => {
     });
     fireEvent.click(screen.getByText('修复登录竞态'));
 
-    await waitFor(() => expect(order).toEqual(['reveal', 'activate']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(order).toEqual(['reveal', 'activate']);
     expect(activeTabId()).toBe('tab-1');
   });
 });

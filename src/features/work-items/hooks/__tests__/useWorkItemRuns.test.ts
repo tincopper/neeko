@@ -6,12 +6,14 @@
  * 2. **在飞时卸载不许 setState** —— dock 面板反复挂载卸载，迟到的响应写进已死的组件；
  * 3. **刷新失败要清空记录** —— 留着上一轮会让「刷新失败」看起来像「刷新成功且没变」。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ listWorkItemRuns: vi.fn() }));
 
 vi.mock('../../api/workItemsApi', () => api);
+
+import { flushMicrotasks } from '@/testing/async';
 
 import type { WorkItemRun } from '../../types';
 import { useWorkItemRuns } from '../useWorkItemRuns';
@@ -38,7 +40,10 @@ describe('useWorkItemRuns', () => {
 
     // 「还没拿到」就是加载中（不在 effect 里同步 setState(true)，那是多一轮渲染）。
     expect(result.current.loading).toBe(true);
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(result.current.runs).toHaveLength(1);
     expect(api.listWorkItemRuns).toHaveBeenCalledExactlyOnceWith('wi_1');
   });
@@ -61,7 +66,10 @@ describe('useWorkItemRuns', () => {
     await act(async () => {
       releaseFirst([run('run_old', 'wi_1')]);
     });
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(result.current.runs.map((row) => row.id)).toEqual(['run_new']);
   });
 
@@ -107,12 +115,18 @@ describe('useWorkItemRuns', () => {
   it('刷新失败：清空记录并给出可读错误（不是留着旧列表假装成功）', async () => {
     api.listWorkItemRuns.mockResolvedValueOnce([run('run_1')]);
     const { result } = renderHook(() => useWorkItemRuns('wi_1'));
-    await waitFor(() => expect(result.current.runs).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.runs).toHaveLength(1);
 
     api.listWorkItemRuns.mockRejectedValueOnce(new Error('run store is corrupted'));
     act(() => result.current.reload());
 
-    await waitFor(() => expect(result.current.error).toBe('run store is corrupted'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toBe('run store is corrupted');
     expect(result.current.runs).toEqual([]);
   });
 
@@ -120,6 +134,9 @@ describe('useWorkItemRuns', () => {
     api.listWorkItemRuns.mockRejectedValueOnce(null as unknown as Error);
     const { result } = renderHook(() => useWorkItemRuns('wi_1'));
 
-    await waitFor(() => expect(result.current.error).toBe('Failed to load runs'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toBe('Failed to load runs');
   });
 });

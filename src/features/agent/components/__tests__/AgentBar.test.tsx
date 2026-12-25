@@ -1,8 +1,9 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import AgentBar from '@/features/agent/components/AgentBar';
 import type { AgentConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = invoke as unknown as ReturnType<typeof vi.fn>;
@@ -51,9 +52,10 @@ describe('AgentBar', () => {
   it('should render agent buttons', async () => {
     render(<AgentBar agents={mockAgents} selectedAgentId={null} onSelectAgent={vi.fn()} />);
     // 等待 mount 后异步安装状态检查完成（同时 flush 其 setState）
-    await waitFor(() => {
-      expect(screen.getByText('Claude Code')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
 
     // Should show enabled agents
     expect(screen.getByText('Claude Code')).toBeInTheDocument();
@@ -71,16 +73,18 @@ describe('AgentBar', () => {
     // Click on an agent button
     fireEvent.click(screen.getByText('Claude Code'));
 
-    await waitFor(() => {
-      expect(handleSelect).toHaveBeenCalledWith('claude');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(handleSelect).toHaveBeenCalledWith('claude');
   });
 
   it('should show selected agent as selected', async () => {
     render(<AgentBar agents={mockAgents} selectedAgentId="claude" onSelectAgent={vi.fn()} />);
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
 
     const selectedButton = screen.getByRole('button', { name: 'Claude Code' });
     expect(selectedButton).toHaveClass('selected');
@@ -95,9 +99,10 @@ describe('AgentBar', () => {
         onSelectAgent={vi.fn()}
       />,
     );
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByRole('button', { name: 'Claude Code' })).toBeInTheDocument();
     const buttons = screen.getAllByRole('button');
     buttons.forEach((button) => {
       expect(button).toHaveClass('compact');
@@ -106,9 +111,10 @@ describe('AgentBar', () => {
 
   it('should show empty state when no enabled agents', async () => {
     render(<AgentBar agents={[]} selectedAgentId={null} onSelectAgent={vi.fn()} />);
-    await waitFor(() => {
-      expect(screen.getByText('No enabled agents')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('No enabled agents')).toBeInTheDocument();
   });
 
   it('should show not-installed state and toast for uninstalled agents', async () => {
@@ -130,16 +136,18 @@ describe('AgentBar', () => {
     );
 
     // Wait for installation status to be loaded
-    await waitFor(() => {
-      const claudeButton = screen.getByRole('button', { name: 'Claude Code' });
-      expect(claudeButton).toHaveClass('not-installed');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const claudeButton = screen.getByRole('button', { name: 'Claude Code' });
+    expect(claudeButton).toHaveClass('not-installed');
 
     // Click on not-installed agent should show toast
     fireEvent.click(screen.getByText('Claude Code'));
 
-    await waitFor(() => {
-      expect(showToast).toHaveBeenCalledWith('Claude Code (claude) is not installed', 'error');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(showToast).toHaveBeenCalledWith('Claude Code (claude) is not installed', 'error');
   });
 });

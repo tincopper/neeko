@@ -1,6 +1,7 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { createManagedSkill } from '../../../../testing/factories';
@@ -38,9 +39,10 @@ describe('EditSkillDialog', () => {
     render(<EditSkillDialog open skill={skill} onClose={vi.fn()} onConfirm={vi.fn()} />);
 
     expect(mockInvoke).toHaveBeenCalledWith('get_skill_document', { skillId: 'sk-1' });
-    await waitFor(() => {
-      expect(screen.getByTestId('markdown-editor')).toHaveValue('# Hello');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByTestId('markdown-editor')).toHaveValue('# Hello');
   });
 
   it('加载中显示 Loading... 状态', () => {
@@ -55,7 +57,10 @@ describe('EditSkillDialog', () => {
     mockInvoke.mockResolvedValue({ content: '# content' });
     const onClose = vi.fn();
     render(<EditSkillDialog open skill={skill} onClose={onClose} onConfirm={vi.fn()} />);
-    await screen.findByText('Cancel');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Cancel');
     fireEvent.click(screen.getByText('Cancel'));
     expect(onClose).toHaveBeenCalled();
   });
@@ -65,11 +70,15 @@ describe('EditSkillDialog', () => {
     const onConfirm = vi.fn().mockResolvedValue(undefined);
     render(<EditSkillDialog open skill={skill} onClose={vi.fn()} onConfirm={onConfirm} />);
 
-    await screen.findByText('Save');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('Save');
     fireEvent.click(screen.getByText('Save'));
 
-    await waitFor(() => {
-      expect(onConfirm).toHaveBeenCalledWith('My Skill', '# content');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(onConfirm).toHaveBeenCalledWith('My Skill', '# content');
   });
 });

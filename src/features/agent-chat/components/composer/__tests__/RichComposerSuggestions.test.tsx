@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +6,7 @@ import { useEditorStore } from '@/shared/store/editorStore';
 import type { FileNode } from '@/shared/types/file';
 import type { AgentCommandEntry, ComposerDocJson } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { createCommandSource, createMentionSource } from '../../paletteSources';
 import type { ComposerPaletteSource } from '../../paletteSources';
@@ -60,8 +61,13 @@ function renderComposer(params: RenderParams = {}): {
 }
 
 async function typeText(editor: Editor, text: string) {
-  await waitFor(() => {
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  // 插入内容会触发 suggestion 插件挂载弹层：同一次 act 内冲刷到弹层落地。
+  await act(async () => {
     editor.commands.insertContent(text);
+    await vi.runAllTimersAsync();
   });
 }
 
@@ -75,6 +81,7 @@ function docOf(editor: Editor): ComposerDocJson {
 
 describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源）', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     useEditorStore.setState({ tabs: {}, editorLayout: {} });
     seedChatTab();
   });
@@ -86,7 +93,10 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     });
 
     await typeText(editor, '/');
-    const palette = await screen.findByRole('listbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const palette = screen.getByRole('listbox');
     await pressKey('Enter');
 
     const content = docOf(editor).content?.[0]?.content;
@@ -95,7 +105,10 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     // 弹层打开时 Enter 只选中候选，绝不触发发送（10-21 AC7 缺陷形态）。
     expect(onSend).not.toHaveBeenCalled();
     // 选中后弹层关闭（触发段已被 chip 替换）。
-    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     void palette;
   });
 
@@ -111,18 +124,25 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
         ] as FileNode[]),
       ],
     });
-    typeText(editor, '@foo');
+    await typeText(editor, '@foo');
 
-    const listbox = await screen.findByRole('listbox', { name: '文件补全' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const listbox = screen.getByRole('listbox', { name: '文件补全' });
     fireEvent.click(within(listbox).getAllByRole('option')[0]);
 
     const dom = screen.getByRole('textbox');
-    await waitFor(() => expect(dom).toHaveTextContent(/foo\.ts/));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(dom).toHaveTextContent(/foo\.ts/);
 
     await pressKey('Enter');
-    await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith({ promptText: '@src/foo.ts ', files: ['src/foo.ts'] }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onSend).toHaveBeenCalledWith({ promptText: '@src/foo.ts ', files: ['src/foo.ts'] });
   });
 
   it('↑↓ 移动高亮，Enter 选中的是高亮项', async () => {
@@ -132,11 +152,17 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     });
 
     await typeText(editor, '@');
-    await screen.findByRole('listbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('listbox');
     expect(screen.getAllByRole('option')).toHaveLength(2);
 
     await pressKey('ArrowDown');
-    await waitFor(() => expect(screen.getAllByRole('option')[1]).toHaveClass('active'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getAllByRole('option')[1]).toHaveClass('active');
 
     await pressKey('Enter');
     expect(docToPromptText(docOf(editor))).toContain('@src/bar.tsx ');
@@ -152,14 +178,18 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     const { editor } = renderComposer({ sources: [mentionOnly] });
 
     await typeText(editor, '/');
-    await waitFor(() => {
-      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-      expect(docOf(editor).content?.[0]?.content?.[0]?.text).toBe('/');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(docOf(editor).content?.[0]?.content?.[0]?.text).toBe('/');
 
     // 文件源不门控：`@` 照常出弹层，items 被询问。
     await typeText(editor, ' @');
-    await screen.findByRole('listbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('listbox');
     expect(getItems).toHaveBeenCalled();
   });
 
@@ -170,9 +200,15 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     });
 
     await typeText(editor, '/');
-    await screen.findByRole('listbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('listbox');
     await pressKey('Escape');
-    await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
     await pressKey('Enter');
     expect(onSend).toHaveBeenCalledTimes(1);
@@ -186,7 +222,10 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     });
 
     await typeText(editor, '@zzz-no-hit');
-    const palette = await screen.findByRole('listbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const palette = screen.getByRole('listbox');
     expect(within(palette).getByText('No matching files')).toBeInTheDocument();
 
     await pressKey('Enter');
@@ -201,7 +240,10 @@ describe('RichComposer × suggestion 弹层（阶段 3 集成，mock 数据源�
     });
 
     await typeText(editor, '/');
-    await screen.findByRole('listbox');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('listbox');
     await pressKey('Enter', { shiftKey: true });
 
     expect(docOf(editor).content).toHaveLength(2);

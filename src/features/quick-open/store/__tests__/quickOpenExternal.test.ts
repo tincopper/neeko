@@ -34,6 +34,8 @@ vi.mock('../recentFilesStore', () => ({
   useRecentFilesStore: { getState: () => ({ list: () => [] }) },
 }));
 
+import { flushMicrotasks } from '@/testing/async';
+
 import { useQuickOpenStore } from '../quickOpenStore';
 
 const EXTERNAL_ENTRY = {
@@ -42,10 +44,6 @@ const EXTERNAL_ENTRY = {
   rootPath: '/usr/local/go/src',
   kind: 'sdkStdlib' as const,
 };
-
-function flush() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
 
 describe('quickOpenStore — 外部根文件（子任务 3）', () => {
   beforeEach(() => {
@@ -68,8 +66,7 @@ describe('quickOpenStore — 外部根文件（子任务 3）', () => {
 
   it('项目文件恒排在外部文件之前，外部条目携带根 label 与 origin', async () => {
     useQuickOpenStore.getState().openPalette('gotoFile');
-    await flush();
-    await flush();
+    await flushMicrotasks();
 
     const items = useQuickOpenStore.getState().items;
     const kinds = items.map((i) => i.kind);
@@ -91,8 +88,7 @@ describe('quickOpenStore — 外部根文件（子任务 3）', () => {
 
   it('筛选查询同时作用于两组，项目文件仍在前', async () => {
     useQuickOpenStore.getState().openPalette('gotoFile');
-    await flush();
-    await flush();
+    await flushMicrotasks();
 
     useQuickOpenStore.getState().setQuery('print');
     const items = useQuickOpenStore.getState().items;
@@ -105,8 +101,7 @@ describe('quickOpenStore — 外部根文件（子任务 3）', () => {
 
   it('确认外部条目走 openExternalReadOnlyFile 并携带 origin', async () => {
     useQuickOpenStore.getState().openPalette('gotoFile');
-    await flush();
-    await flush();
+    await flushMicrotasks();
 
     const items = useQuickOpenStore.getState().items;
     const idx = items.findIndex((i) => i.kind === 'external');
@@ -124,8 +119,7 @@ describe('quickOpenStore — 外部根文件（子任务 3）', () => {
 
   it('确认项目条目仍走 openProjectFile（既有行为不变）', async () => {
     useQuickOpenStore.getState().openPalette('gotoFile');
-    await flush();
-    await flush();
+    await flushMicrotasks();
 
     useQuickOpenStore.setState({ selectedIndex: 0 });
     await useQuickOpenStore.getState().confirm();
@@ -137,8 +131,7 @@ describe('quickOpenStore — 外部根文件（子任务 3）', () => {
   it('外部索引加载失败（空列表）时项目文件仍可搜索与打开', async () => {
     h.loadExternalFileIndex.mockResolvedValueOnce([]);
     useQuickOpenStore.getState().openPalette('gotoFile');
-    await flush();
-    await flush();
+    await flushMicrotasks();
 
     const items = useQuickOpenStore.getState().items;
     expect(items.length).toBe(2);

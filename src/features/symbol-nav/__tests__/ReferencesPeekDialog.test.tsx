@@ -2,8 +2,10 @@
  * ReferencesPeekDialog：左列表右预览 + 键盘导航 + 空态。
  * store 经 setState 预置，不触网络。
  */
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { ReferencesPeekDialog } from '../ReferencesPeekDialog';
 import { useReferencesPeekStore } from '../store/referencesPeekStore';
@@ -91,9 +93,15 @@ describe('ReferencesPeekDialog', () => {
     expect(screen.getByText('a.go')).toBeInTheDocument();
     expect(screen.getByText('b.go')).toBeInTheDocument();
     // 右预览（只读 CM，异步挂载）显示选中项（第 2 条）上下文
-    expect(await screen.findByTestId('peek-preview')).toHaveTextContent('check(got)');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('peek-preview')).toHaveTextContent('check(got)');
     // 命中词高亮
-    expect(await screen.findByTestId('peek-match')).toHaveTextContent('myFn');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('peek-match')).toHaveTextContent('myFn');
   });
 
   it('should_focus_list_on_open_so_arrows_and_enter_reach_the_dialog', async () => {
@@ -166,14 +174,20 @@ describe('ReferencesPeekDialog', () => {
   it('should_be_resizable', async () => {
     seed();
     render(<ReferencesPeekDialog />);
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     expect(dialog.className).toMatch(/resize/);
   });
 
   it('should_open_maximized_by_default', async () => {
     seed();
     render(<ReferencesPeekDialog />);
-    const dialog = await screen.findByRole('dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const dialog = screen.getByRole('dialog');
     expect(dialog.className).toMatch(/94vw/);
     expect(dialog.className).toMatch(/80vh/);
   });

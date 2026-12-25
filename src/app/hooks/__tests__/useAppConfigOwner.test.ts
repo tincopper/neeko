@@ -1,9 +1,10 @@
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { getCodeSnippets, setCodeSnippets } from '@/features/editor/api/codeSnippets';
 import { getLspImportStrategy, setLspImportStrategy } from '@/features/lsp/api/lspImportStrategy';
 import { clearCustomThemeVarsCache } from '@/features/settings/api/customThemeResolver';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { useAppConfigOwner } from '../useAppConfigOwner';
@@ -26,14 +27,20 @@ describe('useAppConfigOwner', () => {
     mockInvoke.mockResolvedValue({});
     const { result } = renderHook(() => useAppConfigOwner());
     expect(result.current.hydrated).toBe(false);
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.hydrated).toBe(true);
   });
 
   it('load_config 失败也必须 hydrated=true（不能把窗口永久卡在 splash）', async () => {
     mockInvoke.mockRejectedValue(new Error('load failed'));
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.hydrated).toBe(true);
     spy.mockRestore();
   });
 
@@ -66,14 +73,15 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.appearanceFontSize).toBe(13);
-      expect(result.current.config.editorFontSize).toBe(16);
-      expect(result.current.config.terminalFontSize).toBe(15);
-      expect(result.current.config.diffMode).toBe('split');
-      expect(result.current.config.shell).toBe('/bin/zsh');
-      expect(result.current.config.fontFamily).toBe('JetBrains Mono');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.appearanceFontSize).toBe(13);
+    expect(result.current.config.editorFontSize).toBe(16);
+    expect(result.current.config.terminalFontSize).toBe(15);
+    expect(result.current.config.diffMode).toBe('split');
+    expect(result.current.config.shell).toBe('/bin/zsh');
+    expect(result.current.config.fontFamily).toBe('JetBrains Mono');
 
     expect(mockInvoke).toHaveBeenCalledWith('load_config');
   });
@@ -83,13 +91,14 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.appearanceFontSize).toBe(12);
-      expect(result.current.config.editorFontSize).toBe(14);
-      expect(result.current.config.terminalFontSize).toBe(14);
-      expect(result.current.config.diffMode).toBe('unified');
-      expect(result.current.config.editorGitChangeHighlight).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.appearanceFontSize).toBe(12);
+    expect(result.current.config.editorFontSize).toBe(14);
+    expect(result.current.config.terminalFontSize).toBe(14);
+    expect(result.current.config.diffMode).toBe('unified');
+    expect(result.current.config.editorGitChangeHighlight).toBe(true);
   });
 
   it('editorGitChangeHighlight 缺键/null/非法值归一为 true', async () => {
@@ -97,23 +106,26 @@ describe('useAppConfigOwner', () => {
       editorGitChangeHighlight: null,
     });
     const { result, rerender } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(result.current.config.editorGitChangeHighlight).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.editorGitChangeHighlight).toBe(true);
 
     mockInvoke.mockResolvedValue({ editorGitChangeHighlight: 'yes' });
     rerender();
-    await waitFor(() => {
-      expect(result.current.config.editorGitChangeHighlight).toBe(true);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.editorGitChangeHighlight).toBe(true);
   });
 
   it('editorGitChangeHighlight 显式 false 被保留', async () => {
     mockInvoke.mockResolvedValue({ editorGitChangeHighlight: false });
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(result.current.config.editorGitChangeHighlight).toBe(false);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.editorGitChangeHighlight).toBe(false);
   });
 
   it('加载与保存时同步代码模块缓存（补全源同步读取）', async () => {
@@ -121,9 +133,10 @@ describe('useAppConfigOwner', () => {
       codeSnippets: [{ id: '1', name: 'Log', prefix: 'log', body: 'console.log(${1})' }],
     });
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(getCodeSnippets()).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(getCodeSnippets()).toHaveLength(1);
     expect(getCodeSnippets()[0]).toMatchObject({ id: '1', name: 'Log', prefix: 'log' });
 
     mockInvoke.mockResolvedValue(undefined);
@@ -139,9 +152,10 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(spy).toHaveBeenCalled();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(spy).toHaveBeenCalled();
 
     expect(result.current.config.terminalFontSize).toBe(14);
     spy.mockRestore();
@@ -158,13 +172,14 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.appearanceFontSize).toBe(12); // 回退
-      expect(result.current.config.editorFontSize).toBe(14); // 回退
-      expect(result.current.config.terminalFontSize).toBe(14); // 回退
-      expect(result.current.config.diffMode).toBe('unified'); // 回退
-      expect(result.current.config.shell).toBe(''); // 回退
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.appearanceFontSize).toBe(12); // 回退
+    expect(result.current.config.editorFontSize).toBe(14); // 回退
+    expect(result.current.config.terminalFontSize).toBe(14); // 回退
+    expect(result.current.config.diffMode).toBe('unified'); // 回退
+    expect(result.current.config.shell).toBe(''); // 回退
   });
 
   it('旧 fontSize 字段迁移为 terminalFontSize', async () => {
@@ -175,11 +190,12 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.terminalFontSize).toBe(18); // 迁移
-      expect(result.current.config.appearanceFontSize).toBe(12); // 默认
-      expect(result.current.config.editorFontSize).toBe(14); // 默认
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.terminalFontSize).toBe(18); // 迁移
+    expect(result.current.config.appearanceFontSize).toBe(12); // 默认
+    expect(result.current.config.editorFontSize).toBe(14); // 默认
   });
 
   it('旧 fontSize 字段迁移时不覆盖已存在的 terminalFontSize', async () => {
@@ -190,10 +206,11 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      // 已有 terminalFontSize，不应被旧 fontSize 覆盖
-      expect(result.current.config.terminalFontSize).toBe(16);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    // 已有 terminalFontSize，不应被旧 fontSize 覆盖
+    expect(result.current.config.terminalFontSize).toBe(16);
   });
 
   it('未建模的 config 键必须原样保留（不得被整份保存静默删除）', async () => {
@@ -227,7 +244,10 @@ describe('useAppConfigOwner', () => {
     });
 
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => expect(result.current.config.appearanceFontSize).toBe(13));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.config.appearanceFontSize).toBe(13);
 
     // 模拟用户在设置页改一个字号（走同一条保存链）。
     await act(async () => {
@@ -288,9 +308,10 @@ describe('useAppConfigOwner', () => {
     const { result } = renderHook(() => useAppConfigOwner());
 
     // Wait for initial load_config effect to settle
-    await waitFor(() => {
-      expect(result.current.config.lsp).toBeDefined();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.lsp).toBeDefined();
 
     await act(async () => {
       await result.current.saveConfig({
@@ -304,10 +325,11 @@ describe('useAppConfigOwner', () => {
       });
     });
 
-    await waitFor(() => {
-      expect(result.current.config.lsp.autoStart).toBe('onProjectSelect');
-      expect(result.current.config.lsp.deactivateStopMinutes).toBe(45);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.lsp.autoStart).toBe('onProjectSelect');
+    expect(result.current.config.lsp.deactivateStopMinutes).toBe(45);
     expect(mockInvoke).toHaveBeenCalledWith(
       'save_config',
       expect.objectContaining({
@@ -342,9 +364,10 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(document.documentElement.style.getPropertyValue('--font-size')).toBe('12px');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(document.documentElement.style.getPropertyValue('--font-size')).toBe('12px');
 
     const newConfig = { ...result.current.config, appearanceFontSize: 16 };
     await act(async () => {
@@ -359,9 +382,10 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(document.documentElement.style.getPropertyValue('--terminal-font-size')).toBe('14px');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(document.documentElement.style.getPropertyValue('--terminal-font-size')).toBe('14px');
 
     const newConfig = { ...result.current.config, terminalFontSize: 20 };
     await act(async () => {
@@ -378,10 +402,11 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.monoFontFamily).toBe('Fira Code');
-      expect(result.current.config.fontFamily).toBe('Fira Code');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.monoFontFamily).toBe('Fira Code');
+    expect(result.current.config.fontFamily).toBe('Fira Code');
   });
 
   it('saveConfig 时 monoFontFamily 同步写回 fontFamily 保持向后兼容', async () => {
@@ -389,9 +414,10 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.monoFontFamily).toBe('');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.monoFontFamily).toBe('');
 
     const next = { ...result.current.config, monoFontFamily: 'JetBrains Mono' };
     await act(async () => {
@@ -421,9 +447,10 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.lsp.autoStart).toBe('manual');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.lsp.autoStart).toBe('manual');
     expect(result.current.config.lsp.importStrategy).toBe('auto');
     expect(getLspImportStrategy()).toBe('auto');
   });
@@ -446,9 +473,10 @@ describe('useAppConfigOwner', () => {
 
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.lsp.importStrategy).toBe('never');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.lsp.importStrategy).toBe('never');
     expect(getLspImportStrategy()).toBe('never');
   });
 
@@ -460,9 +488,10 @@ describe('useAppConfigOwner', () => {
     });
     const { result } = renderHook(() => useAppConfigOwner());
 
-    await waitFor(() => {
-      expect(result.current.config.lsp).toBeDefined();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.lsp).toBeDefined();
 
     await act(async () => {
       await result.current.saveConfig({
@@ -491,33 +520,37 @@ describe('useAppConfigOwner', () => {
   it('watcherExclude 缺字段时默认为空数组', async () => {
     mockInvoke.mockResolvedValue({});
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(result.current.config.watcherExclude).toEqual([]);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.watcherExclude).toEqual([]);
   });
 
   it('watcherExclude 合法数组被保留', async () => {
     mockInvoke.mockResolvedValue({ watcherExclude: ['target/', '**/node_modules/**'] });
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(result.current.config.watcherExclude).toEqual(['target/', '**/node_modules/**']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.watcherExclude).toEqual(['target/', '**/node_modules/**']);
   });
 
   it('watcherExclude 非数组时归一为空数组', async () => {
     mockInvoke.mockResolvedValue({ watcherExclude: 'target/' });
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(result.current.config.watcherExclude).toEqual([]);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.watcherExclude).toEqual([]);
   });
 
   it('watcherExclude 非字符串项被过滤，合法项保序', async () => {
     mockInvoke.mockResolvedValue({ watcherExclude: [1, null, 'dist/', '**/target/**'] });
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => {
-      expect(result.current.config.watcherExclude).toEqual(['dist/', '**/target/**']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.config.watcherExclude).toEqual(['dist/', '**/target/**']);
   });
 
   /**
@@ -538,7 +571,10 @@ describe('useAppConfigOwner', () => {
     });
 
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.hydrated).toBe(true);
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
 
     let saving: Promise<void> = Promise.resolve();
@@ -568,7 +604,10 @@ describe('useAppConfigOwner', () => {
     });
 
     const { result } = renderHook(() => useAppConfigOwner());
-    await waitFor(() => expect(result.current.hydrated).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.hydrated).toBe(true);
 
     await act(async () => {
       await result.current.saveConfig({ ...result.current.config, theme: 'missing-theme' });

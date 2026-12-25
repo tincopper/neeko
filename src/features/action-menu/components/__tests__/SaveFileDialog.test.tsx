@@ -1,6 +1,6 @@
 // SaveFileDialog：closeAfterSave 闭环 —— 保存成功且带标记 → 自动关 tab；
 // 取消 / 保存失败 / 未带标记 → 不关。
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { activeTabIdOf, useEditorStore } from '@/shared/store/editorStore';
@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { FileTabData, Tab } from '@/shared/types';
 import type { Project } from '@/shared/types/project';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 const { saveNewFileMock, closeEditorTabMock, refreshWorkspaceStatusMock } = vi.hoisted(() => ({
   saveNewFileMock: vi.fn(),
@@ -103,13 +104,17 @@ describe('SaveFileDialog closeAfterSave', () => {
     });
     renderDialog(makeRequest({ closeAfterSave: true }));
 
-    await screen.findByDisplayValue('Untitled-1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByDisplayValue('Untitled-1');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => {
-      // 稳定 tab id：Save As 只迁移资源地址，不换 tab 实例身份 —— 关闭也按同一个 id 触发。
-      expect(closeEditorTabMock).toHaveBeenCalledWith(WorkspaceSession.of('p1', null).key, 'u1');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    // 稳定 tab id：Save As 只迁移资源地址，不换 tab 实例身份 —— 关闭也按同一个 id 触发。
+    expect(closeEditorTabMock).toHaveBeenCalledWith(WorkspaceSession.of('p1', null).key, 'u1');
     expect(saveNewFileMock).toHaveBeenCalledWith(
       { projectId: 'p1', worktreePath: null },
       '/repo',
@@ -130,12 +135,16 @@ describe('SaveFileDialog closeAfterSave', () => {
     });
     renderDialog(makeRequest());
 
-    await screen.findByDisplayValue('Untitled-1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByDisplayValue('Untitled-1');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => {
-      expect(useSaveAsStore.getState().request).toBeNull();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(useSaveAsStore.getState().request).toBeNull();
     expect(closeEditorTabMock).not.toHaveBeenCalled();
     // tab 实例身份不变（仍激活同一个 id），资源地址与标题迁到新路径
     expect(activeTabIdOf(WorkspaceSession.of('p1', null).key)).toBe('u1');
@@ -153,7 +162,10 @@ describe('SaveFileDialog closeAfterSave', () => {
   it('取消 Save As → 不关 tab，请求清除', async () => {
     renderDialog(makeRequest({ closeAfterSave: true }));
 
-    await screen.findByDisplayValue('Untitled-1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByDisplayValue('Untitled-1');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
     expect(useSaveAsStore.getState().request).toBeNull();
@@ -165,12 +177,16 @@ describe('SaveFileDialog closeAfterSave', () => {
     saveNewFileMock.mockRejectedValue(new Error('disk full'));
     renderDialog(makeRequest({ closeAfterSave: true }));
 
-    await screen.findByDisplayValue('Untitled-1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByDisplayValue('Untitled-1');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => {
-      expect(screen.getByText('disk full')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText('disk full')).toBeInTheDocument();
     expect(closeEditorTabMock).not.toHaveBeenCalled();
   });
 
@@ -181,17 +197,21 @@ describe('SaveFileDialog closeAfterSave', () => {
     });
     renderDialog(makeRequest());
 
-    await screen.findByDisplayValue('Untitled-1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByDisplayValue('Untitled-1');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => {
-      expect(saveNewFileMock).toHaveBeenCalledWith(
-        { projectId: 'p1', worktreePath: '/wt' },
-        '/repo',
-        'Untitled-1',
-        'hello',
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(saveNewFileMock).toHaveBeenCalledWith(
+      { projectId: 'p1', worktreePath: '/wt' },
+      '/repo',
+      'Untitled-1',
+      'hello',
+    );
     // 刷新按**Workspace**定址（不是「项目 + 现取的全局镜像」）
     expect(refreshWorkspaceStatusMock).toHaveBeenCalledWith(WorkspaceSession.of('p1', '/wt').key);
     expect(
@@ -219,12 +239,16 @@ describe('SaveFileDialog closeAfterSave', () => {
     });
     renderDialog(makeRequest());
 
-    await screen.findByDisplayValue('Untitled-1');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByDisplayValue('Untitled-1');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => {
-      expect(useSaveAsStore.getState().request).toBeNull();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(useSaveAsStore.getState().request).toBeNull();
     // 源 untitled tab 被关闭，不残留脱钩 tab
     expect(
       useEditorStore

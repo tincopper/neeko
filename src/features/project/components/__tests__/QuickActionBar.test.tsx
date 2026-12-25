@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { QuickActionBar } from '../QuickActionBar';
 
@@ -77,6 +78,9 @@ describe('QuickActionBar', () => {
   it('should_open_agent_dropdown_when_clicking_agent_toggle', async () => {
     render(<QuickActionBar {...defaultProps} />);
     fireEvent.click(screen.getByTitle('Choose another agent'));
-    expect(await screen.findByText('Claude Code')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
   });
 });

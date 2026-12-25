@@ -1,6 +1,8 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { VirtualList } from '../VirtualList';
 
@@ -43,11 +45,11 @@ function renderList(count = 200) {
 describe('VirtualList', () => {
   it('renders only a subset of items (virtualization)', async () => {
     renderList();
-    const rows = await waitFor(() => {
-      const found = screen.getAllByTestId('row');
-      expect(found.length).toBeGreaterThan(0);
-      return found;
+    await act(async () => {
+      await flushMicrotasks();
     });
+    const rows = screen.getAllByTestId('row');
+    expect(rows.length).toBeGreaterThan(0);
     expect(rows.length).toBeLessThan(200);
   });
 
@@ -66,9 +68,10 @@ describe('VirtualList', () => {
         initialRect={{ width: 400, height: 400 }}
       />,
     );
-    await waitFor(() => {
-      expect(onRangeChange).toHaveBeenCalled();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(onRangeChange).toHaveBeenCalled();
     const [start, end] = onRangeChange.mock.calls[onRangeChange.mock.calls.length - 1];
     expect(end - start).toBeLessThan(200);
   });
@@ -102,9 +105,10 @@ describe('VirtualList', () => {
     );
     const el = screen.getByTestId('scroll-list');
     el.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitFor(() => {
-      expect(onScroll).toHaveBeenCalled();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(onScroll).toHaveBeenCalled();
   });
 
   it('preserves scroll offset across a display:none round-trip (no row measurement pollution)', () => {
@@ -213,7 +217,10 @@ describe('VirtualList', () => {
   it('scrollbarCompensation：滚动元素归组件所有，由它落地补偿并暴露可观察标记', async () => {
     // 默认 none：既有消费方（文件树等）行为不变，也不打标记
     const { unmount } = renderList();
-    await waitFor(() => expect(screen.getAllByTestId('row').length).toBeGreaterThan(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getAllByTestId('row').length).toBeGreaterThan(0);
     const plain = screen.getByTestId('scroll-list');
     expect(plain).not.toHaveAttribute('data-scrollbar-compensation');
     unmount();
@@ -250,7 +257,10 @@ describe('VirtualList', () => {
         initialRect={{ width: 400, height: 400 }}
       />,
     );
-    await waitFor(() => expect(screen.getAllByTestId('row').length).toBeGreaterThan(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getAllByTestId('row').length).toBeGreaterThan(0);
     const scroller = screen.getByTestId('scroll-list');
     expect(scroller).toHaveAttribute('data-scrollbar-compensation', 'center');
     expect(scroller).toHaveStyle({ paddingLeft: '11px' });

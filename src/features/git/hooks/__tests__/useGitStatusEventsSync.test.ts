@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type FocusCb = (event: { payload: boolean }) => void;
@@ -36,6 +36,7 @@ import { useGitStore } from '@/shared/store/gitStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useGitStatusEventsSync } from '../useGitStatusEventsSync';
 
@@ -102,6 +103,7 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
   });
 
   it('清单里已不含当前 worktree 时回落主仓（删掉 render-time effect 后的唯一自动触发者）', async () => {
+    vi.useFakeTimers();
     // 场景：当前视图在 /wt/a，用户在终端里 `git worktree remove /wt/a`。
     // `git-changed` 通常带的是**共享 gitdir 的活单元**（这里是主仓）的 key，因此
     // `refreshUnitBranchInfo` 能成功拿到「已不含 /wt/a」的新清单 —— 这正是判死需要的那个事实。
@@ -110,32 +112,43 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
       byProject: { p1: { activePath: '/wt/a', activeBranch: 'wt', opened: [] } },
     });
     const { unmount } = renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_CHANGED_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_CHANGED_EVENT]?.length).toBe(1);
 
     emit(GIT_CHANGED_EVENT, { workspace_key: MAIN_KEY, project_id: 'p1' });
 
-    await waitFor(() => expect(useWorkspaceStore.getState().byProject.p1?.activePath).toBeNull());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(useWorkspaceStore.getState().byProject.p1?.activePath).toBeNull();
     // 回落必须走单点收口：该单元的槽位同时作废（未知 ≠ 旧数据）
     expect(useProjectStore.getState().statuses).not.toHaveProperty(WT_KEY);
     unmount();
   });
 
   it('focused=true 时只刷新**当前视图单元**（不写死主仓）', async () => {
+    vi.useFakeTimers();
     useWorkspaceStore.setState({
       byProject: { p1: { activePath: '/wt/a', activeBranch: 'wt', opened: [] } },
     });
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(focusHandlers.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(focusHandlers.length).toBe(1);
 
     act(() => {
       focusHandlers[0]({ payload: true });
     });
 
-    await waitFor(() =>
-      expect(invokeSpy).toHaveBeenCalledWith('get_workspace_status', {
-        workspace: { projectId: 'p1', worktreePath: '/wt/a' },
-      }),
-    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(invokeSpy).toHaveBeenCalledWith('get_workspace_status', {
+      workspace: { projectId: 'p1', worktreePath: '/wt/a' },
+    });
     // 回归：旧实现在此处传 ''（主仓），把主仓的变更列表写进 worktree 视图
     expect(invokeSpy).not.toHaveBeenCalledWith(
       'get_workspace_status',
@@ -144,27 +157,34 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
   });
 
   it('focused=false 时不触发刷新', async () => {
+    vi.useFakeTimers();
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(focusHandlers.length).toBe(1));
+    expect(focusHandlers.length).toBe(1);
 
     act(() => {
       focusHandlers[0]({ payload: false });
     });
 
-    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + 200));
+    // 推进假时钟到「无任何待执行定时器」：debounce 即便排了回调也不会刷新。
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
     expect(invokeSpy).not.toHaveBeenCalledWith('get_workspace_status', expect.anything());
   });
 
   it('无 activeProjectId 时不触发刷新', async () => {
+    vi.useFakeTimers();
     useProjectStore.setState({ activeProjectId: null, projects: [], activeProject: null } as never);
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(focusHandlers.length).toBe(1));
+    expect(focusHandlers.length).toBe(1);
 
     act(() => {
       focusHandlers[0]({ payload: true });
     });
 
-    await new Promise((r) => setTimeout(r, DEBOUNCE_MS + 200));
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
     expect(invokeSpy).not.toHaveBeenCalledWith('get_workspace_status', expect.anything());
   });
 
@@ -183,15 +203,17 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
       byProject: { p1: { activePath: '/wt/a', activeBranch: 'wt', opened: [] } },
     });
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1);
 
     emit(GIT_STATUS_SNAPSHOT_EVENT, snapshot({ version: 4, entries: [{ path: 'main-only.ts' }] }));
 
-    await waitFor(() =>
-      expect(
-        (useProjectStore.getState().statuses as Record<string, never>)[MAIN_KEY],
-      ).toBeDefined(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect((useProjectStore.getState().statuses as Record<string, never>)[MAIN_KEY]).toBeDefined();
     const store = useProjectStore.getState();
     // 两个视图各看自己的槽：主仓事件不再需要「worktree 激活时丢弃」的守卫
     expect((store.statuses[WT_KEY] as { entries: { path: string }[] }).entries[0].path).toBe(
@@ -203,20 +225,25 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
   });
 
   it('git-changed 刷新事件自己的单元，而不是当前激活单元', async () => {
+    vi.useFakeTimers();
     useWorkspaceStore.setState({
       byProject: { p1: { activePath: '/wt/a', activeBranch: 'wt', opened: [] } },
     });
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_CHANGED_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_CHANGED_EVENT]?.length).toBe(1);
 
     invokeSpy.mockClear();
     emit(GIT_CHANGED_EVENT, { workspace_key: MAIN_KEY, project_id: 'p1' });
 
-    await waitFor(() =>
-      expect(invokeSpy).toHaveBeenCalledWith('get_workspace_status', {
-        workspace: { projectId: 'p1', worktreePath: null },
-      }),
-    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+    expect(invokeSpy).toHaveBeenCalledWith('get_workspace_status', {
+      workspace: { projectId: 'p1', worktreePath: null },
+    });
     // 回归：旧实现从全局镜像取 worktree 路径 → 主仓的元数据变化会去刷 worktree，
     // 反之亦然（「列表不动」与「串数据」的共同根因）
     expect(invokeSpy).not.toHaveBeenCalledWith('get_workspace_status', {
@@ -227,13 +254,17 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
   it('收到含 ahead/behind 的快照后写入 gitStore.aheadBehind[workspaceKey]（单通道）', async () => {
     useGitStore.setState({ aheadBehind: {} });
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1);
 
     emit(GIT_STATUS_SNAPSHOT_EVENT, snapshot({ version: 2, ahead: 3, behind: 1 }));
 
-    await waitFor(() =>
-      expect(useGitStore.getState().aheadBehind[MAIN_KEY]).toEqual({ ahead: 3, behind: 1 }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useGitStore.getState().aheadBehind[MAIN_KEY]).toEqual({ ahead: 3, behind: 1 });
     // 不同单元的键互不影响（键 = WorkspaceKey）
     expect(useGitStore.getState().aheadBehind[WT_KEY]).toBeUndefined();
   });
@@ -243,10 +274,13 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
       statuses: { [MAIN_KEY]: snapshot({ version: 7, entries: [{ path: 'new.ts' }] }) },
     } as never);
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1);
 
     emit(GIT_STATUS_SNAPSHOT_EVENT, snapshot({ version: 6, entries: [{ path: 'old.ts' }] }));
-    await new Promise((r) => setTimeout(r, 100));
+    await flushMicrotasks();
 
     const kept = (useProjectStore.getState().statuses as Record<string, { version: number }>)[
       MAIN_KEY
@@ -260,11 +294,14 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
     } as never);
     useGitStore.setState({ aheadBehind: { [String(MAIN_KEY)]: { ahead: 4, behind: 2 } } });
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1);
 
     // 陈旧快照（更低版本）带不同的 ahead/behind：被 applyStatus 拒绝，徽标不得被改写
     emit(GIT_STATUS_SNAPSHOT_EVENT, snapshot({ version: 6, ahead: 9, behind: 9 }));
-    await new Promise((r) => setTimeout(r, 100));
+    await flushMicrotasks();
 
     expect(useGitStore.getState().aheadBehind[String(MAIN_KEY)]).toEqual({ ahead: 4, behind: 2 });
   });
@@ -276,14 +313,16 @@ describe('useGitStatusEventsSync — 事件按Workspace定址', () => {
       },
     } as never);
     renderHook(() => useGitStatusEventsSync());
-    await waitFor(() => expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[GIT_STATUS_SNAPSHOT_EVENT]?.length).toBe(1);
 
     emit(GIT_STATUS_SNAPSHOT_EVENT, snapshot({ version: 1, entries: [{ path: 'main.ts' }] }));
-    await waitFor(() =>
-      expect(
-        (useProjectStore.getState().statuses as Record<string, never>)[MAIN_KEY],
-      ).toBeDefined(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect((useProjectStore.getState().statuses as Record<string, never>)[MAIN_KEY]).toBeDefined();
   });
 });
 

@@ -12,7 +12,7 @@
  * 4. **同一 workspace 重复开只拉一次**（关掉不清缓存，勾回来不再打 `gh`）；
  * 5. 失败保留旧列表 + 记 error（一次网络抖动不该清空看板，也不该让 PR 看起来"被合掉"）。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,6 +27,7 @@ vi.mock('../../../git/api/gitApi', () => gitApi);
 import { VisibilityScope } from '@/shared/contexts';
 import type { PRListItem } from '@/shared/types/git';
 import { PROVIDER_STORAGE_KEY } from '@/shared/utils/workItemsProviderPreference';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useGithubPrs } from '../useGithubPrs';
 
@@ -52,7 +53,10 @@ async function mount(projectId: string | null = 'p1') {
   const rendered = renderHook(() => useGithubPrs(projectId, 'neeko'));
   if (projectId !== null) {
     // 探测结果是 `ready` 还是 `blocked` 由各用例决定，这里只等它离开 `checking`。
-    await waitFor(() => expect(rendered.result.current.availability).not.toBe('checking'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.availability).not.toBe('checking');
   }
   return rendered;
 }
@@ -82,7 +86,10 @@ describe('useGithubPrs — 开关默认关', () => {
 
     const { result } = await mount();
 
-    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(1);
     expect(result.current.enabled).toBe(true);
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
   });
@@ -96,7 +103,10 @@ describe('useGithubPrs — 开关默认关', () => {
       // wrapper 函数每次 render 重新调用，闭包读到的是变量的当前值
       wrapper: ({ children }) => createElement(VisibilityScope, { visible }, children),
     });
-    await waitFor(() => expect(rendered.result.current.availability).not.toBe('checking'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rendered.result.current.availability).not.toBe('checking');
 
     await act(async () => {});
     // gh 装没装、登录没登录已经探测过了（机器事实与可见性无关）
@@ -106,7 +116,10 @@ describe('useGithubPrs — 开关默认关', () => {
 
     visible = true;
     rendered.rerender();
-    await waitFor(() => expect(gitApi.listPrs).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
   });
 
   it('勾选 / 取消都落 localStorage（下次挂载仍按用户的选择）', async () => {
@@ -177,7 +190,10 @@ describe('useGithubPrs — 拉取与去重', () => {
 
     act(() => result.current.setEnabled(true));
 
-    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(2);
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
     expect(gitApi.listPrs).toHaveBeenCalledWith(expect.anything(), 'all', 50);
     expect(result.current.items[0].id).toBe('github:pr:128');
@@ -189,13 +205,19 @@ describe('useGithubPrs — 拉取与去重', () => {
     const { result } = await mount();
 
     act(() => result.current.setEnabled(true));
-    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(1);
 
     act(() => result.current.setEnabled(false));
     expect(result.current.items).toEqual([]);
 
     act(() => result.current.setEnabled(true));
-    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(1);
 
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
   });
@@ -205,11 +227,17 @@ describe('useGithubPrs — 拉取与去重', () => {
     const { result } = await mount();
 
     act(() => result.current.setEnabled(true));
-    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(1);
 
     act(() => result.current.refresh());
 
-    await waitFor(() => expect(gitApi.listPrs).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(gitApi.listPrs).toHaveBeenCalledTimes(2);
   });
 
   it('失败保留旧列表 + 记可读错误（一次抖动不该清空看板）', async () => {
@@ -217,12 +245,18 @@ describe('useGithubPrs — 拉取与去重', () => {
     const { result } = await mount();
 
     act(() => result.current.setEnabled(true));
-    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(1);
 
     gitApi.listPrs.mockRejectedValueOnce('gh: connection reset');
     act(() => result.current.refresh());
 
-    await waitFor(() => expect(result.current.error).toBe('gh: connection reset'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toBe('gh: connection reset');
     expect(result.current.items).toHaveLength(1);
     expect(result.current.loading).toBe(false);
   });

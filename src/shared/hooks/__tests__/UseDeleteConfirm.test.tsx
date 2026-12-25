@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import DeleteConfirmDialog from '@/shared/components/DeleteConfirmDialog';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useDeleteConfirm } from '../useDeleteConfirm';
 
@@ -57,11 +58,17 @@ describe('useDeleteConfirm（含 DeleteConfirmDialog）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(remove).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByText('Delete widget?')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByText('Delete widget?')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Delete Alpha'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith('a'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(remove).toHaveBeenCalledWith('a');
   });
 
   it('确认门槛：needsConfirm 返回 false 的条目直接删除，不弹框', async () => {
@@ -76,7 +83,10 @@ describe('useDeleteConfirm（含 DeleteConfirmDialog）', () => {
 
     fireEvent.click(screen.getByText('Delete Alpha'));
 
-    await waitFor(() => expect(remove).toHaveBeenCalledWith('a'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(remove).toHaveBeenCalledWith('a');
     expect(screen.queryByText('Delete widget?')).not.toBeInTheDocument();
   });
 
@@ -90,8 +100,9 @@ describe('useDeleteConfirm（含 DeleteConfirmDialog）', () => {
     fireEvent.click(screen.getByText('Delete Alpha'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
 
-    await waitFor(() =>
-      expect(notify).toHaveBeenCalledWith('Failed to delete widget: Error: boom', 'error'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(notify).toHaveBeenCalledWith('Failed to delete widget: Error: boom', 'error');
   });
 });

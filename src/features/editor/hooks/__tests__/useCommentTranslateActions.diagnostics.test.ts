@@ -8,7 +8,7 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -26,7 +26,7 @@ import {
   useCommentTranslateActions,
 } from '@/features/editor/hooks/useCommentTranslateActions';
 import { useNotificationStore } from '@/shared/store/notificationStore';
-import { deferred } from '@/testing/async';
+import { deferred, flushMicrotasks } from '@/testing/async';
 
 const runMock = vi.fn();
 const createTurnMock = vi.fn();
@@ -197,10 +197,11 @@ describe('useCommentTranslateActions / 失败诊断', () => {
     act(() => {
       started = rendered.result.current.start();
     });
-    await waitFor(() => {
-      expect(rendered.result.current.state.running).toBe(true);
-      expect(runMock).toHaveBeenCalled();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(rendered.result.current.state.running).toBe(true);
+    expect(runMock).toHaveBeenCalled();
     expect(rendered.result.current.state.failureReport).toBeNull();
 
     await act(async () => {

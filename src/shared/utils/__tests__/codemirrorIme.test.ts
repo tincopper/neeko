@@ -2,6 +2,8 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { flushMicrotasks } from '@/testing/async';
+
 import { imeSpaceGuard } from '../codemirrorIme';
 
 // jsdom 可能缺少 CompositionEvent，这里提供一个带 data 属性的兜底实现。
@@ -122,8 +124,8 @@ describe('imeSpaceGuard', () => {
       selection: { anchor: 'hai hao'.length },
     });
 
-    // 等待微任务，让 guard（若延迟核对）有机会执行
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // 冲刷微任务，让 guard（若延迟核对）有机会执行
+    await flushMicrotasks();
 
     expect(view.state.doc.toString()).toBe('haihao');
   });

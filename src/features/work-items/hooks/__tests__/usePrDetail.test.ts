@@ -9,7 +9,7 @@
  * 4. **上下文两条各自降级**：`listPrFiles` / `listPrCommits` 拿不到时退成空数组，
  *    不把已经拿到的正文一起判死（否则一次统计失败会让整块详情变成错误页）。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const gitApi = vi.hoisted(() => ({
@@ -21,6 +21,7 @@ const gitApi = vi.hoisted(() => ({
 vi.mock('../../../git/api/gitApi', () => gitApi);
 
 import type { PRInfo } from '@/shared/types/git';
+import { flushMicrotasks } from '@/testing/async';
 
 import { usePrDetail } from '../usePrDetail';
 
@@ -66,7 +67,10 @@ describe('usePrDetail', () => {
     const { result } = renderHook(() => usePrDetail('p1', 128));
 
     expect(result.current.loading).toBe(true);
-    await waitFor(() => expect(result.current.info).not.toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.info).not.toBeNull();
     expect(result.current.info?.url).toBe('https://github.com/tincopper/neeko/pull/128');
     expect(result.current.info?.body).toBe('正文');
     expect(result.current.loading).toBe(false);
@@ -77,18 +81,27 @@ describe('usePrDetail', () => {
     gitApi.viewPr.mockRejectedValue('gh: no such PR');
     const { result } = renderHook(() => usePrDetail('p1', 128));
 
-    await waitFor(() => expect(result.current.error).toBe('gh: no such PR'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toBe('gh: no such PR');
     expect(result.current.info).toBeNull();
     expect(result.current.loading).toBe(false);
   });
 
   it('重试：再拉一次（失败不是终局）', async () => {
     const { result } = renderHook(() => usePrDetail('p1', 128));
-    await waitFor(() => expect(result.current.info).not.toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.info).not.toBeNull();
 
     act(() => result.current.reload());
 
-    await waitFor(() => expect(gitApi.viewPr).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(gitApi.viewPr).toHaveBeenCalledTimes(2);
   });
 
   it('上下文两条就位：files 与 commits 一并落地', async () => {
@@ -107,7 +120,10 @@ describe('usePrDetail', () => {
 
     const { result } = renderHook(() => usePrDetail('p1', 128));
 
-    await waitFor(() => expect(result.current.info).not.toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.info).not.toBeNull();
     expect(result.current.files).toHaveLength(1);
     expect(result.current.commits).toHaveLength(1);
   });
@@ -118,7 +134,10 @@ describe('usePrDetail', () => {
 
     const { result } = renderHook(() => usePrDetail('p1', 128));
 
-    await waitFor(() => expect(result.current.info).not.toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.info).not.toBeNull();
     // 正文（必需的那条）照常可用 —— 一次统计失败不该把整块详情变成错误页。
     expect(result.current.info?.body).toBe('正文');
     expect(result.current.error).toBeNull();

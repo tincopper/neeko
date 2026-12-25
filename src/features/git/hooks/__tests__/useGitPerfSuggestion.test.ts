@@ -1,7 +1,8 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNotificationStore } from '@/shared/store/notificationStore';
+import { flushMicrotasks } from '@/testing/async';
 
 type ListenCb = (event: { payload: unknown }) => void;
 
@@ -34,7 +35,10 @@ describe('useGitPerfSuggestion — G7 性能引导通知', () => {
 
   it('建议事件转为通知（每条建议一条）', async () => {
     renderHook(() => useGitPerfSuggestion());
-    await waitFor(() => expect(listeners.has('git-perf-suggestion')).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners.has('git-perf-suggestion')).toBe(true);
 
     act(() => {
       emit({
@@ -54,7 +58,10 @@ describe('useGitPerfSuggestion — G7 性能引导通知', () => {
 
   it('同项目重复事件不重复通知（每会话至多一次）', async () => {
     renderHook(() => useGitPerfSuggestion());
-    await waitFor(() => expect(listeners.has('git-perf-suggestion')).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners.has('git-perf-suggestion')).toBe(true);
 
     const payload = {
       project_id: 'p1',
@@ -70,7 +77,10 @@ describe('useGitPerfSuggestion — G7 性能引导通知', () => {
 
   it('空建议列表不产生通知', async () => {
     renderHook(() => useGitPerfSuggestion());
-    await waitFor(() => expect(listeners.has('git-perf-suggestion')).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners.has('git-perf-suggestion')).toBe(true);
 
     act(() => {
       emit({ project_id: 'p1', suggestions: [] });

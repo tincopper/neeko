@@ -1,10 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as searchApi from '@/features/search/api/searchApi';
 import { resetSearchState, useSearchStore } from '@/features/search/store/searchStore';
 import type { SearchFileGroup } from '@/shared/types/search';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useSearchPagination } from '../useSearchPagination';
 
@@ -101,7 +102,10 @@ describe('useSearchPagination —— 搜索触底分页（SearchPanel 的容器�
       { initialProps: { groups: [] as SearchFileGroup[] } },
     );
 
-    await waitFor(() => expect(runMock).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(runMock).toHaveBeenCalledTimes(1);
 
     // 结果分组变化会让 effect 重跑；闸门必须挡住第二次自动补页。
     rerender({ groups: [{ path: 'src/a.ts', matches: [] }] });

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +11,7 @@ import { useGitStore } from '@/shared/store/gitStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { Worktree } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createTeamList, createTeamSummary } from '@/testing/factories';
 
 const PROJECT_ID = 'p1';
@@ -125,7 +126,13 @@ describe('ConnectionWorktreeList — 单元生命周期', () => {
       />,
     );
     await userEvent.click(screen.getByTitle('Remove worktree and branch'));
-    await waitFor(() => expect(onIsWorktreeDirty).toHaveBeenCalledWith(WT.path));
-    expect(await screen.findByText(/Force Remove/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onIsWorktreeDirty).toHaveBeenCalledWith(WT.path);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Force Remove/)).toBeInTheDocument();
   });
 });

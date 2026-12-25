@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -97,11 +97,16 @@ describe('TeamHeaderMenu — 只转发给宿主', () => {
   });
 
   it('点「改名」调 onRename（同一个 handleStartRename，与双击入口一条路径）', async () => {
+    // Radix 的 onCloseAutoFocus 排在 setTimeout(0) 上：接管时钟，跑到它执行。
+    vi.useFakeTimers();
     const onRename = vi.fn();
     mountMenu({ onRename });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
     // 编辑态在菜单**卸载之后**才开（否则菜单的焦点陷阱会把输入框的焦点抢走 → blur → 关掉）
-    await waitFor(() => expect(onRename).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(onRename).toHaveBeenCalledTimes(1);
   });
 
   it('点「恢复团队」调 onResumeTeam', () => {

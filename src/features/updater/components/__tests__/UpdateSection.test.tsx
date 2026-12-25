@@ -1,5 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { updaterApi } from '../../api/updaterApi';
 import { useUpdaterStore } from '../../store/updaterStore';
@@ -60,6 +62,9 @@ describe('UpdateSection', () => {
     expect(screen.getByText('Check for updates')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View changelog' }));
     expect(screen.getByText('Update to v1.0.13')).toBeInTheDocument();
-    await screen.findByText('new updater dialog');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('new updater dialog');
   });
 });

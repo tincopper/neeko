@@ -6,7 +6,7 @@
  * （`shared/utils/agentHookSources`，与侧栏提示共用的唯一判据）在此直测 ——
  * 后两者**从 shared 导入**：组件只是消费者，从它这里导入会造出第二个公开入口。
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,6 +30,7 @@ import { loadConfig, saveConfig } from '@/features/settings/api/settingsApi';
 import { useNotificationStore } from '@/shared/store/notificationStore';
 import type { HookInstallStatus } from '@/shared/types/notification';
 import { installableHookRows, readSourceOverrides } from '@/shared/utils/agentHookSources';
+import { flushMicrotasks } from '@/testing/async';
 
 import CliHooksSection, { describeHookStatus, enabledSourcesFor } from '../CliHooksSection';
 
@@ -166,32 +167,45 @@ describe('CliHooksSection', () => {
   /** 逐 CLI 行**数据驱动**：行清单来自 agent_hooks_status，每行一个开关。 */
   it('renders one toggle per CLI from the backend fact table', async () => {
     render(<CliHooksSection master onMasterChange={vi.fn()} />);
-    expect(await screen.findByRole('switch', { name: 'Install hook for pi' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('switch', { name: 'Install hook for pi' })).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: 'Install hook for claude' })).toBeInTheDocument();
   });
 
   /** 主开关关时逐 CLI 行不渲染（避免误导：关着还显示可调）。 */
   it('hides per-CLI rows while the master switch is off', async () => {
     render(<CliHooksSection master={false} onMasterChange={vi.fn()} />);
-    await waitFor(() =>
-      expect(screen.queryByRole('switch', { name: 'Install hook for pi' })).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('switch', { name: 'Install hook for pi' })).not.toBeInTheDocument();
   });
 
   /** 逐 CLI 开关 → 写 `agentHookSources`，并把该 source 从生效集排除后重同步。 */
   it('persists the override and re-syncs without that CLI', async () => {
     render(<CliHooksSection master onMasterChange={vi.fn()} />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('switch', { name: 'Install hook for claude' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    await user.click(screen.getByRole('switch', { name: 'Install hook for claude' }));
 
-    await waitFor(() => expect(patchConfig).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(patchConfig).toHaveBeenCalled();
     const patch = vi.mocked(patchConfig).mock.calls.at(-1)?.[0];
     expect(typeof patch).toBe('function');
     expect(typeof patch === 'function' ? patch({}) : null).toEqual({
       agentHookSources: { claude: false },
     });
     expect(saveConfig).not.toHaveBeenCalled();
-    await waitFor(() => expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, ['pi']]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, ['pi']]);
   });
 
   /**
@@ -212,12 +226,21 @@ describe('CliHooksSection', () => {
 
     render(<CliHooksSection master onMasterChange={vi.fn()} />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('switch', { name: 'Install hook for claude' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    await user.click(screen.getByRole('switch', { name: 'Install hook for claude' }));
 
-    await waitFor(() => expect(patchConfig).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(patchConfig).toHaveBeenCalled();
     expect(typeof vi.mocked(patchConfig).mock.calls.at(-1)?.[0]).toBe('function');
     // 磁盘上 pi 已明确关闭，合并后只应保持“无 CLI 生效”，不能再装回 pi。
-    await waitFor(() => expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, []]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, []]);
   });
 
   /**
@@ -229,12 +252,16 @@ describe('CliHooksSection', () => {
   it('syncs all known CLIs when the master token advances', async () => {
     const { rerender } = render(<CliHooksSection master onMasterChange={vi.fn()} syncToken={0} />);
     // 等状态加载完成（行渲染出来）。
-    await screen.findByRole('switch', { name: 'Install hook for pi' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('switch', { name: 'Install hook for pi' });
 
     rerender(<CliHooksSection master onMasterChange={vi.fn()} syncToken={1} />);
-    await waitFor(() =>
-      expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, ['pi', 'claude']]),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, ['pi', 'claude']]);
   });
 
   /**
@@ -244,11 +271,17 @@ describe('CliHooksSection', () => {
   it('does not apply an all-sources fallback when hook status is unavailable', async () => {
     vi.mocked(getCliHookStatus).mockResolvedValue([]);
     const { rerender } = render(<CliHooksSection master onMasterChange={vi.fn()} syncToken={0} />);
-    await waitFor(() => expect(getCliHookStatus).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getCliHookStatus).toHaveBeenCalled();
 
     rerender(<CliHooksSection master onMasterChange={vi.fn()} syncToken={1} />);
 
-    await waitFor(() => expect(latestNotification()).toMatchObject({ type: 'error' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(latestNotification()).toMatchObject({ type: 'error' });
     expect(applyCliHooks).not.toHaveBeenCalled();
   });
 
@@ -261,12 +294,21 @@ describe('CliHooksSection', () => {
       .mockRejectedValueOnce(new Error('first read failed'))
       .mockResolvedValueOnce({ agentHookSources: { claude: false } });
     const { rerender } = render(<CliHooksSection master onMasterChange={vi.fn()} syncToken={0} />);
-    await waitFor(() => expect(loadConfig).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(loadConfig).toHaveBeenCalledTimes(1);
 
     rerender(<CliHooksSection master onMasterChange={vi.fn()} syncToken={1} />);
 
-    await waitFor(() => expect(loadConfig).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, ['pi']]));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(loadConfig).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(vi.mocked(applyCliHooks).mock.calls.at(-1)).toEqual([true, ['pi']]);
   });
 
   /** 回执按机器可读 status 分类：failed → error，且只呈现失败项。 */
@@ -276,14 +318,18 @@ describe('CliHooksSection', () => {
       { source: 'pi', status: 'applied', detail: '' },
     ]);
     const { rerender } = render(<CliHooksSection master onMasterChange={vi.fn()} syncToken={0} />);
-    await screen.findByRole('switch', { name: 'Install hook for pi' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('switch', { name: 'Install hook for pi' });
     rerender(<CliHooksSection master onMasterChange={vi.fn()} syncToken={1} />);
-    await waitFor(() =>
-      expect(latestNotification()).toMatchObject({
-        type: 'error',
-        message: 'CLI hooks: claude: failed (settings.json has an unsupported structure)',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(latestNotification()).toMatchObject({
+      type: 'error',
+      message: 'CLI hooks: claude: failed (settings.json has an unsupported structure)',
+    });
   });
 
   /** skipped 是中性状态（他人条目保护等）→ info，不得弹错误。 */
@@ -296,14 +342,18 @@ describe('CliHooksSection', () => {
       },
     ]);
     const { rerender } = render(<CliHooksSection master onMasterChange={vi.fn()} syncToken={0} />);
-    await screen.findByRole('switch', { name: 'Install hook for pi' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('switch', { name: 'Install hook for pi' });
     rerender(<CliHooksSection master onMasterChange={vi.fn()} syncToken={1} />);
-    await waitFor(() =>
-      expect(latestNotification()).toMatchObject({
-        type: 'info',
-        message: 'CLI hooks: pi: skipped (neeko-status.ts exists and is not Neeko-managed)',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(latestNotification()).toMatchObject({
+      type: 'info',
+      message: 'CLI hooks: pi: skipped (neeko-status.ts exists and is not Neeko-managed)',
+    });
   });
 
   /** 覆盖表写入失败 → 回读磁盘现值回滚本地态并提示。 */
@@ -313,12 +363,21 @@ describe('CliHooksSection', () => {
     vi.mocked(patchConfig).mockRejectedValueOnce(new Error('disk'));
     vi.mocked(loadConfig).mockResolvedValueOnce({ agentHookSources: { claude: true } });
 
-    const claudeToggle = await screen.findByRole('switch', { name: 'Install hook for claude' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const claudeToggle = screen.getByRole('switch', { name: 'Install hook for claude' });
     await user.click(claudeToggle);
 
-    await waitFor(() => expect(latestNotification()).toMatchObject({ type: 'error' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(latestNotification()).toMatchObject({ type: 'error' });
     // 回滚后该开关恢复为磁盘值（true ⇒ checked）。
-    await waitFor(() => expect(claudeToggle).toHaveAttribute('data-state', 'checked'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(claudeToggle).toHaveAttribute('data-state', 'checked');
   });
 
   /** 回读也失败时保留最后一次已确认值，不能把未知覆盖表变成「全部启用」。 */
@@ -329,13 +388,22 @@ describe('CliHooksSection', () => {
     vi.mocked(patchConfig).mockRejectedValueOnce(new Error('disk'));
 
     render(<CliHooksSection master onMasterChange={vi.fn()} />);
-    const claudeToggle = await screen.findByRole('switch', { name: 'Install hook for claude' });
-    await waitFor(() => expect(claudeToggle).toHaveAttribute('data-state', 'unchecked'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const claudeToggle = screen.getByRole('switch', { name: 'Install hook for claude' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(claudeToggle).toHaveAttribute('data-state', 'unchecked');
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('switch', { name: 'Install hook for pi' }));
 
-    await waitFor(() => expect(latestNotification()).toMatchObject({ type: 'error' }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(latestNotification()).toMatchObject({ type: 'error' });
     expect(claudeToggle).toHaveAttribute('data-state', 'unchecked');
   });
 });

@@ -8,6 +8,7 @@ import {
   LSP_PROGRESS_EVENT,
   LSP_SESSION_EVENT,
 } from '@/shared/events';
+import { flushMicrotasks } from '@/testing/async';
 
 import { __resetLspEventStreamForTests } from '../../lspEventStream';
 import { useLspStore } from '../lspStore';
@@ -265,7 +266,7 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
       diagnostics: [diag(1), diag(2)],
     });
     // P1 突发收敛：emit 进 microtask 缓冲，等一次 flush 后再断言
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
     expect(useLspStore.getState().diagnosticsByProject[PROJECT]['file:///a.go']).toHaveLength(2);
     unlisten();
   });
@@ -285,7 +286,7 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
       languageId: LANG,
       status: 'stopped',
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
 
     expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBeUndefined();
     expect(useLspStore.getState().sessions[PROJECT]).toBeUndefined();
@@ -300,7 +301,7 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
       uri: 'file:///ok.go',
       diagnostics: [diag(0)],
     });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
     const before = useLspStore.getState().diagnosticsByProject[PROJECT];
 
     // 过了 hub 过滤（带 projectPath）但形状损坏：缺 uri / diagnostics 非数组
@@ -321,7 +322,7 @@ describe('lspStore diagnostics slice (D3 single write point)', () => {
     const unlisten = useLspStore.getState().subscribeToProject(PROJECT);
     emit(captured, LSP_DIAG_EVENT, null);
     emit(captured, LSP_DIAG_EVENT, { uri: 'file:///x.go', diagnostics: [diag(0)] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushMicrotasks();
 
     expect(useLspStore.getState().diagnosticsByProject[PROJECT]).toBeUndefined();
     unlisten();

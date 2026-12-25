@@ -21,6 +21,7 @@ import { useEditorStore } from '@/shared/store/editorStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { createDefaultEditorLayout } from '@/shared/types/editorGroup';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createConnectionProjectValue, createProject } from '@/testing/factories';
 
 // 叶面板全部打桩：本文件测的是**中心几何**，不是面板内容。
@@ -81,7 +82,10 @@ describe('中心判据端到端（真 hook + 真 store）', () => {
     renderCenter();
 
     // lazy chunk 解析后才可见（Suspense fallback=null）
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     expect(tasks).toBeInTheDocument();
     // 分栏右格不在场 ⇒ 没有可拖的分隔条（几何只有一个所有者）
     expect(screen.queryByRole('separator')).not.toBeInTheDocument();
@@ -95,7 +99,10 @@ describe('中心判据端到端（真 hook + 真 store）', () => {
 
   it('同一棵树上出现中心 tab（引导页 → 编辑器）⇒ 判据翻转，分栏接手、handle 出现', async () => {
     renderCenter();
-    await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-tasks');
     expect(screen.queryByRole('separator')).not.toBeInTheDocument();
 
     // 用户从看板里 Run 出终端（真实路径：editorStore 多一条中心组 tab）
@@ -108,7 +115,10 @@ describe('中心判据端到端（真 hook + 真 store）', () => {
 
   it('关掉 tasks：中心只剩工作区，判据与几何一起回到「工作区独占」', async () => {
     renderCenter();
-    await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-tasks');
 
     act(() => useAppViewStore.setState({ appView: 'normal' }));
 

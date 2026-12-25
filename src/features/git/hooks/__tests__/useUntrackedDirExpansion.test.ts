@@ -24,11 +24,12 @@
  * 用例覆盖：装配自检 + AC7-1～AC7-4（S1 事件驱动的调用次数上界）、S2-1～S2-3（快照替换失效）、
  * S3-1/S3-2（失败语义与防自激）、isPathUnderDir（路径段判定纯函数）。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { FileChange, FileChangedEvent } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 /** 本列表所属的Workspace（主仓形态）。S1 只接受同址事件，故所有用例都必须显式给出。 */
 const UNIT_KEY = WorkspaceSession.of('p1', null).key;
@@ -113,7 +114,10 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
     const expand = vi.fn(() => Promise.resolve([]));
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
-    await waitFor(() => expect(subscribers.size).toBeGreaterThan(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(subscribers.size).toBeGreaterThan(0);
   });
 
   it('AC7-1 同一批次 10 个路径命中同一目录 → 仅追加 1 次拉取', async () => {
@@ -123,12 +127,18 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
     // 首次展开（缓存为空）→ 1 次
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
 
     // 风暴批次：同一目录内新增 10 个文件（后端去抖后落在同一条事件里）
     emitBurst(Array.from({ length: 10 }, (_, i) => `tmp-untracked/f${i}.txt`));
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
     await settle();
     // 同一批次必须合并为 1 次拉取
     expect(expand).toHaveBeenCalledTimes(2);
@@ -139,11 +149,17 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
     const expand = vi.fn((dirPath: string) => Promise.resolve([`${dirPath}/a.txt`]));
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
 
     emitBurst(['dir-a/1.txt', 'dir-a/2.txt', 'dir-b/1.txt', 'dir-b/2.txt', 'dir-b/3.txt']);
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(4));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(4);
     await settle();
     // 每批次每目录至多 1 次：2 个目录 → +2
     expect(expand).toHaveBeenCalledTimes(4);
@@ -164,7 +180,10 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
 
     const files = [collapsedDir('dir-a')];
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
 
     // 首次拉取未落地时连续 3 个批次命同一目录 → 不得并发 3 次拉取
     emitBurst(['dir-a/1.txt']);
@@ -177,7 +196,10 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
       releaseFirst?.(['1.txt']);
     });
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
     await settle();
     // 3 个批次合并为 1 次 trailing 重拉
     expect(expand).toHaveBeenCalledTimes(2);
@@ -188,7 +210,10 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
     const expand = vi.fn(() => Promise.resolve(['dir-a/a.txt']));
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
 
     emitBurst(['src/main.ts', 'docs/readme.md', 'dir-ab/foreign.txt']);
     await settle();
@@ -205,7 +230,10 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
     const expand = vi.fn(() => Promise.resolve(['tmp-untracked/a.txt']));
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
     await settle();
 
     emitBurst(['tmp-untracked/foreign.txt'], WorkspaceSession.of('p1', '/repo-wt').key);
@@ -214,7 +242,10 @@ describe('useUntrackedDirExpansion — AC7 事件风暴的调用次数上界', (
 
     // 本单元的事件必须仍然生效（否则过滤把通道整体关死了）
     emitBurst(['tmp-untracked/own.txt']);
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -239,8 +270,14 @@ describe('useUntrackedDirExpansion — S2 快照替换失效（changed_files 引
       { initialProps: { files: [collapsedDir('dir-a')] } },
     );
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(rowPaths(result)).toEqual(['dir-a/old.txt']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rowPaths(result)).toEqual(['dir-a/old.txt']);
 
     let release!: (files: string[]) => void;
     expand.mockImplementationOnce(
@@ -252,7 +289,10 @@ describe('useUntrackedDirExpansion — S2 快照替换失效（changed_files 引
 
     // 内容相同但引用换新 = 快照事件 / 刷新按钮 / 窗口聚焦后的 changed_files 整体替换
     rerender({ files: [collapsedDir('dir-a')] });
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
 
     // SWR：新值未落地时旧子行仍在
     expect(rowPaths(result)).toEqual(['dir-a/old.txt']);
@@ -260,7 +300,10 @@ describe('useUntrackedDirExpansion — S2 快照替换失效（changed_files 引
     act(() => {
       release(['dir-a/new.txt']);
     });
-    await waitFor(() => expect(rowPaths(result)).toEqual(['dir-a/new.txt']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rowPaths(result)).toEqual(['dir-a/new.txt']);
   });
 
   it('S2-2 引用不变（无关重渲染）→ 不重拉', async () => {
@@ -271,7 +314,10 @@ describe('useUntrackedDirExpansion — S2 快照替换失效（changed_files 引
       { initialProps: { f: files } },
     );
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
 
     rerender({ f: files });
     await settle();
@@ -286,7 +332,10 @@ describe('useUntrackedDirExpansion — S2 快照替换失效（changed_files 引
       { initialProps: { f: [collapsedDir('dir-a')] } },
     );
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
 
     // 目录被 stage / 删除 → 条目消失：不重拉已消失的目录
     rerender({ f: [] });
@@ -295,7 +344,10 @@ describe('useUntrackedDirExpansion — S2 快照替换失效（changed_files 引
 
     // 再次出现（视为新目录）：缓存键已丢弃 → 必须重新拉取
     rerender({ f: [collapsedDir('dir-a')] });
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -334,7 +386,10 @@ describe('useUntrackedDirExpansion — S3 失败语义（不缓存空列表 + �
     });
     const { result } = renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(1);
     await settle();
 
     // 失败不得写成空列表：目录条目继续占位（写成 [] 会让「目录里的文件全消失」）
@@ -346,8 +401,14 @@ describe('useUntrackedDirExpansion — S3 失败语义（不缓存空列表 + �
     expand.mockImplementation(async () => ['dir-a/a.txt']);
     emitBurst(['dir-a/new.txt']);
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(rowPaths(result)).toEqual(['dir-a/a.txt']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rowPaths(result)).toEqual(['dir-a/a.txt']);
   });
 
   it('S3-2 持续失败不产生无限重试（静默窗口内至多 1 次拉取）', async () => {
@@ -357,7 +418,10 @@ describe('useUntrackedDirExpansion — S3 失败语义（不缓存空列表 + �
     });
     renderHook(() => useUntrackedDirExpansion(files, expand, UNIT_KEY));
 
-    await waitFor(() => expect(expand).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(expand).toHaveBeenCalledTimes(2);
     await settle();
     await settle();
 

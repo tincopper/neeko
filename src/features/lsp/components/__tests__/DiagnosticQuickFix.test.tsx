@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import type { LspDiagnostic } from '../../types';
 import { DiagnosticQuickFix } from '../DiagnosticQuickFix';
@@ -60,7 +62,10 @@ describe('DiagnosticQuickFix', () => {
 
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
 
-    expect(await screen.findByTestId('diagnostic-quickfix-menu')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('diagnostic-quickfix-menu')).toBeInTheDocument();
     expect(requestCodeActions).toHaveBeenCalledTimes(1);
     // 只列带 edit 的修复 + 末尾 AI 动作
     expect(screen.getByTestId('diagnostic-quickfix-Add import: "fmt"')).toBeInTheDocument();
@@ -81,7 +86,10 @@ describe('DiagnosticQuickFix', () => {
       />,
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
-    expect(await screen.findByTestId('diagnostic-quickfix-menu')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('diagnostic-quickfix-menu')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-Add import: "fmt"'));
 
@@ -91,9 +99,10 @@ describe('DiagnosticQuickFix', () => {
     expect(action.title).toBe('Add import: "fmt"');
     expect(action.edit).toEqual({ changes: {} });
     // 应用成功后菜单关闭
-    await waitFor(() =>
-      expect(screen.queryByTestId('diagnostic-quickfix-menu')).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId('diagnostic-quickfix-menu')).not.toBeInTheDocument();
   });
 
   it('菜单 portal 到滚动容器之外 —— 否则会被 overflow 裁掉（"下拉列表被遮挡"）', async () => {
@@ -110,7 +119,10 @@ describe('DiagnosticQuickFix', () => {
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
 
-    const menu = await screen.findByTestId('diagnostic-quickfix-menu');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const menu = screen.getByTestId('diagnostic-quickfix-menu');
     expect(
       within(screen.getByTestId('scroll-container')).queryByTestId('diagnostic-quickfix-menu'),
     ).not.toBeInTheDocument();
@@ -128,7 +140,10 @@ describe('DiagnosticQuickFix', () => {
       />,
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
-    expect(await screen.findByTestId('diagnostic-quickfix-ai-fix')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('diagnostic-quickfix-ai-fix')).toBeInTheDocument();
     expect(screen.getByTestId('diagnostic-quickfix-ai-explain')).toBeInTheDocument();
     expect(screen.queryByTestId('diagnostic-quickfix-empty')).not.toBeInTheDocument();
   });
@@ -144,7 +159,10 @@ describe('DiagnosticQuickFix', () => {
       />,
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
-    await screen.findByTestId('diagnostic-quickfix-menu');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('diagnostic-quickfix-menu');
 
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-ai-fix'));
 
@@ -154,9 +172,10 @@ describe('DiagnosticQuickFix', () => {
     expect(diagnostic).toEqual(DIAG);
     expect(ai).toBe('fix');
     expect(applyCodeAction).not.toHaveBeenCalled();
-    await waitFor(() =>
-      expect(screen.queryByTestId('diagnostic-quickfix-menu')).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId('diagnostic-quickfix-menu')).not.toBeInTheDocument();
   });
 
   it('AI 行（✨ Explain）点击派发 explain', async () => {
@@ -170,7 +189,10 @@ describe('DiagnosticQuickFix', () => {
       />,
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
-    await screen.findByTestId('diagnostic-quickfix-menu');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('diagnostic-quickfix-menu');
 
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-ai-explain'));
 
@@ -189,7 +211,10 @@ describe('DiagnosticQuickFix', () => {
       />,
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
-    await screen.findByTestId('diagnostic-quickfix-menu');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('diagnostic-quickfix-menu');
 
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-ai-fix'));
 
@@ -222,7 +247,10 @@ describe('#3 面板菜单的键盘导航', () => {
       />,
     );
     fireEvent.click(screen.getByTestId('diagnostic-quickfix-button'));
-    await screen.findByTestId('diagnostic-quickfix-Preferred');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('diagnostic-quickfix-Preferred');
   }
 
   it('↓ 移向下一动作后 Enter 应用高亮项（command-only 不再入列）', async () => {
@@ -241,8 +269,9 @@ describe('#3 面板菜单的键盘导航', () => {
     await openMenu();
     press('Escape');
     // React 状态更新是异步的：关闭要等一轮渲染后再断言
-    await waitFor(() =>
-      expect(screen.queryByTestId('diagnostic-quickfix-menu')).not.toBeInTheDocument(),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByTestId('diagnostic-quickfix-menu')).not.toBeInTheDocument();
   });
 });

@@ -1,5 +1,7 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { cloneGitProject, cancelProjectClone } from '../../api/projectApi';
 import type { CloneProgress } from '../../types/clone';
@@ -226,6 +228,9 @@ describe('useCloneProject', () => {
     await act(async () => {
       await result.current.startClone();
     });
-    await waitFor(() => expect(result.current.status).toBe('idle'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.status).toBe('idle');
   });
 });

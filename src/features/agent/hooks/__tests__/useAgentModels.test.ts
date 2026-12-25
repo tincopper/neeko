@@ -7,8 +7,10 @@
  * 2. **四种处境可区分** —— 有列表 / 会话内可选 / 不支持 / 拉取失败。把它们压成空
  *    数组就无法给出正确措辞（旧实现正是如此，用户只看到永久禁用的 "No models"）。
  */
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 const listAgentModels = vi.fn();
 
@@ -41,7 +43,10 @@ describe('useAgentModels', () => {
     listAgentModels.mockResolvedValue(available(['a', 'b']));
     const { result } = renderHook(() => useAgentModels('claude-code'));
 
-    await waitFor(() => expect(result.current.models).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.models).toHaveLength(2);
     expect(result.current.state.kind).toBe('available');
     expect(listAgentModels).toHaveBeenCalledWith('claude-code');
   });
@@ -51,7 +56,10 @@ describe('useAgentModels', () => {
     listAgentModels.mockResolvedValue({ kind: 'session-scoped' });
     const { result } = renderHook(() => useAgentModels('claude-code'));
 
-    await waitFor(() => expect(result.current.state.kind).toBe('session-scoped'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.kind).toBe('session-scoped');
     expect(result.current.models).toEqual([]);
     expect(result.current.loading).toBe(false);
   });
@@ -60,7 +68,10 @@ describe('useAgentModels', () => {
     listAgentModels.mockResolvedValue({ kind: 'unsupported' });
     const { result } = renderHook(() => useAgentModels('plain-cli'));
 
-    await waitFor(() => expect(result.current.state.kind).toBe('unsupported'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.kind).toBe('unsupported');
     expect(result.current.models).toEqual([]);
   });
 
@@ -72,7 +83,10 @@ describe('useAgentModels', () => {
     listAgentModels.mockRejectedValue(new Error('ipc broke'));
     const { result } = renderHook(() => useAgentModels('x'));
 
-    await waitFor(() => expect(result.current.state.kind).toBe('error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.kind).toBe('error');
     expect(result.current.state).toMatchObject({ message: 'ipc broke' });
   });
 
@@ -82,10 +96,16 @@ describe('useAgentModels', () => {
     listAgentModels.mockResolvedValueOnce(available(['a']));
 
     const { result } = renderHook(() => useAgentModels('x'));
-    await waitFor(() => expect(result.current.state.kind).toBe('error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.kind).toBe('error');
 
     result.current.reload();
-    await waitFor(() => expect(result.current.state.kind).toBe('available'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.state.kind).toBe('available');
   });
 
   /**
@@ -108,11 +128,15 @@ describe('useAgentModels', () => {
     });
 
     rerender({ id: 'agent-b' });
-    await waitFor(() => expect(result.current.models.map((m) => m.id)).toEqual(['b-only']));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.models.map((m) => m.id)).toEqual(['b-only']);
 
     // A 的响应晚到 —— 必须被丢弃
-    resolveA(available(['a-only']));
-    await new Promise((r) => setTimeout(r, 0));
+    await act(async () => {
+      resolveA(available(['a-only']));
+    });
     expect(result.current.models.map((m) => m.id)).toEqual(['b-only']);
   });
 });
@@ -123,42 +147,66 @@ describe('useAgentModels — 请求共享（同一 agent 只有一条事实）',
     const first = renderHook(() => useAgentModels('claude-code'));
     const second = renderHook(() => useAgentModels('claude-code'));
 
-    await waitFor(() => expect(first.result.current.models).toHaveLength(1));
-    await waitFor(() => expect(second.result.current.models).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current.models).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(second.result.current.models).toHaveLength(1);
     expect(listAgentModels).toHaveBeenCalledTimes(1);
   });
 
   it('should let a later mount reuse the cached catalog', async () => {
     listAgentModels.mockResolvedValue(available(['a']));
     const first = renderHook(() => useAgentModels('claude-code'));
-    await waitFor(() => expect(first.result.current.models).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current.models).toHaveLength(1);
     first.unmount();
 
     const second = renderHook(() => useAgentModels('claude-code'));
-    await waitFor(() => expect(second.result.current.models).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(second.result.current.models).toHaveLength(1);
     expect(listAgentModels).toHaveBeenCalledTimes(1);
   });
 
   it('should refetch after reload (reload invalidates the cache)', async () => {
     listAgentModels.mockResolvedValue(available(['a']));
     const { result } = renderHook(() => useAgentModels('claude-code'));
-    await waitFor(() => expect(result.current.models).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.models).toHaveLength(1);
 
     listAgentModels.mockResolvedValue(available(['a', 'b']));
     result.current.reload();
-    await waitFor(() => expect(result.current.models).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.models).toHaveLength(2);
     expect(listAgentModels).toHaveBeenCalledTimes(2);
   });
 
   it('should not cache failures (a later mount retries)', async () => {
     listAgentModels.mockRejectedValueOnce(new Error('ipc broke'));
     const first = renderHook(() => useAgentModels('claude-code'));
-    await waitFor(() => expect(first.result.current.state.kind).toBe('error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(first.result.current.state.kind).toBe('error');
     first.unmount();
 
     listAgentModels.mockResolvedValueOnce(available(['a']));
     const second = renderHook(() => useAgentModels('claude-code'));
-    await waitFor(() => expect(second.result.current.models).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(second.result.current.models).toHaveLength(1);
     expect(listAgentModels).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,5 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { useTranslationStore } from '../../translation/store';
 import TranslationView from '../TranslationView';
@@ -66,17 +68,19 @@ describe('TranslationView — AI 译文视图', () => {
     renderView();
 
     // 选择阶段：不发翻译请求，正文显示原文
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Translate' })).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByRole('button', { name: 'Translate' })).toBeInTheDocument();
     expect(invokeCalls.some((c) => c.cmd === 'translation_run_once')).toBe(false);
     expect(screen.getByText('Hello world.')).toBeInTheDocument();
 
     // 点击 Translate → 发起一次性 run
     fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
-    await waitFor(() => {
-      expect(pendingRuns).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(pendingRuns).toHaveLength(1);
     const req = pendingRuns[0].args.req;
     expect(req.prompt).toContain('[0] Hello world.');
     expect(req.prompt).toContain('[1] Second paragraph.');
@@ -86,9 +90,10 @@ describe('TranslationView — AI 译文视图', () => {
 
     pendingRuns[0].resolve('["你好", "世界"]');
 
-    await waitFor(() => {
-      expect(screen.getAllByText('你好').length).toBeGreaterThan(0);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getAllByText('你好').length).toBeGreaterThan(0);
     expect(screen.getAllByText('世界').length).toBeGreaterThan(0);
     // 原文 + 译文都在（双语对照）
     expect(screen.getByText('Hello world.')).toBeInTheDocument();
@@ -100,40 +105,48 @@ describe('TranslationView — AI 译文视图', () => {
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
 
-    await waitFor(() => {
-      expect(pendingRuns).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(pendingRuns).toHaveLength(1);
     pendingRuns[0].reject(new Error('boom'));
 
-    await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: /^Retry b/ }).length).toBe(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getAllByRole('button', { name: /^Retry b/ }).length).toBe(2);
 
     fireEvent.click(screen.getAllByRole('button', { name: /^Retry b/ })[0]);
-    await waitFor(() => {
-      expect(pendingRuns).toHaveLength(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(pendingRuns).toHaveLength(2);
     expect(invokeCalls.filter((c) => c.cmd === 'translation_run_once')).toHaveLength(2);
 
     pendingRuns[1].resolve('["再次你好", "再次世界"]');
-    await waitFor(() => {
-      expect(screen.getAllByText('再次你好').length).toBeGreaterThan(0);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getAllByText('再次你好').length).toBeGreaterThan(0);
   });
 
   it('running 时显示停止按钮，停止会按 runId 调用 translation_cancel', async () => {
+    // 在途 run 的 abort 由 200ms setInterval 轮询 signal.aborted：接管时钟推进它。
+    vi.useFakeTimers();
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Translate' }));
-    await waitFor(() => {
-      expect(pendingRuns).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(pendingRuns).toHaveLength(1);
     expect(screen.getByRole('button', { name: '停止翻译' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '停止翻译' }));
-    await waitFor(() => {
-      const cancel = invokeCalls.find((c) => c.cmd === 'translation_cancel');
-      expect(cancel).toBeDefined();
-      expect((cancel?.args as { runId: string }).runId).toBe(pendingRuns[0].args.runId);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
     });
+    const cancel = invokeCalls.find((c) => c.cmd === 'translation_cancel');
+    expect(cancel).toBeDefined();
+    expect((cancel?.args as { runId: string }).runId).toBe(pendingRuns[0].args.runId);
   });
 });

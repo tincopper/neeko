@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useCallback, useRef, useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 
 import { AgentPopover } from '../AgentPopover';
 
@@ -114,18 +115,20 @@ describe('AgentPopover', () => {
     render(<Host />);
     expect(screen.getByText('Claude Code')).toBeInTheDocument();
     fireEvent.mouseDown(document.body);
-    await waitFor(() => {
-      expect(screen.queryByText('Claude Code')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByText('Claude Code')).not.toBeInTheDocument();
   });
 
   it('should_close_on_escape', async () => {
     render(<Host />);
     expect(screen.getByText('Claude Code')).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByText('Claude Code')).not.toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.queryByText('Claude Code')).not.toBeInTheDocument();
   });
 
   it('should_sort_selected_agent_first', () => {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useBottomPanelStore } from '@/shared/store/bottomPanelStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 
 vi.mock('@/app/dock/wrappers/GitLogPanelWrapper', () => ({
@@ -39,12 +40,18 @@ describe('PanelHost + git-log registry entry', () => {
       useBottomPanelStore.getState().openPanel(P1.id, 'git-log');
     });
     render(<PanelHost placement="bottom" />);
-    expect(await screen.findByTestId('git-log-panel')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('git-log-panel')).toBeInTheDocument();
 
     act(() => {
       useBottomPanelStore.getState().openPanel(P1.id, 'problems');
     });
-    expect(await screen.findByTestId('problems-panel')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('problems-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('git-log-panel')).not.toBeInTheDocument();
 
     act(() => {

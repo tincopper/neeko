@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { TagGroupCrudItem } from '@/shared/hooks/useTagGroupCrud';
 import { useTagGroupCrud } from '@/shared/hooks/useTagGroupCrud';
+import { flushMicrotasks } from '@/testing/async';
 
 import TagGroupRail from '../nav/TagGroupRail';
 
@@ -74,9 +75,15 @@ describe('TagGroupRail', () => {
     fireEvent.change(input, { target: { value: '  Backend  ' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() => expect(create).toHaveBeenCalledWith('Backend'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(create).toHaveBeenCalledWith('Backend');
     expect(notify).toHaveBeenCalledWith('Created tag group "Backend"');
-    await waitFor(() => expect(screen.queryByPlaceholderText(/Backend/i)).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByPlaceholderText(/Backend/i)).not.toBeInTheDocument();
   });
 
   it('创建失败 → 带前缀的错误通知，输入保留可重试', async () => {
@@ -91,9 +98,10 @@ describe('TagGroupRail', () => {
     fireEvent.change(input, { target: { value: 'Backend' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() =>
-      expect(notify).toHaveBeenCalledWith('Failed to create tag group: Error: boom', 'error'),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(notify).toHaveBeenCalledWith('Failed to create tag group: Error: boom', 'error');
     expect(screen.getByPlaceholderText(/Backend/i)).toBeInTheDocument();
   });
 
@@ -106,7 +114,10 @@ describe('TagGroupRail', () => {
     expect(screen.getByText('3 members bound')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(remove).toHaveBeenCalledWith('a'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(remove).toHaveBeenCalledWith('a');
   });
 
   it('智能确认：空分组直接删除，不弹框', async () => {
@@ -115,7 +126,10 @@ describe('TagGroupRail', () => {
 
     fireEvent.click(screen.getByTitle('Delete tag'));
 
-    await waitFor(() => expect(remove).toHaveBeenCalledWith('a'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(remove).toHaveBeenCalledWith('a');
     expect(screen.queryByText('Delete tag group?')).not.toBeInTheDocument();
   });
 
@@ -134,7 +148,10 @@ describe('TagGroupRail', () => {
     fireEvent.change(screen.getByDisplayValue('Frontend'), { target: { value: 'Platform' } });
     fireEvent.keyDown(screen.getByDisplayValue('Platform'), { key: 'Enter' });
 
-    await waitFor(() => expect(rename).toHaveBeenCalledWith('a', 'Platform'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(rename).toHaveBeenCalledWith('a', 'Platform');
     expect(notify).toHaveBeenCalledWith('Renamed to "Platform"');
   });
 
@@ -145,7 +162,10 @@ describe('TagGroupRail', () => {
     fireEvent.click(screen.getByTitle('Rename tag'));
     fireEvent.keyDown(screen.getByDisplayValue('Frontend'), { key: 'Enter' });
 
-    await waitFor(() => expect(screen.queryByDisplayValue('Frontend')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByDisplayValue('Frontend')).not.toBeInTheDocument();
     expect(rename).not.toHaveBeenCalled();
   });
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -81,6 +81,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import type { TerminalTabData } from '@/shared/types/tab';
 import type { ProjectId } from '@/shared/utils/workspaceRef';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 import { invoke } from '@/testing/tauriCore';
 
@@ -221,12 +222,13 @@ describe('接回既有会话（attachSessionId）', () => {
 
     renderHarness(TAB_ID);
 
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith(
-        'terminal_drain_wait_multi',
-        expect.objectContaining({ sessionIds: [TAKEN_OVER_SESSION] }),
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(invokeMock).toHaveBeenCalledWith(
+      'terminal_drain_wait_multi',
+      expect.objectContaining({ sessionIds: [TAKEN_OVER_SESSION] }),
+    );
 
     // 关键判据：接回**不新建** PTY（否则后端多一个没人消费的会话，团队那个仍然看不见）。
     expect(createSessionCalls()).toHaveLength(0);
@@ -262,7 +264,10 @@ describe('接回既有会话（attachSessionId）', () => {
 
     renderHarness(TAB_ID);
 
-    expect(await screen.findByTestId('terminal-attach-failed')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('terminal-attach-failed')).toBeInTheDocument();
 
     // 新建会得到一条没有团队 MCP / 凭证 / 隔离目录的裸 CLI —— 用户以为接回的是那个会话。
     expect(createSessionCalls()).toHaveLength(0);
@@ -277,15 +282,17 @@ describe('接回既有会话（attachSessionId）', () => {
 
     renderHarness(TAB_ID);
 
-    await waitFor(() => {
-      expect(createSessionCalls()).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith(
-        'terminal_drain_wait_multi',
-        expect.objectContaining({ sessionIds: [FRESH_SESSION] }),
-      );
+    expect(createSessionCalls()).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(invokeMock).toHaveBeenCalledWith(
+      'terminal_drain_wait_multi',
+      expect.objectContaining({ sessionIds: [FRESH_SESSION] }),
+    );
   });
 
   it('接回：终端不会以「连接失败」收场', async () => {
@@ -293,12 +300,13 @@ describe('接回既有会话（attachSessionId）', () => {
 
     renderHarness(TAB_ID);
 
-    await waitFor(() => {
-      expect(invokeMock).toHaveBeenCalledWith(
-        'terminal_drain_wait_multi',
-        expect.objectContaining({ sessionIds: [TAKEN_OVER_SESSION] }),
-      );
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(invokeMock).toHaveBeenCalledWith(
+      'terminal_drain_wait_multi',
+      expect.objectContaining({ sessionIds: [TAKEN_OVER_SESSION] }),
+    );
 
     expect(xtermMocks.written.join('')).not.toContain('Failed to connect');
   });

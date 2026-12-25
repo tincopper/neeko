@@ -1,8 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useConversationStats } from '@/features/conversation/hooks/useConversationStats';
 import type { ConversationStats } from '@/features/conversation/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -26,7 +27,10 @@ describe('useConversationStats', () => {
 
     const { result } = renderHook(() => useConversationStats('pi:s1'));
 
-    await waitFor(() => expect(result.current.totalMessages).toBe(42));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.totalMessages).toBe(42);
     expect(result.current.toolCallList[0].summary).toBe('pnpm test');
     expect(mockInvoke).toHaveBeenCalledWith('get_conversation_stats', { id: 'pi:s1' });
   });
@@ -34,7 +38,10 @@ describe('useConversationStats', () => {
   it('returns empty stats without a conversation id', async () => {
     const { result } = renderHook(() => useConversationStats(null));
 
-    await waitFor(() => expect(result.current.totalMessages).toBe(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.totalMessages).toBe(0);
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
@@ -49,7 +56,10 @@ describe('useConversationStats', () => {
     const { result, rerender } = renderHook(({ id }: { id: string }) => useConversationStats(id), {
       initialProps: { id: 'pi:first' },
     });
-    await waitFor(() => expect(result.current.totalMessages).toBe(42));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.totalMessages).toBe(42);
 
     rerender({ id: 'pi:second' });
     // 新会话数据未到之前不能沿用旧数字
@@ -67,7 +77,10 @@ describe('useConversationStats', () => {
 
     const { result } = renderHook(() => useConversationStats('pi:s2'));
 
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalled();
     expect(result.current.totalMessages).toBe(0);
     expect(result.current.toolCallList).toEqual([]);
   });

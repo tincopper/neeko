@@ -1,8 +1,9 @@
-import { renderHook, waitFor, act } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { useAppInfo } from '@/features/settings/hooks/useAppInfo';
 import type { AppInfo } from '@/shared/types/app';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -36,9 +37,10 @@ describe('useAppInfo', () => {
     mockInvoke.mockResolvedValue(mockAppInfo);
     const { result } = renderHook(() => useAppInfo());
 
-    await waitFor(() => {
-      expect(result.current.state.status).toBe('ready');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state.status).toBe('ready');
     if (result.current.state.status !== 'ready') return;
     expect(result.current.state.info.name).toBe('Neeko');
     expect(result.current.state.info.version).toBe('1.0.6');
@@ -49,26 +51,29 @@ describe('useAppInfo', () => {
     mockInvoke.mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() => useAppInfo());
 
-    await waitFor(() => {
-      expect(result.current.state.status).toBe('error');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state.status).toBe('error');
   });
 
   it('retry 后重新拉取并转 ready', async () => {
     mockInvoke.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(mockAppInfo);
     const { result } = renderHook(() => useAppInfo());
 
-    await waitFor(() => {
-      expect(result.current.state.status).toBe('error');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state.status).toBe('error');
 
     act(() => {
       result.current.retry();
     });
 
-    await waitFor(() => {
-      expect(result.current.state.status).toBe('ready');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(result.current.state.status).toBe('ready');
     if (result.current.state.status !== 'ready') return;
     expect(result.current.state.info.name).toBe('Neeko');
   });

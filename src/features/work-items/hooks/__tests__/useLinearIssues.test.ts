@@ -10,7 +10,7 @@
  * 3. 刷新（显式动作）重拉；
  * 4. 失败保留旧列表（一次抖动不该清空看板）。
  */
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({
@@ -19,6 +19,8 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock('@/shared/api/integrationsApi', () => api);
+
+import { flushMicrotasks } from '@/testing/async';
 
 import { useLinearIssues } from '../useLinearIssues';
 
@@ -50,7 +52,10 @@ describe('useLinearIssues', () => {
 
     const { result } = renderHook(() => useLinearIssues());
 
-    await waitFor(() => expect(result.current.connected).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.connected).toBe(false);
     expect(api.linearListWorkItems).not.toHaveBeenCalled();
     expect(result.current.items).toEqual([]);
   });
@@ -60,7 +65,10 @@ describe('useLinearIssues', () => {
 
     const { result } = renderHook(() => useLinearIssues());
 
-    await waitFor(() => expect(result.current.connected).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.connected).toBe(false);
     expect(api.linearListWorkItems).not.toHaveBeenCalled();
   });
 
@@ -69,7 +77,10 @@ describe('useLinearIssues', () => {
 
     const { result } = renderHook(() => useLinearIssues());
 
-    await waitFor(() => expect(result.current.items).toHaveLength(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(2);
     expect(api.linearListWorkItems).toHaveBeenCalledTimes(1);
     expect(result.current.items[0].id).toBe('linear:issue:ENG-123');
     expect(result.current.items[0].source).toBe('linear');
@@ -79,22 +90,34 @@ describe('useLinearIssues', () => {
 
   it('刷新重拉一次', async () => {
     const { result } = renderHook(() => useLinearIssues());
-    await waitFor(() => expect(api.linearListWorkItems).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.linearListWorkItems).toHaveBeenCalledTimes(1);
 
     act(() => result.current.refresh());
 
-    await waitFor(() => expect(api.linearListWorkItems).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(api.linearListWorkItems).toHaveBeenCalledTimes(2);
   });
 
   it('失败保留旧列表并给可读错误', async () => {
     api.linearListWorkItems.mockResolvedValueOnce([issue()]);
     const { result } = renderHook(() => useLinearIssues());
-    await waitFor(() => expect(result.current.items).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.items).toHaveLength(1);
 
     api.linearListWorkItems.mockRejectedValueOnce('network down');
     act(() => result.current.refresh());
 
-    await waitFor(() => expect(result.current.error).toBe('network down'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.error).toBe('network down');
     expect(result.current.items).toHaveLength(1);
   });
 
@@ -103,7 +126,10 @@ describe('useLinearIssues', () => {
 
     const { result } = renderHook(() => useLinearIssues());
 
-    await waitFor(() => expect(result.current.connected).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.connected).toBe(false);
     expect(api.linearListWorkItems).not.toHaveBeenCalled();
   });
 });

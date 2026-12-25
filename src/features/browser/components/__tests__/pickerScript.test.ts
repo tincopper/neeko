@@ -96,7 +96,6 @@ describe('picker_script.js (injected element picker)', () => {
     expect(sendBtn.disabled).toBe(false);
 
     sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 20));
 
     // 聚焦/发送等消息混在 notified 里，按 type 过滤到目标消息再断言
     const submitted = notified.filter((n) => n.type === 'prompt-submitted');
@@ -145,7 +144,6 @@ describe('picker_script.js (injected element picker)', () => {
     ) as HTMLButtonElement;
     expect(modeSwitch).toBeDefined();
     modeSwitch.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 10));
     expect(modeSwitch.textContent).toContain('Multi');
     expect(ccInput.closest('div')!.style.display).toBe('flex'); // Composer 保持打开
     expect(chips()).toBe(1); // 元素被携带
@@ -155,7 +153,6 @@ describe('picker_script.js (injected element picker)', () => {
     ccInput.value = 'make bigger';
     ccInput.dispatchEvent(new Event('input', { bubbles: true }));
     clickEl(card);
-    await new Promise((r) => setTimeout(r, 10));
     expect(chips()).toBe(2);
     expect(ccInput.value).toBe('make bigger'); // 累加不丢已输入内容
     expect(card.classList.contains('neeko-selected')).toBe(true);
@@ -165,7 +162,6 @@ describe('picker_script.js (injected element picker)', () => {
       b.textContent!.includes('Send'),
     ) as HTMLButtonElement;
     sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 20));
 
     const submitted = notified.filter((n) => n.type === 'prompt-submitted');
     expect(submitted).toHaveLength(1);
@@ -211,7 +207,6 @@ describe('picker_script.js (injected element picker)', () => {
       b.textContent!.includes('Parent'),
     ) as HTMLButtonElement;
     sbUp.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 10));
 
     expect(wrap.classList.contains('neeko-selected')).toBe(true);
     expect(navBtn.classList.contains('neeko-selected')).toBe(false);
@@ -225,7 +220,6 @@ describe('picker_script.js (injected element picker)', () => {
       b.textContent!.includes('Send'),
     ) as HTMLButtonElement;
     sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 20));
     const submitted = notified.filter((n) => n.type === 'prompt-submitted');
     expect(submitted[0].elements).toHaveLength(1);
     expect(submitted[0].elements![0].selector).toBe('div#wrap');
@@ -260,7 +254,6 @@ describe('picker_script.js (injected element picker)', () => {
     document.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     );
-    await new Promise((r) => setTimeout(r, 10));
 
     expect(notified.some((n) => n.type === 'picker-cancelled')).toBe(true);
   });
@@ -277,7 +270,6 @@ describe('picker_script.js (injected element picker)', () => {
       .dispatchEvent(
         new MouseEvent('click', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }),
       );
-    await new Promise((r) => setTimeout(r, 10));
     const ccInput = document.querySelector<HTMLTextAreaElement>('.neeko-ui-root textarea');
     expect(ccInput).not.toBeNull();
     const composer = ccInput!.closest('div') as HTMLElement;
@@ -295,7 +287,6 @@ describe('picker_script.js (injected element picker)', () => {
     document.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     );
-    await new Promise((r) => setTimeout(r, 10));
     expect(notified.some((n) => n.type === 'picker-cancelled')).toBe(true);
   });
 });

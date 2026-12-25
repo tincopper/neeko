@@ -1,8 +1,9 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useConversationDetail } from '@/features/conversation/hooks/useConversationDetail';
 import type { ConversationMessage, ConversationMessagePage } from '@/features/conversation/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -25,7 +26,10 @@ describe('useConversationDetail', () => {
 
     const { result } = renderHook(() => useConversationDetail('pi:s1'));
 
-    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.messages).toHaveLength(1);
     expect(result.current.messages[0].content).toBe('hello');
     expect(result.current.loading).toBe(false);
     expect(mockInvoke).toHaveBeenCalledWith('get_conversation_messages', {
@@ -48,7 +52,10 @@ describe('useConversationDetail', () => {
     });
 
     rerender({ id: 'pi:second' });
-    await waitFor(() => expect(result.current.messages[0]?.content).toBe('second'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.messages[0]?.content).toBe('second');
 
     // 迟到的旧请求不得覆盖新会话的正文
     await act(async () => {

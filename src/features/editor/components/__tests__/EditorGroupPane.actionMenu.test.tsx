@@ -1,6 +1,6 @@
 // EditorGroupPane 组合层：Action Menu（+ 按钮下拉）的 agents 数据源必须
 // 与 AgentBar 同源 —— 复用 installedEnabledAgents（enabled && !hidden && installed）。
-import { render, waitFor } from '@testing-library/react';
+import { render, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/features/terminal', () => ({
@@ -36,6 +36,7 @@ import { AppProvider, EditorProvider } from '@/shared/contexts';
 import { useEditorStore } from '@/shared/store/editorStore';
 import type { AgentConfig } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import EditorGroupPane from '../EditorGroupPane';
 
@@ -133,12 +134,14 @@ describe('EditorGroupPane — Action Menu agents 过滤', () => {
 
     renderPane();
 
-    await waitFor(() => {
-      expect(mockCheckAgentsInstalled).toHaveBeenCalledWith(['opencode', 'claude'], 'p1');
+    await act(async () => {
+      await flushMicrotasks();
     });
-    await waitFor(() => {
-      expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode']);
+    expect(mockCheckAgentsInstalled).toHaveBeenCalledWith(['opencode', 'claude'], 'p1');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode']);
   });
 
   it('hiddenAgentIds 中的 agent 不进入 actionMenuCtx.agents', async () => {
@@ -146,9 +149,10 @@ describe('EditorGroupPane — Action Menu agents 过滤', () => {
 
     renderPane({ hiddenAgentIds: ['claude'] });
 
-    await waitFor(() => {
-      expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode']);
   });
 
   it('安装检测未返回前宽松放行（菜单不闪空）', async () => {
@@ -162,13 +166,15 @@ describe('EditorGroupPane — Action Menu agents 过滤', () => {
 
     renderPane();
 
-    await waitFor(() => {
-      expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode', 'claude']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode', 'claude']);
 
     resolveCheck({ opencode: true, claude: false });
-    await waitFor(() => {
-      expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode']);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(latestActionMenuAgents().map((a) => a.id)).toEqual(['opencode']);
   });
 });

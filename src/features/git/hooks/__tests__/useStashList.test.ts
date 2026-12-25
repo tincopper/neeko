@@ -1,8 +1,9 @@
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { StashActionResult } from '@/features/git/types';
 import type { ProjectCommands } from '@/shared/types/activeProject';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useStashList } from '../useStashList';
 
@@ -29,7 +30,10 @@ describe('useStashList', () => {
 
     const { result } = renderHook(() => useStashList(commands));
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(getStashList).toHaveBeenCalledTimes(1);
     expect(result.current.stashes).toHaveLength(1);
     expect(result.current.stashes[0].selector).toBe('stash@{0}');
@@ -65,7 +69,10 @@ describe('useStashList', () => {
       ({ commands }: { commands: ProjectCommands | null }) => useStashList(commands),
       { initialProps: { commands: firstCommands } },
     );
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(firstGetStashList).toHaveBeenCalledTimes(1);
     expect(result.current.stashes).toHaveLength(1);
 
@@ -117,7 +124,10 @@ describe('useStashList', () => {
 
     // 切换 commands：第二个请求立即返回
     rerender({ commands: secondCommands });
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(result.current.stashes[0].hash).toBe('bbb');
 
     // 第一个项目的慢响应晚到，不得覆盖新项目数据
@@ -151,7 +161,10 @@ describe('useStashList', () => {
     const commands = createCommands({ getStashList, getStashFiles });
 
     const { result } = renderHook(() => useStashList(commands));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
 
     await act(async () => {
       await result.current.toggleExpand('stash@{0}');
@@ -176,7 +189,10 @@ describe('useStashList', () => {
 
     const { result } = renderHook(() => useStashList(commands));
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(result.current.error).toBe('stash load failed');
   });
 
@@ -194,7 +210,10 @@ describe('useStashList', () => {
     const commands = createCommands({ getStashList, getStashFiles });
 
     const { result } = renderHook(() => useStashList(commands));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
 
     await act(async () => {
       await result.current.toggleExpand('stash@{0}');
@@ -235,7 +254,10 @@ describe('useStashList', () => {
     const commands = createCommands({ getStashList, getStashFiles });
 
     const { result } = renderHook(() => useStashList(commands));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
 
     // 展开 stash@{0}：慢请求挂起
     let firstExpand: Promise<void> = Promise.resolve();
@@ -260,7 +282,10 @@ describe('useStashList', () => {
   it('should_not_expose_load_stashes', async () => {
     const commands = createCommands();
     const { result } = renderHook(() => useStashList(commands));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect('loadStashes' in result.current).toBe(false);
   });
 
@@ -295,7 +320,10 @@ describe('useStashList', () => {
     const commands = createCommands({ getStashList, stashPop });
 
     const { result } = renderHook(() => useStashList(commands));
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.loading).toBe(false);
     expect(getStashList).toHaveBeenCalledTimes(1);
 
     await act(async () => {
@@ -303,7 +331,10 @@ describe('useStashList', () => {
     });
     expect(stashPop).toHaveBeenCalledWith('stash@{0}');
     // pop 成功后刷新列表（条目被移除）
-    await waitFor(() => expect(getStashList).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getStashList).toHaveBeenCalledTimes(2);
   });
 
   it('should_guard_concurrent_actions', async () => {
@@ -359,7 +390,7 @@ describe('useStashList', () => {
       const commands = createCommands({ getStashList });
 
       renderHook(() => useStashList(commands, false));
-      await new Promise((r) => setTimeout(r, 20));
+      await flushMicrotasks();
       expect(getStashList).not.toHaveBeenCalled();
     });
 
@@ -382,7 +413,10 @@ describe('useStashList', () => {
       expect(getStashList).not.toHaveBeenCalled();
 
       rerender({ enabled: true });
-      await waitFor(() => expect(result.current.loading).toBe(false));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(result.current.loading).toBe(false);
       expect(getStashList).toHaveBeenCalledTimes(1);
       expect(result.current.stashes).toHaveLength(1);
     });
@@ -402,7 +436,10 @@ describe('useStashList', () => {
         ({ enabled }: { enabled: boolean }) => useStashList(commands, enabled),
         { initialProps: { enabled: true } },
       );
-      await waitFor(() => expect(result.current.stashes).toHaveLength(1));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(result.current.stashes).toHaveLength(1);
 
       // disabled：数据保留，不发请求
       rerender({ enabled: false });
@@ -411,7 +448,10 @@ describe('useStashList', () => {
 
       // 重新启用：重新拉取（stash 状态可能已变化）
       rerender({ enabled: true });
-      await waitFor(() => expect(getStashList).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(getStashList).toHaveBeenCalledTimes(2);
       expect(result.current.stashes).toHaveLength(1);
     });
   });

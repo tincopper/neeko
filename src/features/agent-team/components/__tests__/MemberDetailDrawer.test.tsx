@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useProjectStore } from '@/shared/store/projectStore';
+import { flushMicrotasks } from '@/testing/async';
 import {
   createMemberDetail,
   createMemberEvent,
@@ -115,10 +116,16 @@ describe('成员详情抽屉 — 打开与关闭', () => {
 
     fireEvent.click(openDetailButton('frontend'));
 
-    await waitFor(() => expect(countCalls('team_member_detail')).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_member_detail')).toBe(1);
     const call = mockInvoke.mock.calls.find(([name]) => name === 'team_member_detail');
     expect(call?.[1]).toEqual({ memberId: 'w1@tm_1' });
-    expect(await screen.findByRole('dialog', { name: 'Member details: frontend' })).toBeVisible();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByRole('dialog', { name: 'Member details: frontend' })).toBeVisible();
   });
 
   it('抽屉头部的「打开会话」递的是成员自己的 terminalId，且点行**不**开终端', async () => {
@@ -126,7 +133,10 @@ describe('成员详情抽屉 — 打开与关闭', () => {
     renderPanel(async () => createMemberDetail(), onOpenTerminal);
 
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('dialog', { name: 'Member details: frontend' });
     // 两个动作不合并：点行只看详情
     expect(onOpenTerminal).not.toHaveBeenCalled();
 
@@ -149,7 +159,10 @@ describe('成员详情抽屉 — 打开与关闭', () => {
     );
 
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     const button = within(drawer()).getByRole('button', { name: 'Open session: frontend' });
     expect(button).toBeDisabled();
@@ -162,7 +175,10 @@ describe('成员详情抽屉 — 打开与关闭', () => {
   it('关闭抽屉后不再请求（关掉就没有读路径）', async () => {
     renderPanel(async () => createMemberDetail());
     fireEvent.click(openDetailButton('frontend'));
-    await waitFor(() => expect(countCalls('team_member_detail')).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(countCalls('team_member_detail')).toBe(1);
 
     fireEvent.click(within(drawer()).getByRole('button', { name: 'Close member details' }));
 
@@ -199,7 +215,10 @@ describe('成员详情抽屉 — AC5 待批队列', () => {
 
     fireEvent.click(openDetailButton('frontend'));
 
-    const queue = await screen.findByRole('region', { name: 'Approval queue' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const queue = screen.getByRole('region', { name: 'Approval queue' });
     expect(within(queue).getByText('跑一次迁移')).toBeInTheDocument();
     // 这句话是本块的全部价值：不写它，用户会在面板上找一个不存在的「批准」按钮
     expect(within(queue).getByText(/does not approve on your behalf/)).toBeInTheDocument();
@@ -214,7 +233,10 @@ describe('成员详情抽屉 — AC5 待批队列', () => {
     renderPanel(async () => createMemberDetail({ awaitingApproval: [] }));
 
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     expect(screen.queryByRole('region', { name: 'Approval queue' })).not.toBeInTheDocument();
   });
@@ -235,7 +257,10 @@ describe('成员详情抽屉 — 事件与截断', () => {
     );
 
     fireEvent.click(openDetailButton('frontend'));
-    const list = await screen.findByRole('region', { name: 'Member recent events' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const list = screen.getByRole('region', { name: 'Member recent events' });
 
     expect(within(list).getByText('Member archived')).toBeInTheDocument();
     const summary = within(list).getByText(/很长的上下文/);
@@ -249,7 +274,10 @@ describe('成员详情抽屉 — 事件与截断', () => {
       createMemberDetail({ eventsTruncated: true, events: [createMemberEvent()] }),
     );
     fireEvent.click(openDetailButton('frontend'));
-    expect(await screen.findByText(/Showing the latest 50 events/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText(/Showing the latest 50 events/)).toBeInTheDocument();
   });
 
   it('eventsTruncated 为假 → 那句话必须消失（永远亮着的提示等于没有提示）', async () => {
@@ -257,7 +285,10 @@ describe('成员详情抽屉 — 事件与截断', () => {
       createMemberDetail({ eventsTruncated: false, events: [createMemberEvent()] }),
     );
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByRole('region', { name: 'Member recent events' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('region', { name: 'Member recent events' });
     expect(screen.queryByText(/Showing the latest 50 events/)).not.toBeInTheDocument();
   });
 });
@@ -310,7 +341,10 @@ describe('成员详情抽屉 — 租约走动', () => {
     try {
       renderPanel(async () => createMemberDetail());
       fireEvent.click(openDetailButton('frontend'));
-      await screen.findByRole('dialog', { name: 'Member details: frontend' });
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      screen.getByRole('dialog', { name: 'Member details: frontend' });
 
       // 找那个 1s 的（其它地方的定时器不许冒充它）
       const tick = setSpy.mock.calls.findIndex(([, delay]) => delay === LEASE_TICK_MS);
@@ -344,7 +378,10 @@ describe('成员详情抽屉 — 失败面', () => {
     });
 
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByText('在飞的活');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('在飞的活');
 
     // 一次脉冲（`lastRev` 变化）触发重取，而这次失败
     fail = true;
@@ -352,7 +389,7 @@ describe('成员详情抽屉 — 失败面', () => {
       useTeamStore.setState({ lastRev: 7 });
       await Promise.resolve();
     });
-
+    // 脉冲引擎有 100ms 合并窗口 + 一次 IPC 往返：这是真实外部边界，保留轮询。
     expect(await within(drawer()).findByRole('alert')).toHaveTextContent('is not loaded');
     // 闪空比旧数据更糟：失败时上一次的任务仍在
     expect(within(drawer()).getByText('在飞的活')).toBeInTheDocument();
@@ -410,16 +447,20 @@ describe('成员详情抽屉 — 五态里的恢复与历史（含待批队列�
     );
 
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     fireEvent.click(within(drawer()).getByRole('button', { name: 'Resume session: frontend' }));
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
-        teamId: 'tm_1',
-        memberId: 'w1@tm_1',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
+      teamId: 'tm_1',
+      memberId: 'w1@tm_1',
+    });
   });
 
   it('待批队列：可恢复的成员 ⇒ 点「去终端处理」先 team_resume（审批框在它自己的终端里）', async () => {
@@ -456,19 +497,23 @@ describe('成员详情抽屉 — 五态里的恢复与历史（含待批队列�
     render(<TeamPanel onOpenTerminal={vi.fn()} />);
 
     fireEvent.click(openDetailButton('frontend'));
-    const queue = await screen.findByRole('region', { name: 'Approval queue' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const queue = screen.getByRole('region', { name: 'Approval queue' });
     fireEvent.click(
       within(queue).getByRole('button', {
         name: /Handle the task awaiting approval in the terminal/,
       }),
     );
 
-    await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
-        teamId: 'tm_1',
-        memberId: 'w1@tm_1',
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockInvoke).toHaveBeenCalledWith('team_resume', {
+      teamId: 'tm_1',
+      memberId: 'w1@tm_1',
+    });
   });
 
   it('待批队列：只能看记录的成员 ⇒ 按钮置灰 + 可见理由（历史里没有审批框）', async () => {
@@ -497,7 +542,10 @@ describe('成员详情抽屉 — 五态里的恢复与历史（含待批队列�
     render(<TeamPanel onOpenTerminal={onOpenTerminal} />);
 
     fireEvent.click(openDetailButton('frontend'));
-    const queue = await screen.findByRole('region', { name: 'Approval queue' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const queue = screen.getByRole('region', { name: 'Approval queue' });
     const button = within(queue).getByRole('button', {
       name: /Handle the task awaiting approval in the terminal/,
     });
@@ -525,7 +573,10 @@ describe('成员详情抽屉 — 五态里的恢复与历史（含待批队列�
     );
 
     fireEvent.click(openDetailButton('frontend'));
-    await screen.findByRole('dialog', { name: 'Member details: frontend' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByRole('dialog', { name: 'Member details: frontend' });
 
     fireEvent.click(within(drawer()).getByRole('button', { name: 'View history: frontend' }));
 
@@ -568,7 +619,10 @@ describe('成员详情抽屉 — 身份 chip 排（R8 行内去噪的去处）',
     render(<TeamPanel onOpenTerminal={vi.fn()} />);
 
     fireEvent.click(openDetailButton('researcher'));
-    const panel = await screen.findByRole('dialog', { name: 'Member details: researcher' });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const panel = screen.getByRole('dialog', { name: 'Member details: researcher' });
 
     expect(within(panel).getByText('gemini')).toBeInTheDocument();
     expect(within(panel).getByText('CLI · PTY')).toBeInTheDocument();

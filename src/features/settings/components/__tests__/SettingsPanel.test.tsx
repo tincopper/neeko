@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -6,6 +6,7 @@ import SettingsPanel from '@/features/settings';
 import { AppProvider } from '@/shared/contexts';
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { AppConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -314,7 +315,10 @@ describe('SettingsPanel', () => {
       const user = userEvent.setup();
       renderPanel();
       await user.click(screen.getByRole('button', { name: 'About' }));
-      expect(await screen.findByText('Neeko')).toBeInTheDocument();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(screen.getByText('Neeko')).toBeInTheDocument();
       expect(screen.getByText('1.0.6')).toBeInTheDocument();
       expect(mockInvoke).toHaveBeenCalledWith('get_app_info');
     });

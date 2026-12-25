@@ -46,23 +46,26 @@ describe('safeUnlisten', () => {
   });
 
   it('retries after the race rejection and completes without reporting', async () => {
+    vi.useFakeTimers();
     const inner = vi.fn(rejectFirstThenResolve(1, () => {}));
     const safe = safeUnlisten(inner);
 
     safe();
-    // 第一次调用 reject（竞态）→ 延后一拍重试
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // 第一次调用 reject（竞态）→ 延后一拍重试。推进假时钟到重试执行完，
+    // 不依赖真实时间（sleep 等待会让用例随机器负载假红）。
+    await vi.runAllTimersAsync();
 
     expect(inner).toHaveBeenCalledTimes(2);
     expect(mockReport).not.toHaveBeenCalled();
   });
 
   it('reports via reportFrontendError when retries are exhausted', async () => {
+    vi.useFakeTimers();
     const inner = vi.fn(() => Promise.reject(new Error('persistent failure')));
     const safe = safeUnlisten(inner);
 
     safe();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.runAllTimersAsync();
 
     // 初次 + 2 次重试全部失败
     expect(inner).toHaveBeenCalledTimes(3);

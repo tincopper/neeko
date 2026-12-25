@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { confirmAction, setConfirmHostMounted, useConfirmStore } from '@/shared/store/confirmStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import ConfirmHost from '../ConfirmHost';
 
@@ -24,7 +25,10 @@ describe('ConfirmHost — 通用确认宿主（store ↔ UI 的唯一连接点�
     act(() => {
       answer = confirmAction(REQUEST);
     });
-    expect(await screen.findByText('Proceed?')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Proceed?')).toBeInTheDocument();
     expect(screen.getByText('body text')).toBeInTheDocument();
 
     // 结算以免留下挂起请求。
@@ -70,7 +74,10 @@ describe('ConfirmHost — 通用确认宿主（store ↔ UI 的唯一连接点�
     act(() => {
       answer = confirmAction(REQUEST);
     });
-    const confirmButton = await screen.findByRole('button', { name: /proceed/i });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const confirmButton = screen.getByRole('button', { name: /proceed/i });
 
     fireEvent.click(confirmButton);
 
@@ -85,7 +92,10 @@ describe('ConfirmHost — 通用确认宿主（store ↔ UI 的唯一连接点�
     act(() => {
       answer = confirmAction(REQUEST);
     });
-    const cancelButton = await screen.findByRole('button', { name: /cancel/i });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const cancelButton = screen.getByRole('button', { name: /cancel/i });
 
     fireEvent.click(cancelButton);
 

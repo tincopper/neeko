@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -86,20 +86,29 @@ describe('RichComposer', () => {
   it('activates the composer caret when this tab is the active one', async () => {
     seedChatTab();
     useEditorStore.setState({ lastTabActivation: { tabKey: SPACE, tabId: 'tc1' } });
-    renderComposer();
 
-    await vi.waitFor(() => {
-      expect(screen.getByRole('textbox')).toHaveFocus();
+    vi.useFakeTimers();
+    renderComposer();
+    // 焦点排在 requestAnimationFrame 上：推进假时钟到回调执行，不靠真实时间。
+    await act(async () => {
+      await vi.runAllTimersAsync();
     });
+
+    expect(screen.getByRole('textbox')).toHaveFocus();
   });
 
   /** 激活的是别的 tab（或 pinned 面板常驻）时不得抢焦点。 */
   it('does not steal focus when another tab is active', async () => {
     seedChatTab();
     useEditorStore.setState({ lastTabActivation: { tabKey: SPACE, tabId: 'other' } });
-    renderComposer();
 
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    vi.useFakeTimers();
+    renderComposer();
+    // 跑到「无任何待执行定时器」：若本 tab 也排了 rAF，这里会执行并抢焦点。
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+
     expect(screen.getByRole('textbox')).not.toHaveFocus();
   });
 

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/shared/contexts/AppContext', () => ({
@@ -6,6 +6,7 @@ vi.mock('@/shared/contexts/AppContext', () => ({
 }));
 
 import { useProjectStore } from '@/shared/store/projectStore';
+import { flushMicrotasks } from '@/testing/async';
 
 import DebugPanel from '../components/DebugPanel';
 import { useDebugStore } from '../store/debugStore';
@@ -112,20 +113,27 @@ describe('DebugPanel variables tree', () => {
     render(<DebugPanel />);
     // toggleVariableExpand is async — settle via waitFor instead of act.
     fireEvent.click(screen.getByLabelText('Collapse'));
-    await waitFor(() => expect(screen.queryByText('fetched_at')).not.toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByText('fetched_at')).not.toBeInTheDocument();
     expect(useDebugStore.getState().sessionsById.s1.expandedRefs[100]).toBe(false);
 
     fireEvent.click(screen.getByLabelText('Expand'));
-    await waitFor(() =>
-      expect(useDebugStore.getState().sessionsById.s1.expandedRefs[100]).toBe(true),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useDebugStore.getState().sessionsById.s1.expandedRefs[100]).toBe(true);
   });
 
   it('should_lazy_fetch_children_on_first_expand', async () => {
     const spy = vi.spyOn(useDebugStore.getState(), 'toggleVariableExpand');
     render(<DebugPanel />);
     fireEvent.click(screen.getByLabelText('Expand'));
-    await waitFor(() => expect(spy).toHaveBeenCalledWith(100, 's1'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(spy).toHaveBeenCalledWith(100, 's1');
     spy.mockRestore();
   });
 

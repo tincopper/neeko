@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetLibraryState, useLibraryStore } from '@/features/library/store/libraryStore';
 import { insertIntoActiveInput } from '@/shared/inputs/activeInput';
 import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insertPorts';
 import type { PromptResource } from '@/shared/types/library';
+import { flushMicrotasks } from '@/testing/async';
 
 import PromptInsertDialog from '../PromptInsertDialog';
 
@@ -121,7 +122,10 @@ describe('PromptInsertDialog', () => {
   it('打开时 prompts 为空则拉取一次', async () => {
     open([]);
 
-    await screen.findByText('No prompts yet');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByText('No prompts yet');
     expect(listPrompts).toHaveBeenCalledTimes(1);
   });
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -11,6 +11,7 @@ import { registerInsertPort, unregisterInsertPort } from '@/shared/inputs/insert
 import { useOverlayStore } from '@/shared/store/overlayStore';
 import { useProjectStore } from '@/shared/store/projectStore';
 import type { PromptResource, PromptVariable } from '@/shared/types/library';
+import { flushMicrotasks } from '@/testing/async';
 import { createProject } from '@/testing/factories';
 
 const hoisted = vi.hoisted(() => ({
@@ -75,7 +76,10 @@ async function openVariableForm(
   act(() => {
     rendered = useLibraryStore.getState().openVariableDialog(content, variables);
   });
-  await screen.findByText('Fill Variables');
+  await act(async () => {
+    await flushMicrotasks();
+  });
+  screen.getByText('Fill Variables');
   return { rendered, unmount };
 }
 
@@ -194,12 +198,18 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
 
     expect(useLibraryStore.getState().insertOpen).toBe(false);
     expect(screen.queryByPlaceholderText(/Search prompts/)).not.toBeInTheDocument();
-    expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByText('Fill Variables')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
     // 投递在 openVariableDialog 的 `.then` 微任务里，必须等它跑完。
-    await waitFor(() => expect(insertToCurrentInput).toHaveBeenCalledWith('hi {{name}}'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(insertToCurrentInput).toHaveBeenCalledWith('hi {{name}}');
   });
 
   it('选择器左键：默认插入当前输入框', () => {
@@ -314,12 +324,18 @@ describe('PromptDialogHost — prompt 弹窗的唯一渲染点', () => {
         });
       });
       fireEvent.click(screen.getByText('Review'));
-      expect(await screen.findByText('Fill Variables')).toBeInTheDocument();
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(screen.getByText('Fill Variables')).toBeInTheDocument();
 
       fireEvent.change(screen.getByLabelText('name'), { target: { value: 'tom' } });
       fireEvent.click(screen.getByRole('button', { name: 'Insert' }));
 
-      await waitFor(() => expect(calls).toEqual(['hi tom']));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(calls).toEqual(['hi tom']);
     } finally {
       unregisterInsertPort('agent-composer:host-var');
       root.remove();

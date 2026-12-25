@@ -1,4 +1,4 @@
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import * as libraryApi from '@/features/library/api/libraryApi';
@@ -35,6 +35,7 @@ function makeSearchResult(
 
 describe('useMcpMarketplace', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     vi.clearAllMocks();
     useMcpStore.setState({
       mcpServers: [],
@@ -53,9 +54,10 @@ describe('useMcpMarketplace', () => {
 
     const { result } = renderHook(() => useMcpMarketplace());
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
 
     expect(mockSearch).toHaveBeenCalledWith('', 20, null);
     expect(result.current.displayList).toHaveLength(1);
@@ -89,16 +91,16 @@ describe('useMcpMarketplace', () => {
 
     const { result } = renderHook(() => useMcpMarketplace());
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
 
     expect(result.current.isInstalled('com.example/fs')).toBe(true);
     expect(result.current.isInstalled('com.example/db')).toBe(false);
   });
 
   it('debounces search query', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     const mockSearch = vi
       .spyOn(libraryApi, 'searchMcpRegistry')
       .mockResolvedValue(makeSearchResult([]));
@@ -106,7 +108,10 @@ describe('useMcpMarketplace', () => {
     const { result } = renderHook(() => useMcpMarketplace());
 
     // Initial load completes
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current.loading).toBe(false);
     expect(mockSearch).toHaveBeenCalledTimes(1);
 
     // Set search query
@@ -122,13 +127,12 @@ describe('useMcpMarketplace', () => {
       vi.advanceTimersByTime(350);
     });
 
-    await waitFor(() => {
-      expect(mockSearch).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(mockSearch).toHaveBeenCalledTimes(2);
 
     expect(mockSearch).toHaveBeenLastCalledWith('filesystem', 20, null);
-
-    vi.useRealTimers();
   });
 
   it('advances cursor on next page', async () => {
@@ -139,9 +143,10 @@ describe('useMcpMarketplace', () => {
 
     const { result } = renderHook(() => useMcpMarketplace());
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
 
     expect(mockSearch).toHaveBeenCalledWith('', 20, null);
     expect(result.current.displayList).toHaveLength(1);
@@ -151,9 +156,10 @@ describe('useMcpMarketplace', () => {
       result.current.nextPage();
     });
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
 
     expect(mockSearch).toHaveBeenCalledWith('', 20, 'cursor-2');
     expect(result.current.displayList).toHaveLength(1);
@@ -167,9 +173,10 @@ describe('useMcpMarketplace', () => {
 
     const { result } = renderHook(() => useMcpMarketplace());
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
 
     expect(result.current.hasPrev).toBe(false);
   });
@@ -181,9 +188,10 @@ describe('useMcpMarketplace', () => {
 
     const { result } = renderHook(() => useMcpMarketplace());
 
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
     expect(result.current.displayList).toHaveLength(1);
     expect(result.current.hasNext).toBe(true);
 
@@ -191,9 +199,10 @@ describe('useMcpMarketplace', () => {
     act(() => {
       result.current.nextPage();
     });
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
     expect(result.current.displayList[0].name).toBe('com.example/db');
 
     // Go back
@@ -201,9 +210,10 @@ describe('useMcpMarketplace', () => {
     act(() => {
       result.current.prevPage();
     });
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
     });
+    expect(result.current.loading).toBe(false);
     expect(result.current.displayList[0].name).toBe('com.example/fs');
     expect(result.current.hasPrev).toBe(false);
   });

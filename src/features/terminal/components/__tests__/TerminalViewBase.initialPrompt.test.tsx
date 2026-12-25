@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { emit } from '@tauri-apps/api/event';
-import { render, waitFor } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { AgentConfig } from '@/shared/types';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 import { __resetTerminalDrainMultiplexForTest } from '../../api/terminalDrainMultiplex';
@@ -162,6 +163,8 @@ afterEach(() => {
 
 describe('initialPrompt — 开 TUI 之后投递第一条消息', () => {
   it('先发 agent 命令，再用 bracketed paste + 单独回车投递指令，并回调一次', async () => {
+    // 自动拉起要等 AGENT_READY_QUIET_MS（500ms）静默窗口：接管时钟推进它。
+    vi.useFakeTimers();
     const onConsumed = vi.fn();
     render(
       <TerminalViewBase
@@ -173,9 +176,10 @@ describe('initialPrompt — 开 TUI 之后投递第一条消息', () => {
       />,
     );
 
-    await waitFor(() => expect(terminalInputWrites().length).toBeGreaterThanOrEqual(3), {
-      timeout: 2000,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
     });
+    expect(terminalInputWrites().length).toBeGreaterThanOrEqual(3);
 
     const writes = terminalInputWrites();
     // ① 自动拉起照旧：`pi\r`（不是 `pi -p '<指令>'`）
@@ -185,10 +189,14 @@ describe('initialPrompt — 开 TUI 之后投递第一条消息', () => {
     // ③ 提交是单独一笔回车
     expect(writes[2]).toBe('\r');
     // ④ 投递成功 ⇒ 宿主把 tab 上那份清掉（否则重挂载会再发一次）
-    await waitFor(() => expect(onConsumed).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onConsumed).toHaveBeenCalledTimes(1);
   });
 
   it('有 taskCommand 时不投递（PTY 直接跑那条命令，没有可打字的 TUI）', async () => {
+    vi.useFakeTimers();
     const onConsumed = vi.fn();
     render(
       <TerminalViewBase
@@ -201,15 +209,18 @@ describe('initialPrompt — 开 TUI 之后投递第一条消息', () => {
       />,
     );
 
-    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
-    // 给自动拉起那条 setTimeout 足够时间（agentDelayMs = 0）
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // 跑到「无任何待执行定时器」：drain 的 20ms 与自动拉起的 0ms 都会执行。
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(invokeMock).toHaveBeenCalled();
 
     expect(terminalInputWrites()).toHaveLength(0);
     expect(onConsumed).not.toHaveBeenCalled();
   });
 
   it('没有 tabAgentId：没有 TUI 可投，一个字节都不写', async () => {
+    vi.useFakeTimers();
     const onConsumed = vi.fn();
     render(
       <TerminalViewBase
@@ -221,8 +232,10 @@ describe('initialPrompt — 开 TUI 之后投递第一条消息', () => {
       />,
     );
 
-    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await act(async () => {
+      await vi.runAllTimersAsync();
+    });
+    expect(invokeMock).toHaveBeenCalled();
 
     expect(terminalInputWrites()).toHaveLength(0);
     expect(onConsumed).not.toHaveBeenCalled();

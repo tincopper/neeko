@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAppViewStore } from '@/shared/store/appViewStore';
+import { flushMicrotasks } from '@/testing/async';
 
 /**
  * 铺满偏好的 storage key（字面量，与 `useTasksMaximizedPreference` 的私有常量同值）。
@@ -109,14 +110,20 @@ describe('AppCenter — single-source center routing (appViewStore)', () => {
     expect(screen.getByTestId('view-workspace')).toBeInTheDocument();
     expect(screen.queryByTestId('view-settings')).not.toBeInTheDocument();
     // Library 子树启动即挂载（hidden）：首进切换不经过 lazy 挂载间隙
-    const library = await screen.findByTestId('view-library');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const library = screen.getByTestId('view-library');
     expect(isHidden(library)).toBe(true);
   });
 
   it('首进 Library 不重挂载：normal → library 只切 hidden，DOM 节点保持不变', async () => {
     useAppViewStore.setState({ appView: 'normal' });
     render(<AppCenter />);
-    const library = await screen.findByTestId('view-library');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const library = screen.getByTestId('view-library');
     expect(isHidden(library)).toBe(true);
 
     act(() => useAppViewStore.setState({ appView: 'library' }));
@@ -129,7 +136,10 @@ describe('AppCenter — single-source center routing (appViewStore)', () => {
     useAppViewStore.setState({ appView: 'normal' });
     render(<AppCenter />);
     // 常驻挂载 ≠ 可见：子树据此门控 mount 拉取，启动期不花 IPC
-    expect(await screen.findByTestId('view-library')).toHaveAttribute('data-visible', 'false');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('view-library')).toHaveAttribute('data-visible', 'false');
 
     act(() => useAppViewStore.setState({ appView: 'library' }));
     expect(screen.getByTestId('view-library')).toHaveAttribute('data-visible', 'true');
@@ -145,7 +155,10 @@ describe('AppCenter — single-source center routing (appViewStore)', () => {
   it('renders LibraryPanel when appView is library', async () => {
     useAppViewStore.setState({ appView: 'library' });
     render(<AppCenter />);
-    expect(await screen.findByTestId('view-library')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('view-library')).toBeInTheDocument();
     // 工作区常驻但隐藏（hidden 类在无语义包装层上，无 Testing Library 等价查询）
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
   });
@@ -153,7 +166,10 @@ describe('AppCenter — single-source center routing (appViewStore)', () => {
   it('keeps Library mounted (hidden) after switching away — no remount flash', async () => {
     useAppViewStore.setState({ appView: 'library' });
     const { rerender } = render(<AppCenter />);
-    const library = await screen.findByTestId('view-library');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const library = screen.getByTestId('view-library');
 
     act(() => useAppViewStore.setState({ appView: 'normal' }));
     rerender(<AppCenter />);
@@ -189,7 +205,10 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
     useAppViewStore.setState({ appView: 'normal' });
     render(<AppCenter />);
     // 等 Library 的 lazy 解析完，确认 tasks 不是「还没解析完」而是「没挂」
-    await screen.findByTestId('view-library');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-library');
     expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
   });
 
@@ -197,7 +216,10 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     expect(isHidden(tasks)).toBe(false);
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(false);
     expect(tasks).toHaveAttribute('data-visible', 'true');
@@ -208,7 +230,10 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
     act(() => contentFlag.setContent(false));
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
 
     // 分栏整条让位：ProjectView 的 DOM 仍在（TerminalInsert / file-drop 注册不丢），
     // 但不占几何
@@ -221,7 +246,10 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
 
     // 内容出现（如从看板 Run 打开了终端 tab）→ 分栏恢复、独占容器退场
     act(() => contentFlag.setContent(true));
-    await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-tasks');
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(false);
     expect(screen.getByRole('separator')).toBeInTheDocument();
     expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
@@ -230,7 +258,10 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
   it('关闭 tasks：分栏格卸载，工作区保持可见', async () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
-    await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-tasks');
 
     act(() => useAppViewStore.setState({ appView: 'normal' }));
 
@@ -244,7 +275,10 @@ describe('AppCenter — tasks 中心分栏（工作区 │ 看板并存）', () 
     useAppViewStore.setState({ appView: 'library' });
     render(<AppCenter />);
 
-    expect(await screen.findByTestId('view-library')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('view-library')).toBeInTheDocument();
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
     expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
   });
@@ -271,7 +305,10 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     // ProjectView 保持挂载但被 hidden（TerminalInsert / file-drop 注册不丢）
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
     expect(isHidden(tasks)).toBe(false);
@@ -288,7 +325,10 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     expect(tasks).toHaveAttribute('data-maximized', 'false');
     expect(tasks).toHaveAttribute('data-can-maximize', 'true');
     expect(isHidden(tasks)).toBe(false);
@@ -304,7 +344,10 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
 
     fireEvent.click(within(tasks).getByRole('button', { name: 'toggle maximize' }));
@@ -324,7 +367,10 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
     expect(isHidden(tasks)).toBe(false);
     expect(screen.queryByRole('separator')).not.toBeInTheDocument();
@@ -338,7 +384,10 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const initialTasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const initialTasks = screen.getByTestId('view-tasks');
     expect(initialTasks).toHaveAttribute('data-maximized', 'true');
     expect(screen.queryByRole('separator')).not.toBeInTheDocument();
 
@@ -353,17 +402,26 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     window.localStorage.setItem(TASKS_MAXIMIZED_STORAGE_KEY, 'true');
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
-    await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-tasks');
     expect(screen.queryByRole('separator')).not.toBeInTheDocument();
 
     act(() => useAppViewStore.setState({ appView: 'library' }));
-    await screen.findByTestId('view-library');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    screen.getByTestId('view-library');
     // 条件格关闭即卸载（不占几何）—— 偏好必须活在组件之外才活得下来。
     expect(screen.queryByTestId('view-tasks')).not.toBeInTheDocument();
 
     act(() => useAppViewStore.setState({ appView: 'tasks' }));
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     expect(tasks).toHaveAttribute('data-maximized', 'true');
     expect(isHidden(screen.getByTestId('view-workspace'))).toBe(true);
     expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
@@ -374,7 +432,10 @@ describe('AppCenter — tasks 铺满中心区（用户偏好分支）', () => {
     useAppViewStore.setState({ appView: 'tasks' });
     render(<AppCenter />);
 
-    const tasks = await screen.findByTestId('view-tasks');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const tasks = screen.getByTestId('view-tasks');
     fireEvent.click(within(tasks).getByRole('button', { name: 'toggle maximize' }));
     expect(screen.getAllByTestId('view-tasks')).toHaveLength(1);
 

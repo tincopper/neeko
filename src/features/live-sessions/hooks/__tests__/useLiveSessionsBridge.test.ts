@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type EventCb = (event: { payload: unknown }) => void;
@@ -26,6 +26,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 import { SESSIONS_EVENT } from '@/shared/events';
 import { useLiveSessionsStore } from '@/shared/store/liveSessionsStore';
 import type { SessionView } from '@/shared/types/liveSessions';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useLiveSessionsBridge } from '../useLiveSessionsBridge';
 
@@ -88,7 +89,10 @@ describe('useLiveSessionsBridge', () => {
 
     renderHook(() => useLiveSessionsBridge());
 
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(1);
     expect(useLiveSessionsStore.getState().sessions.map((s) => s.sessionId)).toEqual(['s1']);
     expect(listCalls()).toBe(1);
   });
@@ -96,7 +100,10 @@ describe('useLiveSessionsBridge', () => {
   it('事件版本不大于本地时不重拉（事件只表示「有变更」）', async () => {
     snapshots.push({ version: 1, sessions: [] });
     renderHook(() => useLiveSessionsBridge());
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(1);
 
     emit({ version: 1 });
     await Promise.resolve();
@@ -107,12 +114,18 @@ describe('useLiveSessionsBridge', () => {
   it('事件版本更大时重拉快照', async () => {
     snapshots.push({ version: 1, sessions: [] });
     renderHook(() => useLiveSessionsBridge());
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(1);
 
     snapshots.push({ version: 2, sessions: [session('s2')] });
     emit({ version: 2 });
 
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(2);
     expect(listCalls()).toBe(2);
     expect(useLiveSessionsStore.getState().sessions.map((s) => s.sessionId)).toEqual(['s2']);
   });
@@ -120,7 +133,10 @@ describe('useLiveSessionsBridge', () => {
   it('乱序回包被丢弃：旧版本快照不会把 store 打回去', async () => {
     snapshots.push({ version: 3, sessions: [session('fresh')] });
     renderHook(() => useLiveSessionsBridge());
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(3));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(3);
 
     // 事件说「变了」，但回来的快照更旧（并发请求 / 后端重建的交叉）
     snapshots.push({ version: 2, sessions: [session('stale')] });
@@ -135,15 +151,24 @@ describe('useLiveSessionsBridge', () => {
   it('长轮询报「变了」时重拉快照（事件丢失 / 漏发时仍能自愈）', async () => {
     snapshots.push({ version: 1, sessions: [] });
     renderHook(() => useLiveSessionsBridge());
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(1);
     expect(listCalls()).toBe(1);
 
     // 长轮询必须先真的挂起来（hydrate 是新起的一轮，可能还没走到 wait）
-    await waitFor(() => expect(waitResolvers).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(waitResolvers).toHaveLength(1);
     snapshots.push({ version: 2, sessions: [session('s2')] });
     resolvePendingWait({ version: 2, changed: true });
 
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(2);
     expect(listCalls()).toBe(2);
     expect(useLiveSessionsStore.getState().sessions.map((s) => s.sessionId)).toEqual(['s2']);
   });
@@ -151,13 +176,22 @@ describe('useLiveSessionsBridge', () => {
   it('卸载后不再发起调用，并解绑事件监听', async () => {
     snapshots.push({ version: 1, sessions: [] });
     const { unmount } = renderHook(() => useLiveSessionsBridge());
-    await waitFor(() => expect(useLiveSessionsStore.getState().version).toBe(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useLiveSessionsStore.getState().version).toBe(1);
     const callsAtUnmount = listCalls();
     // 确保确实有一次在途的长轮询 —— 否则「卸载后不重拉」是空断言
-    await waitFor(() => expect(waitResolvers).toHaveLength(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(waitResolvers).toHaveLength(1);
 
     unmount();
-    await waitFor(() => expect(listeners[SESSIONS_EVENT] ?? []).toHaveLength(0));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(listeners[SESSIONS_EVENT] ?? []).toHaveLength(0);
 
     // 在途的长轮询在卸载后才落地：不得触发新的拉取
     resolvePendingWait({ version: 9, changed: true });

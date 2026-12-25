@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ConversationViewer from '@/features/conversation/components/ConversationViewer';
 import type { ConversationMessage } from '@/features/conversation/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
@@ -90,9 +91,10 @@ describe('ConversationViewer virtualization', () => {
       { wrapper: createAppProviderWrapper() },
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(/user message 0/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(/user message 0/)).toBeInTheDocument();
 
     // 120 messages → ~90 groups; virtualized DOM must mount far fewer rows.
     // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access -- data 属性行数统计，查询 API 无法表达
@@ -113,9 +115,10 @@ describe('ConversationViewer virtualization', () => {
       { wrapper: createAppProviderWrapper() },
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(/user message 0/)).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(screen.getByText(/user message 0/)).toBeInTheDocument();
 
     // 滚动元素归 VirtualList 所有 ⇒ 补偿模式以 prop 下传，落地为 data 标记
     //（实际内边调整在 useScrollbarCompensation 内，见 scrollbarCompensation.test.ts）

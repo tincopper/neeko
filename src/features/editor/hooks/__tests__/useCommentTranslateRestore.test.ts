@@ -8,7 +8,7 @@
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { StrictMode, createElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -146,9 +146,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
       notifyEditorViewCreated(view);
     });
 
-    await waitFor(() => {
-      expect(entriesOf(view)).toHaveLength(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entriesOf(view)).toHaveLength(2);
     expect(entriesOf(view).every((entry) => entry.text.includes('译:'))).toBe(true);
     expect(createTurnMock).not.toHaveBeenCalled();
     expect(runMock).not.toHaveBeenCalled();
@@ -174,9 +175,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
     const ref = { current: view };
     const rendered = renderActions(TWO_GROUPS, ref);
 
-    await waitFor(() => {
-      expect(entriesOf(view)).toHaveLength(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entriesOf(view)).toHaveLength(2);
     expect(createTurnMock).not.toHaveBeenCalled();
     expect(rendered.result.current.state.done).toBe(2);
     rendered.unmount();
@@ -207,9 +209,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
       notifyEditorViewCreated(view);
     });
 
-    await waitFor(() => {
-      expect(entriesOf(view)).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entriesOf(view)).toHaveLength(1);
     const [entry] = entriesOf(view);
     expect(entry?.text).toContain('译:second prose here');
     expect(entry?.text).not.toContain('first prose');
@@ -238,9 +241,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
       notifyEditorViewCreated(view);
     });
 
-    await waitFor(() => {
-      expect(entriesOf(view)).toHaveLength(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entriesOf(view)).toHaveLength(1);
     expect(rendered.result.current.state).toMatchObject({
       total: 2,
       done: 1,
@@ -362,9 +366,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
       ref.current = viewA;
       notifyEditorViewCreated(viewA);
     });
-    await waitFor(() => {
-      expect(entriesOf(viewA)).toHaveLength(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entriesOf(viewA)).toHaveLength(2);
     const callsAfterFirst = getManySpy.mock.calls.length;
 
     // 重复通知 / 其他视图通知不重复恢复
@@ -450,9 +455,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
     const ref = { current: view };
     const rendered = renderActions(doc, ref);
 
-    await waitFor(() => {
-      expect(rendered.result.current.state.total).toBe(1);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(rendered.result.current.state.total).toBe(1);
     expect(entriesOf(view)).toHaveLength(1);
     expect(entriesOf(view)[0]?.text).toBe('// 已有译文');
     rendered.unmount();
@@ -481,9 +487,10 @@ describe('useCommentTranslateActions / 译文缓存恢复', () => {
       { wrapper },
     );
 
-    await waitFor(() => {
-      expect(entriesOf(view)).toHaveLength(2);
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(entriesOf(view)).toHaveLength(2);
     await flushMicrotasks();
     expect(getManySpy).toHaveBeenCalledTimes(1);
     rendered.unmount();

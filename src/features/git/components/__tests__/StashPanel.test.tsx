@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { StashActionResult, StashEntry } from '@/features/git/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import StashPanel from '../StashPanel';
 
@@ -128,7 +129,10 @@ describe('StashPanel', () => {
       onRefreshGit,
     });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(onApply).toHaveBeenCalledWith('stash@{0}'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onApply).toHaveBeenCalledWith('stash@{0}');
     expect(props.onShowToast).toHaveBeenCalledWith('已应用 stash@{0}，条目保留', 'info');
     expect(onRefreshGit).toHaveBeenCalledTimes(1);
   });
@@ -138,7 +142,10 @@ describe('StashPanel', () => {
     const onRefreshGit = vi.fn().mockResolvedValue(undefined);
     const { props } = renderPanel({ expandedSelector: 'stash@{0}', onApply, onRefreshGit });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(props.onShowToast).toHaveBeenCalledWith('conflict', 'error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onShowToast).toHaveBeenCalledWith('conflict', 'error');
     expect(onRefreshGit).not.toHaveBeenCalled();
   });
 
@@ -147,7 +154,10 @@ describe('StashPanel', () => {
     const onRefreshGit = vi.fn().mockResolvedValue(undefined);
     const { props } = renderPanel({ expandedSelector: 'stash@{0}', onPop, onRefreshGit });
     fireEvent.click(screen.getByRole('button', { name: 'Pop' }));
-    await waitFor(() => expect(onPop).toHaveBeenCalledWith('stash@{0}'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onPop).toHaveBeenCalledWith('stash@{0}');
     expect(props.onShowToast).toHaveBeenCalledWith('已弹出，条目移除', 'info');
     expect(onRefreshGit).toHaveBeenCalledTimes(1);
   });
@@ -157,7 +167,10 @@ describe('StashPanel', () => {
     const onRefreshGit = vi.fn().mockResolvedValue(undefined);
     const { props } = renderPanel({ expandedSelector: 'stash@{0}', onPop, onRefreshGit });
     fireEvent.click(screen.getByRole('button', { name: 'Pop' }));
-    await waitFor(() => expect(props.onShowToast).toHaveBeenCalledWith('pop conflict', 'error'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(props.onShowToast).toHaveBeenCalledWith('pop conflict', 'error');
     expect(onRefreshGit).not.toHaveBeenCalled();
   });
 });

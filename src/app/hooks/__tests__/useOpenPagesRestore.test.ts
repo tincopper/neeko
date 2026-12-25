@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockReadFileContent, mockRecreateSessionTab, mockReportError } = vi.hoisted(() => ({
@@ -26,6 +26,7 @@ import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useOpenPagesRestore } from '../useOpenPagesRestore';
 
@@ -111,7 +112,10 @@ describe('useOpenPagesRestore — 无快照 / 降级', () => {
   it('没有快照时直接完成，不建任何 tab', async () => {
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
     expect(useEditorStore.getState().tabs).toEqual({});
     expect(mockReadFileContent).not.toHaveBeenCalled();
   });
@@ -121,7 +125,10 @@ describe('useOpenPagesRestore — 无快照 / 降级', () => {
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
     expect(useEditorStore.getState().tabs).toEqual({});
   });
 
@@ -156,7 +163,10 @@ describe('useOpenPagesRestore — 无快照 / 降级', () => {
       statuses: {},
     });
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
     expect(useEditorStore.getState().tabs[WorkspaceSession.of(PROJECT_ID, null).key]).toBeDefined();
   });
 });
@@ -208,7 +218,10 @@ describe('useOpenPagesRestore — 普通 tab', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     const key = WorkspaceSession.of(PROJECT_ID, null).key;
     const tab = useEditorStore.getState().tabs[key]?.tabs[0];
@@ -273,7 +286,10 @@ describe('useOpenPagesRestore — 普通 tab', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     const key = WorkspaceSession.of(PROJECT_ID, null).key;
     const tabs = useEditorStore.getState().tabs[key]?.tabs ?? [];
@@ -305,7 +321,10 @@ describe('useOpenPagesRestore — 普通 tab', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     const tab = useEditorStore.getState().tabs[WorkspaceSession.of(PROJECT_ID, null).key]?.tabs[0];
     expect(tab?.data).toMatchObject({ kind: 'browser', url: 'https://docs.example' });
@@ -336,7 +355,10 @@ describe('useOpenPagesRestore — 普通 tab', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     expect(useEditorStore.getState().tabs).toEqual({});
   });
@@ -396,7 +418,10 @@ describe('useOpenPagesRestore — 会话 tab 走 live session', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     expect(mockRecreateSessionTab).toHaveBeenCalledTimes(1);
     const [session, workspace] = mockRecreateSessionTab.mock.calls[0] as [
@@ -427,7 +452,10 @@ describe('useOpenPagesRestore — 会话 tab 走 live session', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     expect(mockRecreateSessionTab).not.toHaveBeenCalled();
     expect(useEditorStore.getState().tabs).toEqual({});
@@ -448,7 +476,10 @@ describe('useOpenPagesRestore — 会话 tab 走 live session', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     expect(mockRecreateSessionTab).not.toHaveBeenCalled();
   });
@@ -468,7 +499,10 @@ describe('useOpenPagesRestore — 会话 tab 走 live session', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     expect(mockRecreateSessionTab).toHaveBeenCalledTimes(1);
     expect((mockRecreateSessionTab.mock.calls[0] as [SessionView])[0].kind).toBe('chat');
@@ -492,7 +526,10 @@ describe('useOpenPagesRestore — 会话 tab 走 live session', () => {
       sessions: [liveSession({ sessionId: 'session-1', kind: 'terminal' })],
     });
 
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
     expect(mockRecreateSessionTab).toHaveBeenCalledTimes(1);
   });
 });
@@ -515,7 +552,10 @@ describe('useOpenPagesRestore — 中心页', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
 
     expect(useAppViewStore.getState().appView).toBe('library');
   });
@@ -550,7 +590,10 @@ describe('useOpenPagesRestore — 中心页', () => {
     });
 
     const { result } = renderHook(() => useOpenPagesRestore({ enabled: true }));
-    await waitFor(() => expect(result.current).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(true);
     expect(mockReportError).toHaveBeenCalledWith('openPages.restore', expect.any(Error));
   });
 });

@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useGitStore } from '@/shared/store/gitStore';
@@ -12,6 +12,7 @@ import type {
   ProjectView,
 } from '@/shared/types';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useRefreshGitInfo } from '../useRefreshGitInfo';
 
@@ -235,7 +236,10 @@ describe('useRefreshGitInfo', () => {
     );
     const first = result.current;
     rerender({ project: makeView({ name: 'Renamed' }) });
-    await waitFor(() => expect(result.current).toBe(first));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current).toBe(first);
   });
 
   // ── 非 git 项目守卫 ──────────────────────────────────────────────────────

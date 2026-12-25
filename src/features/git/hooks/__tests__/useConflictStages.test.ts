@@ -1,9 +1,10 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConflictStages, FileChangedEvent } from '@/shared/types';
 import type { ProjectCommands } from '@/shared/types/project';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { flushMicrotasks } from '@/testing/async';
 
 import { useConflictStages } from '../useConflictStages';
 
@@ -77,7 +78,10 @@ describe('useConflictStages', () => {
       useConflictStages({ commands, workspace: WS, filePath: 'src/a.ts' }),
     );
 
-    await waitFor(() => expect(result.current.stages?.kind).toBe('both_modified'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.stages?.kind).toBe('both_modified');
     expect(result.current.loading).toBe(false);
     expect(result.current.notConflicted).toBe(false);
     expect(result.current.error).toBeNull();
@@ -92,7 +96,10 @@ describe('useConflictStages', () => {
       useConflictStages({ commands, workspace: WS, filePath: 'src/a.ts' }),
     );
 
-    await waitFor(() => expect(result.current.notConflicted).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.notConflicted).toBe(true);
     expect(result.current.error).toBeNull();
     expect(result.current.stages).toBeNull();
     expect(result.current.loading).toBe(false);
@@ -101,7 +108,10 @@ describe('useConflictStages', () => {
   it('reloads when file-changed fires for this file', async () => {
     getConflictStages.mockResolvedValueOnce(stages());
     renderHook(() => useConflictStages({ commands, workspace: WS, filePath: 'src/a.ts' }));
-    await waitFor(() => expect(getConflictStages).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getConflictStages).toHaveBeenCalledTimes(1);
 
     getConflictStages.mockResolvedValueOnce(stages());
     act(() => {
@@ -109,13 +119,19 @@ describe('useConflictStages', () => {
         cb({ workspace_key: String(WS.key), project_id: 'p1', paths: ['src/a.ts'] });
       }
     });
-    await waitFor(() => expect(getConflictStages).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getConflictStages).toHaveBeenCalledTimes(2);
   });
 
   it('reloads when git-status-snapshot fires for this project', async () => {
     getConflictStages.mockResolvedValueOnce(stages());
     renderHook(() => useConflictStages({ commands, workspace: WS, filePath: 'src/a.ts' }));
-    await waitFor(() => expect(getConflictStages).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getConflictStages).toHaveBeenCalledTimes(1);
 
     getConflictStages.mockResolvedValueOnce(stages());
     act(() => {
@@ -123,19 +139,28 @@ describe('useConflictStages', () => {
         cb({ payload: { project_id: 'p1' } });
       }
     });
-    await waitFor(() => expect(getConflictStages).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getConflictStages).toHaveBeenCalledTimes(2);
   });
 
   it('reloads when the Git panel refresh button fires for this project', async () => {
     getConflictStages.mockResolvedValueOnce(stages());
     renderHook(() => useConflictStages({ commands, workspace: WS, filePath: 'src/a.ts' }));
-    await waitFor(() => expect(getConflictStages).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getConflictStages).toHaveBeenCalledTimes(1);
 
     getConflictStages.mockResolvedValueOnce(stages());
     act(() => {
       for (const cb of gitRefreshCallbacks) cb('p1');
     });
-    await waitFor(() => expect(getConflictStages).toHaveBeenCalledTimes(2));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(getConflictStages).toHaveBeenCalledTimes(2);
   });
 
   it('an err clears a previously loaded conflict view (resolved → converge)', async () => {
@@ -143,13 +168,19 @@ describe('useConflictStages', () => {
     const { result } = renderHook(() =>
       useConflictStages({ commands, workspace: WS, filePath: 'src/a.ts' }),
     );
-    await waitFor(() => expect(result.current.stages).not.toBeNull());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.stages).not.toBeNull();
 
     getConflictStages.mockRejectedValueOnce('not conflicted');
     act(() => {
       for (const cb of statusSnapshotListeners) cb({ payload: { project_id: 'p1' } });
     });
-    await waitFor(() => expect(result.current.notConflicted).toBe(true));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(result.current.notConflicted).toBe(true);
     expect(result.current.stages).toBeNull();
   });
 });

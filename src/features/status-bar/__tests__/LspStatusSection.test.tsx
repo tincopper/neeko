@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, act } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockRestart = vi.hoisted(() => vi.fn().mockResolvedValue({}));
@@ -61,6 +61,8 @@ vi.mock('@/shared/store/notificationStore', () => ({
   },
 }));
 
+import { flushMicrotasks } from '@/testing/async';
+
 import { LspStatusSection } from '../LspStatusSection';
 
 describe('LspStatusSection', () => {
@@ -86,42 +88,60 @@ describe('LspStatusSection', () => {
   it('should_render_main_menu_and_batch_actions', async () => {
     render(<LspStatusSection />);
     fireEvent.click(screen.getByTestId('lsp-status-chip'));
-    expect(await screen.findByTestId('lsp-status-dropdown')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('lsp-status-dropdown')).toBeInTheDocument();
     expect(screen.getByText('neeko')).toBeInTheDocument();
     expect(screen.getByTestId('lsp-restart-all')).toBeInTheDocument();
     expect(screen.getByTestId('lsp-stop-all')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('lsp-restart-all'));
-    await waitFor(() => {
-      expect(mockRestartAll).toHaveBeenCalledWith('/tmp/neeko');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockRestartAll).toHaveBeenCalledWith('/tmp/neeko');
   });
 
   it('should_open_submenu_and_view_logs', async () => {
     render(<LspStatusSection />);
     fireEvent.click(screen.getByTestId('lsp-status-chip'));
-    fireEvent.mouseEnter(await screen.findByTestId('lsp-server-row-rust'));
-    expect(await screen.findByTestId('lsp-server-submenu')).toBeInTheDocument();
-    await waitFor(() => expect(mockGetInfo).toHaveBeenCalledWith('/tmp/neeko', 'rust'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.mouseEnter(screen.getByTestId('lsp-server-row-rust'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.getByTestId('lsp-server-submenu')).toBeInTheDocument();
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockGetInfo).toHaveBeenCalledWith('/tmp/neeko', 'rust');
 
     fireEvent.click(screen.getByTestId('lsp-view-logs'));
-    await waitFor(() => {
-      expect(mockOpenLspLogConsole).toHaveBeenCalledWith({
-        projectId: 'p1',
-        projectPath: '/tmp/neeko',
-        languageId: 'rust',
-        serverName: 'rust-analyzer',
-      });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockOpenLspLogConsole).toHaveBeenCalledWith({
+      projectId: 'p1',
+      projectPath: '/tmp/neeko',
+      languageId: 'rust',
+      serverName: 'rust-analyzer',
     });
   });
 
   it('should_stop_all_sessions', async () => {
     render(<LspStatusSection />);
     fireEvent.click(screen.getByTestId('lsp-status-chip'));
-    fireEvent.click(await screen.findByTestId('lsp-stop-all'));
-    await waitFor(() => {
-      expect(mockStopAll).toHaveBeenCalledWith('/tmp/neeko');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    fireEvent.click(screen.getByTestId('lsp-stop-all'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(mockStopAll).toHaveBeenCalledWith('/tmp/neeko');
     expect(mockRemoveSession).toHaveBeenCalled();
   });
 });
@@ -185,9 +205,10 @@ describe('LspStatusSection error state (M2 / AC2)', () => {
     const retry = screen.getByTestId('lsp-error-retry');
     expect(retry).toBeInTheDocument();
     fireEvent.click(retry);
-    await waitFor(() => {
-      expect(mockRestart).toHaveBeenCalledWith('/tmp/neeko', 'go');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(mockRestart).toHaveBeenCalledWith('/tmp/neeko', 'go');
     // 重试触发乐观 starting 状态（lspStore.setSessionState）
     expect(mockSetSessionState).toHaveBeenCalledWith(
       '/tmp/neeko',
@@ -216,7 +237,10 @@ describe('LspStatusSection error state (M2 / AC2)', () => {
   it('下拉行内也显示 error message（lsp-row-msg）', async () => {
     render(<LspStatusSection />);
     fireEvent.click(screen.getByTestId('lsp-status-chip'));
-    const row = await screen.findByTestId('lsp-server-row-go');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const row = screen.getByTestId('lsp-server-row-go');
     expect(row).toHaveTextContent('gopls');
     expect(screen.getByTestId('lsp-row-msg-go')).toHaveTextContent('gopls exited unexpectedly');
   });
@@ -235,13 +259,20 @@ describe('LspStatusSection error state (M2 / AC2)', () => {
     });
     render(<LspStatusSection />);
     fireEvent.click(screen.getByTestId('lsp-status-chip'));
-    fireEvent.mouseEnter(await screen.findByTestId('lsp-server-row-go'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    fireEvent.mouseEnter(screen.getByTestId('lsp-server-row-go'));
 
-    const footer = await screen.findByTestId('lsp-server-info-footer');
-    await waitFor(() =>
-      expect(footer).toHaveTextContent(
-        'LSP initialization: no response received | server stderr: boom',
-      ),
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    const footer = screen.getByTestId('lsp-server-info-footer');
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(footer).toHaveTextContent(
+      'LSP initialization: no response received | server stderr: boom',
     );
   });
 });

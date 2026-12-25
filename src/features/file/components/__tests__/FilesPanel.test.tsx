@@ -1,4 +1,4 @@
-import { fireEvent, render as renderRTL, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render as renderRTL, screen, within, act } from '@testing-library/react';
 import { createElement, useEffect, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +13,7 @@ import { useFileStore } from '@/features/file/store';
 import { disposeDragGhost } from '@/features/file/utils/dragGhost';
 import type { DirTreeResult, FileChange, FileNode } from '@/shared/types';
 import { createAppProviderWrapper } from '@/testing/AppProviderTestUtils';
+import { flushMicrotasks } from '@/testing/async';
 
 // ── VirtualList 测试替身（文件级 mock）───────────────────────────────────────
 // scrollToIndex 由 VirtualList 内部 virtualizer 实例执行，jsdom 拿不到实例无从
@@ -296,7 +297,10 @@ describe('FilesPanel 文件管理', () => {
 
     // 点击确认按钮后执行删除（异步 handler resolve 后更新选中态，需 waitFor 包裹）
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(onDeletePath).toHaveBeenCalledWith('b.ts', false));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onDeletePath).toHaveBeenCalledWith('b.ts', false);
   });
 
   it('取消删除时不执行删除操作', () => {
@@ -324,13 +328,14 @@ describe('FilesPanel 文件管理', () => {
     // 异步 handler resolve 后更新选中节点，需 waitFor 包裹。
     // 请求是**结构化**的：`isDir` 必须随行（目录改名要带走全部后代 tab，
     // 丢失该事实就只能由上层再 stat 一次猜迁移范围）。
-    await waitFor(() =>
-      expect(onRenamePath).toHaveBeenCalledWith({
-        path: 'b.ts',
-        newName: 'c.ts',
-        isDir: false,
-      }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onRenamePath).toHaveBeenCalledWith({
+      path: 'b.ts',
+      newName: 'c.ts',
+      isDir: false,
+    });
   });
 
   it('右键 Rename 目录时请求携带 isDir: true', async () => {
@@ -343,9 +348,10 @@ describe('FilesPanel 文件管理', () => {
     fireEvent.change(input, { target: { value: 'lib' } });
     fireEvent.keyDown(input, { key: 'Enter' });
 
-    await waitFor(() =>
-      expect(onRenamePath).toHaveBeenCalledWith({ path: 'src', newName: 'lib', isDir: true }),
-    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onRenamePath).toHaveBeenCalledWith({ path: 'src', newName: 'lib', isDir: true });
   });
 
   it('重命名 Esc 取消不调用 onRenamePath', () => {
@@ -592,13 +598,17 @@ describe('FilesPanel 文件管理', () => {
       fireEvent.click(screen.getByTitle('Locate current file'));
 
       // 未加载祖先目录被触发懒加载（从浅到深）
-      await waitFor(() => expect(requested).toContain('src'));
+      await act(async () => {
+        await flushMicrotasks();
+      });
+      expect(requested).toContain('src');
       expect(requested).toContain('src/deep');
 
       // 加载完成后目标行出现并被选中（修复前只展开 expandedDirs、无内容 → 永不选中）
-      await waitFor(() => {
-        expect(screen.getByRole('treeitem', { selected: true })).toHaveTextContent('foo.ts');
+      await act(async () => {
+        await flushMicrotasks();
       });
+      expect(screen.getByRole('treeitem', { selected: true })).toHaveTextContent('foo.ts');
     } finally {
       // 恢复基态：后续「目录 git 状态装饰」describe 依赖 seedDirs(tree) 的残留
       seedDirs(tree);
@@ -876,7 +886,10 @@ describe('Java 包视图压行 + 链自动展开（方案A）', () => {
     fireEvent.click(screen.getByText('java'));
 
     // 自动逐级展开 com→tomgs→algorithm→array，压成一行（path 取叶子）
-    await waitFor(() => expect(treeitemByText('com.tomgs.algorithm.array')).toBeInTheDocument());
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(treeitemByText('com.tomgs.algorithm.array')).toBeInTheDocument();
     expect(treeitemByText('ArrayTest.java')).toBeInTheDocument();
   });
 
@@ -985,12 +998,16 @@ describe('locate scroll via explicit locateSignal channel', () => {
     );
 
     fireEvent.click(screen.getByTitle('Locate current file'));
-    await waitFor(() => expect(requested).toContain('src/deep'));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(requested).toContain('src/deep');
 
     // 行未组装期间 seq 不消费：rows 到位后自动补滚到目标行
-    await waitFor(() => {
-      expect(virtualState.scrollToIndex).toHaveBeenCalledWith(2, 'end');
+    await act(async () => {
+      await flushMicrotasks();
     });
+    expect(virtualState.scrollToIndex).toHaveBeenCalledWith(2, 'end');
     expect(screen.getByRole('treeitem', { selected: true })).toHaveTextContent('foo.ts');
   });
 
