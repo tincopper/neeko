@@ -1716,3 +1716,43 @@ Tasks 面板新增「铺满中心区 / 还原」：header identity 区 Maximize2
 ### Next Steps
 
 - 业务代码与 spec 改动仍在工作树未提交，待用户审查后提交（bookkeeping 已单独提交）
+
+
+## Session 622: 重启恢复打开页面 + 激活项目持久化
+<!-- trellis-session: v=2 fp=20a8a50ad96f17ad -->
+
+**Date**: 2026-12-25
+**Task**: 重启恢复打开页面 + 激活项目持久化
+**Branch**: `main`
+
+### Summary
+
+应用重启后恢复中心页、编辑器 tab、布局与激活项目；终端/Chat 经 live session id 走既有 resume 链
+
+### Main Changes
+
+- 新增 open-pages 快照（localStorage neeko.open-pages.v1）：只存页面结构，内容/脏标记/草稿/队列不落盘
+- useOpenPagesRestore + app/hooks/open-pages/：按空间恢复 tab、id 映射后写回 editorLayout，逐项失败隔离且不参与 splash 门控
+- editorStore 新增 restoreLayout：只接受存活 id、G1 单值 surface、左组为空并回、清 lastTabActivation
+- recreateSessionTab 返回实际 tab id，并从 features/live-sessions 门面导出
+- 后端合并写入：project_sessions_of / save_projects_preserving / save_session_from_client，局部保存不再重置 active_project_id / worktree_state / sidebar_width
+- set_active_project 更新内存槽后落盘；useSessionBootstrap 先 await projectsReady，激活态写在 git 早退之前
+
+### Git Commits
+
+(No commits - planning session)
+
+### Testing
+
+- [OK] cargo test --lib 4147 passed；cargo test --test unit 128 passed；cargo fmt --check + cargo clippy -D warnings 干净
+- [OK] pnpm test:fe 1097 files / 10311 tests passed；pnpm check:quick 33 条护栏全通过
+- [OK] 新增用例含变异验证：去掉 await projectsReady、把非 git 早退回挪到 setState 前，均变红
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 真机验收（implement.md「手工验收」）：页面/tab/布局恢复、终端与 Chat resume 链、切换项目后重启、局部保存不重置其它字段
+- untitled tab、合并 diff、lastTabActivation 为有意不恢复项；若需支持另立任务

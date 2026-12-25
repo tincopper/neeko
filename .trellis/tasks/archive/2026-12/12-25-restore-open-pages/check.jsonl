@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"检查恢复快照是否引入影子状态、是否保持 editorLayout 单一真源"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"检查恢复与持久化 hook 的生命周期、订阅清理和异步竞态"}
+{"file":".trellis/spec/backend/live-sessions-state.md","reason":"检查 terminal/Chat session id 只作为引用，恢复沿用后端 live session 事实"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"检查损坏快照、失效资源和启动时序的回归覆盖"}

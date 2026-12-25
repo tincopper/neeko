@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 621
-- **Last Active**: 2026-12-24
+- **Total Sessions**: 622
+- **Last Active**: 2026-12-25
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1718 | Active |
+| `journal-11.md` | ~1758 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 622 | 2026-12-25 | 重启恢复打开页面 + 激活项目持久化 | - | `main` |
 | 621 | 2026-12-24 | 整理「插入当前」改动的 React 去重与分层 | - | `main` |
 | 620 | 2026-12-24 | 整理注释翻译改动（前端 + Rust）并提交无会话翻译与光标定位修复 | `873aeda3`, `ee2160a4`, `3177febc`, `eee1662e` | `main` |
 | 619 | 2026-12-24 | 归档父任务：无会话翻译与光标定位修复 | - | `main` |

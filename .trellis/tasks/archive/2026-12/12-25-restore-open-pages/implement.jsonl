@@ -1,0 +1,4 @@
+{"file":".trellis/spec/frontend/state-management.md","reason":"editorStore、appViewStore、持久化状态和单一表示约束"}
+{"file":".trellis/spec/frontend/hook-guidelines.md","reason":"启动 hook、副作用 owner、持久化和异步恢复编排约定"}
+{"file":".trellis/spec/backend/live-sessions-state.md","reason":"live session 的持久化、Stopped 恢复语义和前端读取边界"}
+{"file":".trellis/spec/unit-test/frontend-testing.md","reason":"快照纯函数、hook、Zustand 与 Tauri mock 的测试模式"}
