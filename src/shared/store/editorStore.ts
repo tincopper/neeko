@@ -570,6 +570,23 @@ interface EditorStoreState {
    * - 旧键上的意图导航无法兑现 ⇒ 清掉。
    */
   moveTabSpace: (fromKey: string, toKey: string) => void;
+  /**
+   * 启动恢复：把一份**快照布局**写入该 tab 空间（单次 `set`）。
+   *
+   * 与常规 mutator 的分工：本动作只服务「重启恢复」这一个调用方，它接受的是
+   * **不可信输入**（磁盘上的 JSON 经 `openPagesSnapshot` 解析而来），因此：
+   * - 只接受当前注册表里仍存活的 tab id，且每个 id 至多归属一个 surface（G1）；
+   * - 未被快照覆盖的 tab 落左组（恢复过程中新建的 tab 必须可达）；
+   * - 左组为空而右组有内容时并回左组（否则渲染一片空 pane）；
+   * - 失效的激活位回落到该组末条存活 tab。
+   *
+   * 没有有效 tab 时**不创建**空 tab 空间（返回原 state）。
+   *
+   * 同时**清掉 `lastTabActivation`**：恢复过程会走 `addTab` / `activateTab`，最后建出来的
+   * 会话 tab 会留在「最近被点」的记账上，从而盖过快照里的前台（`selectCurrentTabId`
+   * 优先读它）。恢复后的前台唯一来源应当是布局。
+   */
+  restoreLayout: (tabKey: string, layout: EditorSplitLayout) => void;
 
   splitRight: (tabKey: string, tabId: string) => void;
   moveToRight: (tabKey: string, tabId: string) => void;
@@ -655,6 +672,54 @@ function defaultLayoutFor(tabs: readonly Tab[]): EditorSplitLayout {
   layout.groups.left.tabIds = tabs.map((tab) => tab.id);
   layout.groups.left.activeTabId = tabs[0]?.id ?? null;
   return layout;
+}
+
+/** 比例夹取：越界 / NaN 回落默认值（恢复快照里的数字来自磁盘，不可信）。 */
+function clampRatio(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  if (value <= 0 || value >= 1) return fallback;
+  return value;
+}
+
+function groupsEqual(a: EditorGroupState, b: EditorGroupState): boolean {
+  if (a.activeTabId !== b.activeTabId) return false;
+  if (a.tabIds.length !== b.tabIds.length) return false;
+  return a.tabIds.every((id, index) => id === b.tabIds[index]);
+}
+
+function liveLayoutIds(
+  ids: readonly string[],
+  liveIds: ReadonlySet<string>,
+  seen: Set<string>,
+): string[] {
+  const result: string[] = [];
+  for (const id of ids) {
+    if (!liveIds.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
+function activeLayoutId(ids: readonly string[], preferred: string | null): string | null {
+  return preferred && ids.includes(preferred) ? preferred : (ids[ids.length - 1] ?? null);
+}
+
+/** 布局等价（避免恢复时写入结构相同的新对象、白白触发订阅）。 */
+function layoutsEqual(a: EditorSplitLayout, b: EditorSplitLayout): boolean {
+  return (
+    a.isSplit === b.isSplit &&
+    a.ratio === b.ratio &&
+    a.activeGroupId === b.activeGroupId &&
+    a.pinnedActiveTabId === b.pinnedActiveTabId &&
+    a.pinnedPanelRatio === b.pinnedPanelRatio &&
+    a.pinnedTabIds.length === b.pinnedTabIds.length &&
+    a.pinnedTabIds.every((id, index) => id === b.pinnedTabIds[index]) &&
+    groupsEqual(a.groups.left, b.groups.left) &&
+    groupsEqual(a.groups.right, b.groups.right) &&
+    groupsEqual(a.docked.left, b.docked.left) &&
+    groupsEqual(a.docked.right, b.docked.right)
+  );
 }
 
 export const useEditorStore = create<EditorStoreState>((set) => ({
@@ -1277,6 +1342,73 @@ export const useEditorStore = create<EditorStoreState>((set) => ({
         editorLayout: nextLayouts,
         // 旧键上的意图导航已不可兑现（重开同文件时会被陈旧目标「换弹」跳转）。
         ...dropNavigateGoalFor(state, fromKey),
+      };
+    }),
+
+  restoreLayout: (tabKey, persisted) =>
+    set((state) => {
+      const existing = state.tabs[tabKey];
+      if (!existing || existing.tabs.length === 0) return state;
+
+      const liveIds = existing.tabs.map((tab) => tab.id);
+      const liveSet = new Set(liveIds);
+
+      // 只保留仍存活的 id，且每个 id 至多归属一个 surface（G1 单值 surface）。
+      const seen = new Set<string>();
+      const leftIds = liveLayoutIds(persisted.groups.left.tabIds, liveSet, seen);
+      const rightIds = liveLayoutIds(persisted.groups.right.tabIds, liveSet, seen);
+      const pinnedIds = liveLayoutIds(persisted.pinnedTabIds, liveSet, seen);
+      const dockLeftIds = liveLayoutIds(persisted.docked.left.tabIds, liveSet, seen);
+      const dockRightIds = liveLayoutIds(persisted.docked.right.tabIds, liveSet, seen);
+
+      // 未被快照覆盖的 tab（恢复过程中新建的）落左组，保证可达。
+      for (const id of liveIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        leftIds.push(id);
+      }
+
+      // 左组为空而右组有内容 ⇒ 并回左组（否则会渲染一片空 pane）。
+      if (leftIds.length === 0 && rightIds.length > 0) {
+        leftIds.push(...rightIds);
+        rightIds.length = 0;
+      }
+
+      const leftActive = activeLayoutId(leftIds, persisted.groups.left.activeTabId);
+      const rightActive = activeLayoutId(rightIds, persisted.groups.right.activeTabId);
+      const pinnedActive = activeLayoutId(pinnedIds, persisted.pinnedActiveTabId);
+      const dockLeftActive = activeLayoutId(dockLeftIds, persisted.docked.left.activeTabId);
+      const dockRightActive = activeLayoutId(dockRightIds, persisted.docked.right.activeTabId);
+
+      const isSplit = persisted.isSplit && leftIds.length > 0 && rightIds.length > 0;
+      const activeGroupId: EditorGroupId =
+        isSplit && persisted.activeGroupId === 'right' && rightActive ? 'right' : 'left';
+
+      const next: EditorSplitLayout = {
+        isSplit,
+        ratio: clampRatio(persisted.ratio, 0.5),
+        activeGroupId,
+        groups: {
+          left: { tabIds: leftIds, activeTabId: leftActive },
+          right: { tabIds: rightIds, activeTabId: rightActive },
+        },
+        docked: {
+          left: { tabIds: dockLeftIds, activeTabId: dockLeftActive },
+          right: { tabIds: dockRightIds, activeTabId: dockRightActive },
+        },
+        pinnedTabIds: pinnedIds,
+        pinnedActiveTabId: pinnedActive,
+        pinnedPanelRatio: clampRatio(persisted.pinnedPanelRatio, 0.35),
+      };
+
+      const current = state.editorLayout[tabKey];
+      const unchanged = current !== undefined && layoutsEqual(current, next);
+      if (unchanged && state.lastTabActivation === null) return state;
+
+      return {
+        editorLayout: unchanged ? state.editorLayout : { ...state.editorLayout, [tabKey]: next },
+        // 恢复后的前台唯一来源是布局（见接口注释）。
+        lastTabActivation: null,
       };
     }),
 

@@ -36,3 +36,10 @@ export { deleteUnitSessions } from './utils/sessionRowActions';
  * canonical 地址更新激活态；失败分支已按删除口径收口并上抛，调用方不得再动树。
  */
 export { moveUnit } from './utils/sessionRowActions';
+/**
+ * 「按会话重建一条 tab」的执行侧（无 React）。
+ *
+ * 侧栏点击与**重启恢复**共用同一条实现：恢复器拿到 live session 后不自己拼 tab，
+ * 只说「这条会话请建回来」，配额 / id / 恢复载荷全部由本函数与它调用的域端口决定。
+ */
+export { recreateSessionTab } from './utils/sessionTabFactory';

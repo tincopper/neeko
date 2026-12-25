@@ -681,12 +681,15 @@ impl AppStateWrapper {
         watcher_manager: WatcherManager,
         secret_store: Arc<dyn crate::platform::secret_store::SecretStore>,
     ) -> Self {
-        // Persist callback: auto-saves projects after every mutation
+        // Persist callback: auto-saves projects after every mutation.
+        //
+        // **只替换项目列表**：`active_project_id` / `worktree_state` / `sidebar_width`
+        // 的写者在别处（切换项目 / 选择 worktree / 拖侧栏）。整份重建会让任何一次项目
+        // 变更（重命名 / 排序 / 折叠 / 换 agent）把它们一起清掉。
         let persist = {
             let sm_clone = storage_manager.clone();
             move |projects: &[crate::project::types::Project]| {
-                let session = sm_clone.create_session_from_projects(projects, None);
-                if let Err(e) = sm_clone.save_session(&session) {
+                if let Err(e) = sm_clone.save_projects_preserving(projects) {
                     log::error!("Auto-save session failed: {}", e);
                 }
             }

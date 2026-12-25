@@ -24,7 +24,7 @@
 
 - [x] AC1：干净退出并重启后，回到上次所在的中心页面、项目/worktree，并恢复此前打开的工作 tab、前台选择和可恢复布局。
   - 自动覆盖：`useOpenPagesRestore.test.ts`（布局 id 映射、中心页恢复）、`editorStore.restoreLayout.test.ts`。
-  - 待真机：`pnpm tauri dev` 手工重启（见 `implement.md`「手工验收」）。
+  - 真机已验证（2026-12-25，用户确认）：手工重启后页面 / tab / 布局恢复。
 - [x] AC2：文件 tab 从当前磁盘内容重开；不承诺恢复尚未落盘的编辑缓冲区。
   - 自动覆盖：`openPagesSnapshot.test.ts`（内容 / `isDirty` / `savedContent` 不落盘）、
     `useOpenPagesRestore.test.ts`（从 `readFileContent` 重建，`isDirty === false`）。
@@ -44,7 +44,7 @@
 - [x] AC6：切换项目后重启，应用回到该项目（含非 git 项目）。
   - 自动覆盖：`storage_test.rs`（合并写入保留其它字段、激活 id 往返）、
     `useSessionBootstrap.test.ts`（`loadSession` 先落地的竞态、非 git 项目恢复）。
-  - 待真机：点击项目 → 退出 → 重启。
+  - 真机已验证（2026-12-25，用户确认）：切换项目后重启回到该项目。
 
 ### 已知取舍（不在本任务范围内）
 

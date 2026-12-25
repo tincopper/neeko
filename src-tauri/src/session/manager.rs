@@ -104,32 +104,19 @@ impl StorageManager {
     /// 只有 `remember_credentials` 为真时才写真实凭据，否则写 [`AuthMethod::Unset`]。
     /// 这条判据必须在这里（唯一的落盘投影点），不能在 `save_session` 之后补写：
     /// 否则「前端忘了清」就成了一次明文落盘事故。
+    ///
+    /// **这是「从零构造」的投影**：`active_project_id` / `worktree_state` /
+    /// `sidebar_width` 都回到空值。落盘时请用 [`Self::save_projects_preserving`] 或
+    /// [`Self::save_session_from_client`] —— 它们先读现有会话再合并，不会把别人写的
+    /// 字段一起清掉。
     #[must_use]
     pub fn create_session_from_projects(
         &self,
         projects: &[Project],
         sidebar_width: Option<u32>,
     ) -> SessionStore {
-        let project_sessions = projects
-            .iter()
-            .map(|p| ProjectSession {
-                id: p.id.clone(),
-                name: p.name.clone(),
-                path: p.path.clone(),
-                environment: persisted_environment(p),
-                selected_agents: p.selected_agents.clone(),
-                selected_ide: p.selected_ide.clone(),
-                terminal_history: p.terminal.history.clone(),
-                last_status: p.terminal.status.clone(),
-                collapsed: p.collapsed,
-                avatar_color: p.avatar_color.clone(),
-                primary_language: p.primary_language.clone(),
-                remember_credentials: p.remember_credentials,
-            })
-            .collect();
-
         SessionStore {
-            projects: project_sessions,
+            projects: project_sessions_of(projects),
             active_project_id: None,
             last_updated: Local::now().to_rfc3339(),
             wsl_entries: Vec::new(),
@@ -137,6 +124,49 @@ impl StorageManager {
             sidebar_width,
             worktree_state: std::collections::HashMap::new(),
         }
+    }
+
+    /// 只替换会话里的项目列表，**其余字段原样保留**。
+    ///
+    /// 项目变更（重命名 / 排序 / 折叠 / 换 agent / 凭据）走这里。整份重建会把
+    /// `active_project_id` / `worktree_state` / `sidebar_width` 一起清掉 —— 那些字段的
+    /// 写者在别处（切换项目 / 选择 worktree / 拖侧栏），不该被一次无关变更顺带抹掉。
+    pub fn save_projects_preserving(&self, projects: &[Project]) -> Result<()> {
+        // 激活项目以**磁盘上的值**为准：`set_active_project` 自己会立刻落盘，
+        // 所以这里读到的就是当前激活项；读不到（首次启动 / 文件损坏）时保持 None。
+        let active_project_id = self
+            .load_session()
+            .ok()
+            .and_then(|session| session.active_project_id);
+        self.save_session_from_client(projects, active_project_id, None, None)
+    }
+
+    /// 前端整批保存的**合并写入**。
+    ///
+    /// - `projects`：全量替换（项目列表的权威在后端 `ProjectManager`）；
+    /// - `active_project_id`：总是写入（后端内存槽是它的唯一权威）；
+    /// - `sidebar_width` / `worktree_state`：`None` 表示「本次没改」，**保留磁盘上的值**
+    ///   而不是清空。前端只传自己手上有的那半个字段，另一种情况不该被顺带重置。
+    pub fn save_session_from_client(
+        &self,
+        projects: &[Project],
+        active_project_id: Option<String>,
+        sidebar_width: Option<u32>,
+        worktree_state: Option<std::collections::HashMap<String, String>>,
+    ) -> Result<()> {
+        let mut session = self.load_session().unwrap_or_else(|e| {
+            log::warn!("[session] existing session unreadable; starting from empty: {e}");
+            SessionStore::new()
+        });
+        session.projects = project_sessions_of(projects);
+        session.active_project_id = active_project_id;
+        if sidebar_width.is_some() {
+            session.sidebar_width = sidebar_width;
+        }
+        if worktree_state.is_some() {
+            session.worktree_state = worktree_state.unwrap_or_default();
+        }
+        self.save_session(&session)
     }
 
     /// Persists user configuration to disk.
@@ -249,6 +279,30 @@ impl StorageManager {
         }
         self.save_config(&config)
     }
+}
+
+/// `Project` → `ProjectSession` 的**唯一投影点**（含凭据降级）。
+///
+/// `create_session_from_projects`（从零构造）与 `save_session_from_client`（合并写入）
+/// 共用同一份映射 —— 两处各写一遍必然在「新增一个项目字段」时漂移。
+fn project_sessions_of(projects: &[Project]) -> Vec<ProjectSession> {
+    projects
+        .iter()
+        .map(|p| ProjectSession {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            path: p.path.clone(),
+            environment: persisted_environment(p),
+            selected_agents: p.selected_agents.clone(),
+            selected_ide: p.selected_ide.clone(),
+            terminal_history: p.terminal.history.clone(),
+            last_status: p.terminal.status.clone(),
+            collapsed: p.collapsed,
+            avatar_color: p.avatar_color.clone(),
+            primary_language: p.primary_language.clone(),
+            remember_credentials: p.remember_credentials,
+        })
+        .collect()
 }
 
 /// 项目的落盘环境：按 `remember_credentials` 决定凭据是原样还是降级为 `Unset`。

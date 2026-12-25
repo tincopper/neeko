@@ -52,16 +52,11 @@ pub async fn save_session(
             .map_err(AppError::from)?
             .clone();
 
-        let mut session = state
-            .storage_manager
-            .create_session_from_projects(&projects, sidebar_width);
-        session.active_project_id = active_id;
-        if let Some(wt) = worktree_state {
-            session.worktree_state = wt;
-        }
+        // 合并写入：前端一次只传自己手上有的那半个字段（侧栏宽度 / worktree 状态），
+        // 另一种情况必须保留磁盘上的值 —— 整份重建会把它们清掉。
         state
             .storage_manager
-            .save_session(&session)
+            .save_session_from_client(&projects, active_id, sidebar_width, worktree_state)
             .map_err(AppError::from)
     })
     .await

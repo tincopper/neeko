@@ -37,6 +37,8 @@ import { useAppInitialGitRefresh } from './useAppInitialGitRefresh';
 import { useAppStoreSync } from './useAppStoreSync';
 import { useConfirmExit } from './useConfirmExit';
 import { useHiddenAgentToggle } from './useHiddenAgentToggle';
+import { useOpenPagesPersistence } from './useOpenPagesPersistence';
+import { useOpenPagesRestore } from './useOpenPagesRestore';
 import { useOpenProjectTasks } from './useOpenProjectTasks';
 import { useToolbarFooterProps } from './useToolbarFooterProps';
 import { useVisibleWorkspaces } from './useVisibleWorkspaces';
@@ -205,6 +207,12 @@ export function useAppShellData(): UseAppShellDataResult {
   // 用户不会看到 DEFAULT_CONFIG → 已保存主题 的可见翻转（AC4）。
   const initializing = sessionInitializing || !hydrated;
   useFileTabRefresh();
+
+  // 页面恢复（中心页 / tab / 布局）：在项目与 worktree 恢复之后跑一次，且**不**参与
+  // splash 门控 —— 它失败只意味着「少恢复几个 tab」。恢复结束后才允许写快照，
+  // 否则启动期的空 store 会用一份空快照盖掉用户上次的页面。
+  const pagesRestored = useOpenPagesRestore({ enabled: !initializing });
+  useOpenPagesPersistence({ enabled: pagesRestored });
 
   // 启动完成后为缺失 git_info 的 WSL/远程项目补一轮 git 刷新（仅一次）
   useAppInitialGitRefresh({

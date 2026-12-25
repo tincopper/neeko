@@ -36,12 +36,24 @@ export function useSessionBootstrap(deps: {
   useGitPerfSuggestion();
 
   useEffect(() => {
-    // 超时兜底：无论初始化链路结局如何，splash 必须退出
-    const hardTimeout = setTimeout(() => setInitializing(false), BOOTSTRAP_HARD_TIMEOUT_MS);
+    let active = true;
+    const finishInitializing = () => {
+      if (active) setInitializing(false);
+    };
 
-    loadProjects().then(async () => {
+    // 超时兜底：无论初始化链路结局如何，splash 必须退出
+    const hardTimeout = setTimeout(finishInitializing, BOOTSTRAP_HARD_TIMEOUT_MS);
+
+    // `loadProjects` 与 `loadSession` 是两个并发 IPC。激活项目的恢复要读
+    // `state.projects`（判断那个 id 还在不在），所以必须先把项目列表等回来 ——
+    // 否则 loadSession 先落地时会被当成「项目已删」而**静默丢弃**激活态
+    // （用户看到的就是「重启后又要重新点一次项目」）。
+    const projectsReady = loadProjects();
+
+    projectsReady.then(async () => {
       try {
         const projects = await listProjects();
+        if (!active) return;
         const defaultGitInfo = {
           current_branch: '',
           branches: [] as GitBranchRef[],
@@ -74,14 +86,17 @@ export function useSessionBootstrap(deps: {
           if (!selectHasStatus(useProjectStore.getState(), mainKey)) {
             getWorkspaceStatus(WorkspaceSession.of(p.id, null))
               .then((snapshot) => {
-                if (snapshot.workspace_key !== mainKey) return;
+                if (!active || snapshot.workspace_key !== mainKey) return;
                 useProjectStore.getState().applyStatus(snapshot);
               })
-              .catch((err) => reportFrontendError('session.gitStatus', err));
+              .catch((err) => {
+                if (active) reportFrontendError('session.gitStatus', err);
+              });
           }
 
           getGitBranchInfo(WorkspaceSession.of(p.id, null))
             .then((branchInfo) => {
+              if (!active) return;
               // 只写 per-project 元数据；current_branch 的唯一写者是 applyStatus
               // （主仓单元投影），bootstrap 不再各自覆盖它。
               patchGitInfo(p.id, {
@@ -89,7 +104,9 @@ export function useSessionBootstrap(deps: {
                 worktrees: branchInfo.worktrees,
               });
             })
-            .catch((err) => reportFrontendError('session.gitBranchInfo', err));
+            .catch((err) => {
+              if (active) reportFrontendError('session.gitBranchInfo', err);
+            });
         }
       } catch {
         // Ignore — best-effort branch metadata fetch
@@ -97,7 +114,11 @@ export function useSessionBootstrap(deps: {
     });
 
     loadSession()
-      .then((session) => {
+      .then(async (session) => {
+        // 等项目列表落地后再读 `state.projects`（见上面 projectsReady 的说明）。
+        // 失败也无所谓：`loadProjects` 内部已吞掉错误并 resolve。
+        await projectsReady;
+        if (!active) return;
         if (session.sidebar_width) {
           setInitialSidebarWidth(session.sidebar_width);
         }
@@ -112,15 +133,19 @@ export function useSessionBootstrap(deps: {
           const state = useProjectStore.getState();
           const activeProj = state.projects.find((p) => p.id === activeId) ?? null;
           if (activeProj) {
-            // 非 git 项目跳过所有 git 命令
-            if (activeProj.git_info === null) {
-              setInitializing(false);
-              return;
-            }
+            // 激活项目与「是不是 git 项目」无关：先落下单一表示，再决定要不要拉 git。
+            // 旧实现把 `git_info === null` 的早退放在这之前，于是**非 git 项目永远
+            // 恢复不了激活态**（表现为「重启后又要重新点一次项目」）。
             useProjectStore.setState({
               activeProjectId: activeId,
               activeProject: activeProj,
             });
+
+            // 非 git 项目没有分支 / worktree 可恢复，跳过所有 git 命令。
+            if (activeProj.git_info === null) {
+              finishInitializing();
+              return;
+            }
 
             // 触发 git info 刷新，确保 commit panel 立即展示数据
             const defaultGitInfo = {
@@ -150,6 +175,7 @@ export function useSessionBootstrap(deps: {
             // 「先按主仓拉一次、随后才恢复 worktree」导致首屏显示主仓内容）。
             getGitBranchInfo(WorkspaceSession.of(activeId, null))
               .then(async (branchInfo) => {
+                if (!active) return;
                 patchGitInfo({
                   branches: branchInfo.branches,
                   worktrees: branchInfo.worktrees,
@@ -169,6 +195,7 @@ export function useSessionBootstrap(deps: {
                   const canonical = await canonicalWorktreePath(activeId, restoredWtPath).catch(
                     () => restoredWtPath,
                   );
+                  if (!active) return;
                   const wt = branchInfo.worktrees.find((w) => w.path === canonical);
                   if (wt) {
                     store.markWorkspaceOpened(activeId, wt.path, wt.branch);
@@ -188,21 +215,27 @@ export function useSessionBootstrap(deps: {
                   }
                 }
               })
-              .catch((err) => reportFrontendError('session.gitBranchInfo', err));
+              .catch((err) => {
+                if (active) reportFrontendError('session.gitBranchInfo', err);
+              });
           }
         }
 
-        setInitializing(false);
+        finishInitializing();
       })
       .catch((err) => {
         // load_session 失败（纯浏览器环境 / session 文件损坏 / IPC 错误）：
         // 必须同样退出 splash，否则 initializing 永远为 true（splash 永挂）
+        if (!active) return;
         console.error('[Bootstrap] load_session failed:', err);
         reportFrontendError('session.loadSession', err);
-        setInitializing(false);
+        finishInitializing();
       });
 
-    return () => clearTimeout(hardTimeout);
+    return () => {
+      active = false;
+      clearTimeout(hardTimeout);
+    };
   }, [loadProjects, restoreWorktreeState]);
 
   return { initialSidebarWidth, initializing };

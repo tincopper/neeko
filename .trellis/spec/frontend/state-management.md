@@ -347,7 +347,10 @@ shared/hooks/useBooleanPreference.ts   createBooleanPreferenceHook(preference) �
 - `library`：`openLibraryAt`（`src/features/library/store/libraryNavigation.ts`，唯一入口；先置选择态再开 tab，免 deferred 定时器）
 - `normal`：上述视图退出后的兜底
 
-注意：`dockStore` 持久化、`appViewStore` 不持久化。中心视图入口与左栏互斥：打开 Library
+注意：`dockStore` 持久化、`appViewStore` **不**用 zustand `persist`。中心页（`appView`）与
+编辑器 tab / 布局由 `neeko.open-pages.v1`（localStorage）单独持久化，写入者是
+`useOpenPagesPersistence`，启动时由 `useOpenPagesRestore` 一次性恢复 —— 两者的职责边界见
+`state-management.md`「重启恢复：open pages 快照」。中心视图入口与左栏互斥：打开 Library
 即收起左栏（含 Projects）、关闭即恢复原展开态（`enterCenterView` / `exitCenterView`，transient
 不持久化）。禁止在 App.tsx / 业务组件里直接用 `dockStore.zones.*.activeView` 判断中心视图
 （Library 在 `dockStore` 里只是一个 `host:'none'` 的**图标落位**，进不进 zone 由声明表决定）。
@@ -464,6 +467,51 @@ Terminal 图标被点亮，用户无法从图标判断右栏到底是开还是�
 | 同类行一致 | 内联输入行（新建/重命名）替换普通行时高度必须相同 |
 
 护栏：`fileTreeRowHeight.test.ts`（字号变大 ⇒ 估计值必须变大；「仍返回 20」即重叠回归）。
+
+### 13. 重启恢复：open pages 快照（2026-12-25）
+
+「重启后回到上次的页面」不是把 `editorStore` 挂上 zustand `persist` 就完事 —— tab 里有
+内容型字段（文件正文 / 聊天消息 / 终端输出 / composer 草稿 / 队列 prompt），整体序列化既会
+撑爆存储，也会把运行期事实变成第二份真相。
+
+**契约**：快照只保存**页面结构**，恢复时逐项向各自的权威源重新求证。
+
+| 事实 | 快照里有什么 | 恢复时从哪来 |
+| --- | --- | --- |
+| 中心页 | `appView` 字符串 | 走既有写入方（`toggleView` / `setAppView`），不直接改 store |
+| 文件 tab | 路径 + 展示元数据 | `readFileContent` 重新读盘；读不到就跳过 |
+| 终端 / Agent Chat | `sessionId` **引用** | live session 快照按 id + kind + 单元反查，再交 `recreateSessionTab` |
+| 其余（Browser / Diff / 会话正文 / PR / 团队） | 地址 | 组件挂载后自己拉（红线 4） |
+| 布局 | 五个 surface 的 id 数组 + 比例 | `editorStore.restoreLayout`（单次 `set`，只接受存活 id） |
+
+**四条不变量**：
+
+1. **身份只用 `WorkspaceSession`**：快照存 `{projectId, worktreePath}` 分量，恢复经
+   `WorkspaceSession.of` 重建；不从 `WorkspaceKey` 字符串拆装（红线 12）。
+2. **`editorLayout` 仍是唯一权威**：快照只是它的 DTO，写入只有 `restoreLayout` 一个 mutator。
+3. **恢复失败逐项隔离**：单个文件 / 会话 / 空间失败只丢那一条，不影响其它 tab，也**不参与
+   splash 门控**（`restored` 只决定何时开始写快照）。
+4. **恢复完成前不写盘**：启动期 store 是空的，早订阅会用空快照覆盖用户上次的页面。
+
+**为什么不持久化 `lastTabActivation`**：它只服务「当前输入落在哪个 tab」的仲裁，缺失时会
+回落到 `selectActiveTabId`（布局派生的前台）—— 恢复后的前台本就来自布局，两者等价。
+
+**为什么不把页面快照塞进 `sessions.json`**：那里是后端拥有的项目 / worktree 事实；让 Rust
+解析前端 tab 联合类型会把两端的演进绑死。页面快照留在 WebView 的 localStorage，与 dock 布局
+（`uiStateStore`）同一层级。
+
+**为什么「项目列表还没加载」时不能带超时地继续**：那时 `projectsById` 为空，所有空间都会被
+当成「项目已删」跳过，随后写盘会把一份**没有 tab 的快照**覆盖掉用户的好记录。所以恢复
+**等待**项目列表（`projectsCount > 0`）而不是超时放行；代价是「用户真的一个项目都没有」时
+恢复不启动 —— 那种状态下本就没有页面可恢复，且一旦有项目会自愈。
+
+**落点**：`shared/utils/openPagesSnapshot.ts`（DTO / 校验 / storage）、
+`app/hooks/useOpenPagesRestore.ts` + `app/hooks/open-pages/`（恢复编排）、
+`app/hooks/useOpenPagesPersistence.ts`（防抖写入）。
+
+**测试**：`openPagesSnapshot.test.ts`（字段裁剪 / 损坏输入 / 上限）、
+`editorStore.restoreLayout.test.ts`（布局过滤与自愈）、`useOpenPagesRestore.test.ts`
+（逐项降级 / id 映射 / 等待时序）、`useOpenPagesPersistence.test.ts`（防抖 / 去重 / 失败静默）。
 
 ## 何时使用全局状态
 

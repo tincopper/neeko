@@ -52,6 +52,7 @@ import { GIT_CHANGED_EVENT } from '@/shared/events';
 import { useProjectStore } from '@/shared/store/projectStore';
 import { useWorkspaceStore } from '@/shared/store/workspaceStore';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
+import { deferred, flushMicrotasks } from '@/testing/async';
 
 import { useSessionBootstrap } from '../useSessionBootstrap';
 
@@ -261,6 +262,105 @@ describe('useSessionBootstrap — 启动恢复 session 激活 worktree', () => {
     expect(useWorkspaceStore.getState().byProject['p1']?.opened).toEqual([
       { path: '/private/tmp/repo/wt/Test', branch: 'Test' },
     ]);
+  });
+});
+
+describe('useSessionBootstrap — 激活项目恢复与项目列表的时序', () => {
+  /**
+   * `loadProjects` 与 `loadSession` 是两个并发 IPC。旧实现读 `state.projects` 判断
+   * 「激活项目还在不在」，于是 loadSession 先回来时（项目列表还是空数组）会把
+   * `active_project_id` **静默丢弃** —— 用户看到的就是「重启后又要重新点一次项目」。
+   *
+   * 变异验证：删掉 `await projectsReady` → 本用例红。
+   */
+  it('loadSession 先落地时仍然恢复激活项目', async () => {
+    const projectsReady = deferred<void>();
+    mockLoadSession.mockResolvedValue({
+      active_project_id: 'p1',
+      worktree_state: {},
+      sidebar_width: null,
+    });
+
+    useProjectStore.setState({
+      projects: [],
+      activeProjectId: null,
+      activeProject: null,
+      statuses: {},
+    });
+    useWorkspaceStore.setState({ byProject: {} });
+
+    renderHook(() =>
+      useSessionBootstrap({
+        // 项目列表**晚于** loadSession 落地：这正是竞态窗口
+        loadProjects: () => projectsReady.promise,
+        restoreWorktreeState: () => {},
+      }),
+    );
+
+    // loadSession 已回来，但项目列表还没落地：此刻还没有可恢复的激活项目
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useProjectStore.getState().activeProjectId).toBeNull();
+
+    // 项目列表随后落地 ⇒ 激活项目必须在这时恢复。
+    // 旧实现已经在 loadSession 那一步把 id 丢了（读到空数组 ⇒ 判「项目不存在」），
+    // 所以这条在旧代码上是 null。
+    await act(async () => {
+      useProjectStore.setState({
+        projects: [
+          {
+            id: 'p1',
+            name: 'P1',
+            path: '/repo/p1',
+            git_info: null,
+          } as never,
+        ],
+        activeProject: null,
+      });
+      projectsReady.resolve();
+      await flushMicrotasks();
+    });
+
+    expect(useProjectStore.getState().activeProjectId).toBe('p1');
+  });
+});
+
+describe('useSessionBootstrap — 卸载后的异步收口', () => {
+  it('组件卸载后不再应用尚未完成的 session 恢复', async () => {
+    const sessionReady = deferred<{
+      active_project_id: string | null;
+      worktree_state: Record<string, string>;
+      sidebar_width: number | null;
+    }>();
+    const restoreWorktreeState = vi.fn();
+    mockLoadSession.mockReturnValue(sessionReady.promise);
+    useProjectStore.setState({
+      projects: [{ id: 'p1', name: 'P1', path: '/repo/p1', git_info: null } as never],
+      activeProjectId: null,
+      activeProject: null,
+      statuses: {},
+    });
+
+    const { unmount } = renderHook(() =>
+      useSessionBootstrap({
+        loadProjects: () => Promise.resolve(),
+        restoreWorktreeState,
+      }),
+    );
+    unmount();
+
+    await act(async () => {
+      sessionReady.resolve({
+        active_project_id: 'p1',
+        worktree_state: { p1: '/repo/wt/Test' },
+        sidebar_width: 320,
+      });
+      await flushMicrotasks();
+    });
+
+    expect(restoreWorktreeState).not.toHaveBeenCalled();
+    expect(useProjectStore.getState().activeProjectId).toBeNull();
   });
 });
 

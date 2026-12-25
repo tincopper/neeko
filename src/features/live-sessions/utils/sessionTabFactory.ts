@@ -44,11 +44,14 @@ export function chatRestoreIdentity(session: SessionView): ChatRestoreIdentity |
  *
  * 两种 kind 的 tab 造法分别归各自域的端口（terminal 域 / agent-chat 域），
  * 本文件只做「哪种会话走哪条路」的分派。
+ *
+ * @returns 新 tab 的 id；配额满（terminal）或无法创建时为 `null`。
+ *   返回 id 是给「重启恢复」用的：恢复器要把快照里的布局 id 映射到实际建出来的 id。
  */
 export async function recreateSessionTab(
   session: SessionView,
   workspace: WorkspaceSession,
-): Promise<void> {
+): Promise<string | null> {
   if (session.kind === 'chat') {
     // 侧栏点回来 = **回到那次对话**，不是给一张白纸。
     //
@@ -62,7 +65,7 @@ export async function recreateSessionTab(
     const attachable = session.state === 'ready' || isBusySession(session);
     const resumeTarget = chatRestoreIdentity(session);
 
-    openAgentChatTab(workspace, {
+    return openAgentChatTab(workspace, {
       agentId: session.agentId ?? undefined,
       title: session.title || undefined,
       // 从**左侧会话行**恢复：落在中心编辑区。chat 的新建策略默认进右侧 dock
@@ -74,24 +77,22 @@ export async function recreateSessionTab(
         ...(attachable ? { sessionId: session.sessionId } : (resumeTarget ?? {})),
       },
     });
-    return;
   }
 
   // 进程还活着（关 tab 时选了「后台运行」）⇒ **接回同一个 PTY**，不是重开。
   // `TerminalViewBase` 见到 tab 上已有 attachSessionId 就跳过 createSession。
   if (isLiveSession(session)) {
-    // 配额满时端口返回 false —— 这里没有可展示的失败面，与既有入口保持一致（静默）。
-    createTerminalTabIn(workspace, {
+    // 配额满时端口返回 null —— 这里没有可展示的失败面，与既有入口保持一致（静默）。
+    return createTerminalTabIn(workspace, {
       agentId: session.agentId,
       attachSessionId: session.sessionId,
     });
-    return;
   }
 
   // 已结束 ⇒ 起新进程，并让新会话继承旧身份（`adopt_live_session`）。
   // 标题刻意用**中性占位**：把旧会话的名字贴上去会让人以为对话已经接上了；
   // 真标题由 `resolveTabTitle` 在渲染期覆盖（与所有 tab 同一条路径）。
-  createTerminalTabIn(workspace, {
+  return createTerminalTabIn(workspace, {
     agentId: session.agentId,
     resumeFromSessionId: session.sessionId,
     ...(await resumeLaunch(session)),

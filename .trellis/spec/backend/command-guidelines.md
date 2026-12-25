@@ -507,6 +507,47 @@ pub fn save_session(
 - 持久化字段保留：`sidebar_width`、`worktree_state`
 - `SessionStore` 必须与前端 `src/shared/types/session.ts` 的 `SessionStore` 同步
 
+### 合并写入：局部保存不得重置其它字段（2026-12-25）
+
+`sessions.json` 里有三个写者分散在不同路径的字段：
+
+| 字段 | 谁写 |
+| --- | --- |
+| `active_project_id` | `set_active_project`（切换项目） |
+| `worktree_state` | 前端 `saveSession(sidebarWidth, worktreeState)`（选择 worktree） |
+| `sidebar_width` | 前端 `saveSession(sidebarWidth)`（拖侧栏） |
+
+**判据：任何一次写入都先读现有会话再合并，`None` 表示「本次没改」而不是「清空」。**
+
+历史缺陷：`save_session` 与项目变更的 `notify_persist` 都用 `create_session_from_projects`
+整份重建（`active_project_id: None` / `sidebar_width: 入参` / `worktree_state: {}`），于是
+任何一次项目变更（重命名 / 排序 / 折叠 / 换 agent）都会把另外两个字段清空 —— 表现是
+「重启后又要重新点项目、激活 worktree 回到主仓、侧栏宽度回默认」。
+
+落点：
+
+| 方法 | 用途 |
+| --- | --- |
+| `create_session_from_projects` | **从零构造**的投影（`active_project_id` 等为空）；不要直接拿它落盘 |
+| `save_projects_preserving` | 项目变更：只替换 `projects`，其余读磁盘保留 |
+| `save_session_from_client` | 前端整批保存：`projects` 全量替换，`sidebar_width` / `worktree_state` 按 `Some` 覆盖、`None` 保留，`active_project_id` 总是写入 |
+
+`Project` → `ProjectSession` 的映射只有 `project_sessions_of` 一份（含凭据降级），
+两个写入路径共用。
+
+**切换项目必须落盘**：`set_active_project` 更新内存槽后立刻调 `save_session_from_client`
+（`run_blocking_result` 隔离磁盘 IO，红线 3；失败只 warn —— 激活态在内存里已生效）。
+此前它只改内存，`sessions.json` 要等别的动作顺带 `save_session` 才更新，于是
+「重启后还要重新点一次项目」。
+
+**恢复侧的两个顺序缺陷**（`useSessionBootstrap`）：
+
+1. `loadProjects` 与 `loadSession` 是两个并发 IPC。旧实现读 `state.projects` 判断激活项目
+   还在不在，`loadSession` 先回来时会把 `active_project_id` 当「项目已删」静默丢弃 ⇒
+   必须先 `await projectsReady`。
+2. `git_info === null`（非 git 项目）的早退写在 `setState` **之前** ⇒ 非 git 项目永远
+   恢复不了选中状态 ⇒ 激活态必须先落，再决定是否拉 git。
+
 ### 校验与错误矩阵
 
 | 场景 | 输入 | 期望行为 | 错误输出 |

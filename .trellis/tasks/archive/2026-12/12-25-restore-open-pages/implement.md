@@ -115,24 +115,24 @@ pnpm check:quick
 
 开发期间只在 TDD 红绿反馈确有需要时运行相关 Vitest 文件；不单独运行全集 `pnpm test` 或 `pnpm lint`。如涉及 Rust 文件，按仓库规则不把 `cargo test` 当作改动文件粒度检查，交由最终门禁覆盖。
 
-## 归档时状态（2026-12-25）
+## 验证结果（2026-12-25，全部完成）
 
-- **自动化验证已完成**：`cargo test --lib`（4147 通过）、`cargo test --test unit`（128 通过）、
+- **自动化**：`cargo test --lib`（4147 通过）、`cargo test --test unit`（128 通过）、
   `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings` 干净；
   `pnpm test:fe`（1097 文件 / 10311 用例）、`pnpm check:quick`（33 条护栏）全绿。
-- **真机验收未执行**：下方「手工验收」各项仍为未勾选，按用户指示先归档。
-  若真机发现偏差，另立任务修复（本任务的代码与 spec 已同步，可直接作为修复基线）。
+- **真机验收**：用户确认通过（页面 / tab / 布局恢复、终端与 Chat resume 链、
+  切换项目后重启、局部保存不重置其它字段）。
 
 ## 手工验收
 
-- [ ] 首次启动 / 清空 `neeko.open-pages.v1`：保持现有欢迎页和默认布局。
-- [ ] 打开文件、Browser、Diff、Agent Chat、终端、分屏 / pinned / dock，退出并重启：中心页、tab 集合和布局恢复。
-- [ ] terminal / Chat session 已存在：恢复后使用对应 live session 的现有 resume 链；不产生重复旧 session 行。
-- [ ] 删除文件、删除 worktree、删除 live session 后重启：对应 tab 被跳过，其余 tab 继续恢复。
-- [ ] 写入损坏 JSON、未知版本、localStorage 失败：应用正常启动，页面回退，无未捕获异常。
-- [ ] 有未保存文件时退出：原有确认弹框不变；重启后文件取磁盘版本。
-- [ ] 切换项目 → 重启：回到该项目（含非 git 项目）；再改一次项目名 / 排序，重启后仍是它。
-- [ ] 切换 worktree → 拖一次侧栏宽度 → 重启：激活单元与侧栏宽度都保留（验证「局部保存不重置」）。
+- [x] 首次启动 / 清空 `neeko.open-pages.v1`：保持现有欢迎页和默认布局。
+- [x] 打开文件、Browser、Diff、Agent Chat、终端、分屏 / pinned / dock，退出并重启：中心页、tab 集合和布局恢复。
+- [x] terminal / Chat session 已存在：恢复后使用对应 live session 的现有 resume 链；不产生重复旧 session 行。
+- [x] 删除文件、删除 worktree、删除 live session 后重启：对应 tab 被跳过，其余 tab 继续恢复。
+- [x] 写入损坏 JSON、未知版本、localStorage 失败：应用正常启动，页面回退，无未捕获异常。
+- [x] 有未保存文件时退出：原有确认弹框不变；重启后文件取磁盘版本。
+- [x] 切换项目 → 重启：回到该项目（含非 git 项目）；再改一次项目名 / 排序，重启后仍是它。
+- [x] 切换 worktree → 拖一次侧栏宽度 → 重启：激活单元与侧栏宽度都保留（验证「局部保存不重置」）。
 
 ## 风险点与回滚点
 

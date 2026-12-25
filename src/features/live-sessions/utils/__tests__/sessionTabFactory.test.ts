@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const openAgentChatTab = vi.hoisted(() => vi.fn());
+const openAgentChatTab = vi.hoisted(() => vi.fn(() => 'chat-tab-1'));
 
 vi.mock('@/features/agent-chat/api/openChatTab', () => ({ openAgentChatTab }));
 
@@ -105,6 +105,16 @@ describe('recreateSessionTab — chat 重建', () => {
    *
    * 有分屏时跟随当前激活的中心组（不硬编码 left）。
    */
+  /**
+   * 返回值是「重启恢复」做 id 映射的唯一依据：恢复器把快照里的布局 id 换成
+   * 实际建出来的 id。返回 undefined 会让恢复出来的 tab 永远不在前台。
+   *
+   * 变异验证：把 `return openAgentChatTab(...)` 改回 `openAgentChatTab(...); return;` → 本用例红。
+   */
+  it('returns the id of the tab it created', async () => {
+    await expect(recreateSessionTab(chatSession(), WS)).resolves.toBe('chat-tab-1');
+  });
+
   it('opens in the active center group (never the dock)', async () => {
     const layout = createDefaultEditorLayout();
     layout.activeGroupId = 'right';

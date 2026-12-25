@@ -20,7 +20,7 @@
 | --- | --- | --- | --- | --- |
 | 1.1 | 三类项目 | 本地目录、WSL 发行版内目录、SSH 服务器目录统一进同一个侧栏与工作区 | `src-tauri/src/project/` | ✅ |
 | 1.2 | Worktree 会话 | 每个 git worktree 有独立终端与工作目录，点侧栏即开或恢复 | `src-tauri/src/git/commands/worktree.rs` | ✅ |
-| 1.3 | 重启恢复 | 项目列表、选中 Agent/IDE、worktree 状态、dock 布局分别持久化 | `src-tauri/src/session/` | ✅ |
+| 1.3 | 重启恢复 | 项目列表、选中 Agent/IDE、worktree 状态、dock 布局、**打开的中心页与编辑器 tab（含终端 / Chat 的会话引用）**分别持久化 | `src-tauri/src/session/` · `src/app/hooks/open-pages/` | ✅ |
 | 1.4 | 侧栏整理 | 拖拽排序项目、行内重命名分支与 worktree、每项目头像色 | `src/features/project/components/` | ✅ |
 | 1.5 | 项目级设置 | 每个项目单独覆盖 Agent/IDE/外观/任务，不动全局配置 | `src/features/settings/components/ProjectPanel.tsx` | ✅ |
 | 1.6 | 从 Git 克隆 | 从仓库地址克隆项目，带流式进度反馈 | `src-tauri/src/project/clone.rs` | ✅ |
