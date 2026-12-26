@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 
-import { cn } from '@/lib/utils';
 import { useNowTick } from '@/shared/hooks/useNowTick';
 import { isSameSession } from '@/shared/selectors/liveSessionSelectors';
 import type { SessionView } from '@/shared/types/liveSessions';
@@ -53,7 +52,6 @@ export interface SessionListProps {
   onDelete?: (session: SessionView) => void;
   /** 每页行数（超过它折叠，点「显示更多」再放出同样多条）。 */
   maxRows?: number;
-  className?: string;
 }
 
 const SessionList: React.FC<SessionListProps> = ({
@@ -63,17 +61,19 @@ const SessionList: React.FC<SessionListProps> = ({
   onDelete,
   activeSession = null,
   maxRows = DEFAULT_MAX_ROWS,
-  className,
 }) => {
   // 可见条数：初值一页；「显示更多」每次 +一页（不是一次全放开）。
   const [visibleCount, setVisibleCount] = useState(maxRows);
   // 新会话出现（条数增长）⇒ 回到第一页：新会话的 `updatedAt` 就是创建时刻，后端按最近
   // 活动倒序排在最前，不重置的话用户会「看不到刚出现的会话」。
-  const previousTotal = useRef(sessions.length);
-  useEffect(() => {
-    if (sessions.length > previousTotal.current) setVisibleCount(maxRows);
-    previousTotal.current = sessions.length;
-  }, [sessions.length, maxRows]);
+  //
+  // 渲染期调整而不是 `useEffect`：省掉「旧分页先渲染一帧、再被 effect 纠正」的那次闪动
+  // （React 官方「你需要 useEffect 吗」里的「根据 props 调整 state」模式）。
+  const [previousTotal, setPreviousTotal] = useState(sessions.length);
+  if (sessions.length !== previousTotal) {
+    setPreviousTotal(sessions.length);
+    if (sessions.length > previousTotal) setVisibleCount(maxRows);
+  }
 
   // 单个定时器服务整张列表：每行各起一个 setInterval 会把「刷新相对时间」变成 N 个时钟。
   const now = useNowTick(RELATIVE_TIME_TICK_MS);
@@ -92,7 +92,7 @@ const SessionList: React.FC<SessionListProps> = ({
   return (
     // 不画左导轨（2026-11-21 用户在真实渲染后定案，废止同日早间的「加导轨」草案）：
     // 竖线在真实侧栏里仍是持续噪声，会话从属靠 20px 缩进 + 相邻单元行 2px 表达。
-    <div className={cn('flex flex-col gap-0.5 pb-1', className)} role="list">
+    <div className="flex flex-col gap-0.5 pb-1" role="list">
       {visible.map((session) => (
         <SessionListRow
           key={`${session.kind}:${session.sessionId}`}

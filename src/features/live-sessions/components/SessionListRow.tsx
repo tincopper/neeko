@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 
 import { AgentIcon } from '@/features/agent';
 import { cn } from '@/lib/utils';
@@ -6,6 +6,7 @@ import HoverActionSlot, { META_FADE_GROUP_CLASSES } from '@/shared/components/Ho
 import InlineRenameInput from '@/shared/components/InlineRenameInput';
 import SessionRowMenu from '@/shared/components/SessionRowMenu';
 import SessionStatusIcon from '@/shared/components/SessionStatusIcon';
+import { useInlineRename } from '@/shared/hooks/useInlineRename';
 import { useAgentStore } from '@/shared/store/agentStore';
 import type { SessionView } from '@/shared/types/liveSessions';
 import { DEFAULT_AGENT_ICON } from '@/shared/utils/agents';
@@ -61,28 +62,27 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
   const { showActions, setMenuOpen } = useSessionRowOverlay();
 
   // ── 行内改名 ────────────────────────────────────────────────────────────
-  // 只在本地持有「正在改的那一版文本」：提交时交给调用方（它负责落地与失败处理），
-  // 本组件不写 store（`shared/` 不碰能力，与会话激活同一条分层）。
-  const [draft, setDraft] = useState<string | null>(null);
+  // 草稿状态机与提交判据都是共享件（`useInlineRename` / `renameDraftCommit`）；本组件
+  // 只额外负责「进编辑态前先关菜单」这一条本地约束（见 `startRename`）。
+  // 提交时交给调用方落地（它负责失败处理）—— 本组件不写 store（`shared/` 不碰能力）。
+  const {
+    draft,
+    setDraft,
+    start: enterRename,
+    cancel: cancelRename,
+    commit: commitRename,
+  } = useInlineRename(session.title, (next) => onRename?.(session, next));
   /**
    * 进入改名态（双击与菜单项 Rename 共用）：**先显式关菜单**再切分支。
    *
-   * `setDraft` 同步把行切到改名分支（early return），`DropdownMenu` 被卸载；Radix 的
-   * `onClose` 落在已卸载的菜单上不会再回调 `onOpenChange(false)` ⇒ `menuOpen` 永久卡死，
-   * 改名提交/取消后行永久高亮。不再依赖「卸载后 Radix 还会回调」。
+   * 改名分支是同步的 early return，`DropdownMenu` 随之卸载；Radix 的 `onClose` 落在
+   * 已卸载的菜单上不会再回调 `onOpenChange(false)` ⇒ `menuOpen` 永久卡死，改名提交/
+   * 取消后行永久高亮。不再依赖「卸载后 Radix 还会回调」。
    */
   const startRename = useCallback(() => {
     setMenuOpen(false);
-    setDraft(session.title);
-  }, [session.title, setMenuOpen]);
-  const commitRename = useCallback(() => {
-    if (draft === null) return;
-    const next = draft.trim();
-    setDraft(null);
-    // 空标题不是名字（`title::admit` 也判负），未改动则不打扰后端。
-    if (!next || next === session.title) return;
-    onRename?.(session, next);
-  }, [draft, onRename, session]);
+    enterRename();
+  }, [enterRename, setMenuOpen]);
 
   const rowClass = cn(
     // 「当前」由 `row-current` 一个语义类表达（强调色 12%，见 `styles/base/tailwind.css`）。
@@ -107,7 +107,7 @@ const SessionListRow: React.FC<SessionListRowProps> = ({
           value={draft}
           onChange={setDraft}
           onCommit={commitRename}
-          onCancel={() => setDraft(null)}
+          onCancel={cancelRename}
           className="text-[0.92em] font-normal"
         />
       </div>

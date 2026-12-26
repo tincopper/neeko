@@ -120,6 +120,42 @@ export function isDockedOnlySession(session: Pick<SessionView, 'dockedOnly'>): b
 }
 
 /**
+ * 该前台 ref 在快照里对应的会话；没有（未注册 / 已消失 / 单元或 kind 不匹配）返回 `undefined`。
+ *
+ * 「前台是哪条会话」的**唯一**命中判据，三个消费点共用（子行高亮 / 父行让出 / 团队行当前）：
+ * - 单元隔离靠 `workspaceKey` **相等**（不是路径前缀，红线 12）；
+ * - 身份靠 `isSameSession`（同 id 的另一单元 / 另一 kind 不算命中）。
+ */
+export function sessionOfRef(
+  ref: SessionRef,
+  sessions: readonly SessionView[],
+): SessionView | undefined {
+  return sessions.find(
+    (session) => session.workspaceKey === ref.workspaceKey && isSameSession(session, ref),
+  );
+}
+
+/**
+ * 按前台优先级（`refs` 的顺序）取**第一条**在快照里命中的会话。
+ *
+ * # 为什么是「命中的第一条」而不是每条都算一遍
+ *
+ * `refs` 的顺序就是前台优先级（中心 → dock 槽）。一个单元可能同时有中心会话与 dock 会话在
+ * 展示：中心前台存在时它就是「当前」，此时停靠槽里的会话**不是**（否则用户自己的中心会话行
+ * 与团队行会同时亮）。只有该 ref 在快照里**没有**对应会话时才看下一个。
+ */
+export function firstForegroundSession(
+  refs: readonly SessionRef[],
+  sessions: readonly SessionView[],
+): SessionView | null {
+  for (const ref of refs) {
+    const found = sessionOfRef(ref, sessions);
+    if (found !== undefined) return found;
+  }
+  return null;
+}
+
+/**
  * 前台会话已被某个**单元内的子行**代表的单元集合（父行据此让出选中态）。
  *
  * 父行不能只看 tab 身份：未输入 / 还没名字的会话不会出现在子列表，
@@ -138,7 +174,7 @@ export function isDockedOnlySession(session: Pick<SessionView, 'dockedOnly'>): b
  * 只由 dock 承载的会话（`SessionView.dockedOnly`）在左侧没有子行，因此不让父行让出
  * 选中底（否则「当前」会凭空少一级）。
  *
- * 与 [`foregroundTeamId`] 用**同一条**「命中的第一条 ref 说了算」规则。
+ * 与 [`foregroundTeamId`] 共用同一套命中判据（[`sessionOfRef`]）。
  */
 export function unitsWithListedActiveSession(
   refs: readonly SessionRef[],
@@ -146,9 +182,7 @@ export function unitsWithListedActiveSession(
 ): Set<string> {
   const units = new Set<string>();
   for (const ref of refs) {
-    const found = sessions.find(
-      (session) => session.workspaceKey === ref.workspaceKey && isSameSession(session, ref),
-    );
+    const found = sessionOfRef(ref, sessions);
     if (found === undefined) continue;
     // 成员会话的代表者是项目层的团队行（不是本单元的子行）—— 不让父单元让出选中底。
     if (isTeamMemberSession(found)) continue;
@@ -311,16 +345,11 @@ export function foregroundTeamId(
   refs: readonly SessionRef[],
   sessions: readonly SessionView[],
 ): string | null {
-  for (const ref of refs) {
-    const found = sessions.find(
-      (session) => session.workspaceKey === ref.workspaceKey && isSameSession(session, ref),
-    );
-    if (found === undefined) continue;
-    // 类型窄化：`isTeamMemberSession` 是布尔判据，拿不到 discriminated union 的窄化。
-    // 命中的**第一**条会话就是「当前」，它是不是成员会话在此一次判定（不得越过它继续找）。
-    return found.attribution.kind === 'teamMember' ? found.attribution.teamId : null;
-  }
-  return null;
+  const found = firstForegroundSession(refs, sessions);
+  if (found === null) return null;
+  // 类型窄化：`isTeamMemberSession` 是布尔判据，拿不到 discriminated union 的窄化。
+  // 命中的**第一**条会话就是「当前」，它是不是成员会话在此一次判定（不得越过它继续找）。
+  return found.attribution.kind === 'teamMember' ? found.attribution.teamId : null;
 }
 
 /**

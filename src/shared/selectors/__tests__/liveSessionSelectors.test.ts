@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  firstForegroundSession,
   foregroundTeamId,
   isBusySession,
   isDockedOnlySession,
@@ -12,11 +13,12 @@ import {
   memberSessionsByTeam,
   sessionTab,
   selectLatestSessionForUnit,
+  sessionOfRef,
   sessionsByUnit,
   tabSession,
   unitsWithListedActiveSession,
 } from '@/shared/selectors/liveSessionSelectors';
-import type { SessionView } from '@/shared/types/liveSessions';
+import type { SessionRef, SessionView } from '@/shared/types/liveSessions';
 import type { Tab, TabData } from '@/shared/types/tab';
 import { WorkspaceSession } from '@/shared/utils/workspaceRef';
 import { createSessionView } from '@/testing/factories';
@@ -552,6 +554,48 @@ describe('成员会话（归属 teamMember）不归用户管', () => {
   it('unitsWithListedActiveSession 不把成员会话计入（代表它的是项目层团队行，不是本单元的子行）', () => {
     const refs = [{ workspaceKey: MAIN_KEY, kind: 'terminal' as const, sessionId: 'lead' }];
     expect(unitsWithListedActiveSession(refs, [memberSession('lead')])).toEqual(new Set());
+  });
+});
+
+/**
+ * 「前台是哪条会话」的唯一命中判据（两个共享函数）。
+ *
+ * 三个消费点（子行高亮 / 父行让出 / 团队行当前）共用它，因此这条判据只允许有一份。
+ */
+describe('sessionOfRef / firstForegroundSession —— 前台会话的唯一命中判据', () => {
+  const ref = (
+    sessionId: string,
+    workspaceKey = MAIN_KEY,
+    kind: SessionRef['kind'] = 'terminal',
+  ): SessionRef => ({
+    workspaceKey,
+    kind,
+    sessionId,
+  });
+
+  it('sessionOfRef：单元 + kind + id 同时相等才命中', () => {
+    const sessions = [session({ sessionId: 'a' })];
+    expect(sessionOfRef(ref('a'), sessions)?.sessionId).toBe('a');
+    // 同 id 的另一单元 / 另一 kind 都不算命中（裸 id 或路径前缀都是第二套判据）
+    expect(sessionOfRef(ref('a', WT_KEY), sessions)).toBeUndefined();
+    expect(sessionOfRef(ref('a', MAIN_KEY, 'chat'), sessions)).toBeUndefined();
+    expect(sessionOfRef(ref('ghost'), sessions)).toBeUndefined();
+    // 空快照 / 空 ref 都不会凭空命中
+    expect(sessionOfRef(ref('a'), [])).toBeUndefined();
+  });
+
+  it('firstForegroundSession：第一个命中的 ref 说了算', () => {
+    const sessions = [session({ sessionId: 'center' }), session({ sessionId: 'docked' })];
+    // 停靠槽在前也不影响 —— 顺序即前台优先级，谁先命中谁就是「当前」
+    expect(firstForegroundSession([ref('docked'), ref('center')], sessions)?.sessionId).toBe(
+      'docked',
+    );
+    // 第一条 ref 没命中（未注册 / 已消失）⇒ 才看下一条
+    expect(firstForegroundSession([ref('ghost'), ref('center')], sessions)?.sessionId).toBe(
+      'center',
+    );
+    expect(firstForegroundSession([], sessions)).toBeNull();
+    expect(firstForegroundSession([ref('ghost')], sessions)).toBeNull();
   });
 });
 

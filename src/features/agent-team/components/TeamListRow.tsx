@@ -1,10 +1,10 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback } from 'react';
 
 import InlineRenameInput from '@/shared/components/InlineRenameInput';
+import { useInlineRename } from '@/shared/hooks/useInlineRename';
 import type { TeamRef, TeamSummary } from '@/shared/types/team';
 
 import { memberCountOf } from '../utils/memberCount';
-import { renameDraftCommit } from '../utils/renameDraft';
 import { formatCreatedAt, projectRootTail } from '../utils/teamList';
 
 import TeamStateBadge from './TeamStateBadge';
@@ -70,21 +70,19 @@ const TeamListRow: React.FC<TeamListRowProps> = React.memo(
     // 只有**这一行**正在被删时按钮才置灰（见 `deletingTeamId` 的文档）。
     const deleting = teamId === deletingTeamId;
 
-    /** `null` = 不在编辑态。编辑态的生命周期就是那个输入框的挂载期。 */
-    const [draft, setDraft] = useState<string | null>(null);
+    // 改名草稿状态机（与侧栏会话行 / 面板头同一份）：判据「裁空白 + 没改不发请求」在
+    // `renameDraftCommit`，状态机在 `useInlineRename`。
+    const {
+      draft,
+      setDraft,
+      start: handleStartRename,
+      cancel: handleCancelRename,
+      commit: handleCommitRename,
+    } = useInlineRename(name, (next) => onRename(teamId, next));
 
     const handleOpen = useCallback(() => onOpen(teamId), [onOpen, teamId]);
     const handleClose = useCallback(() => onRequestClose(team), [onRequestClose, team]);
     const handleDelete = useCallback(() => onRequestDelete(team), [onRequestDelete, team]);
-    const handleStartRename = useCallback(() => setDraft(name), [name]);
-    const handleCancelRename = useCallback(() => setDraft(null), []);
-    const handleCommitRename = useCallback(() => {
-      if (draft === null) return;
-      const next = renameDraftCommit(draft, name);
-      setDraft(null);
-      if (next === null) return;
-      onRename(teamId, next);
-    }, [draft, name, onRename, teamId]);
 
     const rootTail = projectRootTail(team.projectPath);
 

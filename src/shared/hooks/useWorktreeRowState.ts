@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { getFileName } from '@/shared/utils/fileTree';
+import { renameDraftCommit } from '@/shared/utils/renameDraft';
 
 /** 删除确认弹窗的内容（worktree 行删除前展示「脏 / 不脏」两种文案）。 */
 export interface ConfirmDeleteState {
@@ -95,12 +96,11 @@ export function useWorktreeRowState(
   const commitRename = useCallback(() => {
     const oldPath = renaming;
     if (!oldPath) return;
-    const newName = renameValue.trim();
-    setRenaming(null);
-    if (!newName) return;
     const oldDirName = getFileName(oldPath);
-    // 名字未变 = 空操作：不打 IPC，也不触发后端改名（曾漏这层判断，会白改一次）。
-    if (newName === oldDirName) return;
+    // 提交判据（裁空白 + 空名 / 没改都不发请求）与侧栏会话行、团队行同一份。
+    const newName = renameDraftCommit(renameValue, oldDirName);
+    setRenaming(null);
+    if (newName === null) return;
     onRename(oldPath, newName);
   }, [renaming, renameValue, onRename]);
 

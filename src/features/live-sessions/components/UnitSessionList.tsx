@@ -3,7 +3,7 @@ import React, { useCallback, useMemo } from 'react';
 import { useProjectActionsContext } from '@/shared/contexts/ProjectActionsContext';
 import { useActiveSessionRefs } from '@/shared/hooks/useActiveSessionRefs';
 import { useSessionsByUnit } from '@/shared/hooks/useSessionsByUnit';
-import { isSameSession, NO_SESSIONS } from '@/shared/selectors/liveSessionSelectors';
+import { firstForegroundSession, NO_SESSIONS } from '@/shared/selectors/liveSessionSelectors';
 import type { SessionView } from '@/shared/types/liveSessions';
 
 import { useActivateSession } from '../hooks/useActivateSession';
@@ -54,15 +54,11 @@ const UnitSessionList: React.FC<UnitSessionListProps> = ({ workspaceKey, onRevea
 
   // refs 的顺序就是前台优先级（中心 → DOCK_SLOTS）：一个单元可能同时有中心会话与
   // dock 会话在展示，此时「哪一行亮」不能由快照顺序决定 —— 那是后端的事。
-  // 按 refs 外层迭代，让选中行与 `useUnitsWithActiveSession`（父行让出选中底）同源。
-  const activeSession = useMemo(() => {
-    for (const ref of refs) {
-      if (ref.workspaceKey !== workspaceKey) continue;
-      const matched = unitSessions.find((session) => isSameSession(session, ref));
-      if (matched) return matched;
-    }
-    return null;
-  }, [unitSessions, refs, workspaceKey]);
+  // 命中判据与 `useUnitsWithActiveSession`（父行让出选中底）同源（`firstForegroundSession`）。
+  const activeSession = useMemo(
+    () => firstForegroundSession(refs, unitSessions),
+    [unitSessions, refs],
+  );
 
   const handleActivate = useCallback(
     (session: SessionView) => {

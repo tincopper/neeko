@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { renameDraftCommit } from '../renameDraft';
 
 /**
- * 行内改名的**提交判据**（两处入口共用：列表行与面板头）。
+ * 行内改名的**提交判据**（会话行 / 工作树行 / 团队行与面板头 / 标签组共用）。
  *
  * 两条都不该发请求：
  * - **空名**：后端判 `InvalidInput`（列表会出现一个点不中的空行）；

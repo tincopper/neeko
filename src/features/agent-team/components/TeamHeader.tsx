@@ -1,12 +1,12 @@
 import { ArrowLeft } from 'lucide-react';
-import React, { useCallback, useState } from 'react';
+import React from 'react';
 
 import InlineRenameInput from '@/shared/components/InlineRenameInput';
+import { useInlineRename } from '@/shared/hooks/useInlineRename';
 import type { TeamSnapshot } from '@/shared/types/team';
 
 import { memberCountOf } from '../utils/memberCount';
 import { hasResumableMember } from '../utils/memberTerminal';
-import { renameDraftCommit } from '../utils/renameDraft';
 import { awaitingApprovalCount } from '../utils/taskBoard';
 import { projectRootTail } from '../utils/teamList';
 
@@ -113,17 +113,15 @@ const TeamHeader: React.FC<TeamHeaderProps> = React.memo(
     // 可恢复成员的判据与花名册按钮**同源**（`openTerminalAction`）—— 不在这里重算 `!live && resumable`。
     const resumable = snapshot !== null && hasResumableMember(snapshot.members);
 
-    /** `null` = 不在编辑态（编辑态的生命周期就是那个输入框的挂载期）。 */
-    const [draft, setDraft] = useState<string | null>(null);
-    const handleStartRename = useCallback(() => setDraft(teamName), [teamName]);
-    const handleCancelRename = useCallback(() => setDraft(null), []);
-    const handleCommitRename = useCallback(() => {
-      if (draft === null) return;
-      const next = renameDraftCommit(draft, teamName);
-      setDraft(null);
-      if (next === null) return;
-      onRenameTeam?.(next);
-    }, [draft, onRenameTeam, teamName]);
+    // 改名草稿状态机（与侧栏会话行 / 团队列表行同一份）：判据「裁空白 + 没改不发请求」在
+    // `renameDraftCommit`，状态机在 `useInlineRename`。
+    const {
+      draft,
+      setDraft,
+      start: handleStartRename,
+      cancel: handleCancelRename,
+      commit: handleCommitRename,
+    } = useInlineRename(teamName, (next) => onRenameTeam?.(next));
 
     return (
       // 两行：身份 + meta。第三行会让 260–300px 的列白掉 30+ px（R1）

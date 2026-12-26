@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 
+import { renameDraftCommit } from '@/shared/utils/renameDraft';
+
 import { useDeleteConfirm } from './useDeleteConfirm';
 
 /**
@@ -97,9 +99,10 @@ export function useTagGroupCrud(deps: TagGroupCrudDeps): TagGroupCrud {
 
   const submitRename = useCallback(
     async (id: string, value: string) => {
-      const name = value.trim();
       const current = items.find((item) => item.id === id);
-      if (!name || name === current?.name) {
+      // 提交判据（裁空白 + 空名 / 没改都不发请求）与侧栏会话行、团队行同一份。
+      const name = renameDraftCommit(value, current?.name ?? '');
+      if (name === null) {
         setRenamingId(null);
         return;
       }

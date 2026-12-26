@@ -9,7 +9,8 @@ import TeamHeader from '../TeamHeader';
 /**
  * 面板头的行内改名（`team_rename` 的第二个入口）。
  *
- * 三条键路各钉一条 —— 它们共享同一份提交判据（`utils/renameDraft.ts`），而列表行与头部
+ * 三条键路各钉一条 —— 它们共享同一份状态机（`shared/hooks/useInlineRename.ts`）与提交判据
+ * （`shared/utils/renameDraft.ts`），而列表行与头部
  * 各写一遍时，「一个入口点两次写两条审计、另一个不会」只会在用久了之后显形：
  *
  * | 键路 | 期望 |
