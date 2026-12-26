@@ -205,4 +205,42 @@ describe('ReferencesPeekDialog', () => {
     render(<ReferencesPeekDialog />);
     expect(screen.getByText('No references found')).toBeInTheDocument();
   });
+
+  it('should_render_preview_unavailable_when_file_text_missing', () => {
+    // 文件文本取不到时 store 给 `previewLines: []`（referencesPeekStore）：空态是**本组件**
+    // 的职责（预览层不做空态），不挂空白 CodeMirror。
+    useReferencesPeekStore.setState({
+      open: true,
+      title: 'References: myFn (1)',
+      loading: false,
+      truncated: false,
+      projectId: 'p1',
+      selectedIndex: 0,
+      groups: [
+        {
+          uri: 'file:///proj/a.go',
+          filePath: '/proj/a.go',
+          items: [
+            {
+              id: 'peek-0',
+              filePath: '/proj/a.go',
+              snippet: '',
+              previewLines: [],
+              previewBaseLine0: 0,
+              previewMatchIdx: 0,
+              matchStartChar: 0,
+              matchEndChar: 0,
+              location: {
+                uri: 'file:///proj/a.go',
+                range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    render(<ReferencesPeekDialog />);
+    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('peek-preview')).not.toBeInTheDocument();
+  });
 });

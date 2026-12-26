@@ -54,11 +54,6 @@ describe('ReferencesPeekPreview', () => {
     expect(screen.getByTestId('peek-preview')).toHaveTextContent('hello world');
   });
 
-  it('should_render_fallback_when_no_lines', () => {
-    render(<ReferencesPeekPreview {...GO_PROPS} lines={[]} />);
-    expect(screen.getByText('Preview unavailable')).toBeInTheDocument();
-  });
-
   it('should_update_content_when_item_changes', async () => {
     const { rerender } = render(<ReferencesPeekPreview {...GO_PROPS} />);
     // 内容断言用 `waitFor` 重试：视图要等语言包 import 落地才建（宿主 div 一挂载就在）。

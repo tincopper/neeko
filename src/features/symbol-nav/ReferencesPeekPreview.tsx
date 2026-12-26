@@ -33,6 +33,7 @@ const previewTheme = EditorView.theme({
 
 interface ReferencesPeekPreviewProps {
   filePath: string;
+  /** 预览行（**非空**）：空态呈现归调用方（`ReferencesPeekDialog`），本组件不渲染空态。 */
   lines: string[];
   baseLine0: number;
   matchLineIdx: number;
@@ -56,6 +57,7 @@ function ReferencesPeekPreviewView({
 
   useEffect(() => {
     const parent = hostRef.current;
+    // 调用方保证 `lines` 非空；这条只挡「空 lines ⇒ clamp 出 -1 行号 ⇒ `lines[-1]` 抛错」。
     if (!parent || lines.length === 0) return;
     let cancelled = false;
     let view: EditorView | null = null;
@@ -112,13 +114,6 @@ function ReferencesPeekPreviewView({
     };
   }, [filePath, lines, baseLine0, matchLineIdx, matchStartChar, matchEndChar]);
 
-  if (lines.length === 0) {
-    return (
-      <div className="flex-1 min-w-0 px-4 py-6 text-center text-[13px] text-text-muted">
-        Preview unavailable
-      </div>
-    );
-  }
   return (
     <div
       ref={hostRef}
