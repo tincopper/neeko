@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.20] - 2026-12-26
+
+### 🚀 Features
+
+- **session**: Restore open pages and active project on restart
+
+### 🐛 Bug Fixes
+
+- **live-sessions**: Keep agent sessions running on mid-turn Enter
+- **sidebar**: Stop session row highlight from sticking
+
+### 🧪 Testing
+
+- **testing**: Replace wall-clock waits with deterministic control
+
+### ⚙️ Miscellaneous Tasks
+
+- **trellis**: Archive restore-open-pages task
+- **trellis**: Archive claude-session-sidebar-status task
+
 ## [1.0.19] - 2026-12-24
 
 ### 🚀 Features
@@ -55,6 +75,7 @@ All notable changes to this project will be documented in this file.
 - **task**: Archive 12-24-comment-translation-cursor and record journal
 - **task**: Archive 12-24-comment-translation-headless-cursor and record journal
 - **task**: Archive insert-current-active-input and record journal
+- Release v1.0.19
 
 ## [1.0.18] - 2026-12-21
 
