@@ -1197,14 +1197,19 @@ impl Registry {
     /// **不做单元过滤**：快照要同时服务三种视图（侧栏按单元、tab 标题、连接页），
     /// 各视图的分组口径不同；过滤与分组统一在前端 selector 里按 `workspaceKey` 等值完成
     /// （红线 12：不拼路径前缀、不比路径）。后端只保证「一份完整、稳定排序的快照」。
-    /// 排序：先按单元（`workspace.key()`），单元内按开始时刻倒序，最后用 id 兜底保证稳定。
+    /// 排序：先按单元（`workspace.key()`），单元内按**最近活动**（`updated_at`）倒序，
+    /// 最后用 id 兜底保证稳定。
+    ///
+    /// 键是 `updated_at` 而不是 `started_at`：侧栏行的相对时间就取 `updated_at`
+    /// （`SessionListRow`），排序与它同源才不会「显示刚刚却在列表底部」；而且用户正在
+    /// 操作的那条（更早创建、刚刚还在动）必须排在更早安静下来的新会话上面。
     #[must_use]
     pub fn snapshot(&self) -> Vec<SessionEntry> {
         let mut entries: Vec<SessionEntry> = self.guard().values().cloned().collect();
         entries.sort_by_cached_key(|entry| {
             (
                 entry.workspace.key(),
-                std::cmp::Reverse(entry.started_at),
+                std::cmp::Reverse(entry.updated_at),
                 entry.session_id.clone(),
             )
         });

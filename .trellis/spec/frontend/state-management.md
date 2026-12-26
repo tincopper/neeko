@@ -2648,6 +2648,18 @@ import 会成环（`import/no-cycle`）。解法是**注入**：`agentApi` 在�
 | 订阅 | `shared/hooks/useSessionsByUnit.ts` / `useNowTick.ts` | 把快照折成「一次 O(n) 分组」「一个时钟」 | 按行重扫全表、每行各起一个定时器 |
 | 渲染 | `SessionStatusIcon` / `SessionList` / `TabItem` | 按入参渲染 | 自己推断状态 |
 
+**顺序由后端快照唯一决定**（前端不重排）：单元内按 `updatedAt`（最近活动）倒序，
+`startedAt` 只是条目的展示字段。排序键必须与侧栏行显示的相对时间同源（`SessionListRow`
+显示的就是 `updatedAt`）—— 否则会出现「行上写刚刚、却排在一堆更早开始的会话下面」，
+实测（2026-12-26）用户的第一反应就是「当前激活的运行不会排在最前面」。判据
+`registry::tests::snapshot_orders_by_unit_then_most_recently_active_first`。
+同一个键也用于种类图标的「接回上一次」（`selectLatestSessionForUnit`），否则「列表最上面那条」
+≠「点图标接回的那条」（用户刚在用的那条往往更早创建）。判据
+`liveSessionSelectors.test.ts::按 updatedAt 取最近活动`。团队成员行的去重（`prefersSession`）
+也同键：两条都活着时取刚在用的那条，不是更晚创建的那条（判据
+`liveSessionSelectors.test.ts::两条都活着 ⇒ 取最近活动的那条`）。`startedAt` 自此不参与任何
+「哪条更新」的比较，只作文本展示。
+
 **为什么快照层不做单元分组**：一次快照要同时服务三种视图（侧栏按单元、tab 标题、连接页），
 各视图的分组口径不同（侧栏要「每单元全部会话」，tab 要「这条 tab 的会话」）。把分组塞进
 store 会让「另一种分组」要么复制一份、要么原地改 store —— 两条路都造第二份真相。
@@ -2967,7 +2979,8 @@ hook 未安装 / 过期 / 未受信时那一路**静默失效**。此前侧栏�
 基线取 0，所以面板重挂载时「本来就有会话」也算一次出现；条数不变则尊重用户的手动折叠
 （否则每次快照刷新都会把它重新弹开）。分页按 **10 条一页**：`SessionList` 只渲染
 `visibleCount` 条，「显示更多」每次再加一页（不是一次全放开）；条数增长时回到第一页 ——
-新会话在后端已按开始时间倒序排在最前，不重置会让用户看不到刚出现的那条。
+新会话在后端已按最近活动（`updatedAt`）倒序排在最前 —— 它创建时的 `updated_at` 就是 now；
+不重置会让用户看不到刚出现的那条。
 
 ---
 

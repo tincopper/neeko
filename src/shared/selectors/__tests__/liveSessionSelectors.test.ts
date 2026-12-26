@@ -444,17 +444,23 @@ describe('selectLatestSessionForUnit —— 点图标时该接回哪一条', () 
   const late = '2026-11-02T08:30:00.000Z';
   const middle = '2026-11-01T12:00:00.000Z';
 
-  it('按 startedAt 取最新（乱序输入也要对 —— 不依赖数组顺序）', () => {
+  it('按 updatedAt 取最近活动（乱序输入也要对 —— 不依赖数组顺序）', () => {
+    // 口径与侧栏列表一致：是「最近活动」而不是创建时刻 —— 一条更早开始、但刚刚还在被
+    // 操作的会话才是「上一次那一条」。反过来（按 startedAt）会把用户正在用的那条漏掉。
     const sessions = [
-      session({ sessionId: 'late', startedAt: late }),
-      session({ sessionId: 'early', startedAt: early }),
-      session({ sessionId: 'middle', startedAt: middle }),
+      session({ sessionId: 'late-start-quiet', startedAt: late, updatedAt: early }),
+      session({ sessionId: 'early-start-active', startedAt: early, updatedAt: late }),
+      session({ sessionId: 'middle', startedAt: middle, updatedAt: middle }),
     ];
-    expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'terminal')?.sessionId).toBe('late');
+    expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'terminal')?.sessionId).toBe(
+      'early-start-active',
+    );
 
     // 反序输入 → 同一答案（把「哪条更新」寄托在顺序上就会在这里分叉）
     const reversed = [...sessions].reverse();
-    expect(selectLatestSessionForUnit(reversed, MAIN_KEY, 'terminal')?.sessionId).toBe('late');
+    expect(selectLatestSessionForUnit(reversed, MAIN_KEY, 'terminal')?.sessionId).toBe(
+      'early-start-active',
+    );
   });
 
   it('kind 隔离：chat 不被 terminal 的会话命中', () => {
@@ -646,21 +652,33 @@ describe('memberSessionsByTeam', () => {
     expect(byTeam.get('tm_1')?.get('lead@tm_1')?.sessionId).toBe('live');
   });
 
-  it('两条都活着 ⇒ 取更晚开始的那条（不依赖快照顺序）', () => {
-    const byTeam = memberSessionsByTeam([
-      memberSession('newer', {
+  it('两条都活着 ⇒ 取最近活动的那条（不依赖快照顺序）', () => {
+    // tiebreak 与侧栏列表同键（`updatedAt`）：两条都还活着时，「刚刚还在动」的那条才是
+    // 成员行的当前会话；按 `startedAt` 会把更早创建、正在用的那条漏掉。
+    const sessions = [
+      memberSession('late-start-quiet', {
         workspaceKey: WT_KEY,
         state: 'ready',
         startedAt: '2026-11-02T11:00:00.000Z',
+        updatedAt: '2026-11-02T11:00:00.000Z',
       }),
-      memberSession('older', {
+      memberSession('early-start-active', {
         workspaceKey: WT_KEY,
         state: 'running',
         startedAt: '2026-11-02T10:00:00.000Z',
+        updatedAt: '2026-11-02T12:00:00.000Z',
       }),
-    ]);
+    ];
 
-    expect(byTeam.get('tm_1')?.get('lead@tm_1')?.sessionId).toBe('newer');
+    expect(memberSessionsByTeam(sessions).get('tm_1')?.get('lead@tm_1')?.sessionId).toBe(
+      'early-start-active',
+    );
+    // 反序输入 → 同一答案（依赖数组顺序就会在这里分叉）
+    expect(
+      memberSessionsByTeam([...sessions].reverse())
+        .get('tm_1')
+        ?.get('lead@tm_1')?.sessionId,
+    ).toBe('early-start-active');
   });
 
   it('没有会话的成员不会凭空出现（成员名只能来自花名册）', () => {

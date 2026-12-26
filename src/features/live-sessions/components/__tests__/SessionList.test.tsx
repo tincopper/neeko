@@ -209,7 +209,7 @@ describe('SessionList', () => {
     fireEvent.click(screen.getByText('显示更多（还有 2 条）'));
     expect(screen.getByText('会话 11')).toBeInTheDocument();
 
-    // 后端按开始时间倒序：新会话排在最前
+    // 后端按最近活动（updatedAt）倒序：新会话的 updatedAt 就是创建时刻，排在最前
     const withNew = [session({ sessionId: 'new', title: '新会话' }), ...early];
     rerender(<SessionList sessions={withNew} />);
     expect(screen.getByText('新会话')).toBeInTheDocument();

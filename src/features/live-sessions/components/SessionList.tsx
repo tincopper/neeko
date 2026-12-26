@@ -67,8 +67,8 @@ const SessionList: React.FC<SessionListProps> = ({
 }) => {
   // 可见条数：初值一页；「显示更多」每次 +一页（不是一次全放开）。
   const [visibleCount, setVisibleCount] = useState(maxRows);
-  // 新会话出现（条数增长）⇒ 回到第一页：它是**最新**的那条，后端已按开始时间倒序排在前面，
-  // 若不重置，用户会「看不到刚出现的会话」。
+  // 新会话出现（条数增长）⇒ 回到第一页：新会话的 `updatedAt` 就是创建时刻，后端按最近
+  // 活动倒序排在最前，不重置的话用户会「看不到刚出现的会话」。
   const previousTotal = useRef(sessions.length);
   useEffect(() => {
     if (sessions.length > previousTotal.current) setVisibleCount(maxRows);

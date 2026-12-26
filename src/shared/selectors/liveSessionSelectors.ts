@@ -211,7 +211,8 @@ export function sessionsByUnit(sessions: readonly SessionView[]): Map<string, Se
  * 不能反过来：
  *
  * 1. 活着的那条优先（`isLiveSession`：侧栏点它就是「接管这条 PTY」）；
- * 2. 同龄则取 `startedAt` **最大**的那条（不是数组末位 —— 快照顺序是后端的事）。
+ * 2. 活性相同（都活着 / 都已终止）时取 `updatedAt` **最大**的那条 —— 即成员刚刚还在
+ *    用的那条（与侧栏列表同一键）。不是数组末位：快照顺序是后端的事。
  *
  * 反过来的症状是「点成员行打不开那条还活着的会话」。
  *
@@ -239,17 +240,17 @@ export function memberSessionsByTeam(
   return byTeam;
 }
 
-/** [`memberSessionsByTeam`] 的排序规则：活的优先，同龄取更晚开始的（见该函数的文档）。 */
+/** [`memberSessionsByTeam`] 的排序规则：活的优先，活性相同取最近活动的（见该函数的文档）。 */
 function prefersSession(candidate: SessionView, rival: SessionView): boolean {
   const candidateLive = isLiveSession(candidate);
   const rivalLive = isLiveSession(rival);
   if (candidateLive !== rivalLive) return candidateLive;
   // ISO8601 字符串可直接字典序比较（后端统一 UTC `to_rfc3339` 形态）。
-  return candidate.startedAt > rival.startedAt;
+  return candidate.updatedAt > rival.updatedAt;
 }
 
 /**
- * 该单元里某种类**最近开始**的一条会话（只认用户真的用过的：`isListedSession`）。
+ * 该单元里某种类**最近活动**的一条会话（只认用户真的用过的：`isListedSession`）。
  *
  * 唯一用途：点种类入口图标时，「接回 / 续写上一次那一条」而不是新建一条空会话。
  * 没有它的话同一个图标会有两种语义（有 tab 时回到 tab，没 tab 时开空会话），而用户刚
@@ -261,8 +262,10 @@ function prefersSession(candidate: SessionView, rival: SessionView): boolean {
  * - `isListedSession` —— 与侧栏同一个判据：打开 tab 就会建静默会话，还要等标题到手，
  *   把那些当成「上次那一条」会让第一次点图标就接回一个空会话。
  *
- * 取 `startedAt` **最大值**而不是数组末位：快照顺序是**后端**的事（store 明确写了
- * 「前端不重排」），依赖顺序等于把「哪条更新」寄托在两份实现恰好同向。
+ * 取 `updatedAt` **最大值**而不是数组末位：快照顺序是**后端**的事（store 明确写了
+ * 「前端不重排」），依赖顺序等于把「哪条更新」寄托在两份实现恰好同向。键与侧栏列表
+ * 一致（后端快照也按 `updatedAt` 倒序），所以「列表最上面那条」就是「点图标接回的那条」
+ * —— 若按 `startedAt` 取，用户刚在用的那条（更早创建）不会被接回。
  *
  * 成员会话**不参与**：点是用户的动作 —— 接回一个成员的 PTY 等于让用户接管了他管不着的
  * 会话（它的生命周期只由团队域结束）。`dockedOnly` 的会话同样不参与：它不是
@@ -282,7 +285,7 @@ export function selectLatestSessionForUnit(
     // 右侧 dock 的会话不是「上一次那条主会话」：种类入口不应把用户带回它。
     if (isDockedOnlySession(session)) continue;
     // ISO8601 字符串可直接字典序比较（后端统一 UTC `to_rfc3339` 形态）
-    if (latest === null || session.startedAt > latest.startedAt) latest = session;
+    if (latest === null || session.updatedAt > latest.updatedAt) latest = session;
   }
   return latest;
 }

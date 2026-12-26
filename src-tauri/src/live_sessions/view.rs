@@ -44,6 +44,7 @@ pub struct SessionView {
     /// 会话开始时刻（ISO8601）。
     pub started_at: DateTime<Utc>,
     /// 最后一次状态 / 标题变化时刻（ISO8601，UI 的相对时间用它）。
+    /// 也是快照的排序键（单元内按它倒序），与侧栏行显示的时间同源。
     pub updated_at: DateTime<Utc>,
     /// 已完成回合数。
     pub turn_count: u32,

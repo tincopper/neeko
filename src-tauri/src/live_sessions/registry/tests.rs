@@ -1530,17 +1530,22 @@ fn snapshot_returns_every_unit_and_keeps_the_address_key() {
 }
 
 #[test]
-fn snapshot_orders_by_unit_then_newest_first() {
+fn snapshot_orders_by_unit_then_most_recently_active_first() {
     let (registry, _store) = registry();
-    let mut older = entry("older", "/proj");
-    older.started_at = Utc::now() - chrono::Duration::seconds(60);
-    older.updated_at = older.started_at;
-    let newer = entry("newer", "/proj");
+    // 排序键是**最近活动**（`updated_at`），不是创建时刻：一条更早开始、但刚刚还在被操作的
+    // 会话必须排在「更晚开始、却早已安静下来」的那条上面 —— 按 `started_at` 排会让用户
+    // 正在用的那条沉到底部（侧栏行显示的相对时间也取 `updated_at`，排序必须与它同源）。
+    let mut active = entry("active", "/proj");
+    active.started_at = Utc::now() - chrono::Duration::seconds(600);
+    active.updated_at = Utc::now() - chrono::Duration::seconds(5);
+    let mut quiet = entry("quiet", "/proj");
+    quiet.started_at = Utc::now() - chrono::Duration::seconds(60);
+    quiet.updated_at = Utc::now() - chrono::Duration::seconds(120);
     let mut other_unit = entry("other", "/elsewhere");
     other_unit.workspace = WorkspaceSession::of("p2", None);
 
-    registry.register(newer);
-    registry.register(older);
+    registry.register(quiet);
+    registry.register(active);
     registry.register(other_unit);
 
     let ids: Vec<String> = registry
@@ -1551,11 +1556,11 @@ fn snapshot_orders_by_unit_then_newest_first() {
     assert_eq!(
         ids,
         vec![
-            "newer".to_string(),
-            "older".to_string(),
+            "active".to_string(),
+            "quiet".to_string(),
             "other".to_string()
         ],
-        "先按单元 key，再按开始时刻倒序"
+        "先按单元 key，再按最近活动（updated_at）倒序"
     );
 }
 

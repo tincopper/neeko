@@ -16,7 +16,7 @@ import type { LiveSessionsSnapshot, SessionView } from '@/shared/types/liveSessi
 interface LiveSessionsStoreState {
   /** 当前快照对应的注册表版本（长轮询的比较基准）。 */
   version: number;
-  /** 后端注册表快照（后端已按单元 / 开始时间排序，前端不再重排）。 */
+  /** 后端注册表快照（后端已按单元 / 最近活动排序，前端不再重排）。 */
   sessions: SessionView[];
   /** 最后一次成功 hydrate 的时刻（`Date.now()`）；`null` = 从未 hydrate。 */
   hydratedAt: number | null;

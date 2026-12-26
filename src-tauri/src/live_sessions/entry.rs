@@ -199,6 +199,7 @@ pub struct SessionEntry {
     /// 会话开始时刻。
     pub started_at: DateTime<Utc>,
     /// 最后一次状态 / 标题变化时刻（UI 的相对时间用它，别伪造 Idle）。
+    /// **快照的排序键**（单元内按它倒序）：用户正在操作的那条必须排到前面。
     pub updated_at: DateTime<Utc>,
     /// 已完成的回合数。
     pub turn_count: u32,
