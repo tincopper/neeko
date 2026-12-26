@@ -6,9 +6,12 @@
  *
  * 钉住的四条（反面都是真实坏行为）：
  * 1. 未配置 ⇒ **不发列表请求**（后端本来也不发匿名请求，前端不该先打一次）；
- * 2. 已连接 ⇒ 拉一次并映射成 `TaskItem`；
- * 3. 刷新（显式动作）重拉；
- * 4. 失败保留旧列表（一次抖动不该清空看板）。
+ * 2. 密钥无效 ⇒ 同样不请求；
+ * 3. 已连接 ⇒ 拉一次并映射成 `TaskItem`；
+ * 4. 状态命令异常 ⇒ 按不可用处理，不崩。
+ *
+ * **刷新绕过去重 / 失败保留 / loading·error 派生不在这里钉**：它们住在共享骨架
+ * `useProviderFeed`，判据只在 `useProviderFeed.test.ts` 钉一次。
  */
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,39 +89,6 @@ describe('useLinearIssues', () => {
     expect(result.current.items[0].source).toBe('linear');
     expect(result.current.items[0].stage).toBe('In Progress');
     expect(result.current.loading).toBe(false);
-  });
-
-  it('刷新重拉一次', async () => {
-    const { result } = renderHook(() => useLinearIssues());
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(api.linearListWorkItems).toHaveBeenCalledTimes(1);
-
-    act(() => result.current.refresh());
-
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(api.linearListWorkItems).toHaveBeenCalledTimes(2);
-  });
-
-  it('失败保留旧列表并给可读错误', async () => {
-    api.linearListWorkItems.mockResolvedValueOnce([issue()]);
-    const { result } = renderHook(() => useLinearIssues());
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.items).toHaveLength(1);
-
-    api.linearListWorkItems.mockRejectedValueOnce('network down');
-    act(() => result.current.refresh());
-
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.error).toBe('network down');
-    expect(result.current.items).toHaveLength(1);
   });
 
   it('状态命令异常时按不可用处理，不崩', async () => {

@@ -5,10 +5,14 @@
  * 探测与 `list_prs` 都是外部进程调用，在这一层替换即可。
  *
  * 钉住的四条（每条的反面都是一类真实坏行为）：
- * 1. **不是 GitLab 仓库 ⇒ 不发请求**（`list_prs` 按 remote 路由，请求会拿到 GitHub 的 PR）；
- * 2. `glab` 不可用 ⇒ 不请求；
- * 3. 同一 Workspace 重复挂载只拉一次；
- * 4. 失败保留同槽旧列表（一次抖动不该清空看板）。
+ * 1. GitLab 仓库 + `glab` ready ⇒ 拉一次并映射成 `gitlab` 来源（`id` = `gitlab:mr:<n>`）；
+ * 2. **不是 GitLab 仓库 ⇒ 不发请求**（`list_prs` 按 remote 路由，请求会拿到 GitHub 的 PR）；
+ * 3. `glab` 不可用 ⇒ 不请求；
+ * 4. 没有激活项目 ⇒ blocked，且不探测、不请求。
+ *
+ * **去重 / 失败保留 / loading·error 派生不在这里钉**：它们住在共享骨架 `useProviderFeed`，
+ * 判据只在 `useProviderFeed.test.ts` 钉一次（含「`ready` 异步落地抖动不双拉」「同槽保留、
+ * 跨槽清空」「迟到结果丢弃」）。在 provider 文件里再抄一份只会多一处随实现细节抖动的断言。
  *
  * 不可用**原因文案**不在这里钉：它是呈现，且 Tasks 内容区已不再展示（见
  * `.trellis/spec/frontend/component-guidelines.md` 判据六）。本 hook 的契约是**门控**
@@ -117,36 +121,5 @@ describe('useGitlabMrs', () => {
     expect(rendered.result.current.availability).toBe('blocked');
     expect(probe.probeGlabCli).not.toHaveBeenCalled();
     expect(gitApi.listPrs).not.toHaveBeenCalled();
-  });
-
-  it('同一 Workspace 重复渲染只拉一次（去重不靠渲染次数）', async () => {
-    const rendered = await mount();
-
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(rendered.result.current.items).toHaveLength(1);
-    rendered.rerender();
-    rendered.rerender();
-
-    expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
-  });
-
-  it('失败保留同槽旧列表，并把原因挂到 error', async () => {
-    const rendered = await mount();
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(rendered.result.current.items).toHaveLength(1);
-
-    gitApi.listPrs.mockRejectedValueOnce('network down');
-    rendered.result.current.refresh();
-
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(rendered.result.current.error).toContain('network down');
-    // 一次抖动不该清空看板：旧列表仍在。
-    expect(rendered.result.current.items).toHaveLength(1);
   });
 });

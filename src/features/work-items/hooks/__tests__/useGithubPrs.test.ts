@@ -4,13 +4,16 @@
  * 只 mock **api 层**（`features/git/api/gitApi`）：`gh` 探测与 `list_prs` 都是外部进程调用，
  * 在这一层替换即可，`invoke` 不必也不该 mock。
  *
- * 钉住的五条（每一条的反面都是一类真实的坏行为）：
+ * 钉住的四条（每条的反面都是一类真实坏行为）：
  * 1. 开关**默认关**：不勾就不许打 `gh`（默认打开 = 替用户接受外部依赖，design §8.3）；
  * 2. `gh` 不可用 ⇒ 不请求 + 给原因（沉默的 disabled 勾选框等同于坏了；把探测失败当"已登录"
  *    会让用户以为自己配错了）；
- * 3. 勾上 ⇒ 拉一次；
- * 4. **同一 workspace 重复开只拉一次**（关掉不清缓存，勾回来不再打 `gh`）；
- * 5. 失败保留旧列表 + 记 error（一次网络抖动不该清空看板，也不该让 PR 看起来"被合掉"）。
+ * 3. 勾上 ⇒ 拉一次，且按 `all` + 50 并映射成看板条目；
+ * 4. 子树不可见时不拉列表（但探测照常：机器事实与可见性无关）。
+ *
+ * **去重 / 刷新绕过去重 / 失败保留 / loading·error 派生不在这里钉**：它们住在共享骨架
+ * `useProviderFeed`，判据只在 `useProviderFeed.test.ts` 钉一次（含「`ready` 抖动不重拉，
+ * 关掉再勾回来复用上次结果」—— 那条正是本 hook「开关关掉不清缓存」的机制）。
  */
 import { act, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
@@ -197,67 +200,6 @@ describe('useGithubPrs — 拉取与去重', () => {
     expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
     expect(gitApi.listPrs).toHaveBeenCalledWith(expect.anything(), 'all', 50);
     expect(result.current.items[0].id).toBe('github:pr:128');
-    expect(result.current.loading).toBe(false);
-  });
-
-  it('同一 workspace 重复开只拉一次：关掉再勾回来直接复用上一次的结果', async () => {
-    gitApi.listPrs.mockResolvedValue([pr()]);
-    const { result } = await mount();
-
-    act(() => result.current.setEnabled(true));
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.items).toHaveLength(1);
-
-    act(() => result.current.setEnabled(false));
-    expect(result.current.items).toEqual([]);
-
-    act(() => result.current.setEnabled(true));
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.items).toHaveLength(1);
-
-    expect(gitApi.listPrs).toHaveBeenCalledTimes(1);
-  });
-
-  it('刷新（显式动作）绕过去重再拉一次', async () => {
-    gitApi.listPrs.mockResolvedValue([pr()]);
-    const { result } = await mount();
-
-    act(() => result.current.setEnabled(true));
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.items).toHaveLength(1);
-
-    act(() => result.current.refresh());
-
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(gitApi.listPrs).toHaveBeenCalledTimes(2);
-  });
-
-  it('失败保留旧列表 + 记可读错误（一次抖动不该清空看板）', async () => {
-    gitApi.listPrs.mockResolvedValueOnce([pr()]);
-    const { result } = await mount();
-
-    act(() => result.current.setEnabled(true));
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.items).toHaveLength(1);
-
-    gitApi.listPrs.mockRejectedValueOnce('gh: connection reset');
-    act(() => result.current.refresh());
-
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(result.current.error).toBe('gh: connection reset');
-    expect(result.current.items).toHaveLength(1);
     expect(result.current.loading).toBe(false);
   });
 });
