@@ -2,10 +2,8 @@
  * ReferencesPeekPreview：只读 CodeMirror 预览（语言高亮复用共享语言扩展）。
  * 真实语言包断言高亮 token；未知后缀回落纯文本，不抛错。
  */
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-
-import { flushMicrotasks } from '@/testing/async';
 
 import { ReferencesPeekPreview } from '../ReferencesPeekPreview';
 
@@ -22,32 +20,18 @@ describe('ReferencesPeekPreview', () => {
   it('should_highlight_syntax_tokens_with_shared_language', async () => {
     render(<ReferencesPeekPreview {...GO_PROPS} />);
     // Go 关键字经真实语言包切分为独立 token（与编辑器同源；纯文本渲染不会切分）。
-    // 语言包经动态 import 加载：setImmediate 让模块加载落地。
-    await act(async () => {
-      for (let i = 0; i < 6; i++) {
-        await flushMicrotasks();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-    });
-    expect(screen.getByText('func')).toBeInTheDocument();
+    // 真实外部边界：语言包经 `import('@codemirror/lang-go')` 动态加载（Vite transform + 磁盘 I/O），
+    // 不保证在固定轮数的微任务 / 宏任务内完成 —— 故用 `findBy*` 条件收敛（spec 的「动态 import」豁免）。
+    expect(await screen.findByText('func')).toBeInTheDocument();
   });
 
   it('should_render_lines_with_offset_numbers_and_match_mark', async () => {
     render(<ReferencesPeekPreview {...GO_PROPS} />);
-    // 行号 = baseLine0 + n（1-based）
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(screen.getByText('13')).toBeInTheDocument();
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    const preview = screen.getByTestId('peek-preview');
+    // 行号 = baseLine0 + n（1-based）；EditorView 要等语言包 import 落地才创建。
+    expect(await screen.findByText('13')).toBeInTheDocument();
+    const preview = await screen.findByTestId('peek-preview');
     expect(preview).toHaveTextContent('fmt.Println(1)');
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(screen.getByTestId('peek-match')).toHaveTextContent('myFn');
+    expect(await screen.findByTestId('peek-match')).toHaveTextContent('myFn');
     // 单滚动条：宿主只定界，滚动交还 CM 原生 scroller
     expect(preview.className).toMatch(/overflow-hidden/);
     expect(preview.className).not.toMatch(/overflow-y-auto/);
@@ -64,14 +48,10 @@ describe('ReferencesPeekPreview', () => {
         matchEndChar={5}
       />,
     );
-    await act(async () => {
-      await flushMicrotasks();
-    });
+    // 未知后缀也要等回落语言包（`@codemirror/language` + properties）动态 import 落地。
+    // 用 `peek-match` 收敛：它只在 EditorView 建好后出现（宿主 div 一挂载就在，不能作为收敛信号）。
+    expect(await screen.findByTestId('peek-match')).toHaveTextContent('hello');
     expect(screen.getByTestId('peek-preview')).toHaveTextContent('hello world');
-    await act(async () => {
-      await flushMicrotasks();
-    });
-    expect(screen.getByTestId('peek-match')).toHaveTextContent('hello');
   });
 
   it('should_render_fallback_when_no_lines', () => {
@@ -81,10 +61,10 @@ describe('ReferencesPeekPreview', () => {
 
   it('should_update_content_when_item_changes', async () => {
     const { rerender } = render(<ReferencesPeekPreview {...GO_PROPS} />);
-    await act(async () => {
-      await flushMicrotasks();
+    // 内容断言用 `waitFor` 重试：视图要等语言包 import 落地才建（宿主 div 一挂载就在）。
+    await waitFor(() => {
+      expect(screen.getByTestId('peek-preview')).toHaveTextContent('fmt.Println(1)');
     });
-    expect(screen.getByTestId('peek-preview')).toHaveTextContent('fmt.Println(1)');
     rerender(
       <ReferencesPeekPreview
         {...GO_PROPS}
@@ -96,9 +76,9 @@ describe('ReferencesPeekPreview', () => {
         matchEndChar={13}
       />,
     );
-    await act(async () => {
-      await flushMicrotasks();
+    // 切换条目会重建视图（旧视图已同步销毁），同样要等语言包 import 落地。
+    await waitFor(() => {
+      expect(screen.getByTestId('peek-preview')).toHaveTextContent('other := call()');
     });
-    expect(screen.getByTestId('peek-preview')).toHaveTextContent('other := call()');
   });
 });
