@@ -2648,17 +2648,23 @@ import 会成环（`import/no-cycle`）。解法是**注入**：`agentApi` 在�
 | 订阅 | `shared/hooks/useSessionsByUnit.ts` / `useNowTick.ts` | 把快照折成「一次 O(n) 分组」「一个时钟」 | 按行重扫全表、每行各起一个定时器 |
 | 渲染 | `SessionStatusIcon` / `SessionList` / `TabItem` | 按入参渲染 | 自己推断状态 |
 
-**顺序由后端快照唯一决定**（前端不重排）：单元内按 `updatedAt`（最近活动）倒序，
-`startedAt` 只是条目的展示字段。排序键必须与侧栏行显示的相对时间同源（`SessionListRow`
-显示的就是 `updatedAt`）—— 否则会出现「行上写刚刚、却排在一堆更早开始的会话下面」，
-实测（2026-12-26）用户的第一反应就是「当前激活的运行不会排在最前面」。判据
-`registry::tests::snapshot_orders_by_unit_then_most_recently_active_first`。
-同一个键也用于种类图标的「接回上一次」（`selectLatestSessionForUnit`），否则「列表最上面那条」
-≠「点图标接回的那条」（用户刚在用的那条往往更早创建）。判据
-`liveSessionSelectors.test.ts::按 updatedAt 取最近活动`。团队成员行的去重（`prefersSession`）
-也同键：两条都活着时取刚在用的那条，不是更晚创建的那条（判据
-`liveSessionSelectors.test.ts::两条都活着 ⇒ 取最近活动的那条`）。`startedAt` 自此不参与任何
-「哪条更新」的比较，只作文本展示。
+**顺序由后端快照唯一决定**（前端不重排）：单元内先按**运行优先组**（`running` / `awaitingApproval`，
+即后端 `SessionState::is_busy` / 前端 `isBusySession` 口径）整体在前，组内再按 `updatedAt`
+倒序，最后按 `sessionId` 稳定兜底；`startedAt` 不参与排序。判据
+`registry::tests::snapshot_orders_by_unit_then_busy_group_then_recently_run`。
+
+**`updatedAt` 口径 = 最近一次行级运行状态变化时刻**（不是「最近被查看 / 被编辑」）：只在行级
+`state` 经执行信号迁移时刷新（含 tabs 模式行聚合 `state` 变化与 PTY 终态）。`Viewed`（点击 /
+切 active tab）、改名、`report` 标题升级、native id 改绑、`has_user_input` 置位、安静撤诉一律
+**不刷新** `updatedAt` —— 点击查看一条空闲会话既不会把它顶进运行组，也不会改变行尾相对时间
+（判据 `registry::tests::viewing_and_renaming_tabs_do_not_refresh_updated_at_only_running_does`、
+`single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at`）。
+
+种类图标的「接回上一次」（`selectLatestSessionForUnit`）取 `updatedAt` **最大值**（最近跑过
+任务的那条），**刻意不与侧栏首行绑定**：列表首行可能是更久前起跑、至今仍在 `running` 的会话
+（判据 `liveSessionSelectors.test.ts::与侧栏运行优先解耦`）。团队成员行去重（`prefersSession`）
+在活性相同时取 `updatedAt` 最大者（判据
+`liveSessionSelectors.test.ts::两条都活着 ⇒ 取最近运行活动的那条`）。
 
 **为什么快照层不做单元分组**：一次快照要同时服务三种视图（侧栏按单元、tab 标题、连接页），
 各视图的分组口径不同（侧栏要「每单元全部会话」，tab 要「这条 tab 的会话」）。把分组塞进
@@ -2979,8 +2985,8 @@ hook 未安装 / 过期 / 未受信时那一路**静默失效**。此前侧栏�
 基线取 0，所以面板重挂载时「本来就有会话」也算一次出现；条数不变则尊重用户的手动折叠
 （否则每次快照刷新都会把它重新弹开）。分页按 **10 条一页**：`SessionList` 只渲染
 `visibleCount` 条，「显示更多」每次再加一页（不是一次全放开）；条数增长时回到第一页 ——
-新会话在后端已按最近活动（`updatedAt`）倒序排在最前 —— 它创建时的 `updated_at` 就是 now；
-不重置会让用户看不到刚出现的那条。
+新会话在后端快照里排在非运行组的最前（运行优先组仍在它上面，组内 `updatedAt` 倒序，创建时
+`updated_at` 为 now）—— 不重置分页的话，若前面已有不少会话，用户可能要翻页才能看到刚出现的它。
 
 ---
 

@@ -43,8 +43,8 @@ pub struct SessionView {
     pub state: SessionState,
     /// 会话开始时刻（ISO8601）。
     pub started_at: DateTime<Utc>,
-    /// 最后一次状态 / 标题变化时刻（ISO8601，UI 的相对时间用它）。
-    /// 也是快照的排序键（单元内按它倒序），与侧栏行显示的时间同源。
+    /// 最近一次行级运行状态变化时刻（ISO8601，UI 相对时间用它；查看 / 改名不刷新）。
+    /// 也是快照同组内的排序键（单元内先按运行优先组，组内按它倒序）。
     pub updated_at: DateTime<Utc>,
     /// 已完成回合数。
     pub turn_count: u32,
@@ -106,7 +106,7 @@ impl SessionView {
 pub struct LiveSessionsSnapshot {
     /// 该快照对应的注册表版本（长轮询的比较基准）。
     pub version: u64,
-    /// 会话列表（已按单元 / 时间排序）。
+    /// 会话列表（已按单元 / 运行优先组 / 组内 `updated_at` 倒序排序）。
     pub sessions: Vec<SessionView>,
 }
 

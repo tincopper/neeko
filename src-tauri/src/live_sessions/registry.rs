@@ -32,6 +32,7 @@ use crate::common::git::WorkspaceSession;
 use crate::live_sessions::agent_commands::{AgentCommandResolver, NoopAgentCommandResolver};
 use crate::live_sessions::cursor::dedupe_restorable;
 use crate::live_sessions::entry::{SessionEntry, SessionKind, SessionState, TabState, TitleSource};
+use crate::live_sessions::evidence::{self, EvidenceCursor, Observation, Source};
 use crate::live_sessions::log_id;
 use crate::live_sessions::state::Signal;
 use crate::live_sessions::title;
@@ -258,18 +259,17 @@ impl Registry {
                 return (false, false);
             }
             let turn = entry.turn;
-            entry.observations.retain(|o| {
-                !(o.source == crate::live_sessions::evidence::Source::Activity && o.turn == turn)
-            });
+            entry
+                .observations
+                .retain(|o| !(o.source == Source::Activity && o.turn == turn));
             // 没有观察可删也照样仲裁：撤诉是**幂等的状态同步**，不是"有东西可删才做事"。
             // 提前返回会让「state 与观察不一致」的形态永久留着（见 `mark_entry_user_activity`）。
-            let next = crate::live_sessions::evidence::arbitrate(&entry.observations, turn)
-                .unwrap_or(SessionState::Unverified);
+            let next = arbitrated_state(&entry.observations, turn);
             if next == entry.state {
                 return (false, false);
             }
             entry.state = next;
-            entry.updated_at = Utc::now();
+            // 安静撤诉不是运行活动：只改状态点，不刷新 `updated_at`（也不写穿）。
             // **永不写穿**：撤诉能产生的状态只有 `Unverified`（终态在函数开头就短路了），
             // 而它落库投影成 `Running`（`cursor::from_entry`）—— 「运行中 → 未知」在库里
             // 一个字节都没变。这条路径的调用频率是"每安静一个窗口"（2s），写一次就是一次
@@ -311,9 +311,9 @@ impl Registry {
             // 后者是输出推断。**没有门** —— 门要回答的"那条真事实还作数吗"由轮次坐标回答。
             // 先算出来：tabs 模式的行终止也要按同一来源记账（`Stopped` 的来源由它决定）。
             let declared = if from_activity {
-                crate::live_sessions::evidence::Source::Activity
+                Source::Activity
             } else {
-                crate::live_sessions::evidence::Source::Cli
+                Source::Cli
             };
             // tabs 模式：只有 PTY 终止信号能结束这一行；非终态行级信号一律忽略，
             // 避免行级状态机与 tab 聚合互相覆盖。
@@ -381,9 +381,6 @@ impl Registry {
                 entry.has_user_input = true;
                 changed = true;
             }
-            if changed {
-                entry.updated_at = Utc::now();
-            }
             changed
         });
         self.finish(session_id, applied, "report")
@@ -412,9 +409,6 @@ impl Registry {
                 changed |= upgrade_title(entry, TitleSource::Prompt, title);
             }
             changed |= mark_entry_user_activity(entry);
-            if changed {
-                entry.updated_at = Utc::now();
-            }
             changed
         });
         self.finish(session_id, applied, "report_user_input")
@@ -471,7 +465,8 @@ impl Registry {
         applied || promoted
     }
 
-    /// agent 终端的终端 Enter：**只置 `has_user_input`**（可见性），不碰轮次 / 观察 / 状态 / 标题。
+    /// agent 终端的终端 Enter：**只置 `has_user_input`**（可见性），不碰轮次 / 观察 / 状态 / 标题，
+    /// 也不刷新 `updated_at`（运行信号到达时才刷新）。
     ///
     /// 终态行（`line_has_ended`）与已置位（`has_user_input`）都短路返回 `false`：后者
     /// 顺带消掉 agent TUI 每次 Enter 的版本抖动与一次 SQLite 写。
@@ -481,7 +476,6 @@ impl Registry {
                 return false;
             }
             entry.has_user_input = true;
-            entry.updated_at = Utc::now();
             true
         });
         self.finish(session_id, applied, "report_agent_terminal_input")
@@ -504,7 +498,7 @@ impl Registry {
     /// # 一次原子转移
     ///
     /// 写 `agent_id` → 丢掉本轮的 `Source::Activity` 观察 → **重新仲裁** `state` → 清掉
-    /// 纯 shell 命令文本冒充的标题 → 更新时间戳。
+    /// 纯 shell 命令文本冒充的标题（不刷新 `updated_at`：身份升级不是运行活动）。
     ///
     /// 第三步是 `state` 不变量的第三个执行点（前两个是 `mark_entry_user_activity` 与
     /// `revoke_activity`）：升级前纯 shell 的字节推断可能刚写下 `{Running, Activity}`，而升级后
@@ -550,14 +544,9 @@ impl Registry {
                 entry.title.clear();
                 entry.title_source = TitleSource::Placeholder;
             }
-            entry
-                .observations
-                .retain(|o| o.source != crate::live_sessions::evidence::Source::Activity);
+            entry.observations.retain(|o| o.source != Source::Activity);
             // `state` 恒等于 `arbitrate(observations, turn)`：改了观察就必须重新仲裁。
-            entry.state =
-                crate::live_sessions::evidence::arbitrate(&entry.observations, entry.turn)
-                    .unwrap_or(SessionState::Unverified);
-            entry.updated_at = Utc::now();
+            entry.state = arbitrated_state(&entry.observations, entry.turn);
             true
         });
         self.finish(session_id, applied, "promote_agent_identity")
@@ -591,16 +580,9 @@ impl Registry {
                 changed = true;
             }
             // hook 是权威上报入口：声明的来源就是 `Hook`。
-            let (state_changed, _) = apply_transition(
-                entry,
-                session_id,
-                signal,
-                crate::live_sessions::evidence::Source::Hook,
-            );
+            let (state_changed, _) = apply_transition(entry, session_id, signal, Source::Hook);
+            // `updated_at` 已由 `apply_transition` 在行状态真实迁移时刷新；纯标题 / 可见性变化不碰它。
             changed |= state_changed;
-            if changed {
-                entry.updated_at = Utc::now();
-            }
             // 权威事件（每回合一次）同时携带标题与可见性；写穿由 `persist_entry` 在闸门内
             // 重新投影（未列出的会话仍由 `from_entry` 返回 `None` 挡掉）。
             changed
@@ -763,9 +745,6 @@ impl Registry {
             if !entry.has_user_input {
                 entry.has_user_input = true;
                 changed = true;
-            }
-            if changed {
-                entry.updated_at = Utc::now();
             }
             changed
         });
@@ -1112,7 +1091,6 @@ impl Registry {
             if !upgrade_title(entry, source, text) {
                 return false;
             }
-            entry.updated_at = Utc::now();
             true
         });
         self.finish(session_id, applied, "set_title")
@@ -1197,18 +1175,18 @@ impl Registry {
     /// **不做单元过滤**：快照要同时服务三种视图（侧栏按单元、tab 标题、连接页），
     /// 各视图的分组口径不同；过滤与分组统一在前端 selector 里按 `workspaceKey` 等值完成
     /// （红线 12：不拼路径前缀、不比路径）。后端只保证「一份完整、稳定排序的快照」。
-    /// 排序：先按单元（`workspace.key()`），单元内按**最近活动**（`updated_at`）倒序，
-    /// 最后用 id 兜底保证稳定。
+    /// 排序：先按单元（`workspace.key()`），单元内**运行优先组**（`running` / `awaitingApproval`）
+    /// 整体在前，同组内按 `updated_at`（最近一次运行状态变化时刻）倒序，最后用 id 兜底保证稳定。
     ///
-    /// 键是 `updated_at` 而不是 `started_at`：侧栏行的相对时间就取 `updated_at`
-    /// （`SessionListRow`），排序与它同源才不会「显示刚刚却在列表底部」；而且用户正在
-    /// 操作的那条（更早创建、刚刚还在动）必须排在更早安静下来的新会话上面。
+    /// 被点击 / 查看本身不刷新 `updated_at`（见 `SessionEntry::updated_at`），所以查看一条
+    /// 空闲会话不会把它顶到运行中的会话前面，也不会刷新行尾相对时间。
     #[must_use]
     pub fn snapshot(&self) -> Vec<SessionEntry> {
         let mut entries: Vec<SessionEntry> = self.guard().values().cloned().collect();
         entries.sort_by_cached_key(|entry| {
             (
                 entry.workspace.key(),
+                std::cmp::Reverse(entry.state.is_busy()),
                 std::cmp::Reverse(entry.updated_at),
                 entry.session_id.clone(),
             )
@@ -1360,7 +1338,7 @@ fn rebind_conversation(entry: &mut SessionEntry, native_session_id: &str) {
     if !entry.state.is_terminal() {
         entry.state = SessionState::Unverified;
     }
-    entry.updated_at = Utc::now();
+    // 不在此刷新 `updated_at`：随后 `report_authoritative` 的运行信号若推进状态会自行刷新。
 }
 
 fn upgrade_title(entry: &mut SessionEntry, source: TitleSource, text: &str) -> bool {
@@ -1413,8 +1391,7 @@ fn mark_entry_user_activity(entry: &mut SessionEntry) -> bool {
     // 观察清空之后必须**重新仲裁**：`state` 恒等于 `arbitrate(observations, turn)`，
     // 否则它就停在上一轮的结论上，而撤诉只会在"有 Activity 观察可删"时生效 ——
     // 于是纯 shell 打完一条命令后永久停在「运行中」（2026-11-30 真机反馈的根因）。
-    let next = crate::live_sessions::evidence::arbitrate(&entry.observations, entry.turn)
-        .unwrap_or(SessionState::Unverified);
+    let next = arbitrated_state(&entry.observations, entry.turn);
     if next != entry.state {
         entry.state = next;
         // 这是一次真实的可见变化（运行中 → 未知），所以算 `changed`；
@@ -1448,14 +1425,10 @@ fn apply_transition(
     entry: &mut SessionEntry,
     session_id: &str,
     signal: Signal,
-    declared: crate::live_sessions::evidence::Source,
+    declared: Source,
 ) -> (bool, bool) {
     let outcome = advance_evidence(
-        crate::live_sessions::evidence::EvidenceCursor::new(
-            &mut entry.state,
-            &mut entry.observations,
-            &mut entry.turn,
-        ),
+        EvidenceCursor::new(&mut entry.state, &mut entry.observations, &mut entry.turn),
         signal,
         declared,
     );
@@ -1489,6 +1462,11 @@ fn apply_transition(
     (true, outcome.turn_finished || outcome.next.is_terminal())
 }
 
+/// 仲裁结果的统一兜底：无可用观察 ⇒ `Unverified`（「不知道」，不沿用旧结论也不伪造 `Ready`）。
+fn arbitrated_state(observations: &[Observation], turn: u32) -> SessionState {
+    evidence::arbitrate(observations, turn).unwrap_or(SessionState::Unverified)
+}
+
 /// 这条信号在当前状态下**声称**什么（`None` = 不产生观察）。
 ///
 /// 唯一看当前状态的规则：`ApprovalResolved` 在没有待审批时是噪声（用户误点 / 迟到回执），
@@ -1497,7 +1475,7 @@ fn evidence_state_of(state: SessionState, signal: Signal) -> Option<SessionState
     if matches!(signal, Signal::ApprovalResolved) && state != SessionState::AwaitingApproval {
         return None;
     }
-    crate::live_sessions::evidence::state_of(signal)
+    evidence::state_of(signal)
 }
 
 /// 一条证据推进的完整结论（单会话行与 tab 共用同一套规则；唯一判定核心）。
@@ -1509,7 +1487,7 @@ struct TransitionOutcome {
     previous: SessionState,
     next: SessionState,
     turn: u32,
-    source: crate::live_sessions::evidence::Source,
+    source: Source,
 }
 
 /// 共享证据推进核心：终态吸收 → 噪声判据 → 幂等重复判定 → 翻轮 → 记录 → 仲裁。
@@ -1517,20 +1495,18 @@ struct TransitionOutcome {
 /// 状态坐标由调用方以 [`EvidenceCursor`] 传入：单会话行用 `SessionEntry` 的行级坐标，
 /// tab 用 [`TabState`] 的坐标。规则只此一份，两个形态不复制策略。
 fn advance_evidence(
-    cursor: crate::live_sessions::evidence::EvidenceCursor<'_>,
+    cursor: EvidenceCursor<'_>,
     signal: Signal,
-    declared: crate::live_sessions::evidence::Source,
+    declared: Source,
 ) -> TransitionOutcome {
-    use crate::live_sessions::evidence::{arbitrate, record, source_of, starts_turn, turn_after};
-
-    let crate::live_sessions::evidence::EvidenceCursor {
+    let EvidenceCursor {
         state,
         observations,
         turn,
     } = cursor;
 
     let previous = *state;
-    let source = source_of(signal, declared);
+    let source = evidence::source_of(signal, declared);
     // 终态吸收（跨轮次）：进程已经不在了，再多的迟到信号都不能复活它。
     // 它必须在记观察之前 —— 否则一条 `Stopped` 观察会被后来的输出翻供。
     if previous.is_terminal() {
@@ -1559,10 +1535,10 @@ fn advance_evidence(
     });
     // 顺序不可交换：`turn_after` 必须在 `record` 之前，否则 `TurnStarted` 会把观察记在
     // 上一轮、然后立刻被自己的翻轮裁掉。
-    *turn = turn_after(*turn, source, starts_turn(signal) && !repeated);
-    record(
+    *turn = evidence::turn_after(*turn, source, evidence::starts_turn(signal) && !repeated);
+    evidence::record(
         observations,
-        crate::live_sessions::evidence::Observation {
+        Observation {
             state: claimed,
             source,
             turn: *turn,
@@ -1572,7 +1548,7 @@ fn advance_evidence(
 
     // 没有观察 ⇒ **不知道**。`state` 不能当兜底：它是"上一次的结论"，而轮次可能已经
     // 翻过 —— 拿旧结论充数正是这个任务要消灭的推断。
-    let next = arbitrate(observations, *turn).unwrap_or(SessionState::Unverified);
+    let next = arbitrated_state(observations, *turn);
     let changed = next != previous;
     if changed {
         *state = next;
@@ -1607,11 +1583,7 @@ const fn is_terminal_signal(signal: Signal) -> bool {
 ///
 /// 保留行级展示字段（`title` / `title_source` / `native_session_id` / 可见性）作为
 /// 侧栏展示与恢复目标；`updated_at` 刷新并写穿。
-fn end_line_with_tabs(
-    entry: &mut SessionEntry,
-    signal: Signal,
-    declared: crate::live_sessions::evidence::Source,
-) -> (bool, bool) {
+fn end_line_with_tabs(entry: &mut SessionEntry, signal: Signal, declared: Source) -> (bool, bool) {
     entry.tabs.clear();
     entry.active_tab = None;
     entry.line_ended = true;
@@ -1620,11 +1592,7 @@ fn end_line_with_tabs(
     // 聚合出来的 Failed 可能来自单个 tab；行结束必须按本次终态信号落状态。
     entry.state = SessionState::Unverified;
     let _ = advance_evidence(
-        crate::live_sessions::evidence::EvidenceCursor::new(
-            &mut entry.state,
-            &mut entry.observations,
-            &mut entry.turn,
-        ),
+        EvidenceCursor::new(&mut entry.state, &mut entry.observations, &mut entry.turn),
         signal,
         declared,
     );
@@ -1726,7 +1694,7 @@ fn upgrade_tab_title(
 }
 
 /// 行级展示投影重算 —— tab 模式下 `title` / `title_source` / `state` / `native_session_id`
-/// 的唯一写点（`updated_at` 仅在此四项变化时刷新）。
+/// 的唯一写点（**绝不触碰 `updated_at`**：时间戳只由执行路径在 `state` 迁移时刷新）。
 ///
 /// 标题优先级：`User`（保留行级）> active tab 真标题 > 行级上一个真标题（不闪）>
 /// `Placeholder`（tabs 空）；状态 = 所有 tab 的聚合（tabs 空且行未结束 → `Unverified`）；
@@ -1761,19 +1729,15 @@ fn refresh_line_projection(entry: &mut SessionEntry) -> bool {
             SessionState::Unverified
         }
     } else {
-        crate::live_sessions::evidence::aggregate_states(entry.tabs.values().map(|tab| tab.state))
+        evidence::aggregate_states(entry.tabs.values().map(|tab| tab.state))
             .unwrap_or(SessionState::Unverified)
     };
     entry.native_session_id = entry.active_tab.clone();
 
-    let changed = entry.title != previous_title
+    entry.title != previous_title
         || entry.title_source != previous_source
         || entry.state != previous_state
-        || entry.native_session_id != previous_native;
-    if changed {
-        entry.updated_at = Utc::now();
-    }
-    changed
+        || entry.native_session_id != previous_native
 }
 
 /// 删除 active tab 后的继任者：`last_activity_at` 最大者；同刻按 native id 升序取首。
@@ -1855,8 +1819,7 @@ fn apply_authoritative_tab_event(
     title: Option<(TitleSource, &str)>,
     signal: Signal,
 ) -> bool {
-    use crate::live_sessions::evidence::Source;
-
+    let previous_state = entry.state;
     // 交互信号（TurnStarted）：用户刚在该 tab 发消息 ⇒ active 切过去；其余信号永不改 active。
     if matches!(signal, Signal::TurnStarted) {
         entry.active_tab = Some(native_id.to_string());
@@ -1865,20 +1828,16 @@ fn apply_authoritative_tab_event(
     let outcome = {
         let tab = ensure_tab(entry, native_id);
         advance_evidence(
-            crate::live_sessions::evidence::EvidenceCursor::new(
-                &mut tab.state,
-                &mut tab.observations,
-                &mut tab.turn,
-            ),
+            EvidenceCursor::new(&mut tab.state, &mut tab.observations, &mut tab.turn),
             signal,
             Source::Hook,
         )
     };
     let active_title_upgraded = title_upgraded && entry.active_tab.as_deref() == Some(native_id);
 
-    // `updated_at` 只跟**行级持久化 / 展示事实**走：投影（title/state/native id）、
-    // `has_user_input`、`turn_count`。tab-only 的标题变化只 bump 版本号、不刷新它 ——
-    // 与 `apply_tab_event` 同一口径（`live-sessions-state.md` §15）。
+    // `updated_at` 只跟**行级运行状态迁移**走：聚合 `state` 变了才刷新。标题 / native id /
+    // `has_user_input` / `turn_count` 变化照常计入 `row_fact_changed` 决定是否 bump / 落库，
+    // 但不单独刷新 `updated_at`（`apply_tab_event` 的查看 / 改名 / 删除同样不碰它）。
     let mut row_fact_changed = false;
     if !entry.has_user_input {
         entry.has_user_input = true;
@@ -1889,7 +1848,7 @@ fn apply_authoritative_tab_event(
         row_fact_changed = true;
     }
     row_fact_changed |= refresh_line_projection(entry);
-    if row_fact_changed {
+    if entry.state != previous_state {
         entry.updated_at = Utc::now();
     }
     row_fact_changed || active_title_upgraded

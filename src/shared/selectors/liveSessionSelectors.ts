@@ -6,14 +6,19 @@
  * 于是「同一份快照」这件事在代码里也只有一份实现。
  */
 
-import type { SessionKind, SessionRef, SessionView } from '@/shared/types/liveSessions';
+import type {
+  SessionKind,
+  SessionRef,
+  SessionState,
+  SessionView,
+} from '@/shared/types/liveSessions';
 import type { Tab } from '@/shared/types/tab';
 
 /** 稳定的空数组：无会话的单元每帧重新 `[]` 会让 memo 失效。 */
 export const NO_SESSIONS: readonly SessionView[] = [];
 
 /** 会话身份的最小形状：只要有 `kind` + `sessionId` 就能判定「是不是同一条」。 */
-export type SessionIdentity = Pick<SessionView, 'kind' | 'sessionId'>;
+type SessionIdentity = Pick<SessionView, 'kind' | 'sessionId'>;
 
 /**
  * 两条会话是不是同一条：`kind` 与 `sessionId` **必须同时**相等。
@@ -53,6 +58,16 @@ export function isLiveSession(session: SessionView): boolean {
  */
 export function isBusySession(session: SessionView): boolean {
   return session.state === 'running' || session.state === 'awaitingApproval';
+}
+
+/**
+ * 侧栏会话行尾是否画状态点：只画「需要你」的三态（running / awaitingApproval / failed）。
+ *
+ * 省略 ready / stopped 与 unverified —— 窄侧栏里它们是常驻噪声。tab 前导点口径不同
+ * （只省略 unverified），不共用这条判据。视觉映射仍归 `SessionStatusIcon`。
+ */
+export function shouldShowSessionRowStatus(state: SessionState): boolean {
+  return state === 'running' || state === 'awaitingApproval' || state === 'failed';
 }
 
 /**
@@ -184,13 +199,18 @@ export function unitsWithListedActiveSession(
   for (const ref of refs) {
     const found = sessionOfRef(ref, sessions);
     if (found === undefined) continue;
-    // 成员会话的代表者是项目层的团队行（不是本单元的子行）—— 不让父单元让出选中底。
-    if (isTeamMemberSession(found)) continue;
-    // 只在 dock 里展示的会话没有子行：父行让出会让「当前」在整个侧栏消失。
-    if (isDockedOnlySession(found)) continue;
-    if (isListedSession(found)) units.add(found.workspaceKey);
+    // 只有真有子行代表的会话才让父单元让出选中底，否则「当前」在侧栏消失。
+    if (isUnitListedUserSession(found)) units.add(found.workspaceKey);
   }
   return units;
+}
+
+/**
+ * 会出现在「我的单元会话子列表」里的会话（唯一过滤谓词，分组 / 接回上一次 / 父行让出共用）：
+ * 用户用过且有真标题（`isListedSession`）、非团队成员（归团队容器行）、非仅 dock 承载。
+ */
+function isUnitListedUserSession(session: SessionView): boolean {
+  return isListedSession(session) && !isTeamMemberSession(session) && !isDockedOnlySession(session);
 }
 
 /**
@@ -212,14 +232,7 @@ export function unitsWithListedActiveSession(
 export function sessionsByUnit(sessions: readonly SessionView[]): Map<string, SessionView[]> {
   const byUnit = new Map<string, SessionView[]>();
   for (const session of sessions) {
-    if (!isListedSession(session)) continue;
-    // 成员会话归**团队容器行**（项目层，展开才列出）：在单元子列表里再出现一次，
-    // 用户的会话列表就会多出一条不归他管的行。
-    if (isTeamMemberSession(session)) continue;
-    // 只由 dock 承载的会话是主会话的辅助工作面：右侧面板里能看，左侧不重复列。
-    // 判据是会话自身的 `dockedOnly` 字段（跨重启有效），因此关闭中心 tab 后的
-    // 恢复条目（没有 tab、字段保持 false）不受影响。
-    if (isDockedOnlySession(session)) continue;
+    if (!isUnitListedUserSession(session)) continue;
     const list = byUnit.get(session.workspaceKey);
     if (list) list.push(session);
     else byUnit.set(session.workspaceKey, [session]);
@@ -245,8 +258,8 @@ export function sessionsByUnit(sessions: readonly SessionView[]): Map<string, Se
  * 不能反过来：
  *
  * 1. 活着的那条优先（`isLiveSession`：侧栏点它就是「接管这条 PTY」）；
- * 2. 活性相同（都活着 / 都已终止）时取 `updatedAt` **最大**的那条 —— 即成员刚刚还在
- *    用的那条（与侧栏列表同一键）。不是数组末位：快照顺序是后端的事。
+ * 2. 活性相同（都活着 / 都已终止）时取 `updatedAt` **最大**的那条 —— 即成员最近有
+ *    运行活动的那条（`updatedAt` 只在运行状态迁移时刷新）。不是数组末位：快照顺序是后端的事。
  *
  * 反过来的症状是「点成员行打不开那条还活着的会话」。
  *
@@ -284,22 +297,22 @@ function prefersSession(candidate: SessionView, rival: SessionView): boolean {
 }
 
 /**
- * 该单元里某种类**最近活动**的一条会话（只认用户真的用过的：`isListedSession`）。
+ * 该单元里某种类**最近跑过任务**的一条会话（只认用户真的用过的：`isListedSession`）。
  *
  * 唯一用途：点种类入口图标时，「接回 / 续写上一次那一条」而不是新建一条空会话。
  * 没有它的话同一个图标会有两种语义（有 tab 时回到 tab，没 tab 时开空会话），而用户刚
  * 关掉的那条会话在注册表里还活着。
  *
- * 三条判据都不能少：
+ * 过滤判据：
  * - `workspaceKey` 相等 —— 单元隔离（切项目不得接回别的单元的会话）；
  * - `kind` 相等 —— chat 与 terminal 的 id 空间互不相干（见 `isSameSession`）；
- * - `isListedSession` —— 与侧栏同一个判据：打开 tab 就会建静默会话，还要等标题到手，
- *   把那些当成「上次那一条」会让第一次点图标就接回一个空会话。
+ * - `isUnitListedUserSession` —— 与侧栏子列表同一个过滤谓词（未列出 / 成员 / dock 会话不接回）。
  *
- * 取 `updatedAt` **最大值**而不是数组末位：快照顺序是**后端**的事（store 明确写了
- * 「前端不重排」），依赖顺序等于把「哪条更新」寄托在两份实现恰好同向。键与侧栏列表
- * 一致（后端快照也按 `updatedAt` 倒序），所以「列表最上面那条」就是「点图标接回的那条」
- * —— 若按 `startedAt` 取，用户刚在用的那条（更早创建）不会被接回。
+ * 取 `updatedAt` **最大值**而不是数组末位：`updatedAt` 只在运行状态迁移时刷新（查看 /
+ * 改名不刷新），所以最大值对应「最近有运行活动的那条」，而不是「刚点开看过的那条」。
+ * **刻意不与侧栏首行绑定**：侧栏把 `running` / `awaitingApproval` 整组排在最前（首行可能
+ * 是更久前起跑、至今还在跑的会话），而「接回上一次」问的是最近跑过任务的那条，两者是
+ * 不同问题。`startedAt` 不参与比较（它只说明何时创建）。
  *
  * 成员会话**不参与**：点是用户的动作 —— 接回一个成员的 PTY 等于让用户接管了他管不着的
  * 会话（它的生命周期只由团队域结束）。`dockedOnly` 的会话同样不参与：它不是
@@ -314,10 +327,7 @@ export function selectLatestSessionForUnit(
   for (const session of sessions) {
     if (session.workspaceKey !== workspaceKey) continue;
     if (session.kind !== kind) continue;
-    if (!isListedSession(session)) continue;
-    if (isTeamMemberSession(session)) continue;
-    // 右侧 dock 的会话不是「上一次那条主会话」：种类入口不应把用户带回它。
-    if (isDockedOnlySession(session)) continue;
+    if (!isUnitListedUserSession(session)) continue;
     // ISO8601 字符串可直接字典序比较（后端统一 UTC `to_rfc3339` 形态）
     if (latest === null || session.updatedAt > latest.updatedAt) latest = session;
   }

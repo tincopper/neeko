@@ -1530,23 +1530,36 @@ fn snapshot_returns_every_unit_and_keeps_the_address_key() {
 }
 
 #[test]
-fn snapshot_orders_by_unit_then_most_recently_active_first() {
+fn snapshot_orders_by_unit_then_busy_group_then_recently_run() {
     let (registry, _store) = registry();
-    // 排序键是**最近活动**（`updated_at`），不是创建时刻：一条更早开始、但刚刚还在被操作的
-    // 会话必须排在「更晚开始、却早已安静下来」的那条上面 —— 按 `started_at` 排会让用户
-    // 正在用的那条沉到底部（侧栏行显示的相对时间也取 `updated_at`，排序必须与它同源）。
-    let mut active = entry("active", "/proj");
-    active.started_at = Utc::now() - chrono::Duration::seconds(600);
-    active.updated_at = Utc::now() - chrono::Duration::seconds(5);
-    let mut quiet = entry("quiet", "/proj");
-    quiet.started_at = Utc::now() - chrono::Duration::seconds(60);
-    quiet.updated_at = Utc::now() - chrono::Duration::seconds(120);
-    let mut other_unit = entry("other", "/elsewhere");
+    let base = Utc::now();
+    // 优先级：单元 key > 运行优先组（running / awaitingApproval）> 组内 updated_at 倒序。
+    // 非运行组里 `updated_at` 最新的一条也必须排在运行组最后一条之后；运行组内部再看
+    // `updated_at` 而不是 `started_at` 或状态种类。
+    let mut running = entry("running", "/proj").with_state(SessionState::Running);
+    running.started_at = base - chrono::Duration::seconds(600);
+    running.updated_at = base - chrono::Duration::seconds(60);
+    let mut approval = entry("approval", "/proj").with_state(SessionState::AwaitingApproval);
+    approval.started_at = base - chrono::Duration::seconds(500);
+    approval.updated_at = base - chrono::Duration::seconds(30);
+    let mut ready_recent = entry("ready-recent", "/proj").with_state(SessionState::Ready);
+    ready_recent.started_at = base - chrono::Duration::seconds(10);
+    ready_recent.updated_at = base - chrono::Duration::seconds(5);
+    let mut unverified_mid = entry("unverified-mid", "/proj").with_state(SessionState::Unverified);
+    unverified_mid.started_at = base - chrono::Duration::seconds(300);
+    unverified_mid.updated_at = base - chrono::Duration::seconds(20);
+    let mut stopped_older = entry("stopped-older", "/proj").with_state(SessionState::Stopped);
+    stopped_older.updated_at = base - chrono::Duration::seconds(120);
+    let mut other_unit = entry("other", "/elsewhere").with_state(SessionState::Running);
     other_unit.workspace = WorkspaceSession::of("p2", None);
+    other_unit.updated_at = base;
 
-    registry.register(quiet);
-    registry.register(active);
+    registry.register(ready_recent);
+    registry.register(running);
+    registry.register(stopped_older);
     registry.register(other_unit);
+    registry.register(unverified_mid);
+    registry.register(approval);
 
     let ids: Vec<String> = registry
         .snapshot()
@@ -1556,12 +1569,115 @@ fn snapshot_orders_by_unit_then_most_recently_active_first() {
     assert_eq!(
         ids,
         vec![
-            "active".to_string(),
-            "quiet".to_string(),
+            "approval".to_string(),
+            "running".to_string(),
+            "ready-recent".to_string(),
+            "unverified-mid".to_string(),
+            "stopped-older".to_string(),
             "other".to_string()
         ],
-        "先按单元 key，再按最近活动（updated_at）倒序"
+        "先按单元 key，再按运行优先组（running / awaitingApproval），组内按 updated_at 倒序"
     );
+}
+
+#[test]
+fn viewing_and_renaming_tabs_do_not_refresh_updated_at_only_running_does() {
+    let (registry, store) = registry();
+    registry.register(opencode_terminal("t1", "/proj").with_user_input(true));
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "A 标题")),
+    ));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnStarted));
+    assert!(registry.report_authoritative_tab("t1", "tab-a", None, Signal::TurnFinished));
+    let after_first_turn = registry.entry("t1").unwrap();
+    assert_eq!(after_first_turn.state, SessionState::Ready);
+    let baseline = after_first_turn.updated_at;
+
+    std::thread::sleep(std::time::Duration::from_millis(2));
+
+    // 点击 / 查看另一条 tab：行级 title 与 native_session_id 投影都变了（版本 bump），
+    // 但这不是运行，updated_at 必须保持不动。
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-b",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "B 标题")),
+    ));
+    let after_view = registry.entry("t1").unwrap();
+    assert_eq!(after_view.native_session_id.as_deref(), Some("tab-b"));
+    assert_eq!(after_view.title, "B 标题");
+    assert_eq!(
+        after_view.updated_at, baseline,
+        "Viewed 切 active tab / 换行标题不得刷新 updated_at"
+    );
+
+    assert!(registry.set_title("t1", TitleSource::User, "手动改名"));
+    assert_eq!(
+        registry.entry("t1").unwrap().updated_at,
+        baseline,
+        "改名不是运行，不得刷新 updated_at"
+    );
+
+    // 真正开跑（行聚合状态 Ready → Running）才刷新 updated_at，且内存与落库一致。
+    assert!(registry.report_authoritative_signal("t1", "tab-b", Signal::TurnStarted, || None));
+    let after_run = registry.entry("t1").unwrap();
+    assert_eq!(after_run.state, SessionState::Running);
+    assert!(after_run.updated_at > baseline);
+    assert_eq!(
+        store.cursor("t1").unwrap().last_activity,
+        after_run.updated_at.to_rfc3339(),
+        "updated_at 变化必须随写穿同步到 last_activity"
+    );
+}
+
+#[test]
+fn single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at() {
+    let (registry, _store) = registry();
+    registry.register(new_plain_shell_terminal("shell", "/proj"));
+    let created_at = registry.entry("shell").unwrap().updated_at;
+
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(registry.report_user_input("shell", "cargo test"));
+    assert_eq!(
+        registry.entry("shell").unwrap().updated_at,
+        created_at,
+        "提交输入本身（尚未观测到运行）不刷新 updated_at"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(registry.apply_activity("shell"));
+    let shell_running = registry.entry("shell").unwrap();
+    assert_eq!(shell_running.state, SessionState::Running);
+    let run_at = shell_running.updated_at;
+    assert!(run_at > created_at);
+
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(registry.set_title("shell", TitleSource::User, "改名"));
+    assert_eq!(registry.entry("shell").unwrap().updated_at, run_at);
+
+    assert!(registry.revoke_activity("shell"));
+    let after_revoke = registry.entry("shell").unwrap();
+    assert_eq!(after_revoke.state, SessionState::Unverified);
+    assert_eq!(
+        after_revoke.updated_at, run_at,
+        "安静撤诉（Running → Unverified）不是运行活动，不刷新 updated_at"
+    );
+
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(registry.report_authoritative("shell", None, Signal::TurnStarted));
+    assert!(registry.entry("shell").unwrap().updated_at > run_at);
+
+    // agent 终端按 Enter 只置可见性（已在运行态），不刷新 updated_at。
+    registry.register(new_agent_terminal("agent-new", "/proj-wt"));
+    let agent_before = registry.entry("agent-new").unwrap().updated_at;
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    assert!(registry.report_terminal_input("agent-new", "继续"));
+    let agent_after = registry.entry("agent-new").unwrap();
+    assert!(agent_after.has_user_input);
+    assert_eq!(agent_after.updated_at, agent_before);
 }
 
 #[tokio::test]
@@ -2736,7 +2852,7 @@ fn background_tab_completion_does_not_steal_title_or_active() {
     );
 }
 
-/// `turn_count` 与 turn 幂等对齐；`updated_at` 只在行级投影 / 可见性变化时刷新。
+/// `turn_count` 与 turn 幂等对齐；`updated_at` 只在行级运行状态变化时刷新（后台 tab 变化不刷）。
 #[test]
 fn authoritative_tab_turn_count_and_updated_at_follow_row_projection() {
     let (registry, _store) = registry();
@@ -2759,7 +2875,7 @@ fn authoritative_tab_turn_count_and_updated_at_follow_row_projection() {
     assert_eq!(after.state, SessionState::Running);
     assert_eq!(
         after.updated_at, before.updated_at,
-        "行级投影未变不刷新 updated_at"
+        "行级运行状态未变不刷新 updated_at"
     );
     assert!(!after.line_ended, "tab 级 Failed 不置 line_ended");
 
@@ -3065,8 +3181,8 @@ fn report_authoritative_cannot_bypass_tab_aggregation() {
     assert_eq!(after.tabs["tab-a"].state, SessionState::Running);
 }
 
-/// `updated_at` 只跟**行级持久化 / 展示事实**走：User 标题遮蔽下重命名 active tab
-/// 只 bump 版本号、不刷新 `updated_at` —— tab 族事件与权威事件两条腿同一口径。
+/// `updated_at` 只跟**行级运行状态迁移**走：User 标题遮蔽下重命名 active tab
+/// 只 bump 版本号、不刷新 `updated_at` —— tab 族事件与无状态迁移的权威信号同一口径。
 #[test]
 fn user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at() {
     // 两条腿各跑一遍：`Renamed`（tab 族）与「无状态变化的权威信号」。
@@ -3105,7 +3221,7 @@ fn user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at() {
         assert_eq!(after.title, "我的名字", "User 标题遮蔽行级标题");
         assert_eq!(
             after.updated_at, before.updated_at,
-            "行级展示事实未变不得刷新 updated_at（authoritative={authoritative}）"
+            "行级运行状态未变不得刷新 updated_at（authoritative={authoritative}）"
         );
     }
 }

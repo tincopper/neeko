@@ -702,7 +702,7 @@ pub line_ended: bool,                 // PTY 终止后置位；吸收迟到 tab 
   tab 形状也不必泄漏到接线层。
 - **唯一行级投影写点** `refresh_line_projection(entry)`（每次 tab 变化后调用）：tabs 模式下行级
   `title` / `title_source` / `state` / `native_session_id` 全部由它重算（active tab 决定 native id）；
-  `updated_at` 仅在这四项变化时刷新。任何旁路写入都视为违规：
+  **本函数绝不触碰 `updated_at`**（它只重算展示投影）。任何旁路写入都视为违规：
   - `Registry::report` 在 tabs 模式拒绝非 `User` 标题（`User` 与 `set_title` 一致允许写行级）；
   - `record_native_session_id` 在 tabs 模式返回 `Rejected`（行级 native id 只镜像 active tab）；
   - `apply` / `apply_activity` 在 tabs 模式下只有 PTY 终态信号生效，非终态行级信号忽略（不覆盖
@@ -711,9 +711,21 @@ pub line_ended: bool,                 // PTY 终止后置位；吸收迟到 tab 
     `report_authoritative_signal` 的路由读与写入不在同一把锁里，这是**并发窗口的兜底**
     （`report_authoritative_cannot_bypass_tab_aggregation`）；
   - 未知信息事件只经既有路径且不得绕过 `refresh_line_projection` 改写 tabs 模式行级标题。
-- **`updated_at` 口径（两条腿一致）**：只跟**行级持久化 / 展示事实**走（投影四项、
-  `has_user_input`、`turn_count`）。tab-only 的标题变化（如 User 标题遮蔽下重命名 active tab）
-  只 bump 版本号、**不**刷新 `updated_at`（`user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at`）。
+- **`updated_at` 口径（最近运行状态变化时刻，不是最近查看 / 编辑）**：只在**行级 `state` 经执行信号
+  真实迁移**时刷新 —— 单会话走 `apply_transition`（含 `end_line_with_tabs` 的 PTY 终态），tabs 模式由
+  `apply_authoritative_tab_event` 在行聚合 `state` 变化时刷新；`Viewed` / `Renamed` / `Deleted` 等 tab 族事件
+  即使改变了行级 `title` / `native_session_id` 也**绝不**刷新它。改名、`report` 纯标题升级、
+  `report_first`、`report_user_input`（仅输入置位，随后运行信号会刷）、`has_user_input` 置位、
+  `promote_agent_identity`、`rebind_conversation` 本身、安静撤诉（`revoke_activity`，Running → Unverified
+  也非运行活动）都不刷新它。每次刷新都伴随行 `state` 迁移（必致 `changed = true` → bump 版本；权威路径
+  同步写穿 `last_activity`），因此内存、wire 与库三者不会漂移。判据：
+  `viewing_and_renaming_tabs_do_not_refresh_updated_at_only_running_does`、
+  `single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at`、
+  `user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at`。
+- **快照排序**（`Registry::snapshot`）：`workspace.key()` 升序 → **运行优先组**（`state.is_busy()` =
+  `Running` | `AwaitingApproval`）在前 → 组内 `updated_at` 倒序 → `session_id` 兜底。侧栏行尾相对时间
+  与次排序键同源（都是 `updatedAt`），而运行状态本身是第一优先级。判据
+  `snapshot_orders_by_unit_then_busy_group_then_recently_run`。
 - **行终态守卫**：`line_ended` 由 PTY 终态信号（`Exited` / `Failed` / `Stopped` / `Closed`）触发；
   tabs 模式下调 `end_line_with_tabs` 清空 tabs/active、落行级终态并置 `line_ended`，随后迟到的
   tab 族/权威事件全部被吸收（`report_tab_event` / `report_authoritative_tab` 见 `line_has_ended`
@@ -736,6 +748,8 @@ pub line_ended: bool,                 // PTY 终止后置位；吸收迟到 tab 
   `authoritative_tab_updates_target_tab_and_aggregates_line_state`、
   `background_tab_completion_does_not_steal_title_or_active`、
   `authoritative_tab_turn_count_and_updated_at_follow_row_projection`、
+  `viewing_and_renaming_tabs_do_not_refresh_updated_at_only_running_does`、
+  `single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at`、
   `user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at`、
   `repeated_tab_turn_finished_does_not_double_count`、
   `deleted_non_active_keeps_active_and_title`、

@@ -18,7 +18,7 @@ use crate::common::git::WorkspaceSession;
 /// 会话种类。
 ///
 /// 新增种类 = 加一个 variant + 一个 wiring 生产者（`wiring/{chat,pty}.rs`）；
-/// 状态机（`state::reduce`）与快照接口不变。
+/// 证据仲裁（`evidence::arbitrate`）与快照接口不变。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionKind {
@@ -30,10 +30,10 @@ pub enum SessionKind {
 
 /// 运行时状态（视图**只渲染**它，不得推断）。
 ///
-/// **不派生 `Ord`**：状态之间没有大小关系，只有「多会话单元里谁最需要注意」这一条
-/// 优先级（`awaitingApproval > running > failed > ready > stopped`），那条规则属于
-/// 视图（前端 `STATE_RANK`）。给枚举加一个隐式声明序会让 `sort_by_key(|s| s.state)`
-/// 静默排出另一套语义，而编译器不会报错。
+/// **不派生 `Ord`**：状态之间没有全序大小关系 —— tab 聚合优先级见
+/// `evidence::aggregate_states`（`awaitingApproval > running > failed > ready > unverified > stopped`），
+/// 侧栏排序的「是否正在干活」见 [`SessionState::is_busy`]，快照再按 `updated_at` 排。
+/// 给枚举加一个隐式声明序会让 `sort_by_key(|s| s.state)` 静默排出另一套语义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionState {
@@ -69,6 +69,12 @@ impl SessionState {
     #[must_use]
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Failed | Self::Stopped)
+    }
+
+    /// 是否正在干活（`Running` 或 `AwaitingApproval`）：侧栏优先展示组，与前端 `isBusySession` 同判据。
+    #[must_use]
+    pub const fn is_busy(self) -> bool {
+        matches!(self, Self::Running | Self::AwaitingApproval)
     }
 }
 
@@ -147,8 +153,8 @@ pub struct TabState {
     pub turn: u32,
     /// 当前轮次里的全部观察（每条来源至多一条）。
     pub observations: Vec<crate::live_sessions::evidence::Observation>,
-    /// 最近一次活动时刻：active tab 被删除后挑选「最近活动」继任者的依据。
-    /// 更新点：权力事件（含 Viewed/Renamed）与 tab 状态变化。
+    /// 最近一次活动时刻：active tab 被删除后挑选「最近活动」继任者的依据（tab 内部时钟，
+    /// 与行级 `updated_at` 无关）。更新点：权力事件（含 Viewed/Renamed）与 tab 状态变化。
     pub last_activity_at: DateTime<Utc>,
 }
 
@@ -198,8 +204,11 @@ pub struct SessionEntry {
     pub native_session_id: Option<String>,
     /// 会话开始时刻。
     pub started_at: DateTime<Utc>,
-    /// 最后一次状态 / 标题变化时刻（UI 的相对时间用它，别伪造 Idle）。
-    /// **快照的排序键**（单元内按它倒序）：用户正在操作的那条必须排到前面。
+    /// 最近一次**行级运行状态变化**的时刻（UI 的相对时间与快照同组排序键用它）。
+    ///
+    /// 只在 `state` 经执行信号真实迁移时刷新（含 tabs 模式的行聚合 `state` 迁移与 PTY 终态）；
+    /// 查看（`Viewed` / 切 active tab）、改名、标题升级、native id 改绑、`has_user_input`
+    /// 置位、安静撤诉都**不**刷新它 —— 点击查看看似“活动”却不能冒充运行。
     pub updated_at: DateTime<Utc>,
     /// 已完成的回合数。
     pub turn_count: u32,
@@ -293,7 +302,8 @@ impl SessionEntry {
         }
     }
 
-    /// 覆盖初始状态（terminal：进程一旦创建成功就是 `Running`，不推断 Idle）。
+    /// 覆盖初始状态（只改 `state` 字段、不附带证据观察；供显式已知初态的场景使用）。
+    /// 生产终端登记**不**预设状态（`wiring::pty::register_terminal` 保留 `Unverified`）。
     #[must_use]
     pub const fn with_state(mut self, state: SessionState) -> Self {
         self.state = state;
@@ -378,6 +388,20 @@ mod tests {
         assert!(!SessionState::AwaitingApproval.is_terminal());
         assert!(SessionState::Failed.is_terminal());
         assert!(SessionState::Stopped.is_terminal());
+    }
+
+    #[test]
+    fn busy_state_matches_running_and_awaiting_approval_only() {
+        assert!(SessionState::Running.is_busy());
+        assert!(SessionState::AwaitingApproval.is_busy());
+        for state in [
+            SessionState::Ready,
+            SessionState::Unverified,
+            SessionState::Failed,
+            SessionState::Stopped,
+        ] {
+            assert!(!state.is_busy(), "{state:?} 不在侧栏运行优先组");
+        }
     }
 
     /// 新条目**没有标题**：标题只能经注册表的 `upgrade_title` 写入。

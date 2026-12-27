@@ -13,6 +13,7 @@ import {
   memberSessionsByTeam,
   sessionTab,
   selectLatestSessionForUnit,
+  shouldShowSessionRowStatus,
   sessionOfRef,
   sessionsByUnit,
   tabSession,
@@ -441,14 +442,24 @@ describe('isLiveSession / isBusySession —— 两个不同的问题', () => {
   });
 });
 
+describe('shouldShowSessionRowStatus —— 侧栏行尾只画「需要你」的状态点', () => {
+  it.each(['running', 'awaitingApproval', 'failed'] as const)('%s 显示状态点', (state) => {
+    expect(shouldShowSessionRowStatus(state)).toBe(true);
+  });
+
+  it.each(['ready', 'stopped', 'unverified'] as const)('%s 不画状态点', (state) => {
+    expect(shouldShowSessionRowStatus(state)).toBe(false);
+  });
+});
+
 describe('selectLatestSessionForUnit —— 点图标时该接回哪一条', () => {
   const early = '2026-10-31T10:00:00.000Z';
   const late = '2026-11-02T08:30:00.000Z';
   const middle = '2026-11-01T12:00:00.000Z';
 
-  it('按 updatedAt 取最近活动（乱序输入也要对 —— 不依赖数组顺序）', () => {
-    // 口径与侧栏列表一致：是「最近活动」而不是创建时刻 —— 一条更早开始、但刚刚还在被
-    // 操作的会话才是「上一次那一条」。反过来（按 startedAt）会把用户正在用的那条漏掉。
+  it('按 updatedAt 取最近运行（乱序输入也要对 —— 不依赖数组顺序）', () => {
+    // `updatedAt` 只在运行状态迁移时刷新（查看 / 改名不刷新）：是「最近跑过任务」而不是
+    // 「最近创建」。反过来按 `startedAt` 会把更早开始、最近还在跑的那条漏掉。
     const sessions = [
       session({ sessionId: 'late-start-quiet', startedAt: late, updatedAt: early }),
       session({ sessionId: 'early-start-active', startedAt: early, updatedAt: late }),
@@ -469,6 +480,35 @@ describe('selectLatestSessionForUnit —— 点图标时该接回哪一条', () 
     const sessions = [session({ sessionId: 'term-new', kind: 'terminal', startedAt: late })];
     expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'chat')).toBeNull();
     expect(selectLatestSessionForUnit(sessions, MAIN_KEY, 'terminal')?.sessionId).toBe('term-new');
+  });
+
+  it('与侧栏运行优先解耦：取 updatedAt 最大的那条，即使侧栏首行是更久前起跑的运行会话', () => {
+    // 后端快照顺序：运行优先组在前 ⇒ long-running（running，10:00 起跑后未变状态）在首行；
+    // just-finished 已经跑完（ready），不在优先组，但 updatedAt 更新（12:00 刚跑完一轮）。
+    const sidebarOrdered = [
+      session({
+        sessionId: 'long-running',
+        state: 'running',
+        startedAt: early,
+        updatedAt: middle,
+      }),
+      session({
+        sessionId: 'just-finished',
+        state: 'ready',
+        startedAt: early,
+        updatedAt: late,
+      }),
+    ];
+
+    // 侧栏分组保持后端顺序（前端不重排）
+    expect((sessionsByUnit(sidebarOrdered).get(MAIN_KEY) ?? []).map((s) => s.sessionId)).toEqual([
+      'long-running',
+      'just-finished',
+    ]);
+    // 「接回上一次」问的是最近跑过任务的那条，与列表首行刻意解耦
+    expect(selectLatestSessionForUnit(sidebarOrdered, MAIN_KEY, 'terminal')?.sessionId).toBe(
+      'just-finished',
+    );
   });
 
   it('unit 隔离：worktree 的会话不会被主仓命中（反之亦然）', () => {
@@ -696,9 +736,9 @@ describe('memberSessionsByTeam', () => {
     expect(byTeam.get('tm_1')?.get('lead@tm_1')?.sessionId).toBe('live');
   });
 
-  it('两条都活着 ⇒ 取最近活动的那条（不依赖快照顺序）', () => {
-    // tiebreak 与侧栏列表同键（`updatedAt`）：两条都还活着时，「刚刚还在动」的那条才是
-    // 成员行的当前会话；按 `startedAt` 会把更早创建、正在用的那条漏掉。
+  it('两条都活着 ⇒ 取最近运行活动的那条（不依赖快照顺序）', () => {
+    // tiebreak 用 `updatedAt`（只在运行状态迁移时刷新）：两条都还活着时，最近有运行活动的
+    // 那条才是成员行的当前会话；按 `startedAt` 会把更早创建、正在用的那条漏掉。
     const sessions = [
       memberSession('late-start-quiet', {
         workspaceKey: WT_KEY,

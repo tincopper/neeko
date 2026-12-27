@@ -74,7 +74,10 @@ export interface SessionView {
   state: SessionState;
   /** ISO8601 */
   startedAt: string;
-  /** ISO8601 —— UI 的相对时间用它（不伪造 Idle）。 */
+  /**
+   * ISO8601 —— 最近一次行级运行状态变化时刻（UI 相对时间与组内排序键）。
+   * 只在运行状态迁移时刷新；点击查看、改名、标题变化都不刷新它。
+   */
   updatedAt: string;
   turnCount: number;
   /**

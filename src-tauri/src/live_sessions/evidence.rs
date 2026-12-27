@@ -192,8 +192,8 @@ pub const fn observation_of(
 #[must_use]
 pub const fn state_of(signal: Signal) -> Option<SessionState> {
     match signal {
-        // 注册不产生观察：`SessionEntry::new` 直接把状态定为 `Ready`。
-        // 把 `Created` 记成一条 `Ready` 观察会让"刚注册"看起来像"有人宣告了空闲"。
+        // 注册不产生观察：`SessionEntry::new` 初始为 `Unverified`（还没有任何来源发言）。
+        // 把 `Created` 记成观察会让"刚注册"冒充来源宣告的结论。
         Signal::Created => None,
         Signal::TurnStarted => Some(SessionState::Running),
         Signal::TurnFinished => Some(SessionState::Ready),

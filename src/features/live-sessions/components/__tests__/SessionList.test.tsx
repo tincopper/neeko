@@ -6,26 +6,28 @@ import { useAgentStore } from '@/shared/store/agentStore';
 import type { SessionState, SessionView } from '@/shared/types/liveSessions';
 import { DEFAULT_AGENT_ICON, getAgentIconSrc } from '@/shared/utils/agents';
 import { flushMicrotasks } from '@/testing/async';
+import { createSessionView } from '@/testing/factories';
 
 import SessionList from '../SessionList';
 
 function session(overrides: Partial<SessionView> & { sessionId: string }): SessionView {
-  return {
-    kind: 'terminal',
-    attribution: { kind: 'user' },
-    agentId: null,
-    workspaceKey: 'p1\0',
+  return createSessionView({
     title: 'Terminal',
     titleSource: 'placeholder',
-    state: 'running' as SessionState,
-    startedAt: new Date(Date.now() - 120_000).toISOString(),
     updatedAt: new Date(Date.now() - 60_000).toISOString(),
-    turnCount: 0,
-    hasUserInput: true,
-    dockedOnly: false,
     ...overrides,
-  };
+  });
 }
+
+const PI_AGENT = {
+  id: 'pi',
+  name: 'Pi',
+  command: 'pi',
+  args: [],
+  env: {},
+  icon: 'pi.svg',
+  enabled: true,
+};
 
 function agentIconSrc(container: HTMLElement): string | null {
   // 图标是装饰性的（`alt=""`），没有可访问角色可查 —— 同 `AgentRailRow.test` 的 img 断言范式
@@ -51,20 +53,7 @@ describe('SessionList', () => {
   });
 
   it('渲染 agent 图标 + 标题 + 相对时间 + 状态点', () => {
-    useAgentStore.setState({
-      agents: [
-        {
-          id: 'pi',
-          name: 'Pi',
-          command: 'pi',
-          args: [],
-          env: {},
-          icon: 'pi.svg',
-          enabled: true,
-        },
-      ],
-      loading: false,
-    });
+    useAgentStore.setState({ agents: [PI_AGENT], loading: false });
 
     const { container } = render(
       <SessionList
@@ -119,20 +108,7 @@ describe('SessionList', () => {
   it('占位标签照常渲染：渲染层不再判断「有没有名字」，也不编兜底', () => {
     // wire 契约：`title` 永远非空（无真标题时后端给身份标签）。渲染层若再判一次空，
     // 就会多出第二份「有没有名字」的判据 —— 那是后端的影子副本（红线 17）。
-    useAgentStore.setState({
-      agents: [
-        {
-          id: 'pi',
-          name: 'Pi',
-          command: 'pi',
-          args: [],
-          env: {},
-          icon: 'pi.svg',
-          enabled: true,
-        },
-      ],
-      loading: false,
-    });
+    useAgentStore.setState({ agents: [PI_AGENT], loading: false });
 
     const { container } = render(
       <SessionList
@@ -209,7 +185,7 @@ describe('SessionList', () => {
     fireEvent.click(screen.getByText('显示更多（还有 2 条）'));
     expect(screen.getByText('会话 11')).toBeInTheDocument();
 
-    // 后端按最近活动（updatedAt）倒序：新会话的 updatedAt 就是创建时刻，排在最前
+    // 后端先排运行优先组、组内按 updatedAt 倒序：这里都是非运行态，新会话的 updatedAt 最新排最前
     const withNew = [session({ sessionId: 'new', title: '新会话' }), ...early];
     rerender(<SessionList sessions={withNew} />);
     expect(screen.getByText('新会话')).toBeInTheDocument();
