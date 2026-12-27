@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.21] - 2026-12-27
+
+### 🐛 Bug Fixes
+
+- **live-sessions**: Rank sidebar sessions by most recent activity
+
+### 🚜 Refactor
+
+- **symbol-nav**: Drop the unreachable empty preview state
+- **sidebar**: Share the foreground lookup and inline-rename state
+
+### 🧪 Testing
+
+- **symbol-nav**: Await the language pack instead of sampling it
+- **work-items**: Pin the provider feed contract in one place
+
 ## [1.0.20] - 2026-12-26
 
 ### 🚀 Features
@@ -21,6 +37,7 @@ All notable changes to this project will be documented in this file.
 
 - **trellis**: Archive restore-open-pages task
 - **trellis**: Archive claude-session-sidebar-status task
+- Release v1.0.20
 
 ## [1.0.19] - 2026-12-24
 
