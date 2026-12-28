@@ -2,6 +2,8 @@ import { create } from 'zustand';
 
 import type { DirLoadState, DirTreeResult, FileNode } from '@/shared/types';
 
+import { getParentPath } from './utils/fileTreeUtils';
+
 /** 目录缓存 key：项目内相对路径，'' 表示项目根目录 */
 type DirPath = string;
 /** 文件树数据归属：由 [`fileTreeOwner`] 唯一铸造，用于切换项目/root 时丢弃过期响应 */
@@ -71,14 +73,10 @@ interface FileStoreState {
     opts?: LoadDirOptions,
   ) => Promise<void>;
   /**
-   * 全树/定向刷新：重载根目录与已加载目录，逐个替换缓存。
-   * 解决「移动/删除文件后展开目录缓存不更新」——显式刷新已加载目录缓存。
-   * - opts.dirs 提供时为**定向刷新**（S2-2）：只重载命中该目录集合的缓存桶，
-   *   其余已加载目录保持不动 —— 刷新成本 O(变更) 而非 O(已展开树)；
-   *   dirs 空数组 / undefined = 变更范围未知（watcher overflow 兜底），执行全量
-   * - 跳过正在 loading 的目录（让在途请求自己收尾，避免 token 竞争）
-   * - 未加载（折叠未展开）的子目录下次展开仍懒加载新数据，无需处理
-   * - silent：后台刷新，新数据到达前保留旧内容、不切换 loading 态
+   * 全树 / 定向刷新已缓存目录：
+   * - `opts.dirs` 非空只重载命中桶；空数组 / undefined 为全量刷新
+   * - 在途 loading 目录一并重发（由 `loadDir` 单调 token 丢弃旧响应），并在收尾时清理孤儿缓存
+   * - `silent` 后台刷新保留旧内容与展示态，不切换 loading
    */
   refreshTree: (
     owner: FileTreeOwner,
@@ -155,21 +153,72 @@ function flattenNestedDirs(nodes: FileNode[]): Record<string, FileNode[]> {
   return out;
 }
 
-/**
- * owner 跳变时的清空补丁（缓存 + 展开态 + 在途序号一起作废）。
- *
- * **共用**于 `loadDir` 与 `expandDir`（`toggleDir` 的展开分支也走 `expandDir`）：
- * 展开态与目录缓存必须同槽丢弃，否则两个入口各写一份就必然漂移
- * （这正是旧实现「切项目后展开态残留」的产地）。
- */
-function ownerSwitchPatch() {
+type DirCacheSlice = Pick<FileStoreState, 'dirs' | 'loadStates' | 'truncatedDirs' | 'expandedDirs'>;
+
+type OwnerResetPatch = DirCacheSlice & { requests: Record<DirPath, number> };
+
+/** 切换 owner 时缓存与展开态必须同槽清空，否则旧展开路径会映射到新树空缓存。 */
+function ownerSwitchPatch(): OwnerResetPatch {
   return {
-    dirs: {} as Record<DirPath, FileNode[]>,
-    loadStates: {} as Record<DirPath, DirLoadState>,
-    truncatedDirs: {} as Record<DirPath, boolean>,
-    requests: {} as Record<DirPath, number>,
-    expandedDirs: new Set<DirPath>(),
+    dirs: {},
+    loadStates: {},
+    truncatedDirs: {},
+    requests: {},
+    expandedDirs: new Set(),
   };
+}
+
+function dirDepth(key: DirPath): number {
+  return key === '' ? 0 : key.split('/').length;
+}
+
+/**
+ * 清理刷新范围内已不在父目录快照中的子目录缓存与展开态。
+ * 不删 `requests`：保留单调 token，被清理桶的在途旧响应回来后仍会被丢弃。
+ */
+function pruneOrphanDirCaches(
+  s: DirCacheSlice,
+  refreshedPaths: readonly DirPath[],
+): DirCacheSlice | null {
+  const refreshed = new Set(refreshedPaths);
+  const allKeys = Object.keys(s.dirs).sort((a, b) => dirDepth(a) - dirDepth(b));
+  const touched = new Set<DirPath>();
+  const valid = new Set<DirPath>();
+  for (const key of allKeys) {
+    const parent = getParentPath(key);
+    const isTouched = key === '' ? refreshed.has('') : refreshed.has(key) || touched.has(parent);
+    if (isTouched) touched.add(key);
+    if (
+      !isTouched ||
+      key === '' ||
+      (valid.has(parent) && (s.dirs[parent] ?? []).some((n) => n.is_dir && n.path === key))
+    ) {
+      valid.add(key);
+    }
+  }
+
+  const removed = allKeys.filter((k) => !valid.has(k));
+  const removedSet = new Set(removed);
+  const isUnderRemoved = (dir: DirPath): boolean => {
+    let cur = dir;
+    while (cur !== '') {
+      if (removedSet.has(cur)) return true;
+      cur = getParentPath(cur);
+    }
+    return false;
+  };
+  const nextExpanded = new Set([...s.expandedDirs].filter((d) => !isUnderRemoved(d)));
+  if (removed.length === 0 && nextExpanded.size === s.expandedDirs.size) return null;
+
+  const dirs = { ...s.dirs };
+  const loadStates = { ...s.loadStates };
+  const truncatedDirs = { ...s.truncatedDirs };
+  for (const key of removed) {
+    delete dirs[key];
+    delete loadStates[key];
+    delete truncatedDirs[key];
+  }
+  return { dirs, loadStates, truncatedDirs, expandedDirs: nextExpanded };
 }
 
 export const useFileStore = create<FileStoreState>((set, get) => ({
@@ -248,22 +297,20 @@ export const useFileStore = create<FileStoreState>((set, get) => ({
 
   async refreshTree(owner, loaderFor, opts) {
     const { silent = false, dirs } = opts ?? {};
-    // 快照当前已加载目录（dirs 的 key），避免刷新过程中新增目录影响遍历
-    const loadedPaths = Object.keys(get().dirs);
-    let target: string[];
-    if (dirs && dirs.length > 0) {
-      // 定向刷新（S2-2）：只重载事件命中目录集合的缓存桶，成本 O(变更)
-      const hits = new Set(dirs);
-      target = loadedPaths.filter((p) => hits.has(p) && get().loadStates[p] !== 'loading');
-    } else {
-      // 全量兜底：变更范围未知（watcher overflow / 手动刷新）
-      // 跳过正在 loading 的目录：让在途请求自己收尾，避免 token 竞争覆盖最新响应
-      target = loadedPaths.filter((p) => get().loadStates[p] !== 'loading');
-    }
-    // 受控并发重载；loadDir 内部 owner/token 校验会丢弃过期写入
+    // 快照当前已缓存或正在首次加载的目录（loadDir 在途时只写 loadStates、尚未写 dirs key），
+    // 避免刷新过程中新增目录影响遍历
+    const snap = get();
+    const loadedPaths = [...new Set([...Object.keys(snap.dirs), ...Object.keys(snap.loadStates)])];
+    const hits = dirs && dirs.length > 0 ? new Set(dirs) : null;
+    const target = hits ? loadedPaths.filter((p) => hits.has(p)) : loadedPaths;
+    // loadDir 的 token 校验丢弃本次重发前的在途响应
     await mapWithConcurrency(target, 4, (dirPath) =>
       get().loadDir(owner, dirPath, loaderFor(dirPath), { force: true, silent }),
     );
+    if (get().owner === owner) {
+      const patch = pruneOrphanDirCaches(get(), target);
+      if (patch) set(patch);
+    }
   },
 
   reset: () =>

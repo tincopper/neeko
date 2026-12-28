@@ -301,13 +301,20 @@ useAheadBehindSync(commands);
      **唯一铸造点**，禁止手拼 `` `${projectId}:${rootPath}` ``（改分隔符即寻址到另一棵树）。
    - `makeDirLoader` —— 注入 `store.loadDir` 的 loader；深度语义（根预扫 `DEFAULT_TREE_DEPTH`、
      非根单层 `1`）只在此处决定。
-2. **加载与刷新只写 store**：首次加载 / 切项目 / 切 worktree → `store.loadDir`；手动刷新与
-   `file-tree-changed` 定向刷新 → `store.refreshTree`。不再经 Context 转发（
-   `onLoadFileTree` / `onFileExpand` / `onFileRefresh` 已删除）。
+2. **加载与刷新只写 store**：首次加载 / 切项目 / 切 worktree（判据为 `store.owner !== owner`）
+   → `store.loadDir`；手动刷新与 `file-tree-changed`（携带 `dirs` 时定向重载）→ `store.refreshTree`。
+   不再经 Context 转发（`onLoadFileTree` / `onFileExpand` / `onFileRefresh` 已删除）。
 3. **事件监听仍只对 Local 生效**：WSL/Remote 没有本地 notify watcher，故
-   `file-tree-changed` 回调里保留 `project.type !== 'Local' → return`。这是**事实约束**
-   （谁产生事件），不是加载分流。
-4. **展开态与目录内容同槽**：见 [状态管理](./state-management.md)「场景：文件树展开态与目录
+   `file-tree-changed` 回调里保留 `projectType !== 'Local' → return`。这是**事实约束**
+   （谁产生事件），不是加载分流。订阅走共享 `useTauriEvent`，handler 的 `useCallback` 只依赖原始值
+   （`activeProjectId` / `projectType` / `refreshLoadedTree`），禁止把 `project` 对象引用放进依赖
+   （切分支等导致 `toLocalView` 新引用时注销重订阅，窗口内的事件会永久丢失）。
+4. **兜底收敛**：同一 owner 重新可见（`isActive` false→true，含收起槽卸载后重挂）与窗口重新聚焦
+   （共享 `useWindowFocus` 尾部去抖）走同一 `refreshLoadedTree` 静默刷新 —— 非强制 `loadDir`
+   会因 `'loaded'` 跳过缓存。`refreshTree` 不跳过 `loading` 目录（由 `loadDir` 单调 token 丢弃旧响应），
+   并在刷新后清理已不在父目录快照中的子目录缓存与展开态。后端 `Flag::Rescan`（macOS
+   `MustScanSubDirs` / Linux `Q_OVERFLOW`）投递 `FullRefresh`（`dirs=[]`）走全量兜底。
+5. **展开态与目录内容同槽**：见 [状态管理](./state-management.md)「场景：文件树展开态与目录
    缓存同槽」。
 
 **禁止模式**：

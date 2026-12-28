@@ -330,30 +330,93 @@ describe('useFileStore 扁平目录缓存', () => {
     expect(s.loadStates['src']).toBe('loaded');
   });
 
-  it('refreshTree 跳过在途 loading 目录，不覆盖其请求', async () => {
-    // 建立根缓存
+  it('refreshTree 重发在途 loading 目录：旧响应晚到也不覆盖新结果（不漏掉加载窗口内的增删）', async () => {
     await useFileStore
       .getState()
       .loadDir(OWNER, '', () => Promise.resolve(dirResult([dirNode('src', 'src')])));
 
-    // 展开 src 发起在途请求
-    const srcDeferred = deferred<DirTreeResult>();
-    const pSrc = useFileStore.getState().loadDir(OWNER, 'src', () => srcDeferred.promise);
+    // 变更发生前发起的在途读取（尚未返回，读到的可能是变更前快照）
+    const staleDeferred = deferred<DirTreeResult>();
+    const pStale = useFileStore.getState().loadDir(OWNER, 'src', () => staleDeferred.promise);
     expect(useFileStore.getState().loadStates['src']).toBe('loading');
 
-    // refreshTree 只应刷新根，跳过 loading 的 src
-    const rootLoader = () => () =>
-      Promise.resolve(dirResult([dirNode('src', 'src'), fileNode('x.ts', 'x.ts')]));
-    await useFileStore.getState().refreshTree(OWNER, rootLoader);
+    // 外部文件新增/删除事件到达：定向刷新必须覆盖在途的 src，不能直接跳过
+    const refreshLoaderFor = vi.fn(
+      (dirPath: string) => () =>
+        Promise.resolve(
+          dirPath === 'src'
+            ? dirResult([fileNode('after-event.ts', 'src/after-event.ts')])
+            : dirResult([dirNode('src', 'src')]),
+        ),
+    );
+    const pRefresh = useFileStore
+      .getState()
+      .refreshTree(OWNER, refreshLoaderFor, { silent: true, dirs: ['src'] });
+    await pRefresh;
 
-    // src 仍为 loading、未被 rootLoader 返回覆盖
-    expect(useFileStore.getState().loadStates['src']).toBe('loading');
-    expect(useFileStore.getState().dirs['src']).toBeUndefined();
+    expect(refreshLoaderFor).toHaveBeenCalledWith('src');
+    expect(useFileStore.getState().dirs['src']).toEqual([
+      fileNode('after-event.ts', 'src/after-event.ts'),
+    ]);
 
-    // 在途请求完成：最终一致
-    srcDeferred.resolve(dirResult([fileNode('new.ts', 'src/new.ts')]));
-    await pSrc;
-    expect(useFileStore.getState().dirs['src']).toEqual([fileNode('new.ts', 'src/new.ts')]);
+    // 旧的在途响应晚到：token 已过期，不得覆盖刷新结果
+    staleDeferred.resolve(dirResult([fileNode('before-event.ts', 'src/before-event.ts')]));
+    await pStale;
+    expect(useFileStore.getState().dirs['src']).toEqual([
+      fileNode('after-event.ts', 'src/after-event.ts'),
+    ]);
+  });
+
+  it('refreshTree 后清理已删除子目录的缓存与展开态（同名重建空目录不显示旧幽灵文件）', async () => {
+    await useFileStore
+      .getState()
+      .loadDir(OWNER, '', () =>
+        Promise.resolve(
+          dirResult([
+            dirNode('src', 'src', [dirNode('old', 'src/old'), dirNode('keep', 'src/keep')]),
+          ]),
+        ),
+      );
+    await useFileStore
+      .getState()
+      .expandDir(OWNER, 'src/old', () =>
+        Promise.resolve(dirResult([fileNode('ghost.ts', 'src/old/ghost.ts')])),
+      );
+    await useFileStore
+      .getState()
+      .expandDir(OWNER, 'src/keep', () =>
+        Promise.resolve(dirResult([fileNode('kept.ts', 'src/keep/kept.ts')])),
+      );
+    expect(useFileStore.getState().expandedDirs.has('src/old')).toBe(true);
+
+    // 外部删除 src/old（src/keep 保留）
+    await useFileStore.getState().refreshTree(OWNER, (dirPath) => () => {
+      if (dirPath === '') {
+        return Promise.resolve(dirResult([dirNode('src', 'src')]));
+      }
+      if (dirPath === 'src') {
+        return Promise.resolve(dirResult([dirNode('keep', 'src/keep')]));
+      }
+      if (dirPath === 'src/keep') {
+        return Promise.resolve(dirResult([fileNode('kept.ts', 'src/keep/kept.ts')]));
+      }
+      // 即使被删目录的在途刷新响应晚到，也不能让它复活
+      return Promise.resolve(dirResult([fileNode('ghost.ts', 'src/old/ghost.ts')]));
+    });
+
+    const s = useFileStore.getState();
+    expect(s.dirs['src/old']).toBeUndefined();
+    expect(s.loadStates['src/old']).toBeUndefined();
+    expect(s.expandedDirs.has('src/old')).toBe(false);
+    expect(s.dirs['src/keep']).toEqual([fileNode('kept.ts', 'src/keep/kept.ts')]);
+    expect(s.expandedDirs.has('src/keep')).toBe(true);
+
+    // 同名重建一个空目录再展开：必须真的去磁盘读，而不是命中旧的已删缓存
+    const rel = useFileStore
+      .getState()
+      .expandDir(OWNER, 'src/old', () => Promise.resolve(dirResult([])));
+    await rel;
+    expect(useFileStore.getState().dirs['src/old']).toEqual([]);
   });
 
   it('定向刷新（S2-2）：dirs 命中目录重载，未命中目录缓存保持不动', async () => {

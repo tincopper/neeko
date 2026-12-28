@@ -1,11 +1,16 @@
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readDirTree } from '@/features/file/api/fileApi';
 import { useFileStore } from '@/features/file/store';
+import { FILE_TREE_CHANGED_EVENT } from '@/shared/events';
+import { activeWorkspaceKeyOf } from '@/shared/store/workspaceStore';
+import type { FileNode } from '@/shared/types';
 import { reportFrontendError } from '@/shared/utils/errorReporting';
 import { flushMicrotasks } from '@/testing/async';
+import { createDirNode as dirNode, createFileNode as fileNode } from '@/testing/factories';
 
 import { useFileTreeSync, type UseFileTreeSyncOptions } from '../useFileTreeSync';
 
@@ -18,6 +23,10 @@ const RACE_ERROR = new Error(
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: vi.fn(),
 }));
 
 vi.mock('@/features/file/api/fileApi', () => ({
@@ -147,5 +156,173 @@ describe('useFileTreeSync — 首次加载三端同源（不再按 Local / WSL-R
 
     expect(onFileRefresh).not.toHaveBeenCalled();
     expect(readDirTreeMock).toHaveBeenCalled();
+  });
+});
+
+describe('useFileTreeSync — 非 Files 模块变更的刷新收敛', () => {
+  type FocusCallback = (event: { payload: boolean }) => void;
+  type TreeListener = (event: {
+    payload: { project_id: string; workspace_key: string; dirs: string[] };
+  }) => void;
+
+  let listeners: Record<string, (...args: never[]) => void>;
+  let focusCallbacks: FocusCallback[];
+  const readDirTreeMock = vi.mocked(readDirTree);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useFileStore.getState().reset();
+    listeners = {};
+    focusCallbacks = [];
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { metadata: {} };
+    vi.mocked(getCurrentWindow).mockReturnValue({
+      onFocusChanged: vi.fn((cb: FocusCallback) => {
+        focusCallbacks.push(cb);
+        return Promise.resolve(vi.fn());
+      }),
+    } as never);
+    listenMock.mockImplementation((event, cb) => {
+      listeners[event as string] = cb as (...args: never[]) => void;
+      return Promise.resolve(vi.fn(() => Promise.resolve()));
+    });
+    readDirTreeMock.mockResolvedValue({ nodes: [], truncated: false });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  });
+
+  it('project 对象引用变化（同 id/type/root）不注销重订阅 file-tree-changed', async () => {
+    const { rerender } = renderHook((p: UseFileTreeSyncOptions) => useFileTreeSync(p), {
+      initialProps: makeOptions({ project: { id: 'p1', type: 'Local', name: 'A' } as never }),
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    const countTreeListen = () =>
+      listenMock.mock.calls.filter(([e]) => e === FILE_TREE_CHANGED_EVENT).length;
+    expect(countTreeListen()).toBe(1);
+
+    // 模拟切分支 / git_info 刷新导致 activeProject → toLocalView 产生新 project 引用
+    rerender(
+      makeOptions({
+        project: {
+          id: 'p1',
+          type: 'Local',
+          name: 'A',
+          git_info: { current_branch: 'b2' },
+        } as never,
+      }),
+    );
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(countTreeListen()).toBe(1);
+  });
+
+  it('从其他模块切回 Files（isActive false→true）时静默刷新根与已加载目录缓存', async () => {
+    let srcFiles: FileNode[] = [fileNode('old.ts', 'src/old.ts')];
+    readDirTreeMock.mockImplementation(async (_ws, subPath) => ({
+      nodes: subPath === 'src' ? srcFiles : [dirNode('src', 'src', srcFiles)],
+      truncated: false,
+    }));
+
+    const { rerender } = renderHook((p: UseFileTreeSyncOptions) => useFileTreeSync(p), {
+      initialProps: makeOptions({ isActive: true }),
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(useFileStore.getState().dirs['src']).toEqual([fileNode('old.ts', 'src/old.ts')]);
+
+    // 切到 Git 等其他模块（同 zone 内 Files 隐藏）
+    rerender(makeOptions({ isActive: false }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 外部期间文件被替换
+    srcFiles = [fileNode('added-outside.ts', 'src/added-outside.ts')];
+
+    // 切回 Files
+    rerender(makeOptions({ isActive: true }));
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    expect(useFileStore.getState().dirs['src']).toEqual([
+      fileNode('added-outside.ts', 'src/added-outside.ts'),
+    ]);
+  });
+
+  it('窗口重新聚焦时静默刷新当前已加载文件树', async () => {
+    let srcFiles: FileNode[] = [fileNode('old.ts', 'src/old.ts')];
+    readDirTreeMock.mockImplementation(async (_ws, subPath) => ({
+      nodes: subPath === 'src' ? srcFiles : [dirNode('src', 'src', srcFiles)],
+      truncated: false,
+    }));
+
+    renderHook((p: UseFileTreeSyncOptions) => useFileTreeSync(p), {
+      initialProps: makeOptions({ isActive: true }),
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    // 应用失焦期间在外部终端 / Finder 新增文件
+    srcFiles = [fileNode('from-external.ts', 'src/from-external.ts')];
+
+    vi.useFakeTimers();
+    expect(focusCallbacks.length).toBeGreaterThan(0);
+    await act(async () => {
+      for (const cb of focusCallbacks) cb({ payload: true });
+      await vi.advanceTimersByTimeAsync(2000);
+      await flushMicrotasks();
+    });
+
+    expect(useFileStore.getState().dirs['src']).toEqual([
+      fileNode('from-external.ts', 'src/from-external.ts'),
+    ]);
+  });
+
+  it('本单元 file-tree-changed 静默重载命中目录；其他单元事件忽略', async () => {
+    let srcFiles: FileNode[] = [fileNode('a.ts', 'src/a.ts')];
+    readDirTreeMock.mockImplementation(async (_ws, subPath) => ({
+      nodes: subPath === 'src' ? srcFiles : [dirNode('src', 'src', srcFiles)],
+      truncated: false,
+    }));
+
+    renderHook((p: UseFileTreeSyncOptions) => useFileTreeSync(p), {
+      initialProps: makeOptions({ isActive: true }),
+    });
+    await act(async () => {
+      await flushMicrotasks();
+    });
+
+    const emitTreeChanged = (workspaceKey: string) => {
+      const handler = listeners[FILE_TREE_CHANGED_EVENT] as unknown as TreeListener | undefined;
+      expect(handler).toBeDefined();
+      handler?.({
+        payload: { project_id: 'p1', workspace_key: workspaceKey, dirs: ['src'] },
+      });
+    };
+    const workspaceKey = activeWorkspaceKeyOf('p1');
+    expect(workspaceKey).toBeTruthy();
+
+    srcFiles = [fileNode('b.ts', 'src/b.ts')];
+    await act(async () => {
+      emitTreeChanged('other-unit-key');
+      await flushMicrotasks();
+    });
+    expect(useFileStore.getState().dirs['src']).toEqual([fileNode('a.ts', 'src/a.ts')]);
+
+    await act(async () => {
+      emitTreeChanged(workspaceKey as string);
+      await flushMicrotasks();
+    });
+    expect(useFileStore.getState().dirs['src']).toEqual([fileNode('b.ts', 'src/b.ts')]);
   });
 });
