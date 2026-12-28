@@ -1,12 +1,33 @@
 //! watcher 事件路径分类的纯逻辑测试。
 
-use super::classify::{relevant_event_paths, structure_event_paths};
+use super::classify::{is_ignore_rules_event, relevant_event_paths, structure_event_paths};
 use crate::common::file::watcher::gitignore::GitIgnoreFilter;
 use std::path::Path;
 
 fn gitignore_filter(root: &Path) -> GitIgnoreFilter {
     std::fs::write(root.join(".gitignore"), "*.log\n").unwrap();
     GitIgnoreFilter::new(root.to_path_buf())
+}
+
+#[test]
+fn ignore_rules_event_matches_dot_gitignore_and_exclude_filenames() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+
+    assert!(is_ignore_rules_event(&[root.join(".gitignore")]));
+    assert!(is_ignore_rules_event(&[root
+        .join("src")
+        .join(".gitignore")]));
+    assert!(is_ignore_rules_event(&[root
+        .join(".git")
+        .join("info")
+        .join("exclude")]));
+    assert!(!is_ignore_rules_event(&[root.join(".gitignore.bak")]));
+    assert!(!is_ignore_rules_event(&[root.join("excluded")]));
+    assert!(!is_ignore_rules_event(&[
+        root.join("src").join("a.rs"),
+        root.join("target").join("lib"),
+    ]));
 }
 
 #[test]

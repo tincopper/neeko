@@ -1052,6 +1052,17 @@ R1 上界剪枝，ignored 子树内部不产生任何监听输入。这是**显�
 `gitignore_change_invalidates_read_layer_filter_cache`；已知边界：单元未挂载期间的规则变化无事件源
 观测，挂载后共享过滤器接管）。
 
+**`Flag::Rescan` 必须触发全量树刷新（`manager/callbacks.rs`）**：macOS `MustScanSubDirs` 与 Linux
+`Q_OVERFLOW` 以 `Ok(EventKind::Other + Flag::Rescan)` 投递（`event.need_rescan()`），不是 `Err`。
+`EventKind::Other` 非结构事件，漏掉它意味着批量 checkout / 事件溢出后的增删永久不进文件树。
+契约：与规则变化合并意图后投递一次 `TreeChangeMsg::FullRefresh`（空 `dirs` = 前端全量重载已缓存
+目录，两条件同命中不重复投递）；`ReloadAll` 对规则变化必投、对 Rescan 仅在
+`watch_backend().registers_selectively()`（逐目录注册）下补投（补挂漏事件窗口新建的目录；
+macOS 整树递归 / 排除流不重建排除流）。测试：
+`rescan_flag_requests_full_tree_refresh_and_registration_reload`、
+`rescan_flag_on_subdirectory_requests_full_tree_refresh`、
+`gitignore_rescan_combined_requests_full_refresh_and_reload_once`。
+
 **已知例外之二（W2 物理排除 + `!` 重包含，勿当 bug 反复调查）**：macOS 的 exclusion 按**顶层
 ignored 根**整体置入（`FSEventStreamSetExclusionPaths` 无否定语义），因此对被排除子树**内部**
 的 `!reinclude` 路径不投递事件（过滤 / 读层仍正确，重挂载后恢复）。这是物理排除的固有能力边界，

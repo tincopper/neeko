@@ -22,7 +22,7 @@ use crate::common::file::watcher::registration::WatchMaintenance;
 use crate::common::file::watcher::sink::test_support::CollectingSink;
 use crate::common::file::watcher::types::FILE_TREE_CHANGED_EVENT;
 use crate::common::git::WorkspaceRef;
-use notify::event::{CreateKind, DataChange, ModifyKind};
+use notify::event::{CreateKind, DataChange, Flag, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -562,5 +562,171 @@ fn error_event_emits_tree_changed_with_empty_dirs() {
         names,
         vec![FILE_TREE_CHANGED_EVENT.to_string()],
         "overflow 必须投递一条 tree-changed，实际 = {names:?}"
+    );
+}
+
+// ── Flag::Rescan（macOS MustScanSubDirs / Linux Q_OVERFLOW，notify 以 Ok 投递）──
+
+#[test]
+fn rescan_flag_requests_full_tree_refresh_and_registration_reload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_gitignore(root, "");
+
+    for git_repo in [true, false] {
+        let mut h = CallbackHarness::new(root, git_repo);
+        (h.callback)(Ok(Event::new(EventKind::Other)
+            .set_flag(Flag::Rescan)
+            .add_path(root.to_path_buf())));
+
+        assert_eq!(
+            h.tree_rx.try_recv().ok(),
+            Some(TreeChangeMsg::FullRefresh),
+            "git_repo={git_repo}: Rescan 信号必须请求全量树刷新（事件已不可信，不能只重载单个目录）"
+        );
+        let maintenance = h.maintenance_rx.try_recv();
+        if crate::platform::watch_backend::watch_backend().registers_selectively() {
+            assert!(
+                matches!(maintenance, Ok(WatchMaintenance::ReloadAll)),
+                "git_repo={git_repo}: 逐目录注册后端在 Rescan 窗口可能漏挂新目录，必须投递 ReloadAll，实际 = {maintenance:?}"
+            );
+        } else {
+            assert!(
+                maintenance.is_err(),
+                "git_repo={git_repo}: 整树递归 / 排除流已覆盖新目录，Rescan 不应重建排除流"
+            );
+        }
+    }
+}
+
+#[test]
+fn rescan_flag_on_subdirectory_requests_full_tree_refresh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_gitignore(root, "");
+    let mut h = CallbackHarness::new(root, true);
+
+    (h.callback)(Ok(Event::new(EventKind::Other)
+        .set_flag(Flag::Rescan)
+        .add_path(root.join("src"))));
+
+    assert_eq!(
+        h.tree_rx.try_recv().ok(),
+        Some(TreeChangeMsg::FullRefresh),
+        "子目录上的 MustScanSubDirs 同样不能退化成单父目录定向刷新"
+    );
+}
+
+#[test]
+fn gitignore_rescan_combined_requests_full_refresh_and_reload_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_gitignore(root, "");
+    let mut h = CallbackHarness::new(root, true);
+
+    (h.callback)(Ok(Event::new(EventKind::Other)
+        .set_flag(Flag::Rescan)
+        .add_path(root.join(".gitignore"))));
+
+    assert_eq!(
+        h.tree_rx.try_iter().collect::<Vec<_>>(),
+        vec![TreeChangeMsg::FullRefresh],
+        "规则变化与 Rescan 同时命中时必须合并为一次全量树刷新"
+    );
+    let reloads = h
+        .maintenance_rx
+        .try_iter()
+        .filter(|m| matches!(m, WatchMaintenance::ReloadAll))
+        .count();
+    assert_eq!(reloads, 1, "重注册请求同样不得重复投递");
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ExpectedMaintenance {
+    Add,
+    Remove,
+}
+
+fn assert_structure_dispatch(kind: EventKind, expected: Vec<ExpectedMaintenance>) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_gitignore(root, "");
+    let mut h = CallbackHarness::new(root, true);
+    let path = root.join("src").join("entry.rs");
+
+    h.feed(kind, &path);
+
+    let actual: Vec<WatchMaintenance> = h.maintenance_rx.try_iter().collect();
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "事件类型 = {kind:?} 的维护消息条数不符：{actual:?}"
+    );
+    for (msg, expect) in actual.iter().zip(&expected) {
+        match (expect, msg) {
+            (ExpectedMaintenance::Add, WatchMaintenance::AddDir(p))
+            | (ExpectedMaintenance::Remove, WatchMaintenance::RemoveDir(p)) => {
+                assert_eq!(p, &path, "事件类型 = {kind:?} 的维护路径不符");
+            }
+            _ => panic!("维护动作类型不符: expected {expect:?}, actual {msg:?}"),
+        }
+    }
+
+    let expected_tree = if expected.is_empty() {
+        Vec::new()
+    } else {
+        vec![TreeChangeMsg::Path(path)]
+    };
+    assert_eq!(
+        h.tree_rx.try_iter().collect::<Vec<_>>(),
+        expected_tree,
+        "事件类型 = {kind:?} 的树消息不符"
+    );
+}
+
+#[test]
+fn create_event_dispatches_path_and_add_maintenance() {
+    assert_structure_dispatch(
+        EventKind::Create(CreateKind::File),
+        vec![ExpectedMaintenance::Add],
+    );
+}
+
+#[test]
+fn remove_event_dispatches_only_remove_maintenance() {
+    assert_structure_dispatch(
+        EventKind::Remove(RemoveKind::File),
+        vec![ExpectedMaintenance::Remove],
+    );
+}
+
+#[test]
+fn rename_event_dispatches_remove_then_add_maintenance() {
+    assert_structure_dispatch(
+        EventKind::Modify(ModifyKind::Name(RenameMode::Any)),
+        vec![ExpectedMaintenance::Remove, ExpectedMaintenance::Add],
+    );
+}
+
+#[test]
+fn content_event_dispatches_no_tree_or_maintenance_messages() {
+    assert_structure_dispatch(
+        EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+        Vec::new(),
+    );
+}
+
+#[test]
+fn other_event_without_rescan_flag_does_not_request_full_tree_refresh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write_gitignore(root, "");
+    let mut h = CallbackHarness::new(root, true);
+
+    h.feed(EventKind::Other, &root.join("src"));
+
+    assert!(
+        h.tree_rx.try_recv().is_err(),
+        "普通 Other 事件未带 Rescan 标记时不得触发全量树刷新"
     );
 }

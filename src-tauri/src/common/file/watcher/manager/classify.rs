@@ -22,6 +22,14 @@ pub(super) fn relevant_event_paths(
     }
 }
 
+/// 是否包含忽略规则文件（按文件名匹配 `.gitignore` / `exclude`）。
+/// 直接比较 `OsStr`，避免逐路径 `to_string_lossy` 分配。
+pub(super) fn is_ignore_rules_event(paths: &[PathBuf]) -> bool {
+    paths
+        .iter()
+        .any(|p| matches!(p.file_name(), Some(name) if name == ".gitignore" || name == "exclude"))
+}
+
 /// 文件树结构事件路径过滤。
 ///
 /// 监听层**不订阅 ignored 子树内部**（R1 / D3）：结构事件里位于 ignored 子树内部
