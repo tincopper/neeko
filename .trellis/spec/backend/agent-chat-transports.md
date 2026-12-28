@@ -217,12 +217,16 @@ chat 侧同一条规则：先 `register` 再起事件泵。
 后端命令的文档把这条**前置条件**写明了 —— 前端是唯一满足它的地方，也是唯一的调用方。
 
 恢复成功后由新会话**继承**那一行：`adopt_live_session(from, into)` 把旧条目的标题 /
-`has_user_input` / 原生 id 搬进新条目，旧条目退场，并在**同一个操作里**把持久化行也搬家
-（删旧行、写新行）—— 否则重启后侧栏会同时出现「已停止的旧会话」与「没名字的新会话」。两半都不可省：
+`has_user_input` / 原生 id 与运行历史（`updated_at` / `started_at` / `turn_count`）搬进新条目，旧条目退场，
+并在**同一个操作里**把持久化行也搬家（删旧行、写新行）—— 否则重启后侧栏会同时出现「已停止的旧会话」
+与「没名字的新会话」。两半都不可省：
 
 - **不继承** ⇒ 新条目是空的 `Placeholder` + `has_user_input = false`，`isListedSession`
   不列它 ⇒ 用户看到「点了恢复，那一行反而消失了」（要等敲第一条输入才回来）；
-- **不退场** ⇒ 侧栏同时挂着「已停止」与「新会话」两行。
+- **不退场** ⇒ 侧栏同时挂着「已停止」与「新会话」两行；
+- **不继承 `updated_at`** ⇒ `into` 留下新进程的出生时间（`SessionEntry::new`），一被搬入
+  `has_user_input` 顶着「刚刚」跳到非运行组最前 ⇒ 点击 `Stopped` 行续看篡改了相对时间与位置
+  （判据 `registry::tests::adopt_keeps_source_updated_at_and_row_position`）。
 
 `adopt` 只接受**终止态**的 `from`：把还活着的会话合并掉，等于让用户点一次就丢一条正在跑的
 会话。前端由 tab 上的 `resumeFromSessionId` 携带来源，`TerminalView` 在 PTY 创建成功后

@@ -758,7 +758,8 @@ impl Registry {
     ///
     /// 两条硬规则：
     /// - `from` 必须是**终止态**：把还活着的会话合并掉，等于让用户点一次就丢一条正在跑的会话；
-    /// - 只搬 `into` 缺的字段（新条目本来就是空的），不覆盖它已经拿到的更新事实。
+    /// - 展示身份（标题 / `has_user_input` / native id）只补 `into` 缺的字段；运行历史
+    ///   （`updated_at` / `started_at` / `turn_count`）继承自 `from`（`turn_count` 取大者）。
     ///
     /// # 第三条：团队成员会话不得被继承（归属守卫）
     ///
@@ -799,6 +800,11 @@ impl Registry {
             if into.native_session_id.is_none() {
                 into.native_session_id = from.native_session_id;
             }
+            // `into` 的 `updated_at` 此时只是新进程的出生时间，不是运行活动；不继承的话，
+            // 上面搬入 `has_user_input` 会让它顶着「刚刚」跳到侧栏非运行组最前。
+            into.updated_at = from.updated_at;
+            into.started_at = from.started_at;
+            into.turn_count = into.turn_count.max(from.turn_count);
             sessions.remove(from_session_id);
             true
         };

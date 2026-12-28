@@ -209,6 +209,7 @@ pub struct SessionEntry {
     /// 只在 `state` 经执行信号真实迁移时刷新（含 tabs 模式的行聚合 `state` 迁移与 PTY 终态）；
     /// 查看（`Viewed` / 切 active tab）、改名、标题升级、native id 改绑、`has_user_input`
     /// 置位、安静撤诉都**不**刷新它 —— 点击查看看似“活动”却不能冒充运行。
+    /// 唯一例外是 `adopt` 继承源行的 `updated_at`（同一会话的延续，不取新进程出生时间）。
     pub updated_at: DateTime<Utc>,
     /// 已完成的回合数。
     pub turn_count: u32,

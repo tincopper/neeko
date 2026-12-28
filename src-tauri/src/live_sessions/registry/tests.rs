@@ -609,6 +609,66 @@ fn adopt_moves_identity_from_a_stopped_session() {
     assert_eq!(store.deleted_ids(), vec!["old".to_string()]);
 }
 
+/// 点击 `Stopped` 侧栏行只是续看：新 PTY 经 `adopt` 顶替旧行后，`updated_at`、组内位置
+/// 与落库的 `last_activity` 都必须保持源行原值，不能退化成新进程的出生时间。
+#[test]
+fn adopt_keeps_source_updated_at_and_row_position() {
+    let (registry, store) = registry();
+    let base = Utc::now();
+    let old_updated_at = base - chrono::Duration::minutes(60);
+    let old_started_at = base - chrono::Duration::minutes(300);
+
+    for (id, age_minutes) in [("newer", 30), ("older", 180)] {
+        let mut neighbour = entry(id, "/proj");
+        neighbour.state = SessionState::Ready;
+        neighbour.updated_at = base - chrono::Duration::minutes(age_minutes);
+        registry.register(neighbour);
+    }
+
+    let mut old = entry("old", "/proj");
+    old.kind = SessionKind::Terminal;
+    old.state = SessionState::Stopped;
+    old.updated_at = old_updated_at;
+    old.started_at = old_started_at;
+    old.turn_count = 7;
+    registry.register(old);
+
+    let listed_ids = || -> Vec<String> {
+        registry
+            .snapshot()
+            .into_iter()
+            .map(|e| e.session_id)
+            .collect()
+    };
+    assert_eq!(listed_ids(), vec!["newer", "old", "older"]);
+
+    registry.register(SessionEntry::new(
+        "new",
+        SessionKind::Terminal,
+        Some("pi".into()),
+        WorkspaceSession::of("p1", None),
+        "/proj",
+    ));
+    assert!(registry.adopt("old", "new"));
+
+    let into = registry.entry("new").expect("新条目顶替旧行");
+    assert_eq!(
+        into.updated_at, old_updated_at,
+        "adopt 不得把查看变成运行活动"
+    );
+    assert_eq!(
+        into.started_at, old_started_at,
+        "同一会话的延续保留开始时刻"
+    );
+    assert_eq!(into.turn_count, 7, "同一会话的延续保留已完成回合数");
+    assert_eq!(listed_ids(), vec!["newer", "new", "older"], "行位置不变");
+
+    let migrated = store.cursor("new").expect("新行落盘");
+    assert_eq!(migrated.last_activity, old_updated_at.to_rfc3339());
+    assert_eq!(migrated.started_at, old_started_at.to_rfc3339());
+    assert_eq!(migrated.turn_count, 7);
+}
+
 /// 活着的会话**不得**被一次点击合并掉（否则用户点一下丢一条正在跑的会话）。
 #[test]
 fn adopt_refuses_a_live_source() {

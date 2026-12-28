@@ -718,7 +718,9 @@ pub line_ended: bool,                 // PTY 终止后置位；吸收迟到 tab 
   `report_first`、`report_user_input`（仅输入置位，随后运行信号会刷）、`has_user_input` 置位、
   `promote_agent_identity`、`rebind_conversation` 本身、安静撤诉（`revoke_activity`，Running → Unverified
   也非运行活动）都不刷新它。每次刷新都伴随行 `state` 迁移（必致 `changed = true` → bump 版本；权威路径
-  同步写穿 `last_activity`），因此内存、wire 与库三者不会漂移。判据：
+  同步写穿 `last_activity`），因此内存、wire 与库三者不会漂移。唯一例外是 `adopt`：新 PTY 是旧会话的
+  延续，从 `from` 继承 `updated_at`（不取新进程出生时间），使点击 `Stopped` 行续看不改相对时间与位置
+  （判据 `adopt_keeps_source_updated_at_and_row_position`）。其余判据：
   `viewing_and_renaming_tabs_do_not_refresh_updated_at_only_running_does`、
   `single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at`、
   `user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at`。
