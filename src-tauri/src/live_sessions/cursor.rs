@@ -175,6 +175,7 @@ impl ResumeCursor {
             // `0` 表示"还没有任何一轮开始" —— 与刚注册的会话同档。
             turn: 0,
             has_user_input: self.has_user_input,
+            last_input_seq: 0,
             // 没有进程 ⇒ 没有观察。`state` 已固定 `Stopped`（终态吸收之后不会再被改写）。
             observations: Vec::new(),
             // 行仍要回填（恢复链条 / conversation / 团队语义都靠它存在）——本字段只影响

@@ -37,6 +37,15 @@ pub enum TranscriptRoot {
     Elsewhere(fn() -> Option<PathBuf>),
 }
 
+/// hook 进程运行环境事实（决定它能否继承启动 PTY 的 `NEEKO_SESSION_ID`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookProcessEnv {
+    /// hook 进程在 CLI 的 PTY 进程树内，继承启动 PTY 注入的 `NEEKO_SESSION_ID`。
+    PtyInherited,
+    /// hook 由 CLI 的共享 daemon 拉起，daemon 环境不含 PTY 注入的 `NEEKO_SESSION_ID`。
+    SharedDaemon,
+}
+
 /// 一个 CLI 的静态事实。
 pub struct AgentDescriptor {
     /// Agent 标识：`AgentConfig.id` / adapter 的 `agent_id` / hook 回执里的展示名同一值。
@@ -48,6 +57,8 @@ pub struct AgentDescriptor {
     /// （`wiring::hooks::project`），所以实际不可达。它们的会话在侧栏只会停在占位标签。
     /// 要补上，是给这些 CLI 加一条上报面（`HOOK_TARGETS` 一行），**不是**改标题判据。
     pub hook_source: Option<&'static str>,
+    /// hook 进程运行环境（决定无 `NEEKO_SESSION_ID` hint 时是否允许有界归属兜底）。
+    pub hook_process_env: HookProcessEnv,
     /// CLI 配置根（hook 落地处所依附的根；解析不到 = 本机未初始化该 CLI）。
     pub config_root: fn() -> Option<PathBuf>,
     /// 会话转录的落点（目录 + glob 模式；相对 `config_root` 或绝对）。
@@ -182,6 +193,7 @@ fn opencode_data_root() -> Option<PathBuf> {
 pub static AGENTS: &[AgentDescriptor] = &[
     AgentDescriptor {
         id: "claude-code",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("claude"),
         config_root: claude_config_root,
         transcripts: Some(TranscriptSpec {
@@ -191,6 +203,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "codebuddy",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("codebuddy"),
         config_root: codebuddy_config_root,
         transcripts: Some(TranscriptSpec {
@@ -200,6 +213,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "qoder",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("qoder"),
         config_root: qoder_config_root,
         transcripts: Some(TranscriptSpec {
@@ -209,6 +223,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "codex",
+        hook_process_env: HookProcessEnv::SharedDaemon,
         hook_source: Some("codex"),
         config_root: codex_config_root,
         transcripts: Some(TranscriptSpec {
@@ -218,6 +233,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "pi",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("pi"),
         config_root: pi_config_root,
         transcripts: Some(TranscriptSpec {
@@ -227,6 +243,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "omp",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("omp"),
         config_root: omp_config_root,
         transcripts: Some(TranscriptSpec {
@@ -236,6 +253,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "opencode",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("opencode"),
         config_root: opencode_data_root,
         transcripts: Some(TranscriptSpec {
@@ -245,6 +263,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "gemini",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: None,
         config_root: gemini_config_root,
         transcripts: Some(TranscriptSpec {
@@ -254,6 +273,7 @@ pub static AGENTS: &[AgentDescriptor] = &[
     },
     AgentDescriptor {
         id: "grok",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: None,
         config_root: grok_config_root,
         transcripts: Some(TranscriptSpec {
@@ -266,12 +286,14 @@ pub static AGENTS: &[AgentDescriptor] = &[
     // `/hook/dsh` 会落到「白名单外」而静默丢弃（见 agent-hooks-domain.md）。
     AgentDescriptor {
         id: "dsh",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: Some("dsh"),
         config_root: none_config_root,
         transcripts: None,
     },
     AgentDescriptor {
         id: "reasonix",
+        hook_process_env: HookProcessEnv::PtyInherited,
         hook_source: None,
         config_root: reasonix_config_root,
         transcripts: Some(TranscriptSpec {
@@ -285,6 +307,12 @@ pub static AGENTS: &[AgentDescriptor] = &[
 #[must_use]
 pub fn descriptor(agent_id: &str) -> Option<&'static AgentDescriptor> {
     AGENTS.iter().find(|row| row.id == agent_id)
+}
+
+/// 按 hook 路由段（`/hook/{source}`）查一行。
+#[must_use]
+pub fn descriptor_by_hook_source(source: &str) -> Option<&'static AgentDescriptor> {
+    AGENTS.iter().find(|row| row.hook_source == Some(source))
 }
 
 /// 该 agent 的转录根。
@@ -324,6 +352,22 @@ mod tests {
         let mut deduped = sources.clone();
         deduped.dedup();
         assert_eq!(sources, deduped, "hook_source 重复");
+    }
+
+    #[test]
+    fn codex_hooks_run_in_the_shared_daemon_environment() {
+        assert_eq!(
+            descriptor("codex").expect("codex row").hook_process_env,
+            HookProcessEnv::SharedDaemon
+        );
+        for row in AGENTS.iter().filter(|row| row.id != "codex") {
+            assert_eq!(
+                row.hook_process_env,
+                HookProcessEnv::PtyInherited,
+                "{}",
+                row.id
+            );
+        }
     }
 
     /// 每一行都要把「会话在哪」表态清楚：

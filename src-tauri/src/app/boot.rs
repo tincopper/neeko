@@ -119,6 +119,12 @@ fn on_setup(app: &tauri::App) {
         .terminal_history
         .prune(&state.live_sessions.live_ids());
 
+    crate::live_sessions::wiring::conversation::attach_title_observer(
+        &state.conversation_manager,
+        &state.live_sessions,
+        app.handle(),
+    );
+
     if let Some(active_id) =
         crate::session::boot::restore_workspace(&state.storage_manager, &state.project_manager)
     {

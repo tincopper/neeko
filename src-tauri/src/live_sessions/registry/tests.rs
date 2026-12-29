@@ -3686,3 +3686,165 @@ fn tab_invariants_hold_across_all_tab_operations() {
         }
     }
 }
+
+#[test]
+fn set_title_for_native_updates_the_matching_live_row_only() {
+    let (registry, _) = registry();
+    let mut row = terminal_entry("t1", "/proj");
+    row.agent_id = Some("codex".into());
+    row.native_session_id = Some("native-1".into());
+    row.title.clear();
+    row.title_source = TitleSource::Placeholder;
+    registry.register(row);
+
+    assert!(registry.set_title_for_native(
+        "codex",
+        "native-1",
+        TitleSource::Native,
+        "修复登录竞态"
+    ));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "修复登录竞态");
+    assert_eq!(entry.title_source, TitleSource::Native);
+
+    assert!(!registry.set_title_for_native("pi", "native-1", TitleSource::Native, "不该命中"));
+    assert_eq!(registry.entry("t1").unwrap().title, "修复登录竞态");
+
+    registry.set_title("t1", TitleSource::User, "我的会话");
+    assert!(!registry.set_title_for_native("codex", "native-1", TitleSource::Native, "弱来源"));
+    assert_eq!(registry.entry("t1").unwrap().title, "我的会话");
+}
+
+#[test]
+fn resolve_hook_session_matches_unique_live_terminal_ignoring_stopped_rows() {
+    let (registry, _) = registry();
+    let mut live = new_agent_terminal("live", "/proj");
+    live.agent_id = Some("codex".into());
+    registry.register(live);
+
+    let mut old = terminal_entry("old", "/proj");
+    old.agent_id = Some("codex".into());
+    old.state = SessionState::Stopped;
+    registry.register(old);
+
+    assert_eq!(
+        registry
+            .resolve_hook_session("codex", "native-1", Some("/proj"))
+            .as_deref(),
+        Some("live")
+    );
+    assert_eq!(
+        registry.resolve_hook_session("codex", "native-1", Some("/other")),
+        None
+    );
+}
+
+#[test]
+fn resolve_hook_session_uses_latest_user_input_to_break_ambiguity() {
+    let (registry, _) = registry();
+    for id in ["a", "b"] {
+        let mut entry = new_agent_terminal(id, "/proj");
+        entry.agent_id = Some("codex".into());
+        registry.register(entry);
+    }
+    assert_eq!(
+        registry.resolve_hook_session("codex", "native-1", Some("/proj")),
+        None
+    );
+
+    assert!(registry.report_terminal_input("a", "first prompt"));
+    assert!(registry.report_terminal_input("b", "second prompt"));
+    assert_eq!(
+        registry
+            .resolve_hook_session("codex", "native-1", Some("/proj"))
+            .as_deref(),
+        Some("b")
+    );
+
+    assert_eq!(
+        registry.record_native_session_id("b", "native-1", ReportAuthority::Authoritative),
+        NativeIdOutcome::Recorded
+    );
+    assert_eq!(
+        registry
+            .resolve_hook_session("codex", "native-1", Some("/elsewhere"))
+            .as_deref(),
+        Some("b"),
+        "bound native id routes exactly even with a different cwd"
+    );
+    assert_eq!(
+        registry
+            .resolve_hook_session("codex", "native-1", None)
+            .as_deref(),
+        Some("b"),
+        "bound native id routes exactly even without cwd"
+    );
+}
+
+#[test]
+fn set_title_for_native_ignores_ended_rows() {
+    let (registry, _) = registry();
+    let mut row = terminal_entry("ended", "/proj");
+    row.agent_id = Some("codex".into());
+    row.native_session_id = Some("native-1".into());
+    row.state = SessionState::Stopped;
+    registry.register(row);
+
+    assert!(!registry.set_title_for_native("codex", "native-1", TitleSource::Native, "迟到标题"));
+    assert_eq!(registry.entry("ended").unwrap().title, "");
+}
+
+#[test]
+fn set_title_for_native_keeps_user_title_on_row_in_tab_mode() {
+    let (registry, _) = registry();
+    let mut row = terminal_entry("t1", "/proj");
+    row.agent_id = Some("codex".into());
+    registry.register(row);
+    assert!(registry.report_tab_event(
+        "t1",
+        "tab-a",
+        TabEventKind::Viewed,
+        Some((TitleSource::Native, "原始标题"))
+    ));
+
+    assert!(registry.set_title_for_native("codex", "tab-a", TitleSource::User, "我的会话"));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.title, "我的会话");
+    assert_eq!(entry.title_source, TitleSource::User);
+    assert_eq!(
+        entry.tabs.get("tab-a").unwrap().title_source,
+        TitleSource::Native,
+        "User 标题属于行，不得写入 tab"
+    );
+}
+
+#[test]
+fn set_title_for_native_does_not_refresh_tab_activity() {
+    let (registry, _) = registry();
+    let mut row = terminal_entry("t1", "/proj");
+    row.agent_id = Some("codex".into());
+    row.native_session_id = Some("tab-a".into());
+    row.active_tab = Some("tab-a".into());
+    row.tabs.insert(
+        "tab-a".into(),
+        crate::live_sessions::entry::TabState {
+            native_session_id: "tab-a".into(),
+            state: SessionState::Running,
+            title: "原始标题".into(),
+            title_source: TitleSource::Native,
+            turn: 0,
+            observations: Vec::new(),
+            last_activity_at: chrono::DateTime::from_timestamp(1_600_000_000, 0).unwrap(),
+        },
+    );
+    registry.register(row);
+
+    assert!(registry.set_title_for_native("codex", "tab-a", TitleSource::Native, "扫描新标题"));
+    let entry = registry.entry("t1").unwrap();
+    assert_eq!(entry.tabs.get("tab-a").unwrap().title, "扫描新标题");
+    assert_eq!(
+        entry.tabs.get("tab-a").unwrap().last_activity_at,
+        chrono::DateTime::from_timestamp(1_600_000_000, 0).unwrap(),
+        "扫描标题回调不是用户活动，不得刷新 tab 活动时间"
+    );
+}

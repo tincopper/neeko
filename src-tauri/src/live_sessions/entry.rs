@@ -228,6 +228,8 @@ pub struct SessionEntry {
     /// 不必等 agent 跑完。置位点：终端的用户提交、chat 的 `agent_stream`（真回合）、
     /// CLI 的 hook 上报。**打开 tab 不置位**（PTY / 静默会话的创建不算用户在用它）。
     pub has_user_input: bool,
+    /// 最近一次终端用户提交的单调序号（仅内存；歧义消歧的输入时间序，不落盘）。
+    pub(crate) last_input_seq: u64,
     /// 这条会话此刻**只由右侧 dock 承载**（= 左侧项目会话列表不该列出它）。
     ///
     /// 这是**前端写回的事实**，不是本域推导出来的：只有知道 tab 归属的一侧
@@ -294,6 +296,7 @@ impl SessionEntry {
             turn_count: 0,
             turn: 0,
             has_user_input: false,
+            last_input_seq: 0,
             // 前台没有任何 tab ⇒ 谈不上「只由 dock 承载」，默认不属于 dock。
             docked_only: false,
             observations: Vec::new(),

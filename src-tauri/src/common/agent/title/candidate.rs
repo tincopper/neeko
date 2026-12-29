@@ -58,9 +58,21 @@ pub fn admit_candidates<'a>(
     candidates: impl IntoIterator<Item = TitleCandidate<'a>>,
     agent_id: Option<&str>,
 ) -> Option<String> {
-    candidates
-        .into_iter()
-        .find_map(|candidate| admit(candidate.source(), candidate.raw(), agent_id))
+    admit_candidates_with_source(candidates, agent_id).map(|(title, _)| title)
+}
+
+/// 与 [`admit_candidates`] 同一阶梯，同时保留命中候选的 [`TitleSource`]。
+///
+/// 供需要向观察者/注册表传递来源的调用方（conversation 标题观察回调）使用。
+#[must_use]
+pub fn admit_candidates_with_source<'a>(
+    candidates: impl IntoIterator<Item = TitleCandidate<'a>>,
+    agent_id: Option<&str>,
+) -> Option<(String, TitleSource)> {
+    candidates.into_iter().find_map(|candidate| {
+        admit(candidate.source(), candidate.raw(), agent_id)
+            .map(|title| (title, candidate.source()))
+    })
 }
 
 #[cfg(test)]
@@ -101,5 +113,30 @@ mod tests {
             None,
         )
         .is_none());
+    }
+
+    #[test]
+    fn admit_candidates_with_source_preserves_winning_candidate_source() {
+        assert_eq!(
+            admit_candidates_with_source(
+                [
+                    TitleCandidate::CliNative("  "),
+                    TitleCandidate::Prompt("修复登录竞态"),
+                ],
+                Some("pi"),
+            ),
+            Some(("修复登录竞态".to_string(), TitleSource::Prompt))
+        );
+        assert_eq!(
+            admit_candidates_with_source(
+                [
+                    TitleCandidate::CliNative("CLI 主题"),
+                    TitleCandidate::Prompt("prompt")
+                ],
+                Some("pi"),
+            ),
+            Some(("CLI 主题".to_string(), TitleSource::Native))
+        );
+        assert!(admit_candidates_with_source([TitleCandidate::Prompt("/clear")], None).is_none());
     }
 }

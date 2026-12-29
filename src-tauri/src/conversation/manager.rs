@@ -1,15 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use chrono::DateTime;
 use regex::Regex;
 use walkdir::WalkDir;
 
-use crate::common::agent::title::{admit_candidates, TitleCandidate};
+use crate::common::agent::title::{
+    admit_candidates_with_source, placeholder_label, TitleCandidate, TitleSource,
+};
 use crate::common::git::{ProjectScope, UnitScope};
 use crate::conversation::adapter::{is_owned_path, AgentSessionAdapter, ParsedMessage};
 use crate::conversation::adapters::saturating_count;
@@ -60,17 +63,26 @@ fn progress_project_path(project_roots: Option<&[PathBuf]>) -> Option<String> {
 ///
 /// 兜底串 `<agent_id> <native_session_id 前 8 位>` 是**最后手段**：它保证
 /// `ConversationMeta.title` 非空（wire 契约），不参与「配不配当标题」的判定。
+#[cfg(test)]
 pub(crate) fn resolve_title(
     candidates: &[TitleCandidate<'_>],
     agent_id: &str,
     native_session_id: &str,
 ) -> String {
-    admit_candidates(candidates.iter().copied(), Some(agent_id)).unwrap_or_else(|| {
-        // 兜底串**不是**第二个判据：它复用身份标签的唯一产出点（`agent + 短 id` 是
-        // `placeholder_label` 在没有 cwd 时的形态）。自己再切一次 `[..8]` 会造出第二份
-        // 规则 —— 且那份是字节切片，多字节 id 会在第 8 字节越界。
-        crate::common::agent::title::placeholder_label(Some(agent_id), "", native_session_id)
-    })
+    resolve_title_with_source(candidates, agent_id, native_session_id).0
+}
+
+/// 会话标题变化观察者：`(agent_id, native_session_id, title, source)`。
+///
+/// 在 `ConversationManager` 缓存锁之外调用；未注册时所有读取/扫描行为不变。
+pub type ConversationTitleObserver = Arc<dyn Fn(&str, &str, &str, TitleSource) + Send + Sync>;
+
+/// 一次待投递的标题观察（锁内构造值，锁外发送）。
+struct TitleObservation {
+    agent_id: String,
+    native_session_id: String,
+    title: String,
+    source: TitleSource,
 }
 
 /// 内存缓存 + 扫描编排
@@ -89,6 +101,8 @@ pub struct ConversationManager {
     scan_progress: Mutex<Option<Box<dyn Fn(ScanProgressEvent) + Send>>>,
     /// 单槽正文缓存：分页只解析一次（见 `load_transcript`）。
     transcript: Mutex<Option<CachedTranscript>>,
+    /// 标题变化观察者（组合根注入；通知在缓存锁外发出）。
+    title_observer: Mutex<Option<ConversationTitleObserver>>,
 }
 
 /// 最近一次正文解析结果。用于分页：否则每一页都会重新解析整份会话文件
@@ -134,6 +148,7 @@ impl ConversationManager {
             disk_index_hydrated: Mutex::new(false),
             scan_progress: Mutex::new(None),
             transcript: Mutex::new(None),
+            title_observer: Mutex::new(None),
         }
     }
 
@@ -145,6 +160,71 @@ impl ConversationManager {
         if let Ok(mut slot) = self.scan_progress.lock() {
             *slot = handler;
         }
+    }
+
+    /// 注册标题变化观察者（`None` = 取消）。
+    pub fn set_title_observer(&self, observer: Option<ConversationTitleObserver>) {
+        if let Ok(mut slot) = self.title_observer.lock() {
+            *slot = observer;
+        }
+    }
+
+    fn lock_cache(&self) -> Result<MutexGuard<'_, HashMap<String, ConversationMeta>>> {
+        self.cache
+            .lock()
+            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))
+    }
+
+    fn mark_disk_index_hydrated(&self) {
+        if let Ok(mut flag) = self.disk_index_hydrated.lock() {
+            *flag = true;
+        }
+    }
+
+    fn notify_title_observer(&self, pending: impl IntoIterator<Item = TitleObservation>) {
+        let observer = self
+            .title_observer
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone());
+        if let Some(observer) = observer {
+            for item in pending {
+                observer(
+                    &item.agent_id,
+                    &item.native_session_id,
+                    &item.title,
+                    item.source,
+                );
+            }
+        }
+    }
+
+    fn store_scanned_conversation(
+        &self,
+        mut conversation: ConversationMeta,
+        admitted_source: Option<TitleSource>,
+    ) -> Result<()> {
+        let pending = {
+            let mut cache = self.lock_cache()?;
+            let previous = cache.get(&conversation.id);
+            let old_title = previous.and_then(meta_effective_title);
+            if let Some(prev) = previous {
+                conversation.user_title = prev.user_title.clone();
+                conversation.tags = prev.tags.clone();
+            }
+            let next = user_title_with_source(&conversation)
+                .or_else(|| admitted_source.map(|source| (conversation.title.clone(), source)));
+            let pending = title_change(
+                old_title.as_deref(),
+                &conversation.agent_id,
+                &conversation.native_session_id,
+                next,
+            );
+            cache.insert(conversation.id.clone(), conversation);
+            pending
+        };
+        self.notify_title_observer(pending);
+        Ok(())
     }
 
     fn emit_progress(&self, event: ScanProgressEvent) {
@@ -170,51 +250,56 @@ impl ConversationManager {
             }
         }
 
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
-        if !cache.is_empty() {
-            if let Ok(mut h) = self.disk_index_hydrated.lock() {
-                *h = true;
-            }
+        if !self.lock_cache()?.is_empty() {
+            self.mark_disk_index_hydrated();
             return Ok(false);
         }
 
-        let loaded = match crate::conversation::disk_index::load_default_index() {
-            Ok(v) => v,
-            Err(e) => {
-                log::warn!("conversation disk index load failed: {e:#}");
-                if let Ok(mut h) = self.disk_index_hydrated.lock() {
-                    *h = true;
+        let index = match crate::conversation::disk_index::load_default_index() {
+            Ok(Some(index)) => index,
+            outcome => {
+                if let Err(e) = outcome {
+                    log::warn!("conversation disk index load failed: {e:#}");
                 }
+                self.mark_disk_index_hydrated();
                 return Ok(false);
             }
         };
 
-        let Some(index) = loaded else {
-            if let Ok(mut h) = self.disk_index_hydrated.lock() {
-                *h = true;
+        let pending = {
+            let mut cache = self.lock_cache()?;
+            if cache.is_empty() {
+                let mut pending = Vec::new();
+                for meta in index.conversations {
+                    if let Entry::Vacant(slot) = cache.entry(meta.id.clone()) {
+                        if let Some(item) = title_change(
+                            None,
+                            &meta.agent_id,
+                            &meta.native_session_id,
+                            meta_effective_title_with_source(&meta),
+                        ) {
+                            pending.push(item);
+                        }
+                        slot.insert(meta);
+                    }
+                }
+                Some(pending)
+            } else {
+                None
             }
+        };
+        self.mark_disk_index_hydrated();
+        let Some(pending) = pending else {
             return Ok(false);
         };
-
-        for meta in index.conversations {
-            cache.entry(meta.id.clone()).or_insert(meta);
-        }
-        if let Ok(mut h) = self.disk_index_hydrated.lock() {
-            *h = true;
-        }
+        self.notify_title_observer(pending);
         Ok(true)
     }
 
     /// Persist current memory cache to the cold-start disk index.
     pub fn persist_disk_index(&self) -> Result<()> {
         let snapshot: Vec<ConversationMeta> = {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+            let cache = self.lock_cache()?;
             cache.values().cloned().collect()
         };
         crate::conversation::disk_index::save_default_index(snapshot)
@@ -383,19 +468,9 @@ impl ConversationManager {
             let errors: Vec<String> = Vec::new();
 
             for (meta, synthetic_path) in metas {
-                let conversation = build_conversation_meta(agent_id, adapter, meta, synthetic_path);
-                let mut cache = self
-                    .cache
-                    .lock()
-                    .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
-                let (user_title, tags) = cache
-                    .get(&conversation.id)
-                    .map(|prev| (prev.user_title.clone(), prev.tags.clone()))
-                    .unwrap_or((None, Vec::new()));
-                let mut conversation = conversation;
-                conversation.user_title = user_title;
-                conversation.tags = tags;
-                cache.insert(conversation.id.clone(), conversation);
+                let (conversation, admitted) =
+                    build_conversation_meta(agent_id, adapter, meta, synthetic_path);
+                self.store_scanned_conversation(conversation, admitted)?;
                 sessions_found += 1;
             }
 
@@ -503,21 +578,9 @@ impl ConversationManager {
 
                 match parse_result {
                     Ok(meta) => {
-                        let conversation =
+                        let (conversation, admitted) =
                             build_conversation_meta(agent_id, adapter, meta, path_buf);
-                        // Preserve user edits from prior cache entry when re-scan rebuilds meta.
-                        let mut cache = self
-                            .cache
-                            .lock()
-                            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
-                        let (user_title, tags) = cache
-                            .get(&conversation.id)
-                            .map(|prev| (prev.user_title.clone(), prev.tags.clone()))
-                            .unwrap_or((None, Vec::new()));
-                        let mut conversation = conversation;
-                        conversation.user_title = user_title;
-                        conversation.tags = tags;
-                        cache.insert(conversation.id.clone(), conversation);
+                        self.store_scanned_conversation(conversation, admitted)?;
                         sessions_found += 1;
                     }
                     Err(e) => {
@@ -604,10 +667,7 @@ impl ConversationManager {
         offset: u32,
         limit: u32,
     ) -> Result<ConversationListPage> {
-        let cache = self
-            .cache
-            .lock()
-            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+        let cache = self.lock_cache()?;
 
         let mut results: Vec<ConversationMeta> = cache
             .values()
@@ -766,10 +826,7 @@ impl ConversationManager {
 
     /// 会话正文对应的原生文件路径（缓存未命中时的解析入口）。
     fn session_file_path(&self, conversation_id: &str) -> Result<std::path::PathBuf> {
-        let cache = self
-            .cache
-            .lock()
-            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+        let cache = self.lock_cache()?;
         cache
             .get(conversation_id)
             .map(|m| m.file_path.clone())
@@ -787,10 +844,7 @@ impl ConversationManager {
             .with_context(|| format!("Adapter not found for agent: {agent_id}"))?;
 
         let file_path = {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+            let cache = self.lock_cache()?;
             cache
                 .get(conversation_id)
                 .map(|m| m.file_path.clone())
@@ -818,17 +872,24 @@ impl ConversationManager {
         user_title: Option<String>,
         tags: Option<Vec<String>>,
     ) -> Result<()> {
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
-        let meta = cache.get_mut(id).context("Conversation not found")?;
-        if let Some(title) = user_title {
-            meta.user_title = Some(title);
-        }
-        if let Some(t) = tags {
-            meta.tags = t;
-        }
+        let pending = {
+            let mut cache = self.lock_cache()?;
+            let meta = cache.get_mut(id).context("Conversation not found")?;
+            let old_title = meta_effective_title(meta);
+            if let Some(title) = user_title {
+                meta.user_title = Some(title);
+            }
+            if let Some(t) = tags {
+                meta.tags = t;
+            }
+            title_change(
+                old_title.as_deref(),
+                &meta.agent_id,
+                &meta.native_session_id,
+                meta_effective_title_with_source(meta),
+            )
+        };
+        self.notify_title_observer(pending);
         Ok(())
     }
 
@@ -958,10 +1019,7 @@ impl ConversationManager {
             return Ok(Vec::new());
         }
 
-        let cache = self
-            .cache
-            .lock()
-            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+        let cache = self.lock_cache()?;
 
         let query_lower = query.to_lowercase();
         let mut results: Vec<ConversationMeta> = cache
@@ -998,10 +1056,7 @@ impl ConversationManager {
             .with_context(|| format!("Adapter not found for agent: {agent_id}"))?;
 
         let (native_session_id, project_path, file_path) = {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+            let cache = self.lock_cache()?;
             let meta = cache
                 .get(conversation_id)
                 .context("Conversation not found in cache")?;
@@ -1058,21 +1113,13 @@ impl ConversationManager {
             return Ok(None);
         }
         let key = format!("{agent_id}:{native_session_id}");
-        let cache = self
-            .cache
-            .lock()
-            .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+        let cache = self.lock_cache()?;
         Ok(cache.get(&key).and_then(|meta| {
-            let candidate = meta
-                .user_title
+            meta.user_title
                 .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .or_else(|| {
-                    let title = meta.title.trim();
-                    (!title.is_empty()).then_some(title)
-                });
-            candidate.map(str::to_string)
+                .and_then(non_empty_trimmed)
+                .or_else(|| non_empty_trimmed(&meta.title))
+                .map(str::to_string)
         }))
     }
 
@@ -1104,10 +1151,7 @@ impl ConversationManager {
     /// 导出会话为 Markdown 格式
     pub fn export_markdown(&self, conversation_id: &str) -> Result<String> {
         let meta = {
-            let cache = self
-                .cache
-                .lock()
-                .map_err(|e| anyhow::anyhow!("Cache lock poisoned: {e}"))?;
+            let cache = self.lock_cache()?;
             cache
                 .get(conversation_id)
                 .cloned()
@@ -1300,9 +1344,10 @@ fn build_conversation_meta(
     adapter: &dyn AgentSessionAdapter,
     meta: crate::conversation::adapter::ParsedMeta,
     file_path: std::path::PathBuf,
-) -> ConversationMeta {
+) -> (ConversationMeta, Option<TitleSource>) {
     // 先算标题（借用候选），再搬走字段：`title_candidates()` 要借 `meta`。
-    let resolved_title = resolve_title(&meta.title_candidates(), agent_id, &meta.native_session_id);
+    let (resolved_title, admitted_source) =
+        resolve_title_with_source(&meta.title_candidates(), agent_id, &meta.native_session_id);
     let native_session_id = meta.native_session_id;
     let id = format!("{agent_id}:{native_session_id}");
     let resolved_preview = build_preview_messages(&meta.recent_messages);
@@ -1314,7 +1359,7 @@ fn build_conversation_meta(
         )
         .is_some();
 
-    ConversationMeta {
+    let conversation = ConversationMeta {
         id,
         native_session_id,
         agent_id: agent_id.to_string(),
@@ -1332,6 +1377,62 @@ fn build_conversation_meta(
         delete_support: adapter.delete_support(),
         // 标记由**命令层**求交后填（`mark_team_member_sessions`）；扫描期不知道归属。
         team_member: false,
+    };
+    (conversation, admitted_source)
+}
+
+fn non_empty_trimmed(value: &str) -> Option<&str> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn user_title_with_source(meta: &ConversationMeta) -> Option<(String, TitleSource)> {
+    let title = meta.user_title.as_deref().and_then(non_empty_trimmed)?;
+    Some((title.to_string(), TitleSource::User))
+}
+
+fn meta_effective_title(meta: &ConversationMeta) -> Option<String> {
+    meta_effective_title_with_source(meta).map(|(title, _)| title)
+}
+
+fn meta_effective_title_with_source(meta: &ConversationMeta) -> Option<(String, TitleSource)> {
+    if let Some(user) = user_title_with_source(meta) {
+        return Some(user);
+    }
+    let title = non_empty_trimmed(&meta.title)?;
+    let placeholder = placeholder_label(Some(&meta.agent_id), "", &meta.native_session_id);
+    (title != placeholder).then(|| (title.to_string(), TitleSource::Native))
+}
+
+fn title_change(
+    old_title: Option<&str>,
+    agent_id: &str,
+    native_session_id: &str,
+    next: Option<(String, TitleSource)>,
+) -> Option<TitleObservation> {
+    let (title, source) = next?;
+    if old_title == Some(title.as_str()) {
+        return None;
+    }
+    Some(TitleObservation {
+        agent_id: agent_id.to_string(),
+        native_session_id: native_session_id.to_string(),
+        title,
+        source,
+    })
+}
+
+fn resolve_title_with_source(
+    candidates: &[TitleCandidate<'_>],
+    agent_id: &str,
+    native_session_id: &str,
+) -> (String, Option<TitleSource>) {
+    match admit_candidates_with_source(candidates.iter().copied(), Some(agent_id)) {
+        Some((title, source)) => (title, Some(source)),
+        None => (
+            placeholder_label(Some(agent_id), "", native_session_id),
+            None,
+        ),
     }
 }
 
@@ -3943,5 +4044,144 @@ mod tests {
                 None
             );
         }
+    }
+
+    type RecordedTitles = Arc<Mutex<Vec<(String, String, String, TitleSource)>>>;
+
+    fn recording_title_observer() -> (ConversationTitleObserver, RecordedTitles) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let out = Arc::clone(&seen);
+        let observer: ConversationTitleObserver = Arc::new(
+            move |agent_id: &str, native_id: &str, title: &str, source: TitleSource| {
+                out.lock().unwrap().push((
+                    agent_id.to_string(),
+                    native_id.to_string(),
+                    title.to_string(),
+                    source,
+                ));
+            },
+        );
+        (observer, seen)
+    }
+
+    #[test]
+    fn scan_reports_new_title_once_with_source() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("native-1.jsonl");
+        std::fs::write(
+            &path,
+            r#"{"role":"user","content":"first title","timestamp":1700000000000}"#,
+        )
+        .unwrap();
+        let manager = ConversationManager::new(vec![Box::new(TestAdapter::new(
+            "pi",
+            dir.path().to_path_buf(),
+        ))]);
+        let (observer, seen) = recording_title_observer();
+        manager.set_title_observer(Some(observer));
+        manager.scan_all(None).unwrap();
+        manager.scan_all(None).unwrap();
+        let events = seen.lock().unwrap();
+        assert_eq!(events.len(), 1, "same title re-scan must not re-notify");
+        assert_eq!(
+            events[0],
+            (
+                "pi".to_string(),
+                "native-1".to_string(),
+                "first title".to_string(),
+                TitleSource::Native,
+            )
+        );
+    }
+
+    #[test]
+    fn placeholder_only_scan_does_not_notify_title_observer() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("native-empty.jsonl");
+        std::fs::write(
+            &path,
+            r#"{"role":"user","content":"","timestamp":1700000000000}"#,
+        )
+        .unwrap();
+        let manager = ConversationManager::new(vec![Box::new(TestAdapter::new(
+            "pi",
+            dir.path().to_path_buf(),
+        ))]);
+        let (observer, seen) = recording_title_observer();
+        manager.set_title_observer(Some(observer));
+        manager.scan_all(None).unwrap();
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn user_title_update_notifies_observer_as_user_source() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("native-2.jsonl");
+        std::fs::write(
+            &path,
+            r#"{"role":"user","content":"first title","timestamp":1700000000000}"#,
+        )
+        .unwrap();
+        let manager = ConversationManager::new(vec![Box::new(TestAdapter::new(
+            "pi",
+            dir.path().to_path_buf(),
+        ))]);
+        manager.scan_all(None).unwrap();
+        let id = manager.list(ListScope::All, None).unwrap()[0].id.clone();
+        let (observer, seen) = recording_title_observer();
+        manager.set_title_observer(Some(observer));
+        manager
+            .update_meta(&id, Some("我的会话".to_string()), None)
+            .unwrap();
+        manager
+            .update_meta(&id, Some("我的会话".to_string()), None)
+            .unwrap();
+        let events = seen.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].2, "我的会话");
+        assert_eq!(events[0].3, TitleSource::User);
+    }
+
+    #[test]
+    fn prompt_candidate_keeps_prompt_source_in_observation() {
+        let dir = TempDir::new().unwrap();
+        let adapter = TestAdapter::new("pi", dir.path().to_path_buf());
+        let meta = meta_with("native-p1", None, Some("帮我修一下登录竞态"));
+        let (conversation, admitted_source) =
+            build_conversation_meta("pi", &adapter, meta, dir.path().join("native-p1.jsonl"));
+        assert_eq!(admitted_source, Some(TitleSource::Prompt));
+
+        let manager = ConversationManager::new(Vec::new());
+        let (observer, seen) = recording_title_observer();
+        manager.set_title_observer(Some(observer));
+        manager
+            .store_scanned_conversation(conversation, admitted_source)
+            .unwrap();
+        let events = seen.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].2, "帮我修一下登录竞态");
+        assert_eq!(events[0].3, TitleSource::Prompt);
+    }
+
+    #[test]
+    fn meta_effective_title_rejects_placeholder_and_blank_user_title() {
+        let dir = TempDir::new().unwrap();
+        let adapter = TestAdapter::new("pi", dir.path().to_path_buf());
+        let (mut conversation, _) = build_conversation_meta(
+            "pi",
+            &adapter,
+            meta_with("native-x", None, None),
+            dir.path().join("native-x.jsonl"),
+        );
+        assert!(meta_effective_title_with_source(&conversation).is_none());
+
+        conversation.user_title = Some("   ".into());
+        assert!(meta_effective_title_with_source(&conversation).is_none());
+
+        conversation.user_title = Some("  我的命名  ".into());
+        assert_eq!(
+            meta_effective_title_with_source(&conversation),
+            Some(("我的命名".to_string(), TitleSource::User))
+        );
     }
 }

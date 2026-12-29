@@ -50,7 +50,7 @@ mod prompt;
 mod source;
 mod text;
 
-pub use candidate::{admit_candidates, TitleCandidate};
+pub use candidate::{admit_candidates, admit_candidates_with_source, TitleCandidate};
 pub use judge::{admit, should_upgrade, survives_agent_promotion, survives_conversation_switch};
 pub use placeholder::placeholder_label;
 pub use source::TitleSource;

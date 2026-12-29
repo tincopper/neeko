@@ -18,18 +18,18 @@
 //! （按 registry 条目的 `agent_id` + `event.agent_session_id`）。该方法只读内存缓存，
 //! **不扫盘、不触发扫描**（红线 3）—— 缓存刷新由既有 conversation scan 链路负责。
 //!
-//! # 归因只认 `hints.neeko_session_id`
+//! # 归因：`hints.neeko_session_id` 优先，`SharedDaemon` 来源有界兜底
 //!
 //! 会话身份由 PTY 子进程的 env（本地 `CommandBuilder::env` / WSL·SSH 的 shell `export`）
-//! 下发，随进程树继承到 agent CLI 与它拉起的 hook shim。于是
+//! 下发，随进程树继承到 agent CLI 与它拉起的 hook shim：
 //!
 //! ```text
 //! shell(我们 spawn、id 已注入) → agent CLI → hook shim(读 NEEKO_SESSION_ID → 上报)
 //! ```
 //!
-//! 精确命中，零查询成本。**不按 cwd 猜**：同一项目里多会话是本应用的常态，猜错的表现是
-//! 「另一个会话的标题被改写」—— 标题是用户直接读到的文字，宁可空着也不显示错的
-//! （`has_user_input` 这种低代价判断可以容忍粗归因，标题不行）。
+//! 带 hint 时精确命中，零查询成本。只有 `HookProcessEnv::SharedDaemon` 来源（如 Codex，hook
+//! 由共享 daemon 拉起、读不到 PTY 环境）才在无 hint 时回落 `Registry::resolve_hook_session`
+//! 做有界归属；PtyInherited 来源缺 hint 一律丢弃，不按 cwd 猜。
 //!
 //! 未知会话（会话已注销、或 id 来自嵌套 agent 的父会话）一律丢弃：注册表**绝不为它建条目**。
 
@@ -40,6 +40,7 @@ use tauri::Manager;
 use crate::agent::chat::notify::event_keys;
 use crate::agent::hooks::ingest::dispatch::HookSink;
 use crate::agent::hooks::ingest::event::HookEvent;
+use crate::common::agent::descriptor::{descriptor_by_hook_source, HookProcessEnv};
 use crate::conversation::ConversationManager;
 use crate::live_sessions::emit_changed;
 use crate::live_sessions::entry::TitleSource;
@@ -109,6 +110,22 @@ fn attributed_session(event: &HookEvent) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// 解析上报归属的 live session id：hint 优先；`SharedDaemon` 来源无 hint 时走有界兜底。
+fn attributed_session_or_fallback(
+    registry: &Registry,
+    source: &str,
+    event: &HookEvent,
+) -> Option<String> {
+    if let Some(id) = attributed_session(event) {
+        return Some(id.to_string());
+    }
+    let descriptor = descriptor_by_hook_source(source)?;
+    if !matches!(descriptor.hook_process_env, HookProcessEnv::SharedDaemon) {
+        return None;
+    }
+    registry.resolve_hook_session(descriptor.id, &event.agent_session_id, event.cwd.as_deref())
+}
+
 /// 把一条 hook 上报投影进注册表；返回「真的有变化」（调用方据此发一次变更事件）。
 ///
 /// 标题、可见性与状态同属一次上报，故**只走一次注册表写入**（一次 hook 只
@@ -125,17 +142,22 @@ fn attributed_session(event: &HookEvent) -> Option<&str> {
 ///   [`Registry::report_tab_event`]（`Deleted` 不解析标题）；已进入 tab 模式的权威信号走
 ///   [`Registry::report_authoritative_tab`]，不写行级原生 id，标题与状态由目标 tab 投影。
 ///
+/// 归属优先取 `hints.neeko_session_id`；`source` 为 `/hook/{source}` 的路由段，用于在
+/// 无 hint 时识别 [`HookProcessEnv::SharedDaemon`] 来源并做有界归属兜底。
+///
 /// 回落标题是 `Native`（缓存里的就是 CLI 自述或转录里的 AI 标题）：`should_upgrade`
 /// 保证用户改名（`User`）永不被覆盖。`cached_title_for` 由调用方注入，生产实现只读
 /// 内存缓存（**不触发扫描 / 不读盘**，红线 3）；测试可注入固定值而不碰 Tauri 运行时。
-pub(crate) fn project(
+fn project(
     registry: &Registry,
+    source: &str,
     event: &HookEvent,
     cached_title_for: &dyn Fn(&str, &str) -> Option<String>,
 ) -> bool {
-    let Some(session_id) = attributed_session(event) else {
+    let Some(session_id) = attributed_session_or_fallback(registry, source, event) else {
         return false;
     };
+    let session_id = session_id.as_str();
     let event_key = event.event.as_str();
     let native_id = event.agent_session_id.trim();
 
@@ -170,7 +192,6 @@ pub(crate) fn project(
         });
     }
 
-    // 既有单会话纯信息路径，逐字不变。
     // 原生会话 id（`resume_command` 的唯一入参）：**必须在标题解析之前写**。
     // 换会话会清掉旧标题，而 `resolve_title` 的「`Prompt` 只命名一次」闸门读的正是
     // `has_real_title()` —— 顺序反过来，claude / codebuddy / qoder（主题唯一来源是
@@ -234,13 +255,14 @@ fn resolve_title(
 ///
 /// 回落只调 [`ConversationManager::cached_title_for_native`]：纯内存查表。缓存刷新
 /// 由既有 conversation scan 链路负责，hook 的阻塞池线程**不做磁盘扫描**（红线 3）。
-pub(crate) fn on_hook_event(
+fn on_hook_event(
     registry: &Registry,
     conversation: &ConversationManager,
+    source: &str,
     app: &tauri::AppHandle,
     event: &HookEvent,
 ) -> bool {
-    let changed = project(registry, event, &|agent_id, native_id| {
+    let changed = project(registry, source, event, &|agent_id, native_id| {
         let title = conversation
             .cached_title_for_native(agent_id, native_id)
             .unwrap_or_else(|err| {
@@ -287,11 +309,12 @@ fn writable_cli_name(entry: &crate::live_sessions::SessionEntry) -> Option<Strin
 /// 留在本域（依赖方向：组合根 → 各域，而不是 agent ↔ live_sessions 互指）。
 #[must_use]
 pub(crate) fn sink() -> HookSink {
-    Arc::new(|app, _source, event| {
+    Arc::new(|app, source, event| {
         let state = app.state::<AppStateWrapper>();
         on_hook_event(
             &state.live_sessions,
             &state.conversation_manager,
+            source,
             app,
             event,
         );
@@ -361,7 +384,15 @@ mod tests {
     /// 既有用例不关心 conversation 回落：注入一个「缓存未命中」解析器。
     /// 局部定义遮蔽 `use super::*` 带来的同名 glob 导入。
     fn project(registry: &Registry, event: &HookEvent) -> bool {
-        super::project(registry, event, &|_agent_id, _native_id| None)
+        super::project(registry, "", event, &|_agent_id, _native_id| None)
+    }
+
+    fn project_cached(
+        registry: &Registry,
+        event: &HookEvent,
+        cached_title_for: &dyn Fn(&str, &str) -> Option<String>,
+    ) -> bool {
+        super::project(registry, "", event, cached_title_for)
     }
 
     /// 精确归因（`hints.neeko_session_id`）⇒ 标题落到 `Native`，且 `has_user_input` 置位。
@@ -392,7 +423,7 @@ mod tests {
     fn prompt_event_names_the_session_without_peeking_at_history() {
         let registry = registry_with_terminal("pty-1");
         // 空缓存：注入一个恒 miss 的回落解析器，模拟「本次运行还没扫过盘」。
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &event_with_source(
                 EVENT_TURN_STARTED,
@@ -424,7 +455,7 @@ mod tests {
     #[test]
     fn later_prompts_do_not_rename_an_already_named_session() {
         let registry = registry_with_terminal("pty-1");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event_with_source(
                 EVENT_TURN_STARTED,
@@ -436,7 +467,7 @@ mod tests {
         ));
 
         // 第二次上报对标题没有新信息 ⇒ 不产生变更（不重写、也不触发一次侧栏刷新）。
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &event_with_source(
                 EVENT_TURN_STARTED,
@@ -459,7 +490,7 @@ mod tests {
     #[test]
     fn cli_session_title_upgrades_a_prompt_title() {
         let registry = registry_with_terminal("pty-1");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event_with_source(
                 EVENT_TURN_STARTED,
@@ -471,7 +502,7 @@ mod tests {
         ));
         assert_eq!(registry.snapshot()[0].title_source, TitleSource::Prompt);
 
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event_with_source(
                 event_keys::TURN_COMPLETED,
@@ -497,7 +528,7 @@ mod tests {
     #[test]
     fn a_prompt_renames_the_row_after_the_cli_switched_conversations() {
         let registry = registry_with_terminal("pty-1");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event_with_source(
                 EVENT_TURN_STARTED,
@@ -517,7 +548,7 @@ mod tests {
             Some("prompt"),
         );
         switched.agent_session_id = "agent-2".into();
-        assert!(super::project(&registry, &switched, &|_, _| None));
+        assert!(project_cached(&registry, &switched, &|_, _| None));
 
         let entry = &registry.snapshot()[0];
         assert_eq!(
@@ -537,7 +568,7 @@ mod tests {
     #[test]
     fn a_switch_without_a_topic_drops_the_stale_title() {
         let registry = registry_with_terminal("pty-1");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event(
                 event_keys::TURN_COMPLETED,
@@ -549,7 +580,7 @@ mod tests {
 
         let mut switched = event(event_keys::TURN_COMPLETED, Some("pty-1"), None);
         switched.agent_session_id = "agent-2".into();
-        super::project(&registry, &switched, &|_, _| None);
+        project_cached(&registry, &switched, &|_, _| None);
 
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.title, "", "旧主题是旧会话的投影");
@@ -562,7 +593,7 @@ mod tests {
     #[test]
     fn legacy_reports_without_a_source_stay_native() {
         let registry = registry_with_terminal("pty-1");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event(
                 event_keys::TURN_COMPLETED,
@@ -774,7 +805,7 @@ mod tests {
     fn missing_topic_falls_back_to_conversation_cache() {
         let registry = registry_with_terminal("pty-1");
         let lookup: std::cell::RefCell<Vec<(String, String)>> = std::cell::RefCell::new(Vec::new());
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &event("turn_completed", Some("pty-1"), None),
             &|agent_id, native_id| {
@@ -802,7 +833,7 @@ mod tests {
     fn topic_present_never_consults_the_cache() {
         let registry = registry_with_terminal("pty-1");
         let consulted = std::cell::Cell::new(false);
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event("turn_completed", Some("pty-1"), Some("hook 主题")),
             &|_agent_id, _native_id| {
@@ -821,7 +852,7 @@ mod tests {
     fn user_title_survives_cache_fallback() {
         let registry = registry_with_terminal("pty-1");
         registry.set_title("pty-1", TitleSource::User, "我的会话");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event("turn_completed", Some("pty-1"), None),
             &|_agent_id, _native_id| Some("缓存里的会话标题".to_string()),
@@ -837,7 +868,7 @@ mod tests {
         let registry = registry_with_terminal("pty-1");
         registry.set_title("pty-1", TitleSource::Native, "hook 当时的标题");
         let consulted = std::cell::Cell::new(false);
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event("turn_completed", Some("pty-1"), None),
             &|_agent_id, _native_id| {
@@ -855,7 +886,7 @@ mod tests {
     #[test]
     fn cache_miss_never_fabricates_a_title() {
         let registry = registry_with_terminal("pty-1");
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &event("turn_completed", Some("pty-1"), None),
             &|_agent_id, _native_id| None,
@@ -1037,7 +1068,7 @@ mod tests {
         ));
 
         let consulted = std::cell::Cell::new(false);
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &tab_event(EVENT_SESSION_VIEWED, "pty-1", "tab-a", None, None),
             &|_agent_id, _native_id| {
@@ -1079,7 +1110,7 @@ mod tests {
         ));
 
         let consulted = std::cell::Cell::new(false);
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &tab_event(
                 EVENT_SESSION_DELETED,
@@ -1265,7 +1296,7 @@ mod tests {
 
         let lookups: std::cell::RefCell<Vec<(String, String)>> =
             std::cell::RefCell::new(Vec::new());
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &tab_event(EVENT_TURN_STARTED, "pty-1", " tab-b ", None, None),
             &|agent_id, native_id| {
@@ -1291,7 +1322,7 @@ mod tests {
 
         // 目标 tab 已有真标题 ⇒ 不再查缓存（另一事件、同样无 topic）。
         let consulted = std::cell::Cell::new(false);
-        let changed = super::project(
+        let changed = project_cached(
             &registry,
             &tab_event(EVENT_TURN_STARTED, "pty-1", "tab-b", None, None),
             &|_agent_id, _native_id| {
@@ -1304,7 +1335,7 @@ mod tests {
 
         // 另一个已有真标题的 tab 同样不查缓存。
         let consulted_a = std::cell::Cell::new(false);
-        assert!(super::project(
+        assert!(project_cached(
             &registry,
             &tab_event(EVENT_SESSION_VIEWED, "pty-1", "tab-a", None, None),
             &|_agent_id, _native_id| {
@@ -1439,6 +1470,108 @@ mod tests {
         assert!(entry.observations.is_empty(), "tab 模式下禁止行级证据写入");
         assert_eq!(entry.turn, 0);
         assert_eq!(entry.active_tab.as_deref(), Some("agent-2"));
+    }
+
+    fn register_codex_terminal(registry: &Registry, session_id: &str, cwd: &str) {
+        registry.register(SessionEntry::new(
+            session_id,
+            SessionKind::Terminal,
+            Some("codex".into()),
+            WorkspaceSession::of("p1", Some(cwd.to_string())),
+            cwd,
+        ));
+    }
+
+    fn registry_with_codex_terminal(session_id: &str, cwd: &str) -> Registry {
+        let registry = fresh_registry();
+        register_codex_terminal(&registry, session_id, cwd);
+        registry
+    }
+
+    #[test]
+    fn codex_daemon_hook_without_hint_binds_unique_live_terminal_by_cwd() {
+        let registry = registry_with_codex_terminal("codex-1", "/proj-wt");
+        let event = event_with_source("turn_started", None, Some("修复登录竞态"), Some("prompt"));
+        assert!(super::project(&registry, "codex", &event, &|_, _| None));
+        let entry = registry.entry("codex-1").unwrap();
+        assert_eq!(entry.native_session_id.as_deref(), Some("agent-1"));
+        assert_eq!(entry.title, "修复登录竞态");
+        assert_eq!(entry.title_source, TitleSource::Prompt);
+        assert!(entry.has_user_input);
+    }
+
+    #[test]
+    fn codex_daemon_hook_ambiguous_without_recent_input_is_dropped() {
+        let registry = registry_with_codex_terminal("codex-1", "/proj-wt");
+        register_codex_terminal(&registry, "codex-2", "/proj-wt");
+        let event = event_with_source("turn_started", None, Some("不该出现的标题"), Some("prompt"));
+        assert!(!super::project(&registry, "codex", &event, &|_, _| None));
+        for id in ["codex-1", "codex-2"] {
+            let entry = registry.entry(id).unwrap();
+            assert_eq!(entry.title, "");
+            assert_eq!(entry.native_session_id, None);
+        }
+    }
+
+    #[test]
+    fn codex_daemon_hook_uses_most_recent_input_when_ambiguous() {
+        let registry = registry_with_codex_terminal("codex-1", "/proj-wt");
+        register_codex_terminal(&registry, "codex-2", "/proj-wt");
+        assert!(registry.report_terminal_input("codex-1", "first"));
+        assert!(registry.report_terminal_input("codex-2", "second"));
+        let event = event_with_source("turn_started", None, Some("修复登录竞态"), Some("prompt"));
+        assert!(super::project(&registry, "codex", &event, &|_, _| None));
+        assert_eq!(
+            registry
+                .entry("codex-2")
+                .unwrap()
+                .native_session_id
+                .as_deref(),
+            Some("agent-1")
+        );
+        assert_eq!(registry.entry("codex-1").unwrap().native_session_id, None);
+    }
+
+    #[test]
+    fn pty_inherited_agent_without_hint_is_still_dropped() {
+        let registry = registry_with_terminal("pty-1");
+        let event = event_with_source("turn_completed", None, Some("不该出现"), Some("native"));
+        assert!(!super::project(&registry, "claude", &event, &|_, _| None));
+        let entry = registry.entry("pty-1").unwrap();
+        assert_eq!(entry.title, "");
+        assert!(!entry.has_user_input);
+    }
+
+    #[test]
+    fn codex_daemon_hook_exact_native_match_does_not_require_cwd() {
+        let registry = registry_with_codex_terminal("codex-1", "/proj-wt");
+        registry.record_native_session_id("codex-1", "agent-1", ReportAuthority::Authoritative);
+        let mut event = event_with_source(
+            crate::agent::hooks::ingest::event::EVENT_TITLE_CHANGED,
+            None,
+            Some("修复登录竞态"),
+            None,
+        );
+        event.cwd = None;
+        assert!(super::project(&registry, "codex", &event, &|_, _| None));
+        assert_eq!(registry.entry("codex-1").unwrap().title, "修复登录竞态");
+    }
+
+    #[test]
+    fn title_changed_updates_title_without_user_input_or_state_change() {
+        let registry = registry_with_terminal("pty-1");
+        let event = event_with_source(
+            crate::agent::hooks::ingest::event::EVENT_TITLE_CHANGED,
+            Some("pty-1"),
+            Some("新会话名"),
+            None,
+        );
+        assert!(project(&registry, &event));
+        let entry = registry.entry("pty-1").unwrap();
+        assert_eq!(entry.title, "新会话名");
+        assert_eq!(entry.title_source, TitleSource::Native);
+        assert!(!entry.has_user_input);
+        assert_eq!(entry.state, SessionState::Running);
     }
 }
 

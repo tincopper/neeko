@@ -43,6 +43,8 @@ pub struct Registry {
     sessions: Mutex<HashMap<String, SessionEntry>>,
     /// 变更版本号（长轮询的比较基准）。单调递增，初值 0。
     version: AtomicU64,
+    /// 终端用户提交的单调序号（仅用于 hook 归属歧义消歧，不参与版本号）。
+    input_seq: AtomicU64,
     /// 应用是否正在退出。置位后 `unregister` 只摘内存，不删持久化行 ——
     /// 退出不能等价于「清空侧栏列表」。崩溃 / 强杀天然满足（根本没走到 `unregister`）。
     shutting_down: AtomicBool,
@@ -129,6 +131,7 @@ impl Registry {
         Self {
             sessions: Mutex::new(HashMap::new()),
             version: AtomicU64::new(0),
+            input_seq: AtomicU64::new(0),
             shutting_down: AtomicBool::new(false),
             changed: tokio::sync::Notify::new(),
             store,
@@ -454,8 +457,17 @@ impl Registry {
                 .agent_commands
                 .resolve(line)
                 .is_some_and(|agent_id| self.promote_agent_identity(session_id, &agent_id));
+        let seq = self.input_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let agent_id = self
+            .mutate(session_id, |entry| {
+                if !line_has_ended(entry) {
+                    entry.last_input_seq = seq;
+                }
+                entry.agent_id.clone()
+            })
+            .flatten();
         // ③ 身份已定，再按上表裁决：纯 shell 走轮次边界（可命名），agent 终端只置可见性。
-        let applied = match self.entry(session_id).and_then(|entry| entry.agent_id) {
+        let applied = match agent_id {
             // 纯 shell：这一行就是「这条会话在干什么」。`admit` 仍会拒掉斜杠命令 / 纯符号。
             None => self.report_user_input(session_id, line),
             // agent 终端：Enter 只置可见性，不翻轮、不清观察、不改状态、不写标题。
@@ -856,15 +868,7 @@ impl Registry {
             }
             moved
         };
-        if moved.is_empty() {
-            return 0;
-        }
-        self.bump();
-        // 落盘在锁外，逐条经闸门重新投影（与 `adopt` 同口径：写者之间不互相覆盖）。
-        let _gate = self.guard_gate();
-        for session_id in &moved {
-            self.write_entry(session_id);
-        }
+        self.finish_batch(&moved);
         moved.len()
     }
 
@@ -1048,19 +1052,7 @@ impl Registry {
                 })
                 .collect()
         };
-        if changed.is_empty() {
-            return false;
-        }
-        self.bump();
-        // 批量写穿：与 `move_unit` 同形 —— 一次持闸门、逐条重新投影（不嵌套 `persist_entry`，
-        // 闸门是不可重入的 `Mutex`）。
-        {
-            let _gate = self.guard_gate();
-            for session_id in &changed {
-                self.write_entry(session_id);
-            }
-        }
-        true
+        self.finish_batch(&changed)
     }
 
     /// 上报类写入的收尾（锁外）：未知会话记 debug，真变化才 bump 版本、写穿侧栏行。
@@ -1083,6 +1075,20 @@ impl Registry {
         }
     }
 
+    /// 批量写入收尾（锁外）：空集不 bump 不写盘；非空只 bump 一次、一次持闸门逐条重新投影
+    /// （闸门 `persist_gate` 不可重入，不嵌套 `persist_entry`）。
+    fn finish_batch(&self, changed: &[String]) -> bool {
+        if changed.is_empty() {
+            return false;
+        }
+        self.bump();
+        let _gate = self.guard_gate();
+        for session_id in changed {
+            self.write_entry(session_id);
+        }
+        true
+    }
+
     /// 尝试升级标题（`should_upgrade` 把关：同级可覆盖，弱级永不覆盖强级）。
     ///
     /// 空白候选直接忽略（不把标题改成空串）；未知会话 `false` + `log::debug!`。
@@ -1100,6 +1106,103 @@ impl Registry {
             true
         });
         self.finish(session_id, applied, "set_title")
+    }
+
+    /// 按 `(agent_id, native_session_id)` 更新存活行的标题（conversation 标题观察回调）。
+    ///
+    /// 复用 `upgrade_title` / `upgrade_tab_title` 准入与覆盖序：`User` 与非 tab 行走行级，
+    /// tab 行只改已存在的目标 tab（不 `ensure_tab` 造幽灵 tab、不刷 `last_activity_at`、
+    /// 不改 `active_tab`）。同一 native id 同时绑在多条存活行时全部同步，已结束行忽略。
+    pub fn set_title_for_native(
+        &self,
+        agent_id: &str,
+        native_session_id: &str,
+        source: TitleSource,
+        text: &str,
+    ) -> bool {
+        let agent_id = agent_id.trim();
+        let native_id = native_session_id.trim();
+        if agent_id.is_empty() || native_id.is_empty() {
+            return false;
+        }
+        let changed = {
+            let mut sessions = self.guard();
+            let mut changed = Vec::new();
+            for (id, entry) in sessions.iter_mut() {
+                if line_has_ended(entry) || !matches_native_session(entry, agent_id, native_id) {
+                    continue;
+                }
+                if !entry.has_tabs() || source == TitleSource::User {
+                    if upgrade_title(entry, source, text) {
+                        changed.push(id.clone());
+                    }
+                } else if let Some(tab) = entry.tabs.get_mut(native_id) {
+                    let tab_changed = upgrade_tab_title(tab, Some(agent_id), source, text);
+                    let projection_changed = refresh_line_projection(entry);
+                    if projection_changed
+                        || (tab_changed && entry.active_tab.as_deref() == Some(native_id))
+                    {
+                        changed.push(id.clone());
+                    }
+                }
+            }
+            changed
+        };
+        self.finish_batch(&changed)
+    }
+
+    /// 为一次缺少 `neeko_session_id` 的 hook 上报解析 live 目标（仅 daemon-hook CLI 使用）。
+    ///
+    /// 先按 native id 精确命中已绑定存活行（不要求 cwd）；否则在非空 `cwd` 且同 `agent_id`
+    /// 的未绑定存活终端中，唯一候选直接返回，多候选取 `last_input_seq` 非零且唯一最大者，
+    /// 仍歧义返回 `None`。
+    #[must_use]
+    pub fn resolve_hook_session(
+        &self,
+        agent_id: &str,
+        native_session_id: &str,
+        cwd: Option<&str>,
+    ) -> Option<String> {
+        let agent_id = agent_id.trim();
+        let native_id = native_session_id.trim();
+        if agent_id.is_empty() || native_id.is_empty() {
+            return None;
+        }
+        let sessions = self.guard();
+        if let Some((id, _)) = sessions.iter().find(|(_, entry)| {
+            !line_has_ended(entry) && matches_native_session(entry, agent_id, native_id)
+        }) {
+            return Some(id.clone());
+        }
+        let cwd = cwd.map(str::trim).filter(|cwd| !cwd.is_empty())?;
+        let candidates: Vec<&SessionEntry> = sessions
+            .values()
+            .filter(|entry| {
+                !line_has_ended(entry)
+                    && entry.kind == SessionKind::Terminal
+                    && entry.agent_id.as_deref() == Some(agent_id)
+                    && entry.cwd == cwd
+                    && entry.native_session_id.is_none()
+            })
+            .collect();
+        match candidates.as_slice() {
+            [] => None,
+            [only] => Some(only.session_id.clone()),
+            many => {
+                let max_seq = many
+                    .iter()
+                    .map(|entry| entry.last_input_seq)
+                    .filter(|&seq| seq > 0)
+                    .max()?;
+                let mut best = many.iter().filter(|entry| entry.last_input_seq == max_seq);
+                let only = best.next()?;
+                if best.next().is_some() {
+                    None
+                } else {
+                    Some(only.session_id.clone())
+                }
+            }
+        }
     }
 
     /// 标记应用进入退出流程：之后的 `unregister` 只摘内存条目，不删持久化行。
@@ -1575,6 +1678,13 @@ fn advance_evidence(
 /// 但那不是「这一行结束」—— 后续 tab 事件仍可路由并把聚合改回非终态。
 fn line_has_ended(entry: &SessionEntry) -> bool {
     entry.line_ended || (!entry.has_tabs() && entry.state.is_terminal())
+}
+
+/// 条目是否归属 `(agent_id, native_id)`（行级原生 id 或任一 tab key）。
+fn matches_native_session(entry: &SessionEntry, agent_id: &str, native_id: &str) -> bool {
+    entry.agent_id.as_deref() == Some(agent_id)
+        && (entry.native_session_id.as_deref() == Some(native_id)
+            || entry.tabs.contains_key(native_id))
 }
 
 /// 行级信号是否属于 PTY 生命周期终态（只有它们能结束 tabs 模式的行）。
