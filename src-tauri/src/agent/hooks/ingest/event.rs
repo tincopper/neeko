@@ -55,6 +55,12 @@ pub const EVENT_SESSION_RENAMED: &str = "session_renamed";
 /// 不弹通知。
 pub const EVENT_SESSION_DELETED: &str = "session_deleted";
 
+/// 语义事件键：CLI 自己的会话标题变更（pi `session_info_changed`）。
+///
+/// 信息事件：只更新标题，不置位/不改状态。与 opencode 的 `session_renamed` 分开，
+/// 后者驱动多 tab 行状态。
+pub const EVENT_TITLE_CHANGED: &str = "title_changed";
+
 /// CLI hook 上报的一条状态事件（Neeko 与 shim 之间唯一的载荷契约）。
 ///
 /// 字段回答三个问题：**是谁**（`agent_session_id`）、**发生了什么**（`event` / `detail` /

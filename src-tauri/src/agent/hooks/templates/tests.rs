@@ -420,6 +420,47 @@ fn report_shim_declares_where_the_topic_came_from() {
     );
 }
 
+/// pi / OMP 共用的标题观察契约（各自 `include_str!`，逐个模板独立断言，互不代偿）。
+fn assert_title_observation_template(label: &str, template: &str) {
+    for anchor in [
+        "session_info_changed",
+        "title_changed",
+        "before_agent_start",
+        "topicOf(ctx)",
+    ] {
+        assert!(
+            template.contains(anchor),
+            "{label} 模板缺少标题观察锚点 {anchor:?}"
+        );
+    }
+    assert!(
+        template.contains(
+            "void post(\"turn_started\", sessionIdOf(ctx) || lastSessionId, null, topicOf(ctx));"
+        ),
+        "{label} agent_start 必须携带当前主题，否则首轮标题要等回合结束"
+    );
+    assert!(
+        template.contains(crate::agent::hooks::ingest::event::EVENT_TITLE_CHANGED),
+        "{label} 模板的 title_changed 必须与 Rust 常量一致"
+    );
+    assert!(
+        !template.contains("event.messageType"),
+        "{label} before_agent_start 不得依赖 messageType（OMP 载荷无此字段，user 变体只由 prompt 区分）"
+    );
+}
+
+/// pi 标题观察契约：开工事件即携带首条主题，且 `session_info_changed` 立即上报标题变更。
+#[test]
+fn pi_template_observes_title_on_start_and_session_info_change() {
+    assert_title_observation_template("pi", crate::agent::hooks::templates::PI_TEMPLATE);
+}
+
+/// OMP 变体与 pi 同一条标题观察契约（各自 `include_str!`，互不代偿）。
+#[test]
+fn omp_template_observes_title_on_start_and_session_info_change() {
+    assert_title_observation_template("omp", crate::agent::hooks::templates::OMP_TEMPLATE);
+}
+
 /// V2 模板契约（opencode 2.x loader 只认 `{id, setup}` + `ctx.event.subscribe`）：
 /// 形状锚点 + V2 生命周期事件 + 上报硬约束锚点（endpoint 重读 / 超时 / loopback / title）。
 #[test]

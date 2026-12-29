@@ -402,6 +402,16 @@ export default function (pi) {
     bus.on("subagents:failed", onChildFinished);
   }
 
+  onStatus("before_agent_start", (event, ctx) => {
+    // 只有 user 变体携带 prompt（custom 变体只有 message）；OMP 变体无 messageType 字段。
+    const topic = typeof event?.prompt === "string" ? messageTopic(event.prompt) : null;
+    if (!topic) return;
+    const sid = sessionIdOf(ctx);
+    if (!sid || firstMessageTopics.has(sid)) return;
+    if (firstMessageTopics.size > MAX_CACHED_TOPICS) firstMessageTopics.clear();
+    firstMessageTopics.set(sid, topic);
+  });
+
   onStatus("agent_start", (_event, ctx) => {
     // 回合开始 = 写回窗口：用户在上一次对话期间改的名字在这里落到 pi 的会话名。
     void syncSessionName(pi);
@@ -419,7 +429,13 @@ export default function (pi) {
     // 状态（空闲期的光标闪烁会让 2s 静默窗口永远攒不满）。缺这一行，每个回合从头到尾都显示
     // 「未知」。子会话已由 onStatus 挡掉；重复上报是幂等的（后端按「同来源 + 同轮 + 同结论」
     // 折叠成一次时间戳刷新）。
-    void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, null);
+    void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, topicOf(ctx));
+  });
+
+  onStatus("session_info_changed", (event, ctx) => {
+    const name = event && typeof event.name === "string" ? event.name.trim() : "";
+    if (!name) return;
+    void post("title_changed", sessionIdOf(ctx) || lastSessionId, null, name);
   });
 
   onStatus("session_start", (_event, ctx) => {

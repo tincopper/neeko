@@ -306,11 +306,27 @@ export default function (pi) {
   //
   // 没有它时，字节活动一旦按「只对纯 shell 生效」关掉（见 pi 模板同名注释），
   // OMP 整轮都会显示「未知」—— 它只在结束时发 `turn_completed`，中间零上报。
+  onStatus("before_agent_start", (event, ctx) => {
+    // OMP 的 before_agent_start 只有 prompt/images（无 messageType）；有界缓存与 topicOf 同口径。
+    const topic = typeof event?.prompt === "string" ? messageTopic(event.prompt) : null;
+    if (!topic) return;
+    const sid = sessionIdOf(ctx);
+    if (!sid || firstMessageTopics.has(sid)) return;
+    if (firstMessageTopics.size > MAX_CACHED_TOPICS) firstMessageTopics.clear();
+    firstMessageTopics.set(sid, topic);
+  });
+
   onStatus("agent_start", (_event, ctx) => {
     // 回合开始 = 写回窗口（与 pi 模板同一时刻）。
     void syncSessionName(pi);
     lastSessionId = sessionIdOf(ctx) || lastSessionId;
-    void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, null);
+    void post("turn_started", sessionIdOf(ctx) || lastSessionId, null, topicOf(ctx));
+  });
+
+  onStatus("session_info_changed", (event, ctx) => {
+    const name = event && typeof event.name === "string" ? event.name.trim() : "";
+    if (!name) return;
+    void post("title_changed", sessionIdOf(ctx) || lastSessionId, null, name);
   });
 
   // 稳定终点（OMP 18.x 不发；旧版 / 未来版兼容腿）。
