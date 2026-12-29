@@ -568,6 +568,20 @@ markdown 标记）留在 `clean`。适配器只提供原文，不做展示决策
 3. **不进 wire 契约**：该方法只被 hook 投影调用（Rust 内部），不暴露成 Tauri 命令，也
    不新增事件 / 定时器 / 磁盘轮询。
 
+#### 4.6.8 标题观察回调（2026-12-28）
+
+`ConversationManager` 暴露可选的 `ConversationTitleObserver`（组合根在 `app/boot.rs` 注册）：
+扫描新会话 / 扫描到标题变化 / `hydrate_from_disk_index_if_empty` / `update_meta` 修改
+`user_title` 时，在**缓存锁外**发 `(agent_id, native_session_id, title, TitleSource)`；只有
+真标题（非占位兜底串）且与旧有效标题不同才通知。回调失败不影响扫描结果。observer 未注册时
+行为与旧实现逐字一致；`cached_title_for_native` 的纯内存读路径不变。
+
+组合根调用 `live_sessions::wiring::conversation::attach_title_observer` 把回调接到
+`Registry::set_title_for_native`（按 `agent_id + native_session_id` 定位存活行：非 tab 行与
+`User` 走行级 `upgrade_title`，tab 行只改已存在的目标 tab 并重投影；忽略已结束行），变化后
+`emit_changed`。扫描候选的来源经 `title::admit_candidates_with_source` 保留（`Prompt` 不冒充
+`Native`），占位兜底以 `admitted_source == None` 判定而非再比一次兜底串。
+
 ### 4.7 删除能力三态与删除单元（强制）
 
 会话数据的**拥有者是各个 agent CLI**，Neeko 只有内存索引（§2.2）。所以删除必须由拥有者执行：

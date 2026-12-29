@@ -1925,3 +1925,10 @@ GET /api/info  →  200 application/json  ⇒ V2
 OpenCode V1/V2 与 Pi RPC 的翻译层都把 `TurnEnd.turn_id` 填成空串（协议没有稳定 turn id）。
 前端「回合结束后发送队列下一条」的去重键因此只能是 `(session_id, seq)`：按 `turn_id`
 去重会让第二轮之后的所有结算都被当成重复，队列永久停住。
+
+## 标题观察回调（2026-12-28）
+
+`ConversationManager` 的标题变化经可选 observer 回调推到 live 注册表（`set_title_for_native`），
+不再只依赖 hook 事件带 topic；`wiring::pty` 的 `last_input_seq` 仅用于 Codex 共享 daemon
+hook 的歧义消歧。pi 模板 `agent_start` 携带 `topicOf(ctx)`、`session_info_changed` 发
+`title_changed`（信息事件）。契约详见 `session-title-domain.md` §3、`live-sessions-state.md` §16。

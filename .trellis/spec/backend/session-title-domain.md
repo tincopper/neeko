@@ -57,14 +57,15 @@ User（用户改名） > Native（CLI 自述 / conversation provider title）
 | 用户改名 | 点击改名 | `Registry::set_title(User)`（自动来源永不覆盖） |
 | Neeko 发出的 prompt | chat / prompt 参数 | `TitleSource::Prompt` |
 | CLI hook | CLI 生命周期事件 | shim → `/hook/{source}` → `wiring::hooks::project`（来源由载荷声明） |
-| 转录扫描 | 打开 History / 后台扫描 | adapter `parse_meta` → conversation 缓存（**机会性回落**） |
+| 转录扫描 | 打开 History / 后台扫描 / 磁盘索引 hydrate | adapter `parse_meta` → conversation 缓存 → **标题观察回调** → `Registry::set_title_for_native`（来源随候选；`user_title` 为 `User`） |
+| CLI 会话改名 | pi `session_info_changed` | 模板发 `title_changed`（信息事件）→ `report`（不置 `has_user_input`、不改状态） |
 | **写回 CLI**（反向） | 用户改名后、下一个回合边界 | 模板 `GET /hook/{source}/session-name` → CLI 自己的改名 API（pi / omp）。只写 `User` 来源，能力缺失即跳过。判据与能力表见 `agent-hooks-domain.md` §名字写回 |
 
 三条硬约束：
 
-1. **推送优先**：实时标题必须来自事件。转录扫描只做历史富化 —— 让实时标题依赖「用户先打开过
-   History」就是把标题寄托在运气上（`cached_title_for_native` 的 hydrate 时机，见
-   conversation-adapter.md §4.6.7）。
+1. **推送优先**：实时标题必须来自事件或观察回调。转录扫描的标题一旦被观测到就经 observer 回调
+   推给已绑定 native id 的 live 行（不要求用户停留在 History），但扫描不负责给没有 native id 的
+   会话凭空绑定身份；`cached_title_for_native` 的 hydrate 时机见 conversation-adapter.md §4.6.7。
 2. **Claude 兼容面的 prompt 字段是 `prompt`**：`UserPromptSubmit` 事件是 claude / codebuddy /
    qoder 唯一携带主题文本的事件（载荷字段名三家相同，故 shim 里是一条数据而非分支）。
    没有它，三源的 `topic` 恒为 `null`，标题只剩占位。
@@ -85,6 +86,12 @@ User（用户改名） > Native（CLI 自述 / conversation provider title）
 **已知缺口（登记，不是缺陷）**：`gemini` / `grok` / `reasonix` 没有 hook 上报面
 （`descriptor.hook_source = None`），而缓存回落本身由 hook 事件驱动 ⇒ 它们的实时标题只能来自
 用户改名，会话在侧栏停在占位标签。修法不是放宽标题门，而是给这些 CLI 加一条上报面。
+
+**Codex / pi 的观测补充（2026-12-28）**：Codex 的 hook 由共享 app-server daemon 拉起，
+`NEEKO_SESSION_ID` 不在其环境里，`wiring::hooks` 对 `HookProcessEnv::SharedDaemon` 来源按
+native id 或同 `(agent_id, cwd)` 的未绑定存活终端做有界归属（见 agent-hooks-domain.md）；
+pi / OMP 模板在 `before_agent_start` 缓存首条 prompt、`agent_start` 携带主题并监听 `session_info_changed`。两者都复用同一条标题
+准入与观察回调链路。
 
 ## 4. 身份脊柱：一个 CLI 一行数据
 

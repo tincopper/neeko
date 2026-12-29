@@ -781,3 +781,24 @@ pub line_ended: bool,                 // PTY 终止后置位；吸收迟到 tab 
   `single_session_to_tab_mode_switch_migrates_then_routes_authoritatively`。
 - 真机验收记录（真事件载荷 + 进程树 + fail-open）：任务目录 `acceptance.md` 与
   `research/acceptance-assets/posts.jsonl`。
+
+### 16. 标题观察回调与无 env hook 归属（2026-12-28，任务 `12-28-live-session-title-observation-callback`）
+
+- **ConversationManager → live**：`set_title_observer` 注册回调；扫描 / hydrate / `update_meta`
+  在缓存锁外发 `(agent_id, native_id, title, TitleSource)`（只有真标题且有效值变化）。
+  组合根调用 `wiring::conversation::attach_title_observer` 接到 `Registry::set_title_for_native`：
+  单把锁内按 `agent_id + native_id` 更新所有匹配存活行（非 tab 行与 `User` 走 `upgrade_title`；tab 行只改
+  已存在目标 tab 的 `upgrade_tab_title` 并 `refresh_line_projection`，不 `ensure_tab`、不刷 `last_activity_at`、
+  不改 `active_tab`），经 `finish_batch` 一次 bump + 闸门内写穿后才 `emit_changed`。`User` 与更强标题
+  不被弱来源覆盖；同标题重复上报零写入。
+- **Codex 归属兜底**：`AgentDescriptor.hook_process_env == SharedDaemon` 的来源在 `project` 中允许
+  无 `hints.neeko_session_id` 的归属（见 agent-hooks-domain.md「Codex 共享 daemon hook 的归属兜底」）；
+  `SessionEntry.last_input_seq` 仅内存保存，`report_terminal_input` 每次提交更新（不改变可见/版本）。
+- **测试锚点**：`registry::tests::set_title_for_native_*`（updates_only / ignores_ended_rows /
+  keeps_user_title_on_row_in_tab_mode / does_not_refresh_tab_activity）、
+  `resolve_hook_session_matches_unique_live_terminal_ignoring_stopped_rows`、
+  `resolve_hook_session_uses_latest_user_input_to_break_ambiguity`、
+  `wiring::conversation::tests::scan_title_reaches_live_row_and_emits_only_on_real_change`、
+  `conversation::manager::tests::scan_reports_new_title_once_with_source` /
+  `placeholder_only_scan_does_not_notify_title_observer` /
+  `user_title_update_notifies_observer_as_user_source` / `prompt_candidate_keeps_prompt_source_in_observation`。

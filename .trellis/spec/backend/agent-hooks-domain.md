@@ -1344,7 +1344,8 @@ impl AgentManager {
 | 探测 spawn 失败 / 非零退出 / 空输出 / 超时 | 视作不支持；不注入、不阻塞（后续读取用同一缓存） |
 | `list_agents` / `get_agent` 首次调用 | 先确保探测完成再返回快照 |
 | 模板坐标缺失 / 死端口 / 超时 | 静默 / 跳过 / 800ms 中止；CLI 与会话不受影响 |
-| 上报缺 `hints.neeko_session_id` | `attributed_session` 返回 `None` 丢弃（不按 cwd 猜） |
+| 上报缺 `hints.neeko_session_id`（PtyInherited 来源） | `attributed_session` 返回 `None` 丢弃（不按 cwd 猜） |
+| 上报缺 `hints.neeko_session_id`（`SharedDaemon` 来源，如 Codex） | 先按 native id 精确匹配存活行；否则同 `(agent_id, cwd)` 未绑定存活终端中唯一 / `last_input_seq` 唯一最大者绑定，歧义丢弃 |
 | `session.viewed` 无 title | 上报 `title: null`；服务端不覆盖已有标题、不查缓存 |
 | `session.renamed` 后台 tab | 只更新目标 tab 标题，不抢 active / 行标题 |
 
@@ -1424,3 +1425,28 @@ pub(crate) fn is_suppressed_hook(event: &HookEvent) -> bool; // tr_ 前缀 || �
 - `templates::tests::every_hook_template_guards_silent_env_at_http_egress`（5 模板 + pi/omp 双出口）。
 - `translation::mute::tests`：FIFO 上限淘汰、FIFO 幂等、前缀判据、生产闸门 `is_suppressed_hook`、
   静音 native session 命中/未命中。
+
+## 场景：Codex 共享 daemon hook 的归属兜底与标题即时观测（2026-12-28，任务 `12-28-live-session-title-observation-callback`）
+
+- **事实**：Codex TUI 只是共享 `codex app-server --managed-daemon` 的客户端；`notify` 与
+  `hooks.json` 命令由 daemon 拉起，daemon 启动早于 Neeko 时没有 PTY 注入的
+  `NEEKO_SESSION_ID`。旧契约「无 hint 一律丢弃」使 Codex live 行永远停留在占位标题。
+- **数据字段**：`AgentDescriptor.hook_process_env: HookProcessEnv::{PtyInherited, SharedDaemon}`；
+  只有 `SharedDaemon` 来源（当前 Codex）启用兜底。`descriptor_by_hook_source` 是 source→行唯一查找。
+- **绑定顺序**（`Registry::resolve_hook_session`）：
+  1. 同 `agent_id` 且 `native_session_id`（或 tabs key）相等且 `!line_has_ended` 的条目 → 精确命中（不要求 cwd 存在）；
+  2. 否则要求非空 `cwd`，筛选 `kind=Terminal`、同 agent、同 cwd、`!line_has_ended`、`native_session_id=None` 的存活条目：
+     唯一直接返回；多个按 `last_input_seq`（`report_terminal_input` 对未结束行递增，内存态、不落盘、不 bump）
+     取非零唯一最大；无输入记录或并列最大 → `None`，绝不任意选。
+  3. 绑定后照常走 `record_native_session_id`（权威事件）与既有标题/状态写入；后续事件按 native id 精确路由。
+- **pi / OMP 即时标题**：模板 `before_agent_start` 按 `event.prompt` 缓存首条主题（不按 `messageType` 过滤：
+  pi 仅 user 变体带 `prompt`，OMP 载荷无 `messageType` 字段；上界 `MAX_CACHED_TOPICS` 与 `topicOf` 同口径），
+  `agent_start` 的 `turn_started` 携带 `topicOf(ctx)`；新增 `session_info_changed` 监听，非子会话有 name 时发
+  `title_changed`（`EVENT_TITLE_CHANGED`，信息事件，不改状态且不置 `has_user_input`）。
+- **测试锚点**：`hooks::tests::codex_daemon_hook_without_hint_binds_unique_live_terminal_by_cwd`、
+  `codex_daemon_hook_ambiguous_without_recent_input_is_dropped`、
+  `codex_daemon_hook_uses_most_recent_input_when_ambiguous`、
+  `codex_daemon_hook_exact_native_match_does_not_require_cwd`、`title_changed_updates_title_without_user_input_or_state_change`、
+  `pty_inherited_agent_without_hint_is_still_dropped`；
+  `registry::tests::resolve_hook_session_*`、`descriptor::tests::codex_hooks_run_in_the_shared_daemon_environment`；
+  `templates::tests::pi_template_observes_title_on_start_and_session_info_change`。
