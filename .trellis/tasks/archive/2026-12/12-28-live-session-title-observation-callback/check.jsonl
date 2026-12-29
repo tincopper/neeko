@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/live-sessions-state.md", "reason": "核对注册表不变量与测试锚点"}
+{"file": ".trellis/spec/backend/session-title-domain.md", "reason": "核对标题来源优先级"}
+{"file": ".trellis/spec/backend/agent-hooks-domain.md", "reason": "核对 hook 归因例外是否落地文档"}

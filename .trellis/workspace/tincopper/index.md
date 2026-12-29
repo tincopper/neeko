@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-11.md`
-- **Total Sessions**: 623
-- **Last Active**: 2026-12-25
+- **Total Sessions**: 624
+- **Last Active**: 2026-12-29
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-11.md` | ~1801 | Active |
+| `journal-11.md` | ~1825 | Active |
 | `journal-10.md` | ~1991 | Archived |
 | `journal-9.md` | ~1984 | Archived |
 | `journal-8.md` | ~2348 | Archived |
@@ -39,6 +39,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 624 | 2026-12-29 | 实时会话标题观察与回调更新 | `b81dd48`, `f9a8f92`, `a75a36f` | `main` |
 | 623 | 2026-12-25 | Claude 会话侧栏状态与高亮：回合中途 Enter 丢绿点、动作槽卡死 | `1ac81467`, `ab33d8f9` | `main` |
 | 622 | 2026-12-25 | 重启恢复打开页面 + 激活项目持久化 | - | `main` |
 | 621 | 2026-12-24 | 整理「插入当前」改动的 React 去重与分层 | - | `main` |

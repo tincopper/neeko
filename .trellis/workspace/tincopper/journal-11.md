@@ -1799,3 +1799,27 @@ Claude 回合中途 Enter 不再清 Running 观察；会话行 showActions 不�
 ### Next Steps
 
 - 真机验收：Claude 回合中途 Enter 绿点保持；多行 ⋯ 菜单操作后无残留高亮、切项目不灭
+
+
+## Session 624: 实时会话标题观察与回调更新
+<!-- trellis-session: v=2 fp=2617fb82374ce4b3 -->
+
+**Date**: 2026-12-29
+**Task**: 实时会话标题观察与回调更新
+**Branch**: `main`
+
+### Summary
+
+conversation 标题观察经回调写入实时注册表；Codex 共享 daemon hook 归属兜底；pi/omp 开工即上报主题并监听改名
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b81dd48` | feat(live-sessions): observe conversation titles and bind daemon hooks |
+| `f9a8f92` | feat(agent-hooks): report session titles from pi and omp |
+| `a75a36f` | docs(spec): sync title observation and hook attribution contracts |
+
+### Status
+
+[OK] **Completed**
