@@ -655,7 +655,6 @@ mod tests {
 
     #[test]
     fn concurrent_push_take_conserves_bytes_and_never_hangs() {
-        use std::sync::atomic::AtomicUsize as AU;
         use std::time::{Duration, Instant};
 
         const TOTAL: usize = 50_000;
@@ -665,7 +664,7 @@ mod tests {
             u8::try_from(i % 251).expect("mod 251 fits u8")
         }
         let drain = Arc::new(SessionDrain::with_capacity(1024));
-        let wakes = Arc::new(AU::new(0));
+        let wakes = Arc::new(AtomicUsize::new(0));
 
         let producer = {
             let drain = drain.clone();
@@ -682,7 +681,7 @@ mod tests {
                             wakes.fetch_add(1, Ordering::Relaxed);
                         }
                     }) {
-                        std::thread::sleep(Duration::from_micros(50));
+                        std::thread::yield_now();
                     }
                     sent = end;
                 }
@@ -701,7 +700,7 @@ mod tests {
                     let chunk = drain.take_and_rearm(|| {});
                     received.extend_from_slice(&chunk);
                     if chunk.is_empty() {
-                        std::thread::sleep(Duration::from_micros(50));
+                        std::thread::yield_now();
                     }
                 }
                 received
@@ -720,7 +719,6 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_returns_buffered_data_immediately() {
-        use std::time::Duration;
         let drain = SessionDrain::default();
         drain.push(b"hello", || {});
         let got = drain
@@ -732,14 +730,13 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_parks_until_push_then_returns_bytes() {
-        use std::time::Duration;
-        let drain = std::sync::Arc::new(SessionDrain::default());
+        let drain = Arc::new(SessionDrain::default());
         let waiter = {
             let drain = drain.clone();
             tokio::spawn(async move { drain.wait_drain(Duration::from_secs(5)).await })
         };
-        // 让 waiter 先进入挂起态，再 push。
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // 让 waiter 先进入挂起态（单线程 runtime 下 yield 即让 spawn 任务跑到 park 点），再 push。
+        tokio::task::yield_now().await;
         drain.push(b"wake-me", || drain.notify_one());
         let got = waiter
             .await
@@ -750,7 +747,6 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_no_lost_wakeup_when_push_precedes_park() {
-        use std::time::Duration;
         let drain = SessionDrain::default();
         // push 先于 wait 注册：permit 语义必须让这次 wait 立即返回，不丢唤醒。
         drain.push(b"early", || drain.notify_one());
@@ -763,7 +759,6 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_returns_none_when_closed() {
-        use std::time::Duration;
         let drain = SessionDrain::default();
         drain.close();
         assert_eq!(drain.wait_drain(Duration::from_millis(10)).await, None);
@@ -771,7 +766,6 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_returns_empty_on_idle_timeout() {
-        use std::time::Duration;
         let drain = SessionDrain::default();
         let got = drain
             .wait_drain(Duration::from_millis(20))
@@ -782,13 +776,12 @@ mod tests {
 
     #[tokio::test]
     async fn close_wakes_parked_waiter() {
-        use std::time::Duration;
-        let drain = std::sync::Arc::new(SessionDrain::default());
+        let drain = Arc::new(SessionDrain::default());
         let waiter = {
             let drain = drain.clone();
             tokio::spawn(async move { drain.wait_drain(Duration::from_secs(5)).await })
         };
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
         drain.close();
         assert_eq!(
             waiter.await.expect("waiter task panicked"),
@@ -841,7 +834,6 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_multi_returns_chunk_from_any_session() {
-        use std::time::Duration;
         let a = Arc::new(SessionDrain::default());
         let b = Arc::new(SessionDrain::default());
         let drains = vec![
@@ -852,7 +844,7 @@ mod tests {
             let drains = drains.clone();
             async move { next_chunks(&drains, Duration::from_millis(500)).await }
         });
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
         b.push(b"hello", || {});
         let chunks = waiter
             .await
@@ -865,7 +857,6 @@ mod tests {
 
     #[tokio::test]
     async fn wait_drain_multi_reports_closed_and_times_out_empty() {
-        use std::time::Duration;
         let open = Arc::new(SessionDrain::default());
         let closed = Arc::new(SessionDrain::default());
         closed.close();
@@ -919,7 +910,7 @@ mod tests {
             let result = wait_drain_multi(&drains, Duration::from_secs(5)).await;
             (result, start.elapsed())
         });
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
         notify_multiplex();
         let (result, elapsed) = waiter.await.expect("waiter panicked");
         assert!(result.chunks.is_empty());
@@ -968,7 +959,6 @@ mod tests {
     /// 放行（等待上限取「最早后台到期时刻」，不是整个超时窗）。
     #[tokio::test(start_paused = true)]
     async fn hidden_data_is_held_until_the_delay_budget_elapses() {
-        use std::time::Duration;
         let hidden = Arc::new(SessionDrain::default());
         let targets = vec![("h".to_string(), Arc::clone(&hidden), true)];
         hidden.push(b"frame-1", || {});
@@ -979,7 +969,7 @@ mod tests {
             let targets = targets.clone();
             async move { wait_drain_multi(&targets, Duration::from_secs(5)).await }
         });
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
         notify_multiplex();
         let result = waiter.await.expect("waiter panicked");
         assert!(result.chunks.is_empty(), "预算内不得放行隐藏数据");
@@ -1002,7 +992,6 @@ mod tests {
     /// 任一隐藏会话到期 ⇒ 整批放行：后到者一并取走，返回次数收敛而不是每个会话各触发一次。
     #[tokio::test(start_paused = true)]
     async fn any_ready_hidden_session_flushes_the_whole_background_batch() {
-        use std::time::Duration;
         let first = Arc::new(SessionDrain::default());
         let second = Arc::new(SessionDrain::default());
         let targets = vec![
@@ -1010,7 +999,7 @@ mod tests {
             ("second".to_string(), Arc::clone(&second), true),
         ];
         first.push(b"older", || {});
-        tokio::time::sleep(BACKGROUND_FLUSH_DELAY / 2).await;
+        tokio::time::advance(BACKGROUND_FLUSH_DELAY / 2).await;
         second.push(b"younger", || {});
 
         let chunks = next_chunks(&targets, Duration::from_secs(5))
@@ -1026,7 +1015,6 @@ mod tests {
     /// 前台会话不受预算影响：有输出立即返回；且不顺手带走尚未到期的隐藏数据。
     #[tokio::test(start_paused = true)]
     async fn foreground_output_returns_immediately_without_flushing_hidden_data() {
-        use std::time::Duration;
         let visible = Arc::new(SessionDrain::default());
         let hidden = Arc::new(SessionDrain::default());
         let targets = vec![
@@ -1038,7 +1026,7 @@ mod tests {
             let targets = targets.clone();
             async move { next_chunks(&targets, Duration::from_secs(5)).await }
         });
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::task::yield_now().await;
         visible.push(b"now", || {});
         let chunks = waiter
             .await

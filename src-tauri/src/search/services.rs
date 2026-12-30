@@ -141,10 +141,8 @@ mod tests {
         let t1 = reg.begin("req-1");
         let waiter = t1.notified();
         let _t2 = reg.begin("req-1");
-        // t1 should be notified by the second begin.
-        tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
-            .await
-            .expect("previous request should be cancelled");
+        // t1 should be notified by the second begin（`Notify` 的 permit 让 await 立即返回）。
+        waiter.await;
         assert_eq!(reg.tracked(), 1);
         reg.end("req-1");
         assert_eq!(reg.tracked(), 0);
@@ -167,9 +165,7 @@ mod tests {
         let token = reg.begin("req-x");
         let waiter = token.notified();
         reg.cancel("req-x");
-        tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
-            .await
-            .expect("cancel should notify waiters");
+        waiter.await;
         assert_eq!(reg.tracked(), 0);
     }
 }

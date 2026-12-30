@@ -634,7 +634,8 @@ mod tests {
             let manager = manager.clone();
             tokio::spawn(async move { manager.wait_drain("r2", Duration::from_secs(5)).await })
         };
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // 让 waiter 先进入挂起态（单线程 runtime 下 yield 即让 spawn 任务跑到 park 点）。
+        tokio::task::yield_now().await;
         drain.push(b"wake-me", || drain.notify_one());
         let got = waiter
             .await

@@ -12,10 +12,6 @@ use crate::core::exec::collect_blocking;
 use super::collapsed_probe::{collapsed_dirs_digest, Digest};
 use super::writer::{GitStatusSnapshot, MAX_STATUS_ENTRIES};
 
-const fn exit_diagnostics(code: i32) -> (Option<i32>, Option<i32>) {
-    (Some(code), None)
-}
-
 /// `check_and_wait` 等待重算落地的默认上限。
 ///
 /// 常规一轮 `git status` 毫秒级；上限只兜住病态场景（超大仓库的折叠目录探测、
@@ -98,30 +94,33 @@ impl GitStatusWorker {
                 let p = self.sync.progress.lock().expect("recalc progress mutex");
                 (p.started, p.completed)
             };
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let p = self.sync.progress.lock().expect("recalc progress mutex");
             if started == completed {
                 // 空闲：采样之后启动的迭代必然晚于调用方写入，发信号并等它完成。
-                drop(p);
                 self.check();
-                let p = self.sync.progress.lock().expect("recalc progress mutex");
-                let (done, _) = self
-                    .sync
-                    .completed_cv
-                    .wait_timeout_while(p, remaining, |pr: &mut Progress| pr.completed <= completed)
-                    .expect("recalc progress mutex");
-                return done.completed > completed;
+                return self.wait_completed(completed, deadline);
             }
             // 忙碌：先等在飞迭代落地（它可能早于写入启动，不可信），落地后重采样。
-            let (done, _) = self
-                .sync
-                .completed_cv
-                .wait_timeout_while(p, remaining, |pr: &mut Progress| pr.completed <= completed)
-                .expect("recalc progress mutex");
-            if done.completed <= completed {
+            if !self.wait_completed(completed, deadline) {
                 return false;
             }
         }
+    }
+
+    /// 等到 `completed` 前进到 `baseline` 之后，或 `deadline` 到期。
+    ///
+    /// 返回 `true` = 已完成一轮晚于 `baseline` 的重算。取锁 / 等待 / 释放全部在
+    /// 本方法内完成，调用方不跨 `Condvar` 持锁。
+    fn wait_completed(&self, baseline: u64, deadline: Instant) -> bool {
+        let progress = self.sync.progress.lock().expect("recalc progress mutex");
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let (progress, _) = self
+            .sync
+            .completed_cv
+            .wait_timeout_while(progress, remaining, |p: &mut Progress| {
+                p.completed <= baseline
+            })
+            .expect("recalc progress mutex");
+        progress.completed > baseline
     }
 }
 
@@ -283,14 +282,12 @@ fn git_work_status(repo: &WorkspaceRef) -> WorkStatus {
     ) {
         Ok(output) => {
             if output.exit_code != 0 {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let (code, signal) = exit_diagnostics(output.exit_code);
+                // 退出码即失败原因；`ExitStatus` 的信号位在本仓平台路径上恒为空，不再单独记。
                 log::warn!(
-                    "[GitWorker] git status failed at {}: exit={:?} signal={:?} stderr={}",
+                    "[GitWorker] git status failed at {}: exit={} stderr={}",
                     path_str,
-                    code,
-                    signal,
-                    stderr.trim()
+                    output.exit_code,
+                    String::from_utf8_lossy(&output.stderr).trim()
                 );
                 return empty;
             }
@@ -306,10 +303,76 @@ fn git_work_status(repo: &WorkspaceRef) -> WorkStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::executor::factory::ExecTarget;
+    use std::path::{Path, PathBuf};
+
+    /// `check_and_wait` 的等待上限（常规一轮 `git status` 毫秒级，这里只兜调度抖动）。
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// 测试夹具：仓库根 + worker + 收集 emit 的通道。
+    ///
+    /// 收敛原先散落在每个用例里的「建通道 → `GitStatusWorker::start` → 等落地 →
+    /// 取/不取快照」样板，用例只写**被测行为**（哪一步该 emit、快照内容是什么）。
+    struct WorkerHarness {
+        /// 夹具仓库根（用例在这里写文件、跑 `git` 取真值）。
+        root: PathBuf,
+        /// 临时目录所有权：`Some` = 夹具保活（[`start`](Self::start)），
+        /// `None` = 用例自己保活（[`at`](Self::at)）。
+        _keep_alive: Option<tempfile::TempDir>,
+        worker: GitStatusWorker,
+        emit_rx: mpsc::Receiver<GitStatusSnapshot>,
+    }
+
+    impl WorkerHarness {
+        /// 在夹具自带的临时仓库上启动 worker（目录所有权交给夹具）。
+        fn start(repo_dir: tempfile::TempDir) -> Self {
+            let root = repo_dir.path().to_path_buf();
+            Self::at(root, Some(repo_dir))
+        }
+
+        /// 在调用方保活的仓库上启动 worker（如带 upstream 的夹具：`TempDir` 由用例持有）。
+        fn at(root: PathBuf, keep_alive: Option<tempfile::TempDir>) -> Self {
+            let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
+            let worker = GitStatusWorker::start(main_ref(&root), move |snap| {
+                let _ = emit_tx.send(snap);
+            });
+            Self {
+                root,
+                _keep_alive: keep_alive,
+                worker,
+                emit_rx,
+            }
+        }
+
+        fn path(&self) -> &Path {
+            &self.root
+        }
+
+        /// 请求一次重算并断言其落地（`false` 只可能是超时，即用例写错了）。
+        #[track_caller]
+        fn land(&self) {
+            assert!(
+                self.worker.check_and_wait(WAIT),
+                "recalc must land within {WAIT:?}"
+            );
+        }
+
+        /// 取一份已落地的 emit；没有则是用例失败。
+        #[track_caller]
+        fn next_emit(&self) -> GitStatusSnapshot {
+            self.emit_rx
+                .try_recv()
+                .expect("recalc must have emitted a snapshot")
+        }
+
+        /// 断言这一轮重算没有 emit（`why` 说明为什么不该 emit）。
+        #[track_caller]
+        fn assert_no_emit(&self, why: &str) {
+            assert!(self.emit_rx.try_recv().is_err(), "{why}");
+        }
+    }
 
     /// 主仓形态的 `WorkspaceRef`（测试夹具：`tempdir()` 派生路径，红线 13）。
-    fn main_ref(path: &std::path::Path) -> WorkspaceRef {
+    fn main_ref(path: &Path) -> WorkspaceRef {
         WorkspaceRef::main("p1", &path.to_string_lossy())
     }
 
@@ -320,7 +383,7 @@ mod tests {
         std::fs::write(tmp.path().join("README.md"), "# Test\n").unwrap();
         {
             let mut index = repo.index().unwrap();
-            index.add_path(std::path::Path::new("README.md")).unwrap();
+            index.add_path(Path::new("README.md")).unwrap();
             index.write().unwrap();
             let tree_id = index.write_tree().unwrap();
             let tree = repo.find_tree(tree_id).unwrap();
@@ -366,26 +429,14 @@ mod tests {
     /// 写后快照，首刷旧值窗口被消除。
     #[test]
     fn check_and_wait_confirms_recalc_landed_after_write() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
         let (tmp, _repo) = create_repo_with_commit();
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), move |snap| {
-            let _ = emit_tx.send(snap);
-        });
+        let harness = WorkerHarness::start(tmp);
 
         // 写入发生在 check_and_wait 之前（对齐命令层「写成功后才 poke」的契约）
-        std::fs::write(tmp.path().join("README.md"), "# changed\n").unwrap();
-        assert!(
-            worker.check_and_wait(Duration::from_secs(5)),
-            "recalc must land within the bound after a write"
-        );
-        let snap = emit_rx
-            .try_recv()
-            .expect("emit must have flushed before check_and_wait returned");
+        std::fs::write(harness.path().join("README.md"), "# changed\n").unwrap();
+        harness.land();
         assert_eq!(
-            snap.entries.len(),
+            harness.next_emit().entries.len(),
             1,
             "snapshot must reflect the post-write worktree"
         );
@@ -395,107 +446,59 @@ mod tests {
     /// 不得把「无变化重算」误判为超时，也不得 emit。
     #[test]
     fn check_and_wait_returns_true_without_emit_when_unchanged() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
         let (tmp, _repo) = create_repo_with_commit();
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), move |snap| {
-            let _ = emit_tx.send(snap);
-        });
+        let harness = WorkerHarness::start(tmp);
 
-        assert!(
-            worker.check_and_wait(Duration::from_secs(5)),
-            "first recalc should land"
-        );
-        let first = emit_rx
-            .try_recv()
-            .expect("first recalc emits the baseline snapshot");
         // version 由注册表（store_push_snapshot）统一盖章，worker 侧恒为占位 0：
         // 本用例只关心「首轮 emit、次轮不 emit」，故断言快照内容而非 version。
-        assert!(first.entries.is_empty(), "clean repo has no changes");
+        harness.land();
+        assert!(
+            harness.next_emit().entries.is_empty(),
+            "clean repo has no changes"
+        );
 
-        assert!(
-            worker.check_and_wait(Duration::from_secs(5)),
-            "unchanged recalc still completes"
-        );
-        assert!(
-            emit_rx.try_recv().is_err(),
-            "unchanged worktree must not emit"
-        );
+        harness.land();
+        harness.assert_no_emit("unchanged worktree must not emit");
     }
 
     /// 超时路径：deadline 为 0 → 等待立即失败返回 false，不挂死、不误报成功
     /// （worker 不可能在 0 时间内 fork+exec 完一次 git status）。
     #[test]
     fn check_and_wait_zero_deadline_times_out() {
-        use std::time::Duration;
-
         let (tmp, _repo) = create_repo_with_commit();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), |_| {});
+        let harness = WorkerHarness::start(tmp);
         assert!(
-            !worker.check_and_wait(Duration::ZERO),
+            !harness.worker.check_and_wait(Duration::ZERO),
             "zero deadline must time out, not report success"
         );
     }
 
     #[test]
     fn worker_does_not_emit_when_status_unchanged() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
         let (tmp, _repo) = create_repo_with_commit();
         std::fs::write(tmp.path().join("README.md"), "# Changed\n").unwrap();
+        let harness = WorkerHarness::start(tmp);
 
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), move |diff| {
-            let _ = emit_tx.send(diff);
-        });
-
-        worker.check();
-        emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("initial check should emit the first diff");
-
-        worker.check();
-        match emit_rx.recv_timeout(Duration::from_millis(800)) {
-            Ok(_) => panic!("unchanged status must not emit another diff"),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(e) => panic!("unexpected recv error: {e}"),
-        }
+        harness.land();
+        harness.next_emit();
+        harness.land();
+        harness.assert_no_emit("unchanged status must not emit another diff");
     }
 
     /// 对照（防矫枉过正）：折叠目录**内容不变**时不得因为新增了摘要探测就反复 emit
     /// —— 否则每次 FS 事件批次都会让前端整体替换快照（churn）。
     #[test]
     fn untracked_dir_unchanged_does_not_emit() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
         let (tmp, _repo) = create_repo_with_commit();
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), move |snap| {
-            let _ = emit_tx.send(snap);
-        });
-
         let dir = tmp.path().join("stable");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "x\n").unwrap();
+        let harness = WorkerHarness::start(tmp);
 
-        worker.check();
-        emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("initial check should emit");
-
-        worker.check();
-        match emit_rx.recv_timeout(Duration::from_millis(800)) {
-            Ok(snap) => panic!(
-                "折叠目录内容未变时不得 emit（摘要相等应继续闸门），got unexpected emit v{}",
-                snap.version
-            ),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(e) => panic!("unexpected recv error: {e}"),
-        }
+        harness.land();
+        harness.next_emit();
+        harness.land();
+        harness.assert_no_emit("折叠目录内容未变时不得 emit（摘要相等应继续闸门）");
     }
 
     /// AC7（后端侧）/ AC5：同一个折叠 untracked 目录**已进入上一次快照**后，在其内部
@@ -504,49 +507,35 @@ mod tests {
     ///
     /// 关键前置：目录必须先以折叠条目形态存在于上一次快照里 —— 否则 porcelain 字符串
     /// （`""` → `?? burst/`）本身就会变化，闸门放行，用例通过但什么都没验证到。
-    ///
-    /// 当前实现为 Red：第二阶段 porcelain 全程是 `?? burst/`（折叠语义），闸门判定
-    /// 「无变化」→ 不 emit。前端调用次数上界见
-    /// `src/features/git/hooks/__tests__/useUntrackedDirExpansion.test.ts`。
+    /// 阶段 3 的 emit 依赖折叠目录**内容摘要**（`collapsed_probe`）：porcelain 字符串
+    /// 全程是 `?? burst/`，只看字符串的闸门会把这次风暴吞掉。
+    /// 前端调用次数上界见 `src/features/git/hooks/__tests__/useUntrackedDirExpansion.test.ts`。
     #[test]
     fn untracked_dir_burst_creates_emit_exactly_one_snapshot() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
         let (tmp, _repo) = create_repo_with_commit();
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), move |snap| {
-            let _ = emit_tx.send(snap);
-        });
+        let burst = tmp.path().join("burst");
+        let harness = WorkerHarness::start(tmp);
 
         // 阶段 1：干净工作区
-        worker.check();
-        let first = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("initial check should emit");
-        assert_eq!(first.entries.len(), 0);
+        harness.land();
+        assert_eq!(harness.next_emit().entries.len(), 0);
 
         // 阶段 2：折叠目录入场（此阶段 porcelain 字符串确实变化，闸门放行属正常路径）
-        let burst = tmp.path().join("burst");
         std::fs::create_dir_all(&burst).unwrap();
         std::fs::write(burst.join("f0.txt"), "x\n").unwrap();
-        worker.check();
-        let with_dir = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("collapsed dir should emit");
+        harness.land();
+        let with_dir = harness.next_emit();
         assert_eq!(with_dir.entries.len(), 1, "折叠语义：1 条目录条目");
         assert!(with_dir.entries[0].is_dir);
-        assert_eq!(with_dir.entries[0].path, std::path::PathBuf::from("burst"));
+        assert_eq!(with_dir.entries[0].path, PathBuf::from("burst"));
 
         // 阶段 3：同一批次内在**已折叠**的目录里再建 10 个文件（其间不发 check）——
         // porcelain 字符串始终是 `?? burst/`，只有目录内容变了
         for i in 1..=10 {
             std::fs::write(burst.join(format!("f{i}.txt")), "x\n").unwrap();
         }
-        worker.check();
-        let snap = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("折叠目录内部的风暴必须产出快照（当前实现：porcelain 不变 → 被闸门吞掉）");
+        harness.land();
+        let snap = harness.next_emit();
         assert_eq!(
             snap.entries.len(),
             1,
@@ -555,14 +544,7 @@ mod tests {
         assert!(snap.entries[0].is_dir, "折叠目录条目必须携带 is_dir");
 
         // 同一批次不得二次 emit（风暴不放大为多次快照）
-        match emit_rx.recv_timeout(Duration::from_millis(300)) {
-            Ok(extra) => panic!(
-                "同一批次不得二次 emit，got unexpected emit v{}",
-                extra.version
-            ),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(e) => panic!("unexpected recv error: {e}"),
-        }
+        harness.assert_no_emit("同一批次不得二次 emit");
     }
 
     /// G2 验收标准的自动化替身（redesign-plan §3.7「压测：高频 touch + 心跳并发 +
@@ -571,28 +553,22 @@ mod tests {
     /// 最终快照与 `git status --porcelain` 真值逐条一致。
     #[test]
     fn worker_stress_concurrent_signals_churn_and_branch_switch() {
-        use std::sync::Arc;
-        use std::time::Duration;
-
         let (tmp, repo) = create_repo_with_commit();
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(tmp.path()), move |snap| {
-            let _ = emit_tx.send(snap);
-        });
+        let harness = WorkerHarness::start(tmp);
 
         // 初始快照（干净工作区）
-        worker.check();
-        let first = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("initial check should emit");
-        assert_eq!(first.branch, repo.head().unwrap().shorthand().unwrap());
+        harness.land();
+        assert_eq!(
+            harness.next_emit().branch,
+            repo.head().unwrap().shorthand().unwrap()
+        );
 
         // 并发信号风暴（4 线程 × 50 次 check，模拟 watcher/index/心跳同时触发）：
         // 内容未变 → 不得产生任何新 emit（查询-比较闸门在并发下同样生效）
-        let worker_arc = Arc::new(worker.clone());
+        let worker = Arc::new(harness.worker.clone());
         let handles: Vec<_> = (0..4)
             .map(|_| {
-                let w = Arc::clone(&worker_arc);
+                let w = Arc::clone(&worker);
                 std::thread::spawn(move || {
                     for _ in 0..50 {
                         w.check();
@@ -603,42 +579,27 @@ mod tests {
         for h in handles {
             h.join().expect("storm thread should not panic");
         }
-        match emit_rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(snap) => panic!(
-                "unchanged-content storm must not emit, got unexpected emit v{}",
-                snap.version
-            ),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(e) => panic!("unexpected recv error: {e}"),
-        }
+        harness.land();
+        harness.assert_no_emit("unchanged-content storm must not emit");
 
         // 实质变更（modify tracked + add untracked）→ 恰好一份新快照
-        std::fs::write(tmp.path().join("README.md"), "# changed\n").unwrap();
-        std::fs::write(tmp.path().join("extra.txt"), "untracked\n").unwrap();
-        worker.check();
-        let after_churn = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("churn should emit");
-        assert_eq!(after_churn.entries.len(), 2);
+        std::fs::write(harness.path().join("README.md"), "# changed\n").unwrap();
+        std::fs::write(harness.path().join("extra.txt"), "untracked\n").unwrap();
+        harness.land();
+        assert_eq!(harness.next_emit().entries.len(), 2);
 
         // 切分支 → 分支变化触发一份新快照
         let head = repo.head().unwrap().peel_to_commit().unwrap();
         repo.branch("feature-stress", &head, false).unwrap();
         repo.set_head("refs/heads/feature-stress").unwrap();
-        worker.check();
-        let after_switch = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("branch switch should emit");
+        harness.land();
+        let after_switch = harness.next_emit();
         assert_eq!(after_switch.branch, "feature-stress");
 
         // 最终一致：快照 entries 与 porcelain 真值逐条一致。
         // 真值走 v1 文本解析（**独立于**被测的 v2 解析器）—— 用同一个解析器做对照是自证，
         // 而 v1/v2 的等价性另由 `parsers::work_status_v2::tests::differential_*` 钉住。
-        let output = std::process::Command::new("git")
-            .args(["-C", tmp.path().to_str().unwrap(), "status", "--porcelain"])
-            .output()
-            .expect("git should be available (worker itself shells out to git)");
-        let truth: Vec<_> = String::from_utf8_lossy(&output.stdout)
+        let truth: Vec<_> = git_raw(harness.path(), &["status", "--porcelain"])
             .lines()
             .filter_map(crate::common::git::parsers::status::parse_status_line)
             .collect();
@@ -651,8 +612,8 @@ mod tests {
 
     // ── ahead/behind 并入权威快照（第三类输入：refs）────────────────────
 
-    /// 运行 git CLI 并从 `-C <dir>` 起。（测试专用：生产路径一律走 exec facade / transport。）
-    fn git_run(dir: &std::path::Path, args: &[&str]) -> String {
+    /// 运行 git CLI 并断言成功。（测试专用：生产路径一律走 exec facade / transport。）
+    fn git_output(dir: &Path, args: &[&str]) -> std::process::Output {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -665,12 +626,25 @@ mod tests {
             args,
             String::from_utf8_lossy(&out.stderr)
         );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        out
+    }
+
+    /// 单值输出（`rev-parse` / `commit-tree` 等）：去掉首尾空白。
+    fn git_run(dir: &Path, args: &[&str]) -> String {
+        String::from_utf8_lossy(&git_output(dir, args).stdout)
+            .trim()
+            .to_string()
+    }
+
+    /// 多行输出（`status --porcelain` 等）：**不裁剪**。porcelain 每行首字符是索引
+    /// 状态位，`trim()` 会吃掉首行的前导空格，让解析器把整行丢掉。
+    fn git_raw(dir: &Path, args: &[&str]) -> String {
+        String::from_utf8_lossy(&git_output(dir, args).stdout).into_owned()
     }
 
     /// 建一个带 `@{upstream}` 的本地仓库（bare origin + 首个提交已 push）。
     /// 返回 `(TempDir, work_dir)`；`TempDir` 必须随返回保持存活。
-    fn create_repo_with_upstream() -> (tempfile::TempDir, std::path::PathBuf) {
+    fn create_repo_with_upstream() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let remote = tmp.path().join("origin.git");
         std::fs::create_dir_all(&remote).unwrap();
@@ -682,7 +656,7 @@ mod tests {
         std::fs::write(work.join("README.md"), "# Test\n").unwrap();
         {
             let mut index = repo.index().unwrap();
-            index.add_path(std::path::Path::new("README.md")).unwrap();
+            index.add_path(Path::new("README.md")).unwrap();
             index.write().unwrap();
             let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
             repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
@@ -761,19 +735,11 @@ mod tests {
     /// 无界陈旧」的根因。用 `commit-tree`+`update-ref` 构造纯 ref 变化（不触碰工作区）。
     #[test]
     fn worker_emits_new_snapshot_on_pure_ref_change() {
-        use std::sync::mpsc;
-        use std::time::Duration;
-
         let (_tmp, work) = create_repo_with_upstream();
-        let (emit_tx, emit_rx) = mpsc::channel::<GitStatusSnapshot>();
-        let worker = GitStatusWorker::start(main_ref(&work), move |snap| {
-            let _ = emit_tx.send(snap);
-        });
+        let harness = WorkerHarness::at(work.clone(), None);
 
-        worker.check();
-        let first = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("baseline snapshot");
+        harness.land();
+        let first = harness.next_emit();
         assert_eq!((first.ahead, first.behind), (0, 0));
 
         // 纯 ref 变化：只前进 remote-tracking，HEAD / index / workdir 全不动
@@ -796,10 +762,8 @@ mod tests {
         );
         git_run(&work, &["update-ref", &upstream_ref(&work), &upstream_only]);
 
-        worker.check();
-        let second = emit_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("纯 ref 变化必须 emit（change gate 必须纳入 ahead/behind）");
+        harness.land();
+        let second = harness.next_emit();
         // version 由注册表（store_push_snapshot）统一盖章，worker 侧快照恒为占位 0：
         // 本用例的判据是「纯 ref 变化确实产出了一份新快照」+ ahead/behind 正确。
         assert_eq!((second.ahead, second.behind), (0, 1));

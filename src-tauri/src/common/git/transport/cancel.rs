@@ -170,9 +170,8 @@ mod tests {
     async fn cancelled_resolves_immediately_when_signalled_before_waiting() {
         let handle = GitSyncHandle::new();
         handle.cancel().expect("receiver alive");
-        tokio::time::timeout(std::time::Duration::from_millis(200), handle.cancelled())
-            .await
-            .expect("pre-start cancellation must resolve immediately");
+        // cancel 先于 wait：`Notify` 的 permit 让 `cancelled()` 立即返回。
+        handle.cancelled().await;
         assert!(handle.is_cancelled());
     }
 
@@ -181,18 +180,12 @@ mod tests {
         let handle = GitSyncHandle::new();
         assert!(!handle.is_cancelled());
         let waiter = handle.clone();
-        let join = tokio::spawn(async move {
-            waiter.cancelled().await;
-            true
-        });
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let join = tokio::spawn(async move { waiter.cancelled().await });
+        tokio::task::yield_now().await;
         assert!(!join.is_finished(), "must still be waiting before cancel");
         handle.cancel().expect("receiver alive");
-        let done = tokio::time::timeout(std::time::Duration::from_millis(500), join)
-            .await
-            .expect("cancel must wake the waiter")
-            .expect("join");
-        assert!(done);
+        // join 能返回即证明挂起中的 waiter 被 cancel 唤醒（否则这里永远 await 不到）。
+        join.await.expect("waiter must wake up on cancel");
     }
 
     #[test]

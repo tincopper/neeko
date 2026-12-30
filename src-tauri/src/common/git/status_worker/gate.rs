@@ -100,7 +100,7 @@ mod tests {
                 let _guard = gate.acquire("k1").await;
                 let now = concurrent.fetch_add(1, Ordering::SeqCst) + 1;
                 max_concurrent.fetch_max(now, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::task::yield_now().await;
                 concurrent.fetch_sub(1, Ordering::SeqCst);
                 finished.fetch_add(1, Ordering::SeqCst);
             }));

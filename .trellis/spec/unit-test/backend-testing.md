@@ -461,6 +461,28 @@ assert!(list.contains(&"item".to_string()));
 assert!(result.len() > 0);  // 使用 assert!(!result.is_empty())
 ```
 
+### 异步与时间：禁止真实时钟等待
+
+**禁止**在单测里用真实时钟等待结果：`thread::sleep` / `tokio::time::sleep` /
+`recv_timeout` / `tokio::time::timeout` 都是**采样**而不是证明 ——
+`timeout(200ms, rx.recv())` 只说明「200ms 内到了」，说明不了「逻辑正确」；满载时阈值小于
+调度抖动就假红，且每处等待都把 CI 时长绑在常量上。护栏 `check_rust_test_wall_clock_waits`
+按 ratchet 台账拦截（新文件零容忍、旧文件只许缩小）。
+
+按等待来源选择确定性推进：
+
+| 等待形态 | 确定性替代 |
+| --- | --- |
+| 等后台任务把结果写进 channel | 用**完成同步**（如 `check_and_wait`）返回后 `try_recv`；或让用例自己 `send`，直接 `recv().await` |
+| 等 spawn 的任务先进入挂起态 | `tokio::task::yield_now().await`（单线程 runtime 下单次让出即到 park 点） |
+| 定时器 / debounce / 租约到期 | `#[tokio::test(start_paused = true)]` + `tokio::time::advance(...)`（`test-util` 已在 dev-dependencies 启用） |
+| 时间戳先后（毫秒分辨率） | 注入时钟或改用单调序号，不靠 `sleep(2ms)` 错开毫秒 |
+| 真实进程 / PTY / 网络 | 属集成测试：标 `#[ignore]`，或把「收到事件后的处理逻辑」抽成同步函数直接测 |
+
+**否定断言**：完成同步返回后 `try_recv().is_err()` 是完整证明；不要用固定 `recv_timeout`
+「赌它不会来」。确实需要真实观察窗的（如协议关闭顺序）属于集成/协议测试，加
+`// @wall-clock-ok` 并写明理由。
+
 ---
 
 ## 变异验证（红-绿可信度）
