@@ -239,3 +239,69 @@ describe('ConversationItem', () => {
     expect(screen.getByText('just now')).toBeInTheDocument();
   });
 });
+
+const agents = [createAgent()];
+
+function renderItem(
+  meta: ConversationMeta,
+  handlers: {
+    onView?: (meta: ConversationMeta) => void;
+    onDelete?: (meta: ConversationMeta) => void;
+  } = {},
+) {
+  return render(
+    <ConversationItem
+      meta={meta}
+      agents={agents}
+      onView={handlers.onView ?? vi.fn()}
+      onResume={vi.fn()}
+      onDelete={handlers.onDelete}
+    />,
+  );
+}
+
+describe('ConversationItem delete entry', () => {
+  it('shows Delete for native and storage support', () => {
+    renderItem(createMeta({ deleteSupport: 'native' }), { onDelete: vi.fn() });
+    expect(screen.getByTitle('Delete')).toBeInTheDocument();
+
+    renderItem(createMeta({ id: 'claude-code:other', deleteSupport: 'storage' }), {
+      onDelete: vi.fn(),
+    });
+    expect(screen.getAllByTitle('Delete')).toHaveLength(2);
+  });
+
+  /**
+   * `unsupported` 与**缺失**（旧载荷）都不出入口 —— 宁缺不错。
+   *
+   * 变异验证：把判断改成 `deleteSupport !== 'unsupported'` → 缺失用例红；
+   * 改成「总是显示」→ unsupported 用例红。
+   */
+  it('hides Delete for unsupported support and for legacy payloads', () => {
+    renderItem(createMeta({ deleteSupport: 'unsupported' }), { onDelete: vi.fn() });
+    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
+
+    renderItem(createMeta({ id: 'claude-code:legacy' }), { onDelete: vi.fn() });
+    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
+    // 其它入口不受影响（不做「悄悄消失」）。
+    expect(screen.getAllByTitle('View')).toHaveLength(2);
+  });
+
+  it('hides Delete when the container passes no handler', () => {
+    renderItem(createMeta({ deleteSupport: 'native' }));
+    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
+  });
+
+  it('calls onDelete with the meta and does not open the viewer', () => {
+    const meta = createMeta({ deleteSupport: 'native' });
+    const onDelete = vi.fn();
+    const onView = vi.fn();
+
+    renderItem(meta, { onDelete, onView });
+
+    fireEvent.click(screen.getByTitle('Delete'));
+
+    expect(onDelete).toHaveBeenCalledWith(meta);
+    expect(onView).not.toHaveBeenCalled();
+  });
+});

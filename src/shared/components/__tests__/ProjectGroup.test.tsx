@@ -17,11 +17,6 @@ function setup(overrides: Partial<React.ComponentProps<typeof ProjectGroup>> = {
 
 describe('ProjectGroup header', () => {
   /**
-   * 2026-11-08 方案 C 定案（用户选定原型 C「轻分组」）：计数改为行尾文本，
-   * 不再是名字后面的 `(N)`，也不再画独立的浮动 pill 底色。
-   * hover 期间计数文本淡出、动作槽淡入，两者不叠影。
-   */
-  /**
    * 2026-11-20 用户定案：项目行右侧不再显示会话数 —— 头行右侧只保留 hover 动作槽。
    * 计数元素必须连 DOM 都不出现（不是 opacity 0 隐藏），避免残留可聚焦/可读内容。
    */
@@ -201,5 +196,53 @@ describe('ProjectGroup avatar color override', () => {
     const avatars = screen.getAllByTestId('project-group-avatar');
     expect(avatars.length).toBeGreaterThanOrEqual(2);
     expect(avatars[0].style.color).toBe(avatars[1].style.color);
+  });
+});
+
+/**
+ * 拖拽把手的**范围与键盘契约**。
+ *
+ * 两条回归钉子：
+ *
+ * 1. **范围**：整卡可拖时，点会话行 / 工作树行时手一抖就变成「拖动了整个项目」，
+ *    卡片被抬起跟手 —— 用户看到的就是「项目块自己飘起来了」。所以 listeners 只落在项目头。
+ * 2. **键盘**：把手只接指针监听器，项目头的 Enter/Space 仍然是折叠。
+ *    此前 `ProjectGroup` 既展开 `listeners`（含 `KeyboardSensor` 的 `onKeyDown`）又写自己的
+ *    `onKeyDown`，后者覆盖前者 —— 声明了键盘拖拽却永远不生效，同时空格键语义被两套约定
+ *    争用。现在两边都说真话：键盘拖拽不声明，折叠保留。
+ */
+describe('ProjectGroup — 拖拽把手范围与键盘契约', () => {
+  it('listeners 落在项目头；子内容不在把手覆盖的节点里', () => {
+    const onPointerDown = vi.fn();
+    setup({
+      dragHandleProps: { onPointerDown },
+      children: <div>session rows</div>,
+    });
+
+    const header = screen.getByTestId('project-group-header');
+    // 会话行 / 工作树行在 ProjectGroup 的 children 里，**不在**这个把手上。
+    expect(header).not.toHaveTextContent('session rows');
+
+    // 指针事件确实接到了项目头上（把手生效）。
+    fireEvent.pointerDown(header);
+    expect(onPointerDown).toHaveBeenCalledTimes(1);
+  });
+
+  it('不传 dragHandleProps 时项目头照常可点（折叠语义不受影响）', () => {
+    const { onToggle } = setup();
+    fireEvent.click(screen.getByTestId('project-group-header'));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('Enter / Space 是折叠，不是拖拽（把手不注入键盘激活键）', () => {
+    const onKeyDown = vi.fn();
+    // 真实 `listeners` 不含 `onKeyDown`（键盘激活靠 `attributes`，本项目不传）。
+    // 这里故意多传一个，钉住“项目头的折叠处理不被展开顺序顶掉”。
+    const { onToggle } = setup({ dragHandleProps: { onKeyDown } });
+
+    fireEvent.keyDown(screen.getByTestId('project-group-header'), { key: 'Enter' });
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    // 展开在 `onKeyDown` 之前，后者胜出 —— 键盘语义只能有一套。
+    expect(onKeyDown).not.toHaveBeenCalled();
   });
 });

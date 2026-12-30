@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, act } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentConfig } from '@/features/agent/types';
@@ -8,6 +9,11 @@ import { flushMicrotasks } from '@/testing/async';
 import { invoke } from '@/testing/tauriCore';
 
 const mockInvoke = vi.mocked(invoke);
+
+const agents: AgentConfig[] = [
+  createAgent(),
+  createAgent({ id: 'codex', name: 'Codex', icon: 'codex.png', command: 'codex' }),
+];
 
 function createMeta(overrides: Partial<ConversationMeta> = {}): ConversationMeta {
   return {
@@ -41,12 +47,20 @@ function createAgent(overrides: Partial<AgentConfig> = {}): AgentConfig {
   };
 }
 
-describe('ConversationPanel', () => {
-  const agents: AgentConfig[] = [
-    createAgent(),
-    createAgent({ id: 'codex', name: 'Codex', icon: 'codex.png', command: 'codex' }),
-  ];
+function renderPanel(overrides: Partial<ComponentProps<typeof ConversationPanel>> = {}) {
+  const props: ComponentProps<typeof ConversationPanel> = {
+    projectId: 'p1',
+    agents,
+    isActive: true,
+    showToast: vi.fn(),
+    onOpenConversationTab: vi.fn(),
+    onResumeConversation: vi.fn(async () => undefined),
+    ...overrides,
+  };
+  return render(<ConversationPanel {...props} />);
+}
 
+describe('ConversationPanel', () => {
   const list: ConversationMeta[] = [
     createMeta({
       id: 'claude-code:1',
@@ -77,16 +91,7 @@ describe('ConversationPanel', () => {
   });
 
   it('filters list by search query on title/preview', async () => {
-    render(
-      <ConversationPanel
-        projectId="p1"
-        agents={agents}
-        isActive
-        showToast={vi.fn()}
-        onOpenConversationTab={vi.fn()}
-        onResumeConversation={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     await act(async () => {
       await flushMicrotasks();
@@ -111,18 +116,10 @@ describe('ConversationPanel', () => {
    */
   it('marks the row selected when opening it in Agent Chat', async () => {
     const onChatResumeConversation = vi.fn();
-    render(
-      <ConversationPanel
-        projectId="p1"
-        agents={agents}
-        isActive
-        showToast={vi.fn()}
-        onOpenConversationTab={vi.fn()}
-        onResumeConversation={vi.fn()}
-        onChatResumeConversation={onChatResumeConversation}
-        canChatResume={() => true}
-      />,
-    );
+    renderPanel({
+      onChatResumeConversation,
+      canChatResume: () => true,
+    });
 
     await act(async () => {
       await flushMicrotasks();
@@ -136,16 +133,7 @@ describe('ConversationPanel', () => {
   });
 
   it('filters list by agent chip', async () => {
-    render(
-      <ConversationPanel
-        projectId="p1"
-        agents={agents}
-        isActive
-        showToast={vi.fn()}
-        onOpenConversationTab={vi.fn()}
-        onResumeConversation={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     await act(async () => {
       await flushMicrotasks();
@@ -168,16 +156,7 @@ describe('ConversationPanel', () => {
   });
 
   it('shows clear-filters when nothing matches', async () => {
-    render(
-      <ConversationPanel
-        projectId="p1"
-        agents={agents}
-        isActive
-        showToast={vi.fn()}
-        onOpenConversationTab={vi.fn()}
-        onResumeConversation={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     await act(async () => {
       await flushMicrotasks();
@@ -192,16 +171,7 @@ describe('ConversationPanel', () => {
   });
 
   it('clears the search query when Escape is pressed in the search box', async () => {
-    render(
-      <ConversationPanel
-        projectId="p1"
-        agents={agents}
-        isActive
-        showToast={vi.fn()}
-        onOpenConversationTab={vi.fn()}
-        onResumeConversation={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     await act(async () => {
       await flushMicrotasks();
@@ -218,16 +188,7 @@ describe('ConversationPanel', () => {
   });
 
   it('shows a result count while filtering', async () => {
-    render(
-      <ConversationPanel
-        projectId="p1"
-        agents={agents}
-        isActive
-        showToast={vi.fn()}
-        onOpenConversationTab={vi.fn()}
-        onResumeConversation={vi.fn()}
-      />,
-    );
+    renderPanel();
 
     await act(async () => {
       await flushMicrotasks();
@@ -237,5 +198,84 @@ describe('ConversationPanel', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ship' } });
 
     expect(screen.getByText(/1 of 2/i)).toBeInTheDocument();
+  });
+});
+
+const deleteRows: ConversationMeta[] = [
+  createMeta({ id: 'claude-code:abc', title: 'Auth refactor', deleteSupport: 'storage' }),
+  createMeta({
+    id: 'claude-code:def',
+    title: 'Ship release',
+    filePath: '/tmp/def.json',
+    deleteSupport: 'storage',
+  }),
+];
+
+describe('ConversationPanel delete orchestration', () => {
+  beforeEach(() => {
+    mockInvoke.mockReset();
+    mockInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'scan_conversations') return [];
+      if (cmd === 'list_conversations') {
+        return {
+          items: deleteRows,
+          total: deleteRows.length,
+          offset: 0,
+          limit: deleteRows.length,
+          hasMore: false,
+        };
+      }
+      return undefined;
+    });
+  });
+
+  /**
+   * 删除成功 → 行消失、计数减一，**不整页刷新**（AC: R5.3）。
+   *
+   * 变异验证：去掉面板里的 `removeConversation(meta.id)` → 本用例红。
+   */
+  it('removes the row locally after a successful delete', async () => {
+    const onDelete = vi.fn(async () => true);
+    renderPanel({ onDeleteConversation: onDelete });
+
+    const before = await screen.findAllByText('Auth refactor');
+    expect(before.length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getAllByTitle('Delete')[0]);
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(screen.queryByText('Auth refactor')).not.toBeInTheDocument();
+    // 另一行仍在（不是清空列表）。
+    expect(screen.getByText('Ship release')).toBeInTheDocument();
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  /**
+   * 删除失败 → 行必须还在（失败不乐观移除，AC7）。
+   *
+   * 变异验证：把 `if (!deleted) return;` 去掉 → 本用例红。
+   */
+  it('keeps the row when the delete fails', async () => {
+    const onDelete = vi.fn(async () => false);
+    renderPanel({ onDeleteConversation: onDelete });
+
+    await screen.findAllByText('Auth refactor');
+    fireEvent.click(screen.getAllByTitle('Delete')[0]);
+
+    await act(async () => {
+      await flushMicrotasks();
+    });
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Auth refactor')).toBeInTheDocument();
+    expect(screen.getByText('Ship release')).toBeInTheDocument();
+  });
+
+  it('hides the delete entry when the container provides no handler', async () => {
+    renderPanel();
+
+    await screen.findAllByText('Auth refactor');
+    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument();
   });
 });
