@@ -1605,9 +1605,11 @@ async fn push_cancel_aborts_pre_push_hook_and_returns_promptly() {
         .await
     });
 
+    // @wall-clock-ok 真实 git push 启动窗口
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     handle.cancel().expect("receiver alive");
 
+    // @wall-clock-ok 挂死保护：push 取消必须有界
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), push_task)
         .await
         .expect("cancel must abort the push promptly (hook tree killed)")

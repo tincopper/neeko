@@ -618,14 +618,16 @@ mod tests {
         Arc::new(std::sync::atomic::AtomicBool::new(false))
     }
 
-    /// 等一个进程级标志置位：轮询 + `yield_now`，**不用 sleep**。
-    ///
-    /// 用它替代「sleep 几十毫秒，赌读循环已经跑过」：那种写法在慢机上会让用例退化成
-    /// 走另一条分支，于是变异（删掉被测判据）仍然绿 —— 见两个 `*_fails_fast` 用例的注释。
+    /// 等一个进程级标志置位（有界，不靠 sleep 赌读循环已经跑过）。
     async fn wait_for(flag: &std::sync::atomic::AtomicBool) {
-        while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-            tokio::task::yield_now().await;
-        }
+        assert!(
+            crate::common::testing::wait_until_async(
+                || flag.load(std::sync::atomic::Ordering::Relaxed),
+                Duration::from_secs(2),
+            )
+            .await,
+            "process flag was not set in time"
+        );
     }
 
     /// **顺序护栏**：适配器参数必须排在用户参数之后。
@@ -765,8 +767,8 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // 读到后应当移除表项且不 panic
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // 读到后应当移除表项且不 panic（单线程 runtime 下 yield 即让读循环处理完）
+        tokio::task::yield_now().await;
         assert!(
             pending.lock().await.is_empty(),
             "迟到响应处理后应从 pending 移除"

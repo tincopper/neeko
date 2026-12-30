@@ -248,8 +248,6 @@ mod tests {
         let addr = listener.local_addr().expect("addr").to_string();
         let accept = tokio::spawn(async move {
             let (sock, _) = listener.accept().await.expect("accept");
-            // 保持连接打开，避免 connect 侧读到 EOF。
-            tokio::time::sleep(Duration::from_millis(300)).await;
             drop(sock);
         });
 

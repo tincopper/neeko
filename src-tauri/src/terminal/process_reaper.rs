@@ -131,6 +131,7 @@ mod tests {
 
     #[cfg(unix)]
     fn wait_ms(ms: u64) {
+        // @wall-clock-ok fork 子进程模拟挂起（父进程有界回收）
         std::thread::sleep(Duration::from_millis(ms));
     }
 
@@ -159,11 +160,13 @@ mod tests {
                     libc::write(fds[1], msg.as_ptr().cast(), msg.len());
                     libc::setsid();
                 }
+                // @wall-clock-ok fork 子进程模拟挂起（父进程有界回收）
                 std::thread::sleep(Duration::from_secs(60));
                 unsafe {
                     libc::_exit(0);
                 }
             }
+            // @wall-clock-ok fork 子进程模拟挂起（父进程有界回收）
             std::thread::sleep(Duration::from_secs(60));
             unsafe {
                 libc::_exit(0);
@@ -299,6 +302,7 @@ mod tests {
             unsafe {
                 libc::setsid();
             }
+            // @wall-clock-ok fork 子进程模拟挂起（父进程有界回收）
             std::thread::sleep(Duration::from_secs(60));
             unsafe {
                 libc::_exit(0);

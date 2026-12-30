@@ -417,6 +417,7 @@ mod tests {
 
         let started = tokio::time::Instant::now();
         let results = probe_with_timeout(requests, Duration::from_millis(100), |_| async {
+            // @wall-clock-ok start_paused 虚拟时钟下的并发预算（不是真实等待）
             tokio::time::sleep(Duration::from_millis(60)).await;
             Some("--standalone".to_string())
         })

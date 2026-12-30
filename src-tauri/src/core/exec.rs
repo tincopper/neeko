@@ -528,6 +528,7 @@ mod tests {
     /// stdin 必须立刻关闭：等待 EOF 的命令（`cat`）不得让采集永远挂起。
     #[tokio::test]
     async fn collect_closes_stdin_for_eof_waiting_command() {
+        // @wall-clock-ok 挂死保护：stdin EOF 后 collect 必须有界
         let output = tokio::time::timeout(
             Duration::from_secs(3),
             collect(
@@ -547,6 +548,7 @@ mod tests {
     /// 大量 stdout/stderr 必须并发抽干，否则管道缓冲写满即死锁。
     #[tokio::test]
     async fn collect_drains_large_stdout_and_stderr_concurrently() {
+        // @wall-clock-ok 挂死保护：大输出抽干必须有界
         let output = tokio::time::timeout(
             Duration::from_secs(5),
             collect(

@@ -2001,9 +2001,7 @@ mod tests {
         let handle =
             thread::spawn(move || session.send_shutdown_request_bounded(Duration::from_millis(50)));
 
-        let message = writer_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("关闭序列必须向服务器发出 shutdown");
+        let message = writer_rx.recv().expect("关闭序列必须向服务器发出 shutdown");
         match message {
             Message::Request(req) => {
                 assert_eq!(req.method, "shutdown", "第一条报文必须是 shutdown request");
@@ -2043,9 +2041,7 @@ mod tests {
         let before = crate::lsp::session::request::next_request_id();
         let handle =
             thread::spawn(move || session.send_shutdown_request_bounded(Duration::from_millis(50)));
-        let message = writer_rx
-            .recv_timeout(Duration::from_secs(2))
-            .expect("关闭序列必须向服务器发出 shutdown");
+        let message = writer_rx.recv().expect("关闭序列必须向服务器发出 shutdown");
         let after = crate::lsp::session::request::next_request_id();
 
         let id = match message {

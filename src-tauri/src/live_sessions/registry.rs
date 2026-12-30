@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 use crate::agent::chat::session_store::{ResumeCursor, SessionStore};
 use crate::common::git::WorkspaceSession;
@@ -36,6 +36,33 @@ use crate::live_sessions::evidence::{self, EvidenceCursor, Observation, Source};
 use crate::live_sessions::log_id;
 use crate::live_sessions::state::Signal;
 use crate::live_sessions::title;
+
+/// 当前时间。
+///
+/// 测试下是严格单调的逻辑时钟：每次调用至少前进 1ms，让「时间戳刷新」成为确定性断言，
+/// 不必 `sleep(2ms)` 错开系统时钟粒度（Windows 默认 ~15ms）。生产路径就是 `Utc::now()`。
+#[cfg(not(test))]
+fn now_utc() -> DateTime<Utc> {
+    Utc::now()
+}
+
+/// 测试用逻辑时钟（见 [`now_utc`]）。
+#[cfg(test)]
+fn now_utc() -> DateTime<Utc> {
+    use std::sync::atomic::AtomicI64;
+
+    static LAST_MS: AtomicI64 = AtomicI64::new(0);
+    let now_ms = Utc::now().timestamp_millis();
+    let mut last = LAST_MS.load(Ordering::SeqCst);
+    let next = loop {
+        let next = now_ms.max(last + 1);
+        match LAST_MS.compare_exchange_weak(last, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break next,
+            Err(observed) => last = observed,
+        }
+    };
+    DateTime::from_timestamp_millis(next).expect("valid timestamp")
+}
 
 /// 会话注册表。
 pub struct Registry {
@@ -1555,7 +1582,7 @@ fn apply_transition(
         outcome.source,
         outcome.turn
     );
-    entry.updated_at = Utc::now();
+    entry.updated_at = now_utc();
     if outcome.turn_finished {
         entry.turn_count = entry.turn_count.saturating_add(1);
     }
@@ -1651,7 +1678,7 @@ fn advance_evidence(
             state: claimed,
             source,
             turn: *turn,
-            at: Utc::now().timestamp_millis(),
+            at: now_utc().timestamp_millis(),
         },
     );
 
@@ -1712,7 +1739,7 @@ fn end_line_with_tabs(entry: &mut SessionEntry, signal: Signal, declared: Source
         signal,
         declared,
     );
-    entry.updated_at = Utc::now();
+    entry.updated_at = now_utc();
     (true, true)
 }
 
@@ -1748,7 +1775,7 @@ fn enter_tab_mode(entry: &mut SessionEntry) {
             title_source,
             turn: old_turn,
             observations,
-            last_activity_at: Utc::now(),
+            last_activity_at: now_utc(),
         },
     );
     entry.active_tab = Some(old_native_id);
@@ -1762,7 +1789,7 @@ fn ensure_tab<'a>(entry: &'a mut SessionEntry, native_id: &str) -> &'a mut TabSt
         entry.observations.clear();
         entry.turn = 0;
     }
-    let now = Utc::now();
+    let now = now_utc();
     entry
         .tabs
         .entry(native_id.to_string())
@@ -1875,7 +1902,7 @@ fn touch_tab_title(
     native_id: &str,
     title: Option<(TitleSource, &str)>,
 ) -> bool {
-    let now = Utc::now();
+    let now = now_utc();
     let agent_id = entry.agent_id.clone();
     let tab = ensure_tab(entry, native_id);
     tab.last_activity_at = now;
@@ -1965,7 +1992,7 @@ fn apply_authoritative_tab_event(
     }
     row_fact_changed |= refresh_line_projection(entry);
     if entry.state != previous_state {
-        entry.updated_at = Utc::now();
+        entry.updated_at = now_utc();
     }
     row_fact_changed || active_title_upgraded
 }

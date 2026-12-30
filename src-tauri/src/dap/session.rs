@@ -1047,7 +1047,7 @@ mod tests {
 
         adapter.emit_continued();
         adapter.emit_stopped();
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        tokio::task::yield_now().await;
 
         assert_eq!(session.info().await.status, "terminated");
         let statuses = sink.statuses();

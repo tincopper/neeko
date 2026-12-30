@@ -331,39 +331,50 @@ impl TreeChangeDebounceSender {
 #[cfg(test)]
 mod tests {
     //! tree-debounce 线程的 emit 语义：定向聚合 / 全量请求压过定向集合。
-    //! 窗口参数注入短值（30ms/100ms），断言前留足余量，单条 <300ms。
+    //! 窗口参数注入短值（30ms/100ms），用 emit 通道事件驱动等待。
 
     use super::*;
     use crate::common::executor::factory::ExecTarget;
     use std::sync::Mutex;
-    use std::thread::sleep;
 
     /// 记录 TreeChanged 载荷的 sink（`CollectingSink` 只记事件名，这里要断言 dirs）。
     struct TreeRecordingSink {
         tree_events: Mutex<Vec<FileTreeChangedEvent>>,
+        /// emit 通知：用例阻塞在 `wait_for_event` 上，不靠固定 sleep 赌 debounce 落地。
+        emitted_tx: crossbeam_channel::Sender<()>,
+        emitted_rx: crossbeam_channel::Receiver<()>,
     }
 
     impl TreeRecordingSink {
         fn new() -> Arc<Self> {
+            let (emitted_tx, emitted_rx) = crossbeam_channel::unbounded();
             Arc::new(Self {
                 tree_events: Mutex::new(Vec::new()),
+                emitted_tx,
+                emitted_rx,
             })
         }
 
         fn tree_events(&self) -> Vec<FileTreeChangedEvent> {
-            self.tree_events
-                .lock()
-                .map(|e| e.clone())
-                .unwrap_or_default()
+            self.tree_events.lock().expect("tree_events lock").clone()
+        }
+
+        /// 阻塞到下一次 emit（事件驱动，不是墙钟采样）。
+        fn wait_for_event(&self) {
+            self.emitted_rx
+                .recv()
+                .expect("debounce must emit before the sender is dropped");
         }
     }
 
     impl WatcherEventSink for TreeRecordingSink {
         fn emit(&self, event: WatcherEvent<'_>) {
             if let WatcherEvent::TreeChanged(e) = event {
-                if let Ok(mut events) = self.tree_events.lock() {
-                    events.push(e.clone());
-                }
+                self.tree_events
+                    .lock()
+                    .expect("tree_events lock")
+                    .push(e.clone());
+                let _ = self.emitted_tx.send(());
             }
         }
     }
@@ -386,7 +397,7 @@ mod tests {
         let sender = sender_with_short_windows(root, Arc::clone(&sink));
 
         sender.tx.send(TreeChangeMsg::FullRefresh).unwrap();
-        sleep(Duration::from_millis(300));
+        sink.wait_for_event();
 
         let events = sink.tree_events();
         assert_eq!(
@@ -417,7 +428,7 @@ mod tests {
         let a = a.canonicalize().unwrap();
         sender.tx.send(TreeChangeMsg::Path(a)).unwrap();
         sender.tx.send(TreeChangeMsg::FullRefresh).unwrap();
-        sleep(Duration::from_millis(300));
+        sink.wait_for_event();
 
         let events = sink.tree_events();
         assert_eq!(events.len(), 1, "同窗口消息必须合并为一次 emit");
@@ -449,7 +460,7 @@ mod tests {
 
         sender.tx.send(TreeChangeMsg::Path(a)).unwrap();
         sender.tx.send(TreeChangeMsg::Path(b)).unwrap();
-        sleep(Duration::from_millis(300));
+        sink.wait_for_event();
 
         let events = sink.tree_events();
         assert_eq!(events.len(), 1);

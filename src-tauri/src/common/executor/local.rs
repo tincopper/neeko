@@ -200,8 +200,10 @@ mod tests {
         });
 
         // 给 wait future 足够时间获取锁并进入等待。
+        // @wall-clock-ok 真实进程调度窗口（等 wait future 拿到锁再 kill）
         tokio::time::sleep(Duration::from_millis(200)).await;
 
+        // @wall-clock-ok 挂死保护：kill 必须在 wait 轮询期间可执行
         let killed = tokio::time::timeout(Duration::from_secs(2), kill()).await;
         assert!(
             killed.is_ok(),
@@ -239,6 +241,7 @@ mod tests {
 
         // 就绪：孙进程已 spawn 且持有写端（读一行即可，无轮询）。
         let mut ready = String::new();
+        // @wall-clock-ok 真实进程就绪行读取（EOF/退出即返回）
         tokio::time::timeout(Duration::from_secs(5), stdout.read_line(&mut ready))
             .await
             .expect("wrapper must report readiness")
@@ -253,6 +256,7 @@ mod tests {
 
         // 收口：两个写端都关闭 ⇒ EOF。超时 = 有后代仍持有管道（漏杀）。
         let mut rest = Vec::new();
+        // @wall-clock-ok 真实进程 EOF 收口（后代持有管道则失败）
         tokio::time::timeout(Duration::from_secs(5), stdout.read_to_end(&mut rest))
             .await
             .unwrap_or_else(|_| {
@@ -305,6 +309,7 @@ mod tests {
         // `wait` 的内层结果**不参与判据**：被 SIGKILL 的进程按 POSIX 报 `Killed`
         // （`Err`），正常的退出码则是 `Ok(_)` —— 两者都证明「进程已经结束」。
         let exited = crate::common::runtime::block_on_shutdown(async {
+            // @wall-clock-ok 真实进程退出（SIGKILL 后毫秒级）
             tokio::time::timeout(Duration::from_secs(5), wait).await
         });
         assert!(

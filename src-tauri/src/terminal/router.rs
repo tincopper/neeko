@@ -608,6 +608,7 @@ mod tests {
             if store.read_tail("old").ends_with(b"/neeko\r\n") {
                 break;
             }
+            // @wall-clock-ok 轮询退避（history 写线程异步落盘）
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let router = TerminalRouter::new().with_history(Arc::clone(&store));
@@ -686,7 +687,7 @@ mod tests {
             .register_drain_for_test("hidden")
             .expect("hidden drain");
         hidden.push(b"held", || {});
-        tokio::time::sleep(BACKGROUND_FLUSH_DELAY / 10).await;
+        tokio::time::advance(BACKGROUND_FLUSH_DELAY / 10).await;
         visible.push(b"now", || {});
 
         let ids = vec!["visible".to_string(), "hidden".to_string()];

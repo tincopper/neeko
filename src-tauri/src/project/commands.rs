@@ -513,23 +513,11 @@ pub fn reorder_projects(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::testing::wait_until;
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
 
     const TEST_PROJECT_PATH: &str = "/tmp/neeko-remove-project-lsp-test";
     const TEST_LANGUAGE: &str = "rust";
-
-    /// 有界等待（不堆真实秒数）：关闭序列在阻塞池里跑，store 摘除是异步的。
-    fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if predicate() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        predicate()
-    }
 
     /// R3/AC3：删除项目必须真的拆掉该项目的 LSP 会话。
     ///
@@ -549,9 +537,12 @@ mod tests {
         detach_project_lsp(&manager, Some(TEST_PROJECT_PATH));
 
         assert!(
-            wait_until(|| manager
-                .session_language_ids_for_project(TEST_PROJECT_PATH)
-                .is_empty()),
+            wait_until(
+                || manager
+                    .session_language_ids_for_project(TEST_PROJECT_PATH)
+                    .is_empty(),
+                std::time::Duration::from_secs(5),
+            ),
             "删除项目必须摘除该 path 的全部 LSP 会话（否则服务器活到应用退出）"
         );
     }

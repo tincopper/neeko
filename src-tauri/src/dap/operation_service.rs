@@ -95,9 +95,8 @@ mod tests {
         let runtime = OperationRuntime::new();
         let signal = runtime.cancellation_handle();
         runtime.cancel();
-        let notified =
-            tokio::time::timeout(std::time::Duration::from_secs(1), signal.notified()).await;
-        assert!(notified.is_ok());
+        // cancel 先于 notified()：`Notify` 的 permit 让 await 立即返回。
+        signal.notified().await;
         runtime.cancel();
     }
 

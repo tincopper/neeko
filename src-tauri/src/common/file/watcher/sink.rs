@@ -138,7 +138,7 @@ pub(crate) mod test_support {
     //!    钉住这两条 —— 想加回一个 `count(name)` 便捷方法，门禁会红。
 
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::{WatcherEvent, WatcherEventSink};
     use crate::common::file::watcher::types::{
@@ -205,7 +205,7 @@ pub(crate) mod test_support {
     /// 「这批里有人发过事件」误当成「这个单元已收敛」的入口，而且它在同批多单元时
     /// 几乎总会先被别人的事件满足（慢机上就是假失败）。
     ///
-    /// 阻塞轮询（25ms）：驱动方是 worker / watcher 的**OS 线程**，与此处是否 async 无关；
+    /// 阻塞轮询（`yield_now`）：驱动方是 worker / watcher 的**OS 线程**，与此处是否 async 无关；
     /// async 用例里调用它不会卡住被测链路（`#[tokio::test]` 默认单线程运行时，被等待的
     /// 事件由独立线程产出）。
     pub(crate) fn wait_for_unit_event(
@@ -215,14 +215,10 @@ pub(crate) mod test_support {
         at_least: usize,
         timeout: Duration,
     ) -> bool {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if sink.count_for(workspace_key, name) >= at_least {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        false
+        crate::common::testing::wait_until(
+            || sink.count_for(workspace_key, name) >= at_least,
+            timeout,
+        )
     }
 
     /// 等**指定单元**的首份 `git-status-snapshot`（冷窗口语义下唯一的收敛证据）。

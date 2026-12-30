@@ -1022,6 +1022,7 @@ mod exit_gate_tests {
         let signaler = {
             let gate = Arc::clone(&gate);
             std::thread::spawn(move || {
+                // @wall-clock-ok 迟到退出信号必须落在 wait_exited 窗口内
                 std::thread::sleep(Duration::from_millis(10));
                 mark_exited(&gate);
             })

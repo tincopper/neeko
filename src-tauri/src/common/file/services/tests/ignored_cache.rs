@@ -148,6 +148,7 @@ async fn concurrent_cache_misses_use_single_flight_remote_fetch() {
             get_or_fetch_remote_ignored_paths(project_id, &target, root, || {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 async {
+                    // @wall-clock-ok 模拟远程查询延迟以制造并发重叠（single-flight 前提）
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                     HashSet::from(["node_modules".to_string()])
                 }

@@ -201,8 +201,6 @@ pub async fn translation_cancel(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     #[tokio::test]
@@ -221,10 +219,7 @@ mod tests {
     async fn cancel_fires_sender_and_is_idempotent_for_unknown_ids() {
         let (rx, _token) = register_run("test-cancel-run").expect("register");
         cancel_translation_run("test-cancel-run").expect("cancel ok");
-        tokio::time::timeout(Duration::from_secs(1), rx)
-            .await
-            .expect("cancel receiver must settle")
-            .expect("sender must send");
+        rx.await.expect("sender must send");
         // 未知 / 重复 cancel 幂等成功
         cancel_translation_run("test-cancel-run").expect("repeat cancel ok");
         cancel_translation_run("definitely-unknown-run").expect("unknown cancel ok");
@@ -247,10 +242,7 @@ mod tests {
     async fn stale_finish_does_not_remove_a_reused_run_id() {
         let (old_rx, old_token) = register_run("test-reused-run").expect("old register");
         cancel_translation_run("test-reused-run").expect("cancel old");
-        tokio::time::timeout(Duration::from_secs(1), old_rx)
-            .await
-            .expect("old cancel settles")
-            .expect("old sender sends");
+        old_rx.await.expect("old sender sends");
 
         let (new_rx, new_token) = register_run("test-reused-run").expect("new register");
         assert_ne!(old_token, new_token, "每一代注册都必须有单调 token");
@@ -258,10 +250,7 @@ mod tests {
         // 旧 run 的收尾（带着旧 token）迟到：不得影响新 run 的条目
         finish_run("test-reused-run", old_token);
         cancel_translation_run("test-reused-run").expect("cancel new");
-        tokio::time::timeout(Duration::from_secs(1), new_rx)
-            .await
-            .expect("new run must still be cancellable")
-            .expect("new sender must send");
+        new_rx.await.expect("new sender must send");
         finish_run("test-reused-run", new_token);
     }
 
@@ -280,19 +269,17 @@ mod tests {
             .await
         });
         // 等注册进入在途表（register 在 runner 之前同步执行）
-        for _ in 0..1000 {
-            if RUNS.lock().unwrap().contains_key(ID) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert!(RUNS.lock().unwrap().contains_key(ID), "run 必须在途");
+        assert!(
+            crate::common::testing::wait_until_async(
+                || RUNS.lock().unwrap().contains_key(ID),
+                std::time::Duration::from_secs(2),
+            )
+            .await,
+            "run 必须在途"
+        );
 
         cancel_translation_run(ID).expect("cancel ok");
-        let result = tokio::time::timeout(Duration::from_secs(1), first)
-            .await
-            .expect("cancel must settle the run in bounded time")
-            .expect("join ok");
+        let result = first.await.expect("join ok");
         assert!(matches!(result, Err(AppError::InvalidInput(_))));
         assert!(
             !RUNS.lock().unwrap().contains_key(ID),
@@ -304,17 +291,17 @@ mod tests {
             cancel_rx.await.ok();
             Ok("next-run-ok".to_string())
         }));
-        for _ in 0..1000 {
-            if RUNS.lock().unwrap().contains_key(ID) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert!(RUNS.lock().unwrap().contains_key(ID), "新 run 必须已注册");
+        assert!(
+            crate::common::testing::wait_until_async(
+                || RUNS.lock().unwrap().contains_key(ID),
+                std::time::Duration::from_secs(2),
+            )
+            .await,
+            "新 run 必须已注册"
+        );
         cancel_translation_run(ID).expect("cancel second ok");
-        let out = tokio::time::timeout(Duration::from_secs(1), second)
+        let out = second
             .await
-            .expect("second run bounded")
             .expect("second join ok")
             .expect("second run ok");
         assert_eq!(out, "next-run-ok");

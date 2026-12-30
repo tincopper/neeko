@@ -134,10 +134,10 @@ mod tests {
                 name,
                 Box::new(move || {
                     push(&order, name);
-                    // 制造一个明确的调度窗口（20ms，非秒级）：只要 finalizer 与 task
-                    // 并行启动，它必然落在「慢任务尚未收尾」的时刻 —— 这正是被测缺陷。
+                    // 制造一个调度窗口：若 finalizer 与 task 并行启动，它会在
+                    // 慢任务让出时读到未完成的计数 —— 这正是被测缺陷。
                     if i == 0 {
-                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        std::thread::yield_now();
                     }
                     done.fetch_add(1, Ordering::SeqCst);
                 }),

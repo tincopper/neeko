@@ -62,7 +62,6 @@ mod tests {
     use super::*;
     use rusqlite::Connection;
     use std::sync::mpsc;
-    use std::time::Duration;
 
     fn setup_repo() -> (tempfile::TempDir, DbPool) {
         let dir = tempfile::tempdir().unwrap();
@@ -89,6 +88,7 @@ mod tests {
 
         let writer_pool = pool.clone();
         let (writer_holds_lock, writer_has_lock) = mpsc::channel();
+        let (reader_done_tx, reader_done_rx) = mpsc::channel();
         let writer = std::thread::spawn(move || {
             let mut conn = writer_pool.get().unwrap();
             let tx = conn
@@ -97,9 +97,8 @@ mod tests {
             tx.execute("UPDATE t SET v = 'uncommitted' WHERE id = 1", [])
                 .unwrap();
             writer_holds_lock.send(()).unwrap();
-            // Hold the write open long enough for the reader to have to wait
-            // if it were going to.
-            std::thread::sleep(Duration::from_millis(200));
+            // 等 reader 读完再提交：保证读发生在写事务在途期间（不靠 sleep）。
+            reader_done_rx.recv().unwrap();
             tx.commit().unwrap();
         });
 
@@ -111,6 +110,7 @@ mod tests {
             let value: String = conn
                 .query_row("SELECT v FROM t WHERE id = 1", [], |row| row.get(0))
                 .expect("reader must not fail while a write is in flight");
+            reader_done_tx.send(()).unwrap();
             value
         });
 

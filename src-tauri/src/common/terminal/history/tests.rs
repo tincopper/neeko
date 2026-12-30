@@ -261,6 +261,7 @@ fn wait_for_log(store: &HistoryStore, id: &str, ready: impl Fn(&[u8]) -> bool) -
         if ready(&got) {
             return got;
         }
+        // @wall-clock-ok 轮询退避（写线程异步落盘）
         std::thread::sleep(Duration::from_millis(20));
     }
     store.read_tail(id)

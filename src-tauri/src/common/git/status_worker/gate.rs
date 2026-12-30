@@ -127,6 +127,7 @@ mod tests {
         let gate = RecomputeGate::new();
         let _held = gate.acquire("k1").await;
         // 另一个单元可以立刻拿到许可（若被阻塞，这里会挂住 ⇒ 由超时兜底）
+        // @wall-clock-ok 挂死保护：不同 key 不得互相阻塞
         let other = tokio::time::timeout(Duration::from_millis(200), gate.acquire("k2")).await;
         assert!(other.is_ok(), "不同单元的重算不得互相阻塞");
     }

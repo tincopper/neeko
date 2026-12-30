@@ -167,6 +167,7 @@ async fn timeout_is_normalized_for_fail_open_group() {
     let router = Router::new().route(
         "/slow",
         get(|| async {
+            // @wall-clock-ok TimeoutLayer 超时是被测对象
             tokio::time::sleep(Duration::from_millis(2_000)).await;
             StatusCode::OK
         }),

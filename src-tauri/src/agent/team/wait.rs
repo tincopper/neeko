@@ -671,6 +671,7 @@ mod tests {
         let mutator = {
             let manager = std::sync::Arc::clone(&manager);
             tokio::spawn(async move {
+                // @wall-clock-ok 唤醒时延是被测对象（模拟延迟变更）
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 manager
                     .claim_task(&TaskRef::new(TEAM, "t1"), A, 1_000)
@@ -772,6 +773,7 @@ mod tests {
         let mutator = {
             let manager = std::sync::Arc::clone(&manager);
             tokio::spawn(async move {
+                // @wall-clock-ok 唤醒时延是被测对象（模拟延迟变更）
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 // A 死亡 → 租约到期 → 任务回 pending（不变量 4 的回收路径）。
                 manager

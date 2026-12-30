@@ -1,6 +1,9 @@
-//! 隔离的 `AppStateWrapper` 测试夹具 —— **唯一实现**（`#[cfg(test)]`）。
+//! 跨模块共用的测试夹具与等待原语 —— **唯一实现**（`#[cfg(test)]`）。
 //!
-//! 为什么收在这里：同一段「StorageManager 指向 tempdir + 内存 LibraryStore」的构造原先在
+//! 等待原语（[`wait_for`] / [`wait_until`] / [`wait_until_async`]）也收在这里：
+//! 有界轮询实现只保留一份，调用方只提供谓词与超时。
+//!
+//! 为什么夹具收在这里：同一段「StorageManager 指向 tempdir + 内存 LibraryStore」的构造原先在
 //! `dap/testing.rs`、`browser/url_validator.rs`、`dap/adapter/java/backend.rs` 各写一份
 //! （3 份 ⇒ 越过「重复 ≥3 必须抽象」的线）。三份里任何一份忘了改，测试就会去碰真实
 //! `~/.neeko`（project auto-save 会覆盖用户数据）。收成一份后「隔离」只有一处实现。
@@ -8,6 +11,7 @@
 //! 路径一律由 `tempfile::TempDir` 推导，不硬编码（红线 13）。
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::app_state::AppStateWrapper;
 use crate::common::file::watcher::WatcherManager;
@@ -402,6 +406,41 @@ impl crate::common::git::transport::GitTransport for ShellLocalTransport {
         crate::common::executor::factory::ExecTarget::Local
             .run_git_script(script, work_dir)
             .await
+    }
+}
+
+/// 同步有界等待：`probe` 返回 `Some` 即返回该值，超时返回 `None`。
+///
+/// 用 `yield_now` 轮询而不是 `sleep`：等待的是被测逻辑落地，不是墙钟流逝。
+pub fn wait_for<T>(mut probe: impl FnMut() -> Option<T>, timeout: Duration) -> Option<T> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = probe() {
+            return Some(value);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::yield_now();
+    }
+}
+
+/// 同步有界谓词等待：成立返回 `true`，超时返回 `false`。
+pub fn wait_until(mut predicate: impl FnMut() -> bool, timeout: Duration) -> bool {
+    wait_for(|| predicate().then_some(()), timeout).is_some()
+}
+
+/// 异步有界谓词等待：成立返回 `true`，超时返回 `false`。
+pub async fn wait_until_async(predicate: impl Fn() -> bool, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if predicate() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::task::yield_now().await;
     }
 }
 

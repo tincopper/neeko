@@ -440,12 +440,10 @@ mod tests {
             .await;
             (result, cleanup)
         });
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // 让 runner 先注册再取消（单线程 runtime 下 yield 即让 spawn 任务跑到 park 点）。
+        tokio::task::yield_now().await;
         let _ = tx.send(());
-        let (result, cleanup) = tokio::time::timeout(Duration::from_secs(2), task)
-            .await
-            .expect("cancel must settle in bounded time")
-            .expect("join ok");
+        let (result, cleanup) = task.await.expect("join ok");
         assert!(matches!(result, Err(AppError::InvalidInput(_))));
         assert_eq!(
             *calls.lock().unwrap(),

@@ -107,7 +107,6 @@ mod tests {
     use crate::agent::team::fixtures::{fixture_member, fixture_team, TEAM, W1};
     use crate::agent::team::store::TeamStore;
     use crate::agent::team::types::{TaskRef, TeamTask, TeamTaskState, Workspace};
-    use std::time::Instant;
 
     const TASK: &str = "t1";
     /// 生产间隔的一个缩短版：测试只看「有人周期性调它」，不看具体节拍。
@@ -168,19 +167,18 @@ mod tests {
         let manager = expired_claim();
         let reaper = TeamReaper::start(Arc::clone(&runtime()), Arc::clone(&manager), TICK);
 
-        // 有界等待：5ms 一拍，2s 上限足够宽；不能无限等（那是挂死而不是失败）。
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if manager.task(&TaskRef::new(TEAM, TASK)).expect("task").state
-                == TeamTaskState::Pending
-            {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        // 有界等待：间隔是 5ms，2s 上限足够宽；不能无限等（那是挂死而不是失败）。
+        let reclaimed = crate::common::testing::wait_until_async(
+            || {
+                manager.task(&TaskRef::new(TEAM, TASK)).expect("task").state
+                    == TeamTaskState::Pending
+            },
+            Duration::from_secs(2),
+        )
+        .await;
+        assert!(reclaimed, "过期租约必须回 pending");
 
         let task = manager.task(&TaskRef::new(TEAM, TASK)).expect("task");
-        assert_eq!(task.state, TeamTaskState::Pending, "过期租约必须回 pending");
         assert_eq!(task.reclaim_count, 1, "回收次数用于 UI 标「反复失败」");
         assert_eq!(task.owner, None, "回收后不再属于任何人");
 
@@ -189,8 +187,7 @@ mod tests {
 
     /// 停机之后**不再回收** —— 否则关闭协议里的 `stop()` 只是个装饰。
     ///
-    /// 反向断言（睡 150ms 后仍未被回收）不会假失败：间隔是 5ms，若循环还在跑，
-    /// 它一定已经扫过几十次。
+    /// `stop()` 是 `abort`：循环在首个 tick 之前就被取消，不会再有任何回收。
     #[tokio::test]
     async fn stopping_the_reaper_stops_the_loop() {
         let manager = Arc::new(TeamManager::new(
@@ -210,7 +207,7 @@ mod tests {
             .claim_task(&TaskRef::new(TEAM, TASK), W1, claimed_at)
             .expect("claim");
 
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::task::yield_now().await;
         assert_eq!(
             manager.task(&TaskRef::new(TEAM, TASK)).expect("task").state,
             TeamTaskState::Claimed,

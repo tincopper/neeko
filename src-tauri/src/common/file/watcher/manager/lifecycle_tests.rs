@@ -185,20 +185,20 @@ fn wait_for_snapshot_newer_than(
     unit: &WorkspaceRef,
     after_version: u64,
 ) -> Arc<GitStatusSnapshot> {
-    let deadline = Instant::now() + FIRST_EVENT_TIMEOUT;
-    loop {
-        if let Some(snap) = manager.snapshot(unit) {
-            if snap.version > after_version {
-                return snap;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
+    crate::common::testing::wait_for(
+        || {
+            manager
+                .snapshot(unit)
+                .filter(|snap| snap.version > after_version)
+        },
+        FIRST_EVENT_TIMEOUT,
+    )
+    .unwrap_or_else(|| {
+        panic!(
             "{} 挂载后的首轮推送必须在时限内给出大于 v{after_version} 的新号",
             unit.key()
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
+        )
+    })
 }
 
 /// 轮询到该单元快照的条目里出现 `file` 为止。
@@ -212,15 +212,16 @@ fn wait_for_entry(
     file: &str,
     timeout: Duration,
 ) -> Arc<GitStatusSnapshot> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(snap) = manager.snapshot(unit) {
-            if paths_of(&snap.entries).contains(&Path::new(file)) {
-                return snap;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
+    crate::common::testing::wait_for(
+        || {
+            manager
+                .snapshot(unit)
+                .filter(|snap| paths_of(&snap.entries).contains(&Path::new(file)))
+        },
+        timeout,
+    )
+    .unwrap_or_else(|| {
+        panic!(
             "超时仍未在单元 {} 的快照里看到 {file}：当前条目={:?}",
             unit.key(),
             manager.snapshot(unit).map(|snap| snap
@@ -228,9 +229,8 @@ fn wait_for_entry(
                 .iter()
                 .map(|e| e.path.display().to_string())
                 .collect::<Vec<_>>()),
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
+        )
+    })
 }
 
 /// 投喂一条「内容变更」合成事件（等价于真实 FS 的 Modify(Data)）。
@@ -931,6 +931,7 @@ fn writes_in_unmounted_sibling_unit_leak_nothing_into_mounted_unit() {
         "夹具前提：主仓单元首个快照落地"
     );
     // 静默窗口后再取基线：把 A 自己那次变更引发的异步推送全部收敛掉
+    // @wall-clock-ok 真实 watcher 的静默窗口即「无事件」观察窗本身
     std::thread::sleep(QUIET_WINDOW);
     let baseline = manager.snapshot(&unit_a).expect("主仓权威快照");
     assert_eq!(
@@ -943,6 +944,7 @@ fn writes_in_unmounted_sibling_unit_leak_nothing_into_mounted_unit() {
 
     // ① 只在**未挂载**的兄弟单元工作树里新增文件：A 不得收到任何事件
     std::fs::write(worktree.join("sibling-only.txt"), "x\n").unwrap();
+    // @wall-clock-ok 真实 watcher 的静默窗口即「无事件」观察窗本身
     std::thread::sleep(QUIET_WINDOW);
     assert_eq!(
         sink.count_for(&unit_a.key(), GIT_STATUS_SNAPSHOT_EVENT) - snapshot_events,
@@ -959,6 +961,7 @@ fn writes_in_unmounted_sibling_unit_leak_nothing_into_mounted_unit() {
     //    只对快照下断言 —— linked worktree 与主仓**共享 object DB**，`git add` 落下的
     //    松散对象文件本来就在 `main/.git` 下，那是 git 的正常行为而不是跨单元泄漏。
     git_in(&worktree, &["add", "sibling-only.txt"]);
+    // @wall-clock-ok 真实 watcher 的静默窗口即「无事件」观察窗本身
     std::thread::sleep(QUIET_WINDOW);
     assert_eq!(
         sink.count_for(&unit_a.key(), GIT_STATUS_SNAPSHOT_EVENT) - snapshot_events,
@@ -1650,25 +1653,22 @@ fn measure_push_latency(root: &Path, unit_dir: &Path, rounds: usize) -> Vec<Dura
         let before = manager.snapshot(&unit).expect("已挂载单元必有快照").version;
         std::fs::write(unit_dir.join(&file), "x\n").expect("write probe file");
         let started = Instant::now();
-        let deadline = started + PUSH_SAMPLE_TIMEOUT;
-        loop {
-            if let Some(snap) = manager.snapshot(&unit) {
-                if snap.version > before {
-                    assert!(
-                        paths_of(&snap.entries).contains(&Path::new(&file)),
-                        "第 {round} 轮推送的快照不含本轮新增的 {file}，该样本无法归因于本轮编辑"
-                    );
-                    samples.push(started.elapsed());
-                    break;
-                }
-            }
-            assert!(
-                Instant::now() < deadline,
+        let snap = crate::common::testing::wait_for(
+            || manager.snapshot(&unit).filter(|snap| snap.version > before),
+            PUSH_SAMPLE_TIMEOUT,
+        )
+        .unwrap_or_else(|| {
+            panic!(
                 "第 {round} 轮写入后 {:?} 内快照 version 未前进",
                 PUSH_SAMPLE_TIMEOUT
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            )
+        });
+        assert!(
+            paths_of(&snap.entries).contains(&Path::new(&file)),
+            "第 {round} 轮推送的快照不含本轮新增的 {file}，该样本无法归因于本轮编辑"
+        );
+        samples.push(started.elapsed());
+        // @wall-clock-ok 采样间隔：本用例测的就是「编辑→推送」的时延分布
         std::thread::sleep(SAMPLE_GAP);
     }
     manager.unwatch(&unit);

@@ -251,6 +251,7 @@ mod tests {
         let mut ready = false;
         for _ in 0..20 {
             line.clear();
+            // @wall-clock-ok #[ignore] 真机 dlv 就绪行读取
             match tokio::time::timeout(
                 std::time::Duration::from_secs(2),
                 reader.read_line(&mut line),

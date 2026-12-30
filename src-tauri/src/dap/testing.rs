@@ -372,6 +372,7 @@ impl FakeAdapter {
                             "body": body,
                         }));
                     }
+                    // @wall-clock-ok 假适配器按事件流节奏投递（被测的是 DAP 会话处理）
                     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
                 }
                 for msg in out {
@@ -498,12 +499,9 @@ pub fn go_launch_config(name: &str) -> LaunchConfig {
 ///
 /// 上限 2s：超时即断言失败，避免用固定 `sleep` 制造偶发红。
 pub async fn wait_until<F: Fn() -> bool>(predicate: F) {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-    while tokio::time::Instant::now() < deadline {
-        if predicate() {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(predicate(), "condition not met within 2s");
+    assert!(
+        crate::common::testing::wait_until_async(predicate, std::time::Duration::from_secs(2))
+            .await,
+        "condition not met within 2s"
+    );
 }

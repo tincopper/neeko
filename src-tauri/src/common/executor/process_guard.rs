@@ -121,9 +121,7 @@ mod tests {
     async fn terminate_runs_kill_and_converges() {
         let killed = Arc::new(AtomicBool::new(false));
         let guard = ProcessGuard::new(pending_wait(), recording_kill(Arc::clone(&killed)));
-        tokio::time::timeout(Duration::from_secs(2), guard.terminate())
-            .await
-            .expect("terminate 必须在宽限内收敛");
+        guard.terminate().await;
         assert!(
             killed.load(Ordering::SeqCst),
             "terminate 必须触发 kill 回调"
@@ -137,14 +135,14 @@ mod tests {
         let killed = Arc::new(AtomicBool::new(false));
         let guard = ProcessGuard::new(pending_wait(), recording_kill(Arc::clone(&killed)));
         drop(guard);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        while !killed.load(Ordering::SeqCst) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "Drop 必须发出 kill 信号"
-            );
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        assert!(
+            crate::common::testing::wait_until_async(
+                || killed.load(Ordering::SeqCst),
+                Duration::from_secs(2),
+            )
+            .await,
+            "Drop 必须发出 kill 信号"
+        );
     }
 
     #[tokio::test]
@@ -154,9 +152,7 @@ mod tests {
             Box::pin(async { Ok(0) }),
             recording_kill(Arc::clone(&killed)),
         );
-        tokio::time::timeout(Duration::from_secs(2), guard.wait_for_exit())
-            .await
-            .expect("自然退出必须唤醒所有者");
+        let _ = guard.wait_for_exit().await;
         assert!(!killed.load(Ordering::SeqCst));
     }
 }

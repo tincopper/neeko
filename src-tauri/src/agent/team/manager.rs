@@ -2608,9 +2608,7 @@ Q",
             let manager = Arc::clone(&manager);
             std::thread::spawn(move || manager.create_task(task("t1")).unwrap())
         };
-        tokio::time::timeout(std::time::Duration::from_secs(2), notified.as_mut())
-            .await
-            .expect("写路径必须唤醒等待者");
+        notified.as_mut().await;
         writer.join().unwrap();
 
         assert!(

@@ -211,8 +211,7 @@ fn a_repeated_claim_still_refreshes_the_timestamp() {
     assert!(registry.apply("s1", Signal::TurnStarted));
     let first_at = registry.entry("s1").unwrap().observations[0].at;
 
-    // 毫秒级时间戳：同毫秒内的两次调用无法区分先后。
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    // 测试时钟保证 `now_utc()` 严格递增：两次观测的 `at` 必然可区分，无需 sleep。
     assert!(!registry.apply("s1", Signal::TurnStarted));
 
     let observations = registry.entry("s1").unwrap().observations;
@@ -1656,8 +1655,6 @@ fn viewing_and_renaming_tabs_do_not_refresh_updated_at_only_running_does() {
     assert_eq!(after_first_turn.state, SessionState::Ready);
     let baseline = after_first_turn.updated_at;
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
-
     // 点击 / 查看另一条 tab：行级 title 与 native_session_id 投影都变了（版本 bump），
     // 但这不是运行，updated_at 必须保持不动。
     assert!(registry.report_tab_event(
@@ -1699,7 +1696,6 @@ fn single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at() {
     registry.register(new_plain_shell_terminal("shell", "/proj"));
     let created_at = registry.entry("shell").unwrap().updated_at;
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
     assert!(registry.report_user_input("shell", "cargo test"));
     assert_eq!(
         registry.entry("shell").unwrap().updated_at,
@@ -1707,14 +1703,12 @@ fn single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at() {
         "提交输入本身（尚未观测到运行）不刷新 updated_at"
     );
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
     assert!(registry.apply_activity("shell"));
     let shell_running = registry.entry("shell").unwrap();
     assert_eq!(shell_running.state, SessionState::Running);
     let run_at = shell_running.updated_at;
     assert!(run_at > created_at);
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
     assert!(registry.set_title("shell", TitleSource::User, "改名"));
     assert_eq!(registry.entry("shell").unwrap().updated_at, run_at);
 
@@ -1726,14 +1720,12 @@ fn single_session_non_run_writes_and_quiet_revoke_do_not_refresh_updated_at() {
         "安静撤诉（Running → Unverified）不是运行活动，不刷新 updated_at"
     );
 
-    std::thread::sleep(std::time::Duration::from_millis(2));
     assert!(registry.report_authoritative("shell", None, Signal::TurnStarted));
     assert!(registry.entry("shell").unwrap().updated_at > run_at);
 
     // agent 终端按 Enter 只置可见性（已在运行态），不刷新 updated_at。
     registry.register(new_agent_terminal("agent-new", "/proj-wt"));
     let agent_before = registry.entry("agent-new").unwrap().updated_at;
-    std::thread::sleep(std::time::Duration::from_millis(2));
     assert!(registry.report_terminal_input("agent-new", "继续"));
     let agent_after = registry.entry("agent-new").unwrap();
     assert!(agent_after.has_user_input);
@@ -1780,7 +1772,7 @@ async fn wait_wakes_up_on_state_change() {
                 .await
         })
     };
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    tokio::task::yield_now().await;
     registry.apply("s1", Signal::TurnStarted);
 
     let version = waiter.await.expect("waiter task panicked");
@@ -2924,7 +2916,6 @@ fn authoritative_tab_turn_count_and_updated_at_follow_row_projection() {
     assert!(!registry.report_tab_event("t1", "tab-b", TabEventKind::Renamed, None));
 
     let before = registry.entry("t1").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(2));
     // 后台 B 变成 Failed（rank 3 < active A Running rank 4）：聚合 / 标题 / active / turn_count 全不变。
     assert!(
         !registry.report_authoritative_tab("t1", "tab-b", None, Signal::Failed),
@@ -3253,7 +3244,6 @@ fn user_title_shadowed_tab_rename_bumps_without_refreshing_updated_at() {
         assert!(registry.report("t1", Some((TitleSource::User, "我的名字")), false));
 
         let before = registry.entry("t1").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
 
         // 权威腿用 `ApprovalResolved`：无待审批时是噪声，不产生状态变化，只剩标题升级。
         let changed = if authoritative {

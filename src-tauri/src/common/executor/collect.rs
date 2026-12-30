@@ -287,6 +287,7 @@ mod tests {
                     return;
                 }
                 // 让 reader 有机会读到「半截」序列。
+                // @wall-clock-ok 分块边界是被测对象（让 reader 读到半截序列）
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         });
@@ -499,6 +500,7 @@ mod tests {
         ));
 
         tx.write_all(b"partial").await.unwrap();
+        // @wall-clock-ok 半截写入后的静默窗口（分块边界是被测对象）
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert_eq!(
             joined(&calls, ExecStream::Stdout),
@@ -538,6 +540,7 @@ mod tests {
 
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
+            // @wall-clock-ok 延迟发送制造在途窗口（取消语义）
             tokio::time::sleep(Duration::from_millis(30)).await;
             let _ = tx.send(());
         });
@@ -605,6 +608,7 @@ mod tests {
 
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(async move {
+            // @wall-clock-ok 延迟发送制造在途窗口（取消语义）
             tokio::time::sleep(Duration::from_millis(30)).await;
             let _ = tx.send(());
         });

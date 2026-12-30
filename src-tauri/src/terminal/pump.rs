@@ -249,6 +249,7 @@ mod tests {
                 None => Ok(0), // EOF
                 Some((delay, chunk)) => {
                     if let Some(d) = delay {
+                        // @wall-clock-ok 测试夹具模拟分块到达间隔
                         std::thread::sleep(d);
                     }
                     let n = chunk.len().min(buf.len());

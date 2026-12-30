@@ -858,7 +858,7 @@ mod tests {
                 };
                 let _ = cmd_tx.send(cmd.clone());
                 let id = cmd.get("id").cloned().unwrap_or(Value::Null);
-                let kind = cmd.get("type").and_then(Value::as_str).unwrap_or("");
+                let kind = command_type(&cmd).unwrap_or("");
                 let data = match kind {
                     "get_available_models" => json!({"models": [
                         {"id": "auto/deepseek-v4.1-flash", "name": "DV4", "provider": "magpie"},
@@ -1008,6 +1008,53 @@ mod tests {
         std::env::temp_dir().display().to_string()
     }
 
+    fn command_type(cmd: &Value) -> Option<&str> {
+        cmd.get("type").and_then(Value::as_str)
+    }
+
+    fn has_command(commands: &[Value], kind: &str) -> bool {
+        commands.iter().any(|cmd| command_type(cmd) == Some(kind))
+    }
+
+    /// 顺序读 fake pi 收到的命令，直到 `kind` 命中的那条（**包含它**）。
+    ///
+    /// **不套时钟**：命令由被测代码写出，事件驱动等待不消耗墙钟；缺命令时
+    /// channel 关闭 ⇒ 直接 panic（断言失败）。
+    async fn commands_until(
+        cmds: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+        kind: &str,
+    ) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Some(cmd) = cmds.recv().await {
+            let hit = command_type(&cmd) == Some(kind);
+            out.push(cmd);
+            if hit {
+                return out;
+            }
+        }
+        panic!("command channel closed before `{kind}` arrived");
+    }
+
+    /// 顺序读命令流，返回 `kind` 命中的那条（丢弃它之前的命令）。
+    async fn next_command(
+        cmds: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+        kind: &str,
+    ) -> Value {
+        commands_until(cmds, kind)
+            .await
+            .pop()
+            .expect("commands_until always returns the matched command")
+    }
+
+    /// 把当前已排队的命令全部取走（非阻塞）。
+    fn drain_commands(cmds: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = cmds.try_recv() {
+            out.push(cmd);
+        }
+        out
+    }
+
     /// **失败可归因（AC3）**：握手失败必须带上 pi 自己的 stderr 尾部。
     ///
     /// 实测 `pi --mode rpc --session <不存在>` → exit 1 + stderr
@@ -1044,6 +1091,7 @@ mod tests {
             if proc.stderr_tail().contains("No session found") {
                 break;
             }
+            // @wall-clock-ok stderr 尾部需读循环异步落地（不是逻辑等待）
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(
@@ -1077,14 +1125,7 @@ mod tests {
             .await
             .expect("start");
 
-        let mut seen = None;
-        while let Ok(Some(cmd)) = tokio::time::timeout(Duration::from_secs(1), cmds.recv()).await {
-            if cmd.get("type").and_then(Value::as_str) == Some("prompt") {
-                seen = Some(cmd);
-                break;
-            }
-        }
-        let seen = seen.expect("create() must deliver the first prompt");
+        let seen = next_command(&mut cmds, "prompt").await;
         assert_eq!(seen["message"], "first message");
     }
 
@@ -1097,15 +1138,12 @@ mod tests {
             .await
             .expect("start");
 
-        while let Ok(Some(cmd)) =
-            tokio::time::timeout(Duration::from_millis(300), cmds.recv()).await
-        {
-            assert_ne!(
-                cmd.get("type").and_then(Value::as_str),
-                Some("prompt"),
-                "an empty context prompt must not produce a prompt command"
-            );
-        }
+        // `start_with` 返回时握手命令已全部入队；空 prompt 不得再出现 prompt 命令。
+        let seen = drain_commands(&mut cmds);
+        assert!(
+            !has_command(&seen, "prompt"),
+            "an empty context prompt must not produce a prompt command"
+        );
     }
 
     /// **接线护栏（变异验证过）**：`start()` 必须把投影出的配置项放进
@@ -1305,14 +1343,7 @@ mod tests {
             .expect("approve");
 
         // 找到回写的 extension_ui_response
-        let mut response = None;
-        while let Ok(Some(cmd)) = tokio::time::timeout(Duration::from_secs(1), cmds.recv()).await {
-            if cmd.get("type").and_then(Value::as_str) == Some("extension_ui_response") {
-                response = Some(cmd);
-                break;
-            }
-        }
-        let response = response.expect("must write extension_ui_response");
+        let response = next_command(&mut cmds, "extension_ui_response").await;
         assert_eq!(response["id"], "req-1");
         assert_eq!(response["confirmed"], true);
     }
@@ -1342,14 +1373,7 @@ mod tests {
             .await
             .expect("deny");
 
-        let mut response = None;
-        while let Ok(Some(cmd)) = tokio::time::timeout(Duration::from_secs(1), cmds.recv()).await {
-            if cmd.get("type").and_then(Value::as_str) == Some("extension_ui_response") {
-                response = Some(cmd);
-                break;
-            }
-        }
-        let response = response.expect("must write extension_ui_response");
+        let response = next_command(&mut cmds, "extension_ui_response").await;
         assert_eq!(response["confirmed"], false);
         assert!(response.get("cancelled").is_none());
     }
@@ -1376,14 +1400,7 @@ mod tests {
             .await
             .expect("allow select");
 
-        let mut response = None;
-        while let Ok(Some(cmd)) = tokio::time::timeout(Duration::from_secs(1), cmds.recv()).await {
-            if cmd.get("type").and_then(Value::as_str) == Some("extension_ui_response") {
-                response = Some(cmd);
-                break;
-            }
-        }
-        let response = response.expect("must write extension_ui_response");
+        let response = next_command(&mut cmds, "extension_ui_response").await;
         assert_eq!(response["value"], "Allow once");
         assert!(response.get("confirmed").is_none());
     }
@@ -1410,14 +1427,7 @@ mod tests {
             .await
             .expect("deny select");
 
-        let mut response = None;
-        while let Ok(Some(cmd)) = tokio::time::timeout(Duration::from_secs(1), cmds.recv()).await {
-            if cmd.get("type").and_then(Value::as_str) == Some("extension_ui_response") {
-                response = Some(cmd);
-                break;
-            }
-        }
-        let response = response.expect("must write extension_ui_response");
+        let response = next_command(&mut cmds, "extension_ui_response").await;
         assert_eq!(response["cancelled"], true);
         assert!(response.get("value").is_none());
     }
@@ -1438,16 +1448,14 @@ mod tests {
             .await
             .expect("must not error");
 
-        // 不应写出任何 extension_ui_response
-        while let Ok(Some(cmd)) =
-            tokio::time::timeout(Duration::from_millis(200), cmds.recv()).await
-        {
-            assert_ne!(
-                cmd.get("type").and_then(Value::as_str),
-                Some("extension_ui_response"),
-                "unknown approval must not be answered"
-            );
-        }
+        // 顺序栅栏：再发一条已知请求（Cancel → abort）。pump 按序处理，abort 到达
+        // 即证明上面的未知 Approve 已被处理完；此时队列里不应有 extension_ui_response。
+        session.send(SessionRequest::Cancel).await.expect("cancel");
+        let seen = commands_until(&mut cmds, "abort").await;
+        assert!(
+            !has_command(&seen, "extension_ui_response"),
+            "unknown approval must not be answered"
+        );
     }
 
     /// **Turn 带 model_id 时必须先切模型再发 prompt**（与 ACP 同契约）。
@@ -1474,14 +1482,10 @@ mod tests {
 
         // 收集 pump 发出的命令，断言 set_model 早于 prompt
         let mut order = Vec::new();
-        while let Ok(Some(cmd)) =
-            tokio::time::timeout(Duration::from_millis(400), cmds.recv()).await
-        {
-            if let Some(t @ ("set_model" | "prompt")) = cmd.get("type").and_then(Value::as_str) {
+        while order.len() < 2 {
+            let cmd = cmds.recv().await.expect("command channel closed");
+            if let Some(t @ ("set_model" | "prompt")) = command_type(&cmd) {
                 order.push(t.to_string());
-            }
-            if order.len() == 2 {
-                break;
             }
         }
         assert_eq!(
@@ -1512,16 +1516,7 @@ mod tests {
             .expect("turn must not fail on an unusable model id");
 
         // prompt 仍要发出去
-        let mut saw_prompt = false;
-        while let Ok(Some(cmd)) =
-            tokio::time::timeout(Duration::from_millis(400), cmds.recv()).await
-        {
-            if cmd.get("type").and_then(Value::as_str) == Some("prompt") {
-                saw_prompt = true;
-                break;
-            }
-        }
-        assert!(saw_prompt, "the turn must still run with the current model");
+        next_command(&mut cmds, "prompt").await;
     }
 
     /// **降级必须可见**：模型没切成功时，用户必须收到一条 `E_MODEL_NOT_APPLIED`。
@@ -1546,14 +1541,7 @@ mod tests {
             .expect("turn");
 
         let mut seen = None;
-        for _ in 0..8 {
-            let Some(Ok(ev)) = tokio::time::timeout(Duration::from_millis(500), session.next())
-                .await
-                .ok()
-                .flatten()
-            else {
-                break;
-            };
+        while let Some(Ok(ev)) = session.next().await {
             if let StreamEvent::Error { code, .. } = &ev {
                 seen = Some(code.clone());
                 break;
@@ -1591,16 +1579,7 @@ mod tests {
             .await
             .expect("turn");
 
-        let mut set_model = None;
-        while let Ok(Some(cmd)) =
-            tokio::time::timeout(Duration::from_millis(400), cmds.recv()).await
-        {
-            if cmd.get("type").and_then(Value::as_str) == Some("set_model") {
-                set_model = Some(cmd);
-                break;
-            }
-        }
-        let cmd = set_model.expect("composite id must still produce a set_model command");
+        let cmd = next_command(&mut cmds, "set_model").await;
         assert_eq!(
             cmd["provider"], "deepseek",
             "provider must come from the list"
@@ -1690,14 +1669,7 @@ mod tests {
             .await
             .expect("send turn");
 
-        let mut seen = None;
-        while let Ok(Some(cmd)) = tokio::time::timeout(Duration::from_secs(1), cmds.recv()).await {
-            if cmd.get("type").and_then(Value::as_str) == Some("prompt") {
-                seen = Some(cmd);
-                break;
-            }
-        }
-        let seen = seen.expect("pi must receive a prompt command");
+        let seen = next_command(&mut cmds, "prompt").await;
         assert_eq!(seen["message"], "hello pi");
     }
 
@@ -1862,6 +1834,7 @@ mod tests {
             other => panic!("expected TurnEnd, got {other:?}"),
         }
         // 有界读取：没有 Meta、也没有 Error —— 下一轮 next() 只能等到超时。
+        // @wall-clock-ok 负向断言：stats 失败不得产出事件（观察窗）
         let next = tokio::time::timeout(Duration::from_millis(300), session.next()).await;
         assert!(
             next.is_err(),
@@ -1886,10 +1859,10 @@ mod tests {
         let _ = session.next().await; // SessionStart
         let _ = session.next().await; // ContextInit
 
-        let ev = tokio::time::timeout(Duration::from_millis(300), session.next())
+        let ev = session
+            .next()
             .await
-            .expect("TurnEnd must not wait for the stats rpc")
-            .expect("ok");
+            .expect("TurnEnd must not wait for the stats rpc");
         assert!(
             matches!(ev, Ok(StreamEvent::TurnEnd { .. })),
             "expected TurnEnd right after settle, got {ev:?}"

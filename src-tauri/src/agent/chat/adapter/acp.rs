@@ -1055,6 +1055,7 @@ mod tests {
         budget: std::time::Duration,
     ) -> Option<Result<StreamEvent, crate::common::error::AppError>> {
         // 超时 → `None`，与「流结束」同形；调用方把 `None` 当失败即可。
+        // @wall-clock-ok 测试助手：有界读取事件（超时 → None，调用方当失败）
         tokio::time::timeout(budget, session.next())
             .await
             .ok()

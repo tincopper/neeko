@@ -155,20 +155,17 @@ mod tests {
         u32::try_from(pid).ok().map(|pid| (master, pid))
     }
 
-    /// 轮询直到探测给出结果（子进程可能还没就绪），最多等 `timeout_ms`。
+    /// 有界轮询直到探测给出目标答案（子进程可能还没就绪）。
     fn probe_until_answer(
         master_fd: std::os::fd::RawFd,
         shell_pid: u32,
         want: bool,
     ) -> Option<bool> {
-        for _ in 0..200 {
-            let answer = shell_is_in_foreground(master_fd, shell_pid);
-            if answer == Some(want) {
-                return answer;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        shell_is_in_foreground(master_fd, shell_pid)
+        crate::common::testing::wait_for(
+            || shell_is_in_foreground(master_fd, shell_pid).filter(|answer| *answer == want),
+            std::time::Duration::from_secs(2),
+        )
+        .or_else(|| shell_is_in_foreground(master_fd, shell_pid))
     }
 
     /// 前台就是 shell 自己 ⇒ `Some(true)`（prompt 在等输入）。

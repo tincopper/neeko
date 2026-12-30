@@ -2050,12 +2050,15 @@ impl Default for LspManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::common::testing::wait_until;
     use crate::lsp::attempt_diagnostics::AttemptDiagnostics;
     use crate::lsp::plugin::CustomLspServerConfig;
     use crate::lsp::session::lifecycle::Lifecycle;
     use crate::lsp::session::status::LspSessionStatus;
     use crate::lsp::session::testing::{live_stub_session, LiveReader, RecordingTransport};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// AC3：收件人判定必须是**数据驱动**的 —— 命中生效设置的会话才推送。
     ///
@@ -2372,7 +2375,7 @@ mod tests {
                     }
                     let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
                     max_active.fetch_max(cur, Ordering::SeqCst);
-                    std::thread::sleep(Duration::from_millis(5));
+                    std::thread::yield_now();
                     *slot.lock() = Some("proj:rust".to_string());
                     creations.fetch_add(1, Ordering::SeqCst);
                     active.fetch_sub(1, Ordering::SeqCst);
@@ -2382,10 +2385,8 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        // 判据写成「至少一次 + 不超过一次」而不是 `== 1`：本文件含 `wait_until`
-        // （重新装配 / 门收口的观察窗），被 `check_nondeterministic_event_assertions`
-        // 纳入非确定性域 —— 域内禁止观察者读取与整数字面量做相等断言。
-        // 语义等价且更强：`> 0` 证明真的跑了，`<= 1` 证明没有重叠 / 重复装配。
+        // 判据写成「至少一次 + 不超过一次」而不是 `== 1`：`> 0` 证明真的跑了，
+        // `<= 1` 证明没有重叠 / 重复装配。
         let max_active = max_active.load(Ordering::SeqCst);
         assert!(
             max_active > 0,
@@ -2505,12 +2506,18 @@ mod tests {
         manager.close_sessions_for_project(TEST_PROJECT);
 
         assert!(
-            wait_until(|| transport.has(TEST_PROJECT, TEST_LANG, "stopped")),
+            wait_until(
+                || transport.has(TEST_PROJECT, TEST_LANG, "stopped"),
+                WAIT_TIMEOUT
+            ),
             "close_sessions_for_project 必须推 stopped 事件: {:?}",
             transport.take()
         );
         assert!(
-            wait_until(|| lifecycle.status(TEST_SERVER) == LspSessionStatus::Stopped),
+            wait_until(
+                || lifecycle.status(TEST_SERVER) == LspSessionStatus::Stopped,
+                WAIT_TIMEOUT
+            ),
             "close_sessions_for_project 必须先落终态：reader 退出据此静默，否则优雅关闭会闪错误"
         );
     }
@@ -2535,7 +2542,7 @@ mod tests {
         let mut out = Vec::with_capacity(n);
         for _ in 0..n {
             let message = rx
-                .recv_timeout(Duration::from_secs(5))
+                .recv()
                 .unwrap_or_else(|e| panic!("{context}: 缺少第 {} 条报文（{e}）", out.len() + 1));
             out.push(label(&message));
         }
@@ -2622,9 +2629,7 @@ mod tests {
 
         let handle = std::thread::spawn(move || shutdown_and_exit(session));
 
-        let first = writer_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("必须发出 shutdown request");
+        let first = writer_rx.recv().expect("必须发出 shutdown request");
         assert_eq!(label(&first), "request:shutdown");
         // shutdown 的 id 由唯一 allocator 分配（不再硬编码 1000），只能从报文里取。
         let id = match &first {
@@ -2635,6 +2640,7 @@ mod tests {
         // 通过（exit 还在路上），等于没断言。
         assert!(
             matches!(
+                // @wall-clock-ok 协议顺序负向断言（响应前不得 exit）
                 writer_rx.recv_timeout(Duration::from_millis(100)),
                 Err(crossbeam_channel::RecvTimeoutError::Timeout)
             ),
@@ -2654,9 +2660,7 @@ mod tests {
             }))
             .expect("送响应");
 
-        let second = writer_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("响应到达后必须发 exit");
+        let second = writer_rx.recv().expect("响应到达后必须发 exit");
         assert_eq!(label(&second), "notification:exit");
 
         handle.join().expect("关闭序列线程");
@@ -2754,18 +2758,6 @@ mod tests {
         );
     }
 
-    /// 有界轮询等待（不堆真实秒数）：谓词成立返回 true，超时返回 false。
-    fn wait_until(mut predicate: impl FnMut() -> bool) -> bool {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            if predicate() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        predicate()
-    }
-
     /// AC3（真实消费点）：推送载荷必须**包含用户刚改的值**。
     ///
     /// 历史缺陷：`changed` 只参与「受影响」判定，载荷取的是**已落盘**的生效值 ——
@@ -2796,9 +2788,7 @@ mod tests {
         );
         assert_eq!(delivered, 1, "受影响的活跃会话必须收到推送");
 
-        let msg = writer_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("必须发出 didChangeConfiguration");
+        let msg = writer_rx.recv().expect("必须发出 didChangeConfiguration");
         let lsp_server::Message::Notification(notif) = msg else {
             panic!("expected notification, got {msg:?}");
         };
@@ -2836,6 +2826,7 @@ mod tests {
         );
         assert_eq!(delivered, 0, "已声明根不含 python ⇒ 不得推送");
         assert!(
+            // @wall-clock-ok 负向断言：无关 section 不得推送
             writer_rx.recv_timeout(Duration::from_millis(200)).is_err(),
             "未受影响的会话不得收到任何报文"
         );
@@ -2880,9 +2871,7 @@ mod tests {
         // 它是在持门区间内写下的 ⇒ 此时门已被关闭序列拿下。先起竞争者会让它
         // 抢先拿到门（全量并跑时调度一抖动即翻红），那是测试自己在跟实现抢赛跑，
         // 断言的就不再是「门被持有到收口」。
-        let first = writer_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("必须发出 shutdown request");
+        let first = writer_rx.recv().expect("必须发出 shutdown request");
         assert_eq!(label(&first), "request:shutdown");
         // shutdown 的 id 由唯一 allocator 分配（不再硬编码 1000），只能从报文里取。
         let shutdown_id = match &first {
@@ -2918,9 +2907,7 @@ mod tests {
             .expect("送响应");
 
         // ② `exit` 已写下，但序列还在等进程退出。
-        let second = writer_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("响应到达后必须发 exit");
+        let second = writer_rx.recv().expect("响应到达后必须发 exit");
         assert_eq!(label(&second), "notification:exit");
         let exit_written_at = std::time::Instant::now();
         assert!(
@@ -2931,11 +2918,14 @@ mod tests {
 
         // ③ 宽限用尽 → 兼底 kill → 序列收口 → 门才释放。
         assert!(
-            wait_until(|| killed.load(Ordering::SeqCst)),
+            wait_until(|| killed.load(Ordering::SeqCst), WAIT_TIMEOUT),
             "宽限用尽仍存活的服务器必须被兼底 kill"
         );
         assert!(
-            wait_until(|| acquired_at.lock().is_ok_and(|slot| slot.is_some())),
+            wait_until(
+                || acquired_at.lock().is_ok_and(|slot| slot.is_some()),
+                WAIT_TIMEOUT
+            ),
             "关闭序列收口后必须释放 per-key 门（否则该 key 的创建永久卡住）"
         );
         let acquired = acquired_at
@@ -2961,18 +2951,27 @@ mod tests {
         manager.close_session(TEST_PROJECT, TEST_LANG).unwrap();
 
         assert!(
-            wait_until(|| transport.has(TEST_PROJECT, TEST_LANG, "stopped")),
+            wait_until(
+                || transport.has(TEST_PROJECT, TEST_LANG, "stopped"),
+                WAIT_TIMEOUT
+            ),
             "close_session 必须推 stopped 事件: {:?}",
             transport.take()
         );
         assert!(
-            wait_until(|| lifecycle.status(TEST_SERVER) == LspSessionStatus::Stopped),
+            wait_until(
+                || lifecycle.status(TEST_SERVER) == LspSessionStatus::Stopped,
+                WAIT_TIMEOUT
+            ),
             "close_session 必须先落终态，否则 reader 线程随后退出会被误判为崩溃（error）"
         );
         assert!(
-            wait_until(|| !manager
-                .session_store
-                .is_alive(&session_key(TEST_PROJECT, TEST_LANG))),
+            wait_until(
+                || !manager
+                    .session_store
+                    .is_alive(&session_key(TEST_PROJECT, TEST_LANG)),
+                WAIT_TIMEOUT
+            ),
             "close_session 必须把会话从 store 摘除（否则 snapshot 会把已关闭会话报成 error）"
         );
     }
@@ -3933,6 +3932,21 @@ mod tests {
         Error { code: i32, message: &'static str },
     }
 
+    impl Answer {
+        fn reply(self, id: lsp_server::RequestId) -> lsp_server::Message {
+            let response = match self {
+                Answer::Ok => lsp_server::Response::new_ok(
+                    id,
+                    serde_json::json!({ "uri": "file:///target.rs" }),
+                ),
+                Answer::Error { code, message } => {
+                    lsp_server::Response::new_err(id, code, message.to_string())
+                }
+            };
+            lsp_server::Message::Response(response)
+        }
+    }
+
     /// 单次 `build` 的装配规格（按序消费，用尽后沿用最后一项）。
     #[derive(Clone)]
     enum BuildSpec {
@@ -3961,35 +3975,19 @@ mod tests {
             let handle = std::thread::Builder::new()
                 .name("lsp-fake-reader".to_string())
                 .spawn(move || loop {
-                    match writer_rx.recv_timeout(Duration::from_millis(10)) {
-                        Ok(lsp_server::Message::Request(req)) => {
-                            let reply = match answer {
-                                Answer::Ok => {
-                                    lsp_server::Message::Response(lsp_server::Response::new_ok(
-                                        req.id.clone(),
-                                        serde_json::json!({ "uri": "file:///target.rs" }),
-                                    ))
+                    crossbeam_channel::select! {
+                        recv(writer_rx) -> msg => match msg {
+                            Ok(lsp_server::Message::Request(req)) => {
+                                if let Some(tx) =
+                                    pending.lock().expect("pending lock").remove(&req.id)
+                                {
+                                    let _ = tx.send(answer.reply(req.id));
                                 }
-                                Answer::Error { code, message } => {
-                                    lsp_server::Message::Response(lsp_server::Response::new_err(
-                                        req.id.clone(),
-                                        code,
-                                        message.to_string(),
-                                    ))
-                                }
-                            };
-                            if let Some(tx) = pending.lock().expect("pending lock").remove(&req.id)
-                            {
-                                let _ = tx.send(reply);
                             }
-                        }
-                        Ok(_) => {}
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                            if stop_rx.try_recv().is_ok() {
-                                return;
-                            }
-                        }
-                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+                            Ok(_) => {}
+                            Err(_) => return,
+                        },
+                        recv(stop_rx) -> _ => return,
                     }
                 })
                 .expect("spawn fake reader");

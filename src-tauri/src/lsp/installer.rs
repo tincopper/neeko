@@ -526,13 +526,14 @@ mod tests {
 
         // 占位未释放前：等待者必须仍在等待（不得变成一个错误返回值）。
         assert!(
+            // @wall-clock-ok 负向断言：占位未释放时等待者必须仍在等待
             rx.recv_timeout(Duration::from_millis(250)).is_err(),
             "占位未释放时第二次调用必须等待，而不是立就返回"
         );
 
         release_install_slot(&key);
         assert!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false),
+            rx.recv().unwrap_or(false),
             "占位释放后等待者必须拿到安装权（不得把「正在装」当失败返回）"
         );
         waiter.join().expect("waiter thread 必须正常结束");
