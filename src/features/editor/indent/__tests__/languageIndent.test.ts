@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 语言惯例兜底（C3）：检测不出时的缩进单位。语言 id 走 `languageForPath`，
  * 本测试同时锁定「兜底表覆盖的语言」与注册表一致（不造第二份扩展名映射）。

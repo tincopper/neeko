@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 import { GLOBAL_ACTION_IDS } from '@/shared/hooks/useKeyboardShortcuts';

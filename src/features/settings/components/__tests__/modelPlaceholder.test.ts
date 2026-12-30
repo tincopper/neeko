@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 模型下拉在非 `available` 状态下的措辞（AC4 / AC7）。
  *

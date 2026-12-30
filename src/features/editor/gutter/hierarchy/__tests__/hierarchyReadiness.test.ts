@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 层级 lens 的两个就绪判据（design §2 / 2.2 门控）。
  *

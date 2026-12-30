@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 「agent TUI 就绪」判定 —— 投递正文的时机。
  *

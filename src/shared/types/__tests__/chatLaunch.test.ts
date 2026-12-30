@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `ChatLaunch` 的传输识别与进程内桩判据（前端镜像）。
  *

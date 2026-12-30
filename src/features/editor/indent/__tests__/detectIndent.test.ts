@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 缩进检测（C3）：从文件现有内容判断「Tab 还是几个空格」，对齐 VSCode 的
  * `detectIndentation` 默认行为。检测不出（证据不足 / 空文件）→ `null`，由语言兜底接管。

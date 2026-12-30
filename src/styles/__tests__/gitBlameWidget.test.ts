@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Git blame 行尾注释的样式契约（`components/editor.css`）。
  *

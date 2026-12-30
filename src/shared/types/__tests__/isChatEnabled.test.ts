@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 import { agentCapabilities, isChatEnabled, type AgentConfig } from '@/shared/types/agent';

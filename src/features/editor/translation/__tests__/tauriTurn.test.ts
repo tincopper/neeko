@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { listen } from '@tauri-apps/api/event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

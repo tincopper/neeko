@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * C2：文件 tab 内容的「回写快照 + 已保存基线」契约。
  *

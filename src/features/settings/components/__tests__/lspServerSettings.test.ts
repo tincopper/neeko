@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `lspServerSettings` 纯函数层：spec 表 ↔ 配置树 ↔ 推送载荷。
  *

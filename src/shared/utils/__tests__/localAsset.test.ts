@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 import { isRemoteAssetSrc, normalizeAssetPath, resolveAssetUrl } from '@/shared/utils/localAsset';

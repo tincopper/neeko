@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `lspKnownNoise` 纯函数层：已知上游噪音的匹配与解释文案。
  *

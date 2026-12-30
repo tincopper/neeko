@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const openAgentChatTab = vi.hoisted(() => vi.fn(() => 'chat-tab-1'));

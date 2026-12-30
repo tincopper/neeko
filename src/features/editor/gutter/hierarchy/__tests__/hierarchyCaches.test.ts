@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 两级缓存的**失效 / 复用 / 在途合并**契约。
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GIT_STATUS_SNAPSHOT_EVENT } from '@/shared/events';

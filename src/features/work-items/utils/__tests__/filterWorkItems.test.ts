@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `filterWorkItems`：搜索命中的判据（design §4.5）。
  *

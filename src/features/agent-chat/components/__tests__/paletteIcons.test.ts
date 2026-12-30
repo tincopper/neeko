@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 import { iconOfGroup, iconOfSource, PALETTE_GROUP_ICONS } from '../paletteIcons';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { go } from '@codemirror/lang-go';
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';

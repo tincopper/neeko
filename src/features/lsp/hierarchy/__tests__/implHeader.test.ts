@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { rustLanguage } from '@codemirror/lang-rust';
 import { describe, expect, it } from 'vitest';
 

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Linear 凭据通道的前端唯一入口。
  *

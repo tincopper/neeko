@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * **work-items 面板的可见文案一律英文**（2026-11-03）。
  *

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 翻译 agent 的可用性判据。
  *

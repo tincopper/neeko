@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 共用 Location/LocationLink 解析器的判据用例。
  *

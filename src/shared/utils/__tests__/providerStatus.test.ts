@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Provider 状态归一化的行为契约。
  *

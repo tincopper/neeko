@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 失败上报策略的单元测试。
  *

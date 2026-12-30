@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MAX_EDITABLE_FILE_BYTES } from '@/shared/utils/fileLimits';

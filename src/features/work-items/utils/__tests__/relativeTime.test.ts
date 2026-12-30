@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `relativeUpdatedAt`：卡片的相对时间文案（纯函数，`now` 注入）。
  *

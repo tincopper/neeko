@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * 多光标（C3）：开启多选区、Alt+点击加光标、Alt+拖动列选择，且不与 ⌘+点击跳定义冲突。
  */

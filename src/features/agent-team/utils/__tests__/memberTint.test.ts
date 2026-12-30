@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 import { MEMBER_TINT_TONES, memberInitial, memberTint } from '../memberTint';

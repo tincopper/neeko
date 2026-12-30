@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `optionSecondary()` —— 选中项次级文字的完整 class。
  *

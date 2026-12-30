@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 
 import { githubProviderPreference, PROVIDER_STORAGE_KEY } from '../workItemsProviderPreference';

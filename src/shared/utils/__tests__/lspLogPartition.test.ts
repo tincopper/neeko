@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `lspLogPartition` 纯函数层：域归属、两段划分、折叠段标题。
  *
