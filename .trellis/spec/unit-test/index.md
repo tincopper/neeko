@@ -84,7 +84,7 @@ pnpm test              # 三套串接（前端 + Rust + host）
 
 ```bash
 pnpm test:rust             # 所有测试（lib + integration；push 档与 CI 用它）
-pnpm test:rust:coverage    # 带行覆盖率地板（cargo-llvm-cov，CI 的 backend-coverage job）
+pnpm test:rust:coverage    # 带行覆盖率地板（cargo-llvm-cov，manual 档，本地按需跑）
 cd src-tauri && cargo test agent  # 匹配 "agent" 的测试（本地筛选用）
 ```
 

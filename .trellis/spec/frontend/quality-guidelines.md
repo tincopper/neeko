@@ -653,7 +653,6 @@ pnpm check:quick    # 开发循环的默认检查（纯业务改动 ~12s，见�
 - `frontend-build`：`pnpm build`（生产打包门 —— bundle 期问题不再延迟到发版 tag 才暴露）
 - `backend-check`：`cargo check`（三平台矩阵）+ `pnpm lint:rust:all-targets` + `pnpm guards run --stage ci`
 - `backend-test`：`pnpm test:rust`（三平台矩阵）
-- `backend-coverage`：`pnpm test:rust:coverage`（仅 ubuntu，按路径过滤；见后端 spec 的覆盖率要求）
 
 ### 发布构建（`.github/workflows/build.yml`）
 

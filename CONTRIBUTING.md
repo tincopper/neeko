@@ -76,11 +76,16 @@ pnpm tauri dev        # start the dev app (frontend on port 1420)
 | `pnpm check` | Everything local: `lint` + every test gate (one framework call) |
 | `pnpm release <version>` | Bump version, generate changelog, tag (see [Release](#release-process)) |
 
-Coverage is a **CI gate, not a push gate**: the local hooks stay inside the latency budget, while
-`frontend-test` runs `pnpm test:fe:coverage` and `backend-coverage` runs `pnpm test:rust:coverage`
-(only when a PR touches `src-tauri/**` or `package.json`), so a floor that slips fails in CI.
-Run the same command locally when you touch a file that has a per-file pin in `vitest.config.ts`,
-or add untested Rust code (the floor has ~1.75pt of headroom, not more).
+Frontend coverage is a **CI gate, not a push gate**: the local hooks stay inside the latency budget, while
+`frontend-test` runs `pnpm test:fe:coverage`, so a floor that slips fails in CI. Run the same command
+locally when you touch a file that has a per-file pin in `vitest.config.ts`.
+
+Rust coverage is a **manual gate**: `pnpm test:rust:coverage` enforces `--fail-under-lines` from
+`package.json` (the floor has ~1.75pt of headroom, not more) but is intentionally **not** wired into CI —
+it needs a full llvm-cov instrumented rebuild of the dependency tree (locally 130s / 5.3GB in its own
+target dir) and has been a source of intermittent red (same code green locally, red in CI, with the
+difference coming only from thread scheduling and core count). Run it manually when you add untested
+Rust code; put it back in CI only after the cost and the flakiness are both addressed.
 
 ## Project Structure
 

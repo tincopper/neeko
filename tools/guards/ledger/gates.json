@@ -131,8 +131,7 @@
       "title": "Rust 测试 + 覆盖率地板（cargo llvm-cov --fail-under-lines）",
       "argv": ["pnpm", "test:rust:coverage"],
       "kind": "test",
-      "stages": ["ci", "manual"],
-      "ci_job": "backend-coverage",
+      "stages": ["manual"],
       "budget_ms": 1200000,
       "scopes": [
         "src-tauri/*.rs", "src-tauri/**/*.rs",

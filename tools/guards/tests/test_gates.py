@@ -208,8 +208,8 @@ EXPECTED_GATES = {
         "frontend-test", ("linux", "macos", "windows"), 600_000,
     ),
     "test_rust_coverage": (
-        ("pnpm", "test:rust:coverage"), "test", ("ci", "manual"),
-        "backend-coverage", ("linux", "macos", "windows"), 1_200_000,
+        ("pnpm", "test:rust:coverage"), "test", ("manual",),
+        "", ("linux", "macos", "windows"), 1_200_000,
     ),
 }
 

@@ -32,7 +32,6 @@ backend-check (windows-latest)
 backend-test (ubuntu-latest)
 backend-test (macos-latest)
 backend-test (windows-latest)
-backend-coverage
 ```
 
 > **注意**：GitHub 会在 CI 第一次运行后自动识别 job 名称。首次配置时可以只添加 `frontend-check` 和 `backend-check (ubuntu-latest)`，后续再补全。
@@ -53,11 +52,12 @@ backend-coverage
 - PR 必须通过 CI 的 required jobs 才能合并：前端静态检查与单元测试 + 覆盖率地板、
   `frontend-build` 的生产打包（`pnpm build`，bundle 期问题不再溜到发版才炸）、三平台
   `cargo check` + `pnpm lint:rust:all-targets` + `pnpm test:rust`（命令定义见 `package.json`，与本地
-  local/push 档同源）、`backend-coverage` 的 Rust 行覆盖率地板
+  local/push 档同源）
+- **Rust 行覆盖率地板不是 CI 门禁**：`pnpm test:rust:coverage` 是 `manual` 档命令（本地按需跑）。
+  它需要整棵依赖树的 llvm-cov 插桩重建（本地实测 130s / 5.3GB 独立 target dir），且是已记录的
+  间歇红来源（同代码本地绿、CI 红，差异只来自线程调度与核数）—— 放回 CI 前必须解决成本与稳定性。
 - **本清单必须与 GitHub 实际保护规则逐字核对**：文档里列了、后台没加的，等于没有门
   （清单自身就出现过漏 `frontend-build` 而「效果」段照称的漂移，
   2026-10-01 补齐）。新增 CI job 时，package.json（若有脚本）→ ci.yml → 本文件三处同一
   commit 内改完
-- `backend-coverage` 在**没动 Rust 的 PR 上会跳过重活但仍报成功**（job 常驻、步骤条件化）：
-  若把判断挪到 job 级 `if`，required check 会一直 pending，PR 永远合不进去
 - 跨平台编译问题在 PR 阶段被发现，不会延迟到打 tag

@@ -71,10 +71,13 @@ pnpm tauri dev        # 启动开发模式（前端端口 1420）
 | `pnpm check` | 本地全量：`lint` + 全部测试门禁（单次框架调用） |
 | `pnpm release <version>` | 升级版本、生成 changelog、打 tag（见[发布流程](#发布流程)） |
 
-覆盖率是 **CI 门禁、不是 push 门禁**：本地 hook 守住延迟预算，`frontend-test` job 跑
-`pnpm test:fe:coverage`、`backend-coverage` job 跑 `pnpm test:rust:coverage`（仅当 PR 动了
-`src-tauri/**` 或 `package.json`），地板下滑会在 CI 失败。改动带 per-file pin 的文件、或新增
-未测试的 Rust 代码时，本地也跑一遍同一条命令（Rust 地板只有 ~1.75pt 余量）。
+前端覆盖率是 **CI 门禁、不是 push 门禁**：本地 hook 守住延迟预算，`frontend-test` job 跑
+`pnpm test:fe:coverage`，地板下滑会在 CI 失败。改动带 per-file pin 的文件时，本地也跑一遍同一条命令。
+
+Rust 覆盖率是 **manual 门禁**：`pnpm test:rust:coverage` 会执行 `package.json` 里的
+`--fail-under-lines`（Rust 地板只有 ~1.75pt 余量），但**刻意不接进 CI** —— 它需要整棵依赖树的
+llvm-cov 插桩重建（本地实测 130s / 5.3GB 独立 target dir），且是已记录的间歇红来源（同代码本地绿、
+CI 红，差异只来自线程调度与核数）。新增未测试的 Rust 代码时手动跑它；要放回 CI，必须先解决成本与稳定性。
 
 ## 项目结构
 
