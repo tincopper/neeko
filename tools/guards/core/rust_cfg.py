@@ -177,17 +177,73 @@ def body_open_line(noise_free: list, start: int, limit: int = 4) -> int | None:
     return None
 
 
+def _paren_depth_before(noise_free: list) -> list:
+    """每行行首的圆括号深度（判 `#[cfg]` 是否落在函数参数列表内）。"""
+    depths = []
+    depth = 0
+    for line in noise_free:
+        depths.append(depth)
+        depth += line.count("(") - line.count(")")
+    return depths
+
+
+def _innermost_open_kind(noise_free: list) -> list:
+    """每行行首最内层未闭合定界符（`(` / `[` / `{` / None）。
+
+    判 `#[cfg]` 是否贴在**参数 / 元素**上：只有最内层是 `(` 或 `[` 才是；最内层是 `{`
+    则是块内（闭包体 / 函数体），走原本的 item / 块 / 语句判据。
+    """
+    kinds = []
+    stack = []
+    for line in noise_free:
+        kinds.append(stack[-1] if stack else None)
+        for ch in line:
+            if ch in "([{":
+                stack.append(ch)
+            elif ch in ")]}" and stack:
+                stack.pop()
+    return kinds
+
+
+def _param_end(noise_free: list, start: int, base_depth: int) -> int:
+    """参数 / 元素上的 `#[cfg]`：门控止于该项（base 深度的 `,` 或降到 base 以下的 `)`）。"""
+    depth = base_depth
+    for k in range(start, len(noise_free)):
+        for ch in noise_free[k]:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+                if depth < base_depth:
+                    return k
+            elif ch == "," and depth == base_depth:
+                return k
+    return start
+
+
 def find_cfg_gated_ranges(lines: list, noise_free: list) -> list:
     """所有平台 cfg 门控的范围 [start, end) + 该门控满足的平台集合（None=解析不了）。
 
-    覆盖形态：`#[cfg]` + item（含多行签名）、`#[cfg]` + 裸 `{` 块、`#[cfg]` + 多行非块语句。
+    覆盖形态：`#[cfg]` + item（含多行签名）、`#[cfg]` + 裸 `{` 块、`#[cfg]` + 多行非块语句、
+    `#[cfg]` 贴在**参数 / 元素**上（只门控该项，不门控整个 item）。
+
+    参数形态必须单独判：`fn f(#[cfg(unix)] fd: Option<RawFd>) -> Result<()>` 的 cfg 只门控
+    `fd`，而 `body_open_line` + `brace_end` 会把它当成「门控整个函数」—— 于是函数体内对
+    `Result` / `thread` 的使用点全被判为「在 unix 上被编译掉」，护栏在 macOS 本机就误报。
     """
     ranges: list[tuple[int, int, object]] = []
     n = len(lines)
+    paren_depth = _paren_depth_before(noise_free)
+    open_kind = _innermost_open_kind(noise_free)
     i = 0
     while i < n:
         if not is_platform_cfg(lines[i]) or lines[i].lstrip().startswith("//"):
             i += 1
+            continue
+        if paren_depth[i] > 0 and open_kind[i] in ("(", "["):
+            end = _param_end(noise_free, i, paren_depth[i])
+            ranges.append((i, end + 1, parse_gate(lines[i])))
+            i = end + 1
             continue
         j = i + 1
         while j < n and not lines[j].strip():

@@ -4,13 +4,16 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use super::transition::mark_entry_user_activity;
 use super::*;
 use crate::agent::chat::session_store::{
-    PersistedSessionKind, PersistedTitleSource, SessionStatus,
+    PersistedSessionKind, PersistedTitleSource, ResumeCursor, SessionStatus, SessionStore,
 };
 use crate::common::git::WorkspaceSession;
-use crate::live_sessions::entry::{SessionKind, SessionState};
+use crate::live_sessions::entry::{SessionEntry, SessionKind, SessionState, TitleSource};
+use crate::live_sessions::state::Signal;
 use crate::AppError;
+use chrono::Utc;
 
 /// 记录型 store：断言写穿了什么、删掉了谁（真正的 SQLite 由 `session_store` 自测）。
 #[derive(Default)]

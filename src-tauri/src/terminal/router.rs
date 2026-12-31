@@ -1,10 +1,9 @@
 //! 终端会话路由：把「按会话 id 的操作」分派到正确的后端（本地/WSL PTY 或 SSH）。
 //!
-//! 为什么单独成模块（原在组合根 `app_state.rs`）：
+//! 为什么单独成模块：
 //! 1. **域私有状态归位**：路由表 `owners`（会话 → 归属后端）是终端域的实现细节，
-//!    全仓不该看到它（原 `SessionOwner` 只在 `app_state.rs` 出现）；
-//! 2. **组合根只组装**：`app_state.rs` 的职责是"集中组装所有 Manager"，
-//!    分派策略属域内行为；
+//!    全仓不该看到它；
+//! 2. **组合根只组装**：组合根的职责是"集中组装所有 Manager"，分派策略属域内行为；
 //! 3. **可测**：路由与超时钳制不再需要构造整个 `AppStateWrapper`（含 `AppHandle`）。
 //!
 //! 依赖方向：本模块**不认识 project** —— 调用方（`terminal/commands.rs`）提供
@@ -13,6 +12,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+mod launch_validation;
 
 use crate::common::terminal::repaint::{self, RepaintKnocks};
 use crate::common::terminal::types::TerminalSession;
@@ -23,6 +24,7 @@ use crate::live_sessions::Registry;
 use crate::terminal::manager::TerminalManager;
 use crate::terminal::remote::RemoteTerminalManager;
 use crate::AppError;
+use launch_validation::ensure_launch_valid;
 
 /// 会话归属：该会话由哪个后端持有（仅 router 内部使用）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -467,45 +469,6 @@ impl TerminalRouter {
 /// 路由表未命中 → 统一的 `NotFound` 文案。
 fn unknown_session(session_id: &str) -> AppError {
     AppError::NotFound(format!("Terminal session not found: {session_id}"))
-}
-
-/// 域边界的启动参数校验：**拒绝而不是降级**。
-///
-/// 三条判据（都是「静默降级会让调用方拿到一个看起来正常、实际不可用的会话」）：
-///
-/// 1. `command`（shell 一行）与 `argv`（精确 argv）**互斥** —— 同时给意味着调用方不知道
-///    自己要哪一种，而任何一种解释都会丢掉另一半意图；
-/// 2. `argv` 必须至少含程序名 —— 空列表退化成交互 shell，成员「起来了但没连上」；
-/// 3. `extra_env` 只能注入 **Local** 路径 —— WSL 走 `wsl.exe -- bash -c`、SSH 走远端 shell，
-///    变量进不去内层进程，静默丢弃会让成员的上报**没有身份**（团队上下文里等于拒绝归属，
-///    表现为「成员永远不产出」，离家太远）。
-fn ensure_launch_valid(
-    env: &ProjectEnvironment,
-    launch: &crate::terminal::launch::TerminalLaunch,
-) -> Result<(), AppError> {
-    if launch.command.is_some() && launch.argv.is_some() {
-        return Err(AppError::InvalidInput(
-            "`command` (one shell line) and `argv` (exact argv) are mutually exclusive".to_string(),
-        ));
-    }
-    if let Some(argv) = &launch.argv {
-        if argv.is_empty() {
-            return Err(AppError::InvalidInput(
-                "an argv launch needs a program as its first element; an empty argv would silently \
-                 fall back to an interactive shell"
-                    .to_string(),
-            ));
-        }
-    }
-    if !launch.extra_env.is_empty() && !matches!(env, ProjectEnvironment::Local) {
-        return Err(AppError::Unsupported(
-            "identity env can only be injected into a local PTY session; the WSL and SSH paths \
-             run the process in a different shell, so the variables would be dropped and the \
-             session would report without an identity"
-                .to_string(),
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -487,10 +487,10 @@ mod tests {
     ///
     /// 漏一行的症状是前端 `command not found`，而两条常规测试都绕过它：命令测试直接
     /// 调函数（注册与否无关），前端测试用 mock `invoke`（不需要命令真的存在）。
-    /// 注册表是宏表不是类型，编译器不会替你数（同 `agent/team/commands.rs` 的判据）。
+    /// 注册表是宏表不是类型，编译器不会替你数（同 `agent/team/commands/` 的判据）。
     #[test]
     fn the_run_record_command_is_registered_in_the_invoke_handler() {
-        let registry = include_str!("../lib.rs");
+        let registry = include_str!("../neeko_invoke_handler.rs");
         assert!(
             registry.contains(concat!("work_items::commands::work_item_run", "_record,")),
             "work_item_run_record 没注册：前端 invoke 会得到 command not found"

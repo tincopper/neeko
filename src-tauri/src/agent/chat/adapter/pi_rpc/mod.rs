@@ -11,8 +11,8 @@
 //! | 文件 | 职责 | 是否持有状态 |
 //! | --- | --- | --- |
 //! | `adapter.rs` | `AgentAdapter` impl（构造会话、声明能力） | 否 |
-//! | `session.rs` | `AgentSession` impl + `ConfigOptionsState` + 握手 | **是** |
-//! | `process.rs` | spawn / NDJSON 行读写 / 响应配对 | 连接态 |
+//! | `session/` | `AgentSession` impl + `ConfigOptionsState` + 握手 | **是** |
+//! | `process/` | spawn / NDJSON 行读写 / 响应配对 | 连接态 |
 //! | `translate.rs` | 单条事件 → `StreamEvent`（纯函数） | 否 |
 //! | `config.rs` | Pi 响应 → `SessionConfigOption` 投影（纯函数） | 否 |
 //!

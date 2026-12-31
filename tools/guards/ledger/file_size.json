@@ -1,0 +1,5 @@
+{
+  "max_lines": 500,
+  "note": "基线由 check_file_size.py 模块 docstring 所述命令一次性生成；只许缩小。口径=净生产码（Rust 减 #[cfg(test)] 块）。",
+  "baseline": {}
+}

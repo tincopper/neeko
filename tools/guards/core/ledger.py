@@ -20,6 +20,7 @@ def load_ledger(
     name: str,
     required_keys: tuple[str, ...] = (),
     path: pathlib.Path | None = None,
+    allow_empty_keys: tuple[str, ...] = (),
 ) -> dict:
     path = path if path is not None else LEDGER_DIR / f"{name}.json"
     if not path.is_file():
@@ -38,7 +39,11 @@ def load_ledger(
     missing = [k for k in required_keys if k not in data]
     if missing:
         raise LedgerError(f"台账 {path.name} 缺少必填键：{', '.join(missing)}")
-    empty = [k for k, v in data.items() if isinstance(v, (list, dict, str)) and not v]
+    empty = [
+        k
+        for k, v in data.items()
+        if k not in allow_empty_keys and isinstance(v, (list, dict, str)) and not v
+    ]
     if empty:
         raise LedgerError(
             f"台账 {path.name} 的以下键为空（空台账会让护栏失去判据却仍报 OK）："

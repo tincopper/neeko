@@ -1,0 +1,28 @@
+import type { SkillStoreState } from './types';
+
+export const initialSkillState: SkillStoreState = {
+  skills: [],
+  tagGroups: [],
+  loading: true,
+  activeSkillView: 'local',
+  searchQuery: '',
+  selectedSkillId: null,
+  activeTagGroupIds: [],
+  projectTagGroups: [],
+  projectBindingsLoading: false,
+  lastAppliedProjectId: null,
+  applyingProjectId: null,
+  projectSkillCounts: new Map(),
+  projectSkillCountsLoading: false,
+  projectSkillCountsError: null,
+  projectTagGroupCounts: new Map(),
+  projectTagGroupCountsLoading: false,
+  projectTagGroupCountsError: null,
+  agentSkillGroups: [],
+  tagGroupSkillsVersion: 0,
+  agentSkillGroupsLoading: false,
+  sourceFilter: 'all',
+  tagFilter: [],
+  activeAgentId: null,
+  marketplaceTotalItems: 0,
+};

@@ -95,8 +95,6 @@ pub(crate) fn stub_session_with_writer(
         pending: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         inflight: Arc::new(std::sync::Mutex::new(InflightRequestTracker::new())),
         reader: None,
-        stderr_logger: None,
-        restart_count: 0,
         // 夹具用极短宽限：关闭序列的等待必须有界，且测试不得堆真实秒级墙钟。
         shutdown_grace: std::time::Duration::from_millis(20),
         // 夹具预算：成功路径（假服务器立刻应答）不受影响，沉默服务器在用例自己的

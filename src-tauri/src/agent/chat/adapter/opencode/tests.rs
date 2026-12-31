@@ -1920,7 +1920,7 @@ async fn serve_client_actually_bypasses_system_proxy() {
 /// 变异验证：把 `break` 加回 Cancel 分支 → 本用例红。
 #[test]
 fn cancel_does_not_break_the_request_loop() {
-    const SOURCE: &str = include_str!("request.rs");
+    const SOURCE: &str = include_str!("request/request_loop.rs");
     // 定位 Cancel 分支的函数体
     let start = SOURCE
         .find("SessionRequest::Cancel =>")
@@ -1962,7 +1962,7 @@ fn cancel_does_not_break_the_request_loop() {
 /// 变异验证：删掉 `StreamEvent::ConfigOptionUpdate` 的发送 → 本用例红。
 #[test]
 fn config_option_write_pushes_update_event() {
-    const SOURCE: &str = include_str!("request.rs");
+    const SOURCE: &str = include_str!("request/config_option.rs");
     let start = SOURCE
         .find("async fn handle_config_option(")
         .expect("handle_config_option must exist");
@@ -1994,7 +1994,7 @@ fn config_option_write_pushes_update_event() {
 /// 未知 configId 不得回推（否则前端会收到一份没变化的全量列表，白刷一次）。
 #[test]
 fn unknown_config_id_does_not_push_update() {
-    const SOURCE: &str = include_str!("request.rs");
+    const SOURCE: &str = include_str!("request/config_option.rs");
     let start = SOURCE
         .find("async fn handle_config_option(")
         .expect("handle_config_option must exist");
@@ -2380,7 +2380,7 @@ fn refresh_variants_reports_no_change_for_identical_set() {
 /// 变异验证：把 `needs_variants_for` 短路成 `false` → 本用例红。
 #[test]
 fn turn_refreshes_variants_before_switching_model() {
-    const SOURCE: &str = include_str!("request.rs");
+    const SOURCE: &str = include_str!("request/request_loop.rs");
     let start = SOURCE
         .find("SessionRequest::Turn {")
         .expect("Turn arm must exist");
@@ -2575,7 +2575,7 @@ fn v1_session_error_does_not_clear_turn_state() {
 /// 变异验证：把 V2 的 `post_serve` 调用删掉（只留 `pending.variant`）→ 本用例红。
 #[test]
 fn v2_thought_level_writes_immediately() {
-    const SOURCE: &str = include_str!("request.rs");
+    const SOURCE: &str = include_str!("request/config_option.rs");
     let start = SOURCE
         .find("ConfigKind::ThoughtLevel => {")
         .expect("thought level branch must exist");
@@ -2767,7 +2767,7 @@ fn ephemeral_serve_session_is_muted_immediately_on_creation() {
 /// 接线钉子：create() 必须拿到 serve_sid 后、attach_streaming（发首轮 prompt）前调用静音。
 #[test]
 fn create_mutes_ephemeral_session_before_attaching_streaming() {
-    let src = include_str!("adapter.rs");
+    let src = include_str!("adapter/core.rs");
     let mute_at = src
         .find("note_ephemeral_serve_session(ctx, &serve_sid);")
         .expect("create must register ephemeral serve session mute");

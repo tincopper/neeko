@@ -23,7 +23,6 @@
     "src/features/git/components/CommitDialog.tsx": 326,
     "src/features/git/components/PullRequestsPanel.tsx": 886,
     "src/features/git/components/diff/useCombinedDiffNav.ts": 315,
-    "src/features/git/components/gitlog/CommitDetailPanel.tsx": 346,
     "src/features/git/components/gitlog/CommitGraph.tsx": 601,
     "src/features/git/components/pr-detail/PRDetailView.tsx": 447,
     "src/features/git/components/pr-detail/PRFilesChangedPanel.tsx": 643,

@@ -280,7 +280,7 @@ fn refresh_team_run(state: &AppStateWrapper, run_id: &str) -> Result<TeamRunRefr
         )));
     }
 
-    let team_id = run.run_ref.id.clone();
+    let team_id = run.run_ref.id;
     let Some(team) = state.team_manager.team(&team_id) else {
         // 团队被删了：如实变成 `unknown`（不得伪装成 `failed`）。
         let refreshed = state.work_item_manager.refresh_run(
@@ -610,7 +610,7 @@ mod tests {
     /// 前端测试用 mock `invoke`）。注册表是宏表不是类型，编译器不会替你数。
     #[test]
     fn both_commands_are_registered_in_the_invoke_handler() {
-        let registry = include_str!("../lib.rs");
+        let registry = include_str!("../neeko_invoke_handler.rs");
         for name in [
             concat!("work_item", "_team_dispatch"),
             concat!("work_item", "_team_refresh"),

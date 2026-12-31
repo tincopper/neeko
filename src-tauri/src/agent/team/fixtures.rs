@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use crate::agent::team::events::TeamNotifier;
 use crate::agent::team::types::{
     AdmissionTier, ApprovalPolicy, McpInjection, MemberRole, MemberState, ResultChannel, Team,
-    TeamConfig, TeamMember, TeamState, WorkerChannel, Workspace,
+    TeamConfig, TeamMember, TeamState, TeamTask, TeamTaskState, WorkerChannel, Workspace,
 };
 
 /// 夹具团队的 id（多数测试共用一个团队）。
@@ -167,6 +167,32 @@ impl TeamNotifier for RecordingNotifier {
 
 /// 花名册一行（[`crate::agent::team::view::MemberStatusView`]）的夹具。
 ///
+/// 任务板上的最小 `Pending` 任务（默认正文 `"body"`）。
+pub(crate) fn fixture_task(id: &str) -> TeamTask {
+    fixture_task_with_body(id, "body")
+}
+
+/// 同上，但正文由用例指定（长正文用于列视图截断测试）。
+pub(crate) fn fixture_task_with_body(id: &str, body: &str) -> TeamTask {
+    TeamTask {
+        id: id.into(),
+        team_id: TEAM.into(),
+        title: "do it".into(),
+        body: body.into(),
+        state: TeamTaskState::Pending,
+        owner: None,
+        assignee: None,
+        workspace: Workspace::Shared,
+        depends_on: vec![],
+        claimed_at: None,
+        lease_ttl: 1800,
+        summary: None,
+        summary_truncated: false,
+        artifacts: vec![],
+        reclaim_count: 0,
+    }
+}
+
 /// 用在只关心**载荷形状**的地方（命令层的 camelCase 判据）：那里不需要一个真实成员行，
 /// 但若手写全量字面量，每加一列都要改一次 —— 而这与“载荷键名对不对”这个判据毫无关系。
 /// 需要具体语义（租约 / 取证 / 终端的用例）走 `view::member_detail` 这类真路径，

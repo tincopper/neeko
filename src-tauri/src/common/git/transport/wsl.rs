@@ -1,4 +1,4 @@
-#![allow(unused_imports, missing_docs)]
+//! WSL transport helpers.
 
 use crate::common::executor::factory::ExecTarget;
 use crate::core::exec::run;

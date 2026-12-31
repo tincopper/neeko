@@ -1,10 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
 use crate::common::agent::descriptor;
+use crate::common::text::strip_ansi;
 use crate::conversation::adapter::{
     AgentSessionAdapter, ParsedMessage, ParsedMeta, SessionDeleteSupport,
 };
@@ -12,7 +11,6 @@ use crate::conversation::adapters::content_blocks::extract_message_content;
 use crate::conversation::adapters::{parse_timestamp, read_jsonl};
 use crate::conversation::normalize::is_harness_injected_user_turn;
 use crate::conversation::normalize::recent_messages_from;
-use crate::conversation::text::strip_ansi;
 
 /// Claude Code 会话适配器
 ///
@@ -38,15 +36,8 @@ impl AgentSessionAdapter for ClaudeCodeAdapter {
         descriptor::transcript_root(self.agent_id())
     }
 
-    fn discovery_roots(
-        &self,
-        project_roots: Option<&[std::path::PathBuf]>,
-    ) -> Option<Vec<std::path::PathBuf>> {
-        crate::conversation::scope::discovery_roots_for(
-            self.session_root(),
-            project_roots,
-            crate::conversation::scope::EncodeStyle::Claude,
-        )
+    fn encode_style(&self) -> Option<crate::conversation::scope::EncodeStyle> {
+        Some(crate::conversation::scope::EncodeStyle::Claude)
     }
 
     fn file_pattern(&self) -> &str {

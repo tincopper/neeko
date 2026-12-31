@@ -1,4 +1,4 @@
-#![allow(unused_imports, missing_docs)]
+//! Local filesystem transport helpers.
 
 /// Local `is_git_repo` check via filesystem.
 ///

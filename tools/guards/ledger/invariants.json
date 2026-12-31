@@ -333,7 +333,7 @@
       "enforcement": [
         {
           "kind": "type",
-          "ref": "src-tauri/src/common/file/watcher/manager/core.rs",
+          "ref": "src-tauri/src/common/file/watcher/manager/tickets.rs",
           "note": "MountTicket 字段私有、唯一签发方 issue_ticket ⇒ 票不可伪造；store_push_snapshot 签名强制携带 ⇒ 无凭证写入编译不过；release_one 先吊销票再删快照（compare-and-remove），MountTicketGuard 兜底 setup 失败出口"
         },
         {
@@ -537,7 +537,7 @@
         },
         {
           "kind": "structure",
-          "ref": "src-tauri/src/common/file/watcher/manager/core.rs",
+          "ref": "src-tauri/src/common/file/watcher/manager/reconcile.rs",
           "note": "结构面：reconcile_mounted(units, keep) 在同一临界区内完成「挂 keep、释放非 keep」；资源稀缺体现在调度（谁先被算），不体现在可观测性。历史反例 mount_only/release_except 已删除（2026-11 互踢事故）"
         }
       ],
@@ -555,7 +555,7 @@
         },
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/manager.rs",
+          "ref": "src-tauri/src/agent/team/manager/tests.rs",
           "note": "manager::tests::turn_completed_leaves_the_task_in_progress_and_the_member_unverified"
         }
       ]
@@ -567,7 +567,7 @@
       "enforcement": [
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/manager.rs",
+          "ref": "src-tauri/src/agent/team/manager/tests.rs",
           "note": "manager::tests::{exactly_one_of_two_concurrent_claims_wins, second_sequential_claim_is_rejected, cross_team_claim_is_rejected}；双线程真实竞态"
         }
       ]
@@ -584,7 +584,7 @@
         },
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/manager.rs",
+          "ref": "src-tauri/src/agent/team/manager/tests.rs",
           "note": "manager::tests::{reclaim_over_limit_blocks_the_task_for_good, expired_lease_returns_task_to_pending_and_stalls_owner}"
         }
       ]
@@ -596,7 +596,7 @@
       "enforcement": [
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/manager.rs",
+          "ref": "src-tauri/src/agent/team/manager/tests.rs",
           "note": "manager::tests::{workspace_is_immutable_once_claimed, workspace_is_mutable_while_pending}"
         }
       ]
@@ -608,7 +608,7 @@
       "enforcement": [
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/manager.rs",
+          "ref": "src-tauri/src/agent/team/manager/tests.rs",
           "note": "manager::tests::{done_is_reachable_only_by_the_owner, force_done_by_lead_records_an_audit_row, force_done_by_a_worker_is_rejected, terminal_tasks_cannot_be_reopened}"
         }
       ]
@@ -625,7 +625,7 @@
         },
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/manager.rs",
+          "ref": "src-tauri/src/agent/team/manager/tests.rs",
           "note": "manager::tests::{explicit_done_is_verified_and_survives_late_signals, claim_resets_verification_for_the_new_task, reload_restores_the_board_and_derives_verification}；observe_signal 无在飞任务时只推进成员态不改写取证"
         }
       ]
@@ -637,7 +637,7 @@
       "enforcement": [
         {
           "kind": "test",
-          "ref": "src-tauri/src/agent/team/store.rs",
+          "ref": "src-tauri/src/agent/team/store/tests.rs",
           "tests": [
             "summary_over_4k_is_truncated_and_flagged",
             "summary_exactly_at_limit_is_not_flagged",
@@ -660,8 +660,8 @@
         },
         {
           "kind": "structure",
-          "ref": "src-tauri/src/agent/team/manager.rs",
-          "note": "TeamManager::note_signal_seq 是水位线的唯一写点：≤ 水位线返回 false 并落 audit 行；> 水位线持久化新水位。行为取证在上一条（observe.rs 的 stale_seq_is_dropped_and_state_stays_put / seq_zero_is_stale_against_the_initial_watermark）—— manager.rs 里没有同名测试，故这里是 structure 而不是 test"
+          "ref": "src-tauri/src/agent/team/manager/signals.rs",
+          "note": "TeamManager::note_signal_seq 是水位线的唯一写点：≤ 水位线返回 false 并落 audit 行；> 水位线持久化新水位。行为取证在上一条（observe.rs 的 stale_seq_is_dropped_and_state_stays_put / seq_zero_is_stale_against_the_initial_watermark）—— manager/ 里没有同名测试，故这里是 structure 而不是 test"
         }
       ]
     },

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 
 use crate::common::agent::descriptor;
+use crate::common::text::strip_ansi;
 use crate::conversation::adapter::{
     AgentSessionAdapter, ParsedMessage, ParsedMeta, SessionDeleteSupport,
 };
@@ -19,7 +20,6 @@ use crate::conversation::adapters::{
     linearize_tree_entries, message_role, parse_timestamp, read_jsonl, CONVERSATION_ROLES,
 };
 use crate::conversation::normalize::recent_messages_from_rev;
-use crate::conversation::text::strip_ansi;
 
 /// OMP CLI session adapter.
 ///
@@ -81,15 +81,8 @@ impl AgentSessionAdapter for OmpAdapter {
         descriptor::transcript_root(self.agent_id())
     }
 
-    fn discovery_roots(
-        &self,
-        project_roots: Option<&[std::path::PathBuf]>,
-    ) -> Option<Vec<std::path::PathBuf>> {
-        crate::conversation::scope::discovery_roots_for(
-            self.session_root(),
-            project_roots,
-            crate::conversation::scope::EncodeStyle::Omp,
-        )
+    fn encode_style(&self) -> Option<crate::conversation::scope::EncodeStyle> {
+        Some(crate::conversation::scope::EncodeStyle::Omp)
     }
 
     fn file_pattern(&self) -> &str {

@@ -150,7 +150,7 @@ impl crate::agent::team::execution::CredentialLedger for TeamServerState {
         let token = self
             .runtime
             .spawn_blocking(move || {
-                manager.issue_token(&member, crate::agent::team::manager::now_millis())
+                manager.issue_token(&member, crate::common::utils::time::now_millis())
             })
             .await
             .map_err(|err| AppError::Unknown(format!("issuing a member token failed: {err}")))??;

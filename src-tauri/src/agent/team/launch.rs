@@ -41,9 +41,9 @@ use std::time::Duration;
 
 use crate::agent::team::bootstrap::{self, new_team_id, plan_team};
 use crate::agent::team::execution;
-use crate::agent::team::manager::now_millis;
 use crate::agent::team::types::TeamConfig;
 use crate::common::error::AppError;
+use crate::common::utils::time::now_millis;
 use crate::AppStateWrapper;
 
 /// 初始上下文投递前的**静置时间**。

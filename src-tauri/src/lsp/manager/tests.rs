@@ -1,0 +1,2282 @@
+//! Manager unit tests (moved verbatim from the former inline `#[cfg(test)] mod tests`).
+
+use super::*;
+use crate::common::runtime::AppRuntime;
+use crate::lsp::plugin::LspPlugin;
+use crate::lsp::session::LspSession;
+use crate::lsp::session_factory::{SessionBuildRequest, SessionFactory};
+use crate::lsp::transport::LspTransport;
+use crate::lsp::types::{LspServerInfo, LspSessionInfo};
+use crate::AppError;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::common::testing::wait_until;
+use crate::lsp::attempt_diagnostics::AttemptDiagnostics;
+use crate::lsp::plugin::CustomLspServerConfig;
+use crate::lsp::session::lifecycle::Lifecycle;
+use crate::lsp::session::status::LspSessionStatus;
+use crate::lsp::session::testing::{live_stub_session, LiveReader, RecordingTransport};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// AC3：收件人判定必须是**数据驱动**的 —— 命中生效设置的会话才推送。
+///
+/// 三条腿（都在纯函数上断言，不依赖 Tauri 运行时）：
+/// 1. 变更键与生效设置键相交 ⇒ 受影响；
+/// 2. 无关键 ⇒ 不受影响（否则所有会话都被广播）；
+/// 3. 空变更 ⇒ 不命中任何会话。
+#[test]
+fn settings_touch_effective_is_data_driven() {
+    let effective = serde_json::json!({
+        "java": { "format": { "tabSize": 4 } },
+        "editor": { "tabSize": 2 }
+    });
+
+    // 1) 相交 ⇒ 受影响（叶子 / 整段两种形态都覆盖）
+    assert!(settings_touch_effective(
+        &effective,
+        &serde_json::json!({ "java": { "format": { "tabSize": 8 } } })
+    ));
+    assert!(settings_touch_effective(
+        &effective,
+        &serde_json::json!({ "editor": {} })
+    ));
+
+    // 2) 无关键 ⇒ 不受影响
+    assert!(
+        !settings_touch_effective(&effective, &serde_json::json!({ "python": {} })),
+        "无关 section 不得被判定为受影响（否则所有会话都被推送）"
+    );
+
+    // 3) 空变更 ⇒ 不命中（避免「改空对象就广播」）
+    assert!(!settings_touch_effective(
+        &effective,
+        &serde_json::json!({})
+    ));
+}
+
+#[test]
+fn test_session_key() {
+    let key = session_key("/home/user/project", "rust");
+    assert_eq!(key, "/home/user/project:rust");
+}
+
+#[test]
+fn test_restart_delay() {
+    let d0 = compute_restart_delay(0, 500);
+    assert_eq!(d0, Duration::from_millis(500));
+    let d2 = compute_restart_delay(2, 500);
+    assert_eq!(d2, Duration::from_millis(2000));
+    let d4 = compute_restart_delay(4, 500);
+    assert_eq!(d4, Duration::from_millis(8000));
+}
+
+/// 缺会话 / 未启动 → 无在途进度（能力探测据此把空 classpath 判为硬错误
+/// 而不是 `Warming`，避免把损坏工程拖成超时错误）。
+#[test]
+fn has_inflight_progress_is_false_without_session() {
+    let manager = LspManager::new_default();
+    assert!(!manager.has_inflight_progress("/no/such/project", "java"));
+}
+
+// ── 服务器导航能力出口（12-04 P0.2）────────────────────────────────
+
+/// 无会话 → 全 `false`，**不报错**（消费侧语义是「该能力不可用」，不是失败）。
+#[test]
+fn navigation_capabilities_without_session_are_all_false() {
+    let manager = LspManager::new_default();
+    assert_eq!(
+        manager.navigation_capabilities("/no/such/project", "go"),
+        crate::lsp::types::LspServerNavigationCapabilities::default()
+    );
+}
+
+/// 接线钉：出口读的是**该会话缓存的 `initialize` 结果**（而不是另一个键 / 恒 false）。
+#[test]
+fn navigation_capabilities_read_the_cached_initialize_result() {
+    let manager = LspManager::new_default();
+    let session = crate::lsp::session::testing::stub_session_with_capabilities(
+        Arc::new(RecordingTransport::default()),
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+        // 真实形态：会话缓存的是完整 initialize 结果（`capabilities` 在其下）。
+        serde_json::json!({
+            "capabilities": { "implementationProvider": { "workDoneProgress": true } },
+            "serverInfo": { "name": "gopls" },
+        }),
+    );
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+
+    let caps = manager.navigation_capabilities(TEST_PROJECT, TEST_LANG);
+    assert!(
+        caps.implementation,
+        "对象形态的 implementationProvider 算支持"
+    );
+    assert!(
+        !caps.type_hierarchy,
+        "未声明的 typeHierarchy 不得被猜成支持"
+    );
+}
+
+/// 实现目标与定义目标共用同一张 preauth 表（跳转授权 = 红线 8）。
+#[test]
+fn navigation_targets_are_preauthorized_per_session() {
+    let manager = LspManager::new_default();
+    manager.record_navigation_targets(
+        TEST_PROJECT,
+        TEST_LANG,
+        &["file:///deps/greet.go".to_string()],
+    );
+
+    assert!(
+        manager.is_preauthorized(TEST_PROJECT, TEST_LANG, "file:///deps/greet.go"),
+        "实现目标（项目外）必须可读"
+    );
+    assert!(
+        !manager.is_preauthorized(TEST_PROJECT, TEST_LANG, "file:///deps/other.go"),
+        "未记账的 uri 必须被拒（授权表不能被猜穿）"
+    );
+    assert!(
+        !manager.is_preauthorized(TEST_PROJECT, "rust", "file:///deps/greet.go"),
+        "授权按 (project, language) 分桶，不跳桶"
+    );
+}
+
+/// **观察请求的护栏**：不得重启、不得新建会话、不得消耗重启预算。
+///
+/// 反例后果（修复前的行为）：能力探测失败走重启通道 → 每点一次 Debug 就重启 jdtls
+/// 并累加 `restart_count`，5 次后该项目 Java LSP 永久不可用（`MAX_RESTART_COUNT`）。
+#[tokio::test]
+async fn observation_request_never_restarts_or_spends_the_budget() {
+    let manager = Arc::new(LspManager::new_default());
+    let key = session_key("/no/such/project", "java");
+    let before = manager.session_store.restart_count(&key);
+
+    let err = manager
+        .send_request_observed(
+            "/no/such/project",
+            "java",
+            "workspace/executeCommand",
+            serde_json::json!({ "command": "vscode.java.startDebugSession" }),
+        )
+        .await
+        .expect_err("no live session must fail");
+    assert!(err.to_string().contains("was not retried"), "{err}");
+    assert_eq!(
+        manager.session_store.restart_count(&key),
+        before,
+        "观察请求不得消耗重启预算"
+    );
+    assert!(
+        manager.session_store.with_session(&key, |_| ()).is_none(),
+        "观察请求不得新建会话"
+    );
+}
+
+#[test]
+fn test_should_restart_within_limit() {
+    assert!(should_restart(0, 5));
+    assert!(should_restart(4, 5));
+    assert!(!should_restart(5, 5));
+    assert!(!should_restart(10, 5));
+}
+
+#[test]
+fn test_language_for_path_via_registry() {
+    assert_eq!(
+        LspManager::language_for_path("/some/path/main.rs"),
+        Some("rust".to_string())
+    );
+    assert_eq!(
+        LspManager::language_for_path("/some/path/app.py"),
+        Some("python".to_string())
+    );
+    assert_eq!(LspManager::language_for_path("/some/path/no_ext"), None);
+}
+
+#[test]
+fn test_plugin_registry_integration() {
+    let manager = LspManager::new_default();
+    assert!(manager.plugin_manager.resolve_by_language("rust").is_some());
+    assert!(manager
+        .plugin_manager
+        .resolve_by_language("python")
+        .is_some());
+    assert!(manager.plugin_manager.resolve_by_language("go").is_some());
+}
+
+#[test]
+fn test_diag_bus_creation() {
+    let manager = LspManager::new_default();
+    assert_eq!(manager.diag_bus().subscriber_count(), 0);
+}
+
+#[test]
+fn should_resolve_language_from_live_registry_including_custom() {
+    let manager = LspManager::new_default();
+    assert_eq!(
+        manager.resolve_language_for_path("/repo/main.go"),
+        Some("go".into())
+    );
+    manager.register_plugin(LspPlugin::from_custom(&CustomLspServerConfig {
+        id: "proto".into(),
+        language_id: "protobuf".into(),
+        display_name: None,
+        command: vec!["buf".into(), "lsp".into()],
+        file_extensions: vec!["proto".into()],
+        root_markers: vec![],
+        auto_start: None,
+        initialization_options: None,
+    }));
+    assert_eq!(
+        manager.resolve_language_for_path("api/v1.proto"),
+        Some("protobuf".into())
+    );
+}
+
+#[test]
+fn test_custom_plugin_registration() {
+    let manager = LspManager::new_default();
+    manager.register_plugin(LspPlugin::from_custom(&CustomLspServerConfig {
+        id: "testlang".into(),
+        language_id: "testlang".into(),
+        display_name: None,
+        command: vec!["test-lsp".into()],
+        file_extensions: vec!["tl".into()],
+        root_markers: vec![],
+        auto_start: None,
+        initialization_options: None,
+    }));
+    assert!(manager
+        .plugin_manager
+        .resolve_by_language("testlang")
+        .is_some());
+}
+
+#[test]
+fn test_session_info_has_status_field() {
+    let info = LspSessionInfo {
+        language_id: "rust".into(),
+        project_path: "/test".into(),
+        server_name: "rust-analyzer".into(),
+        status: "ready".into(),
+        status_message: None,
+        progress_pct: None,
+    };
+    assert_eq!(info.status, "ready");
+    assert_eq!(info.language_id, "rust");
+}
+
+#[test]
+fn test_session_info_serialization_includes_status() {
+    let info = LspSessionInfo {
+        language_id: "go".into(),
+        project_path: "/workspace".into(),
+        server_name: "gopls".into(),
+        status: "starting".into(),
+        status_message: None,
+        progress_pct: None,
+    };
+    let json = serde_json::to_string(&info).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed["status"].as_str(), Some("starting"));
+    assert_eq!(parsed["connected"].as_bool(), None);
+    assert!(parsed.get("connected").is_none());
+}
+#[test]
+fn creation_gate_same_key_returns_shared_arc() {
+    let manager = LspManager::new_default();
+    let a = manager.creation_gate("proj:rust");
+    let b = manager.creation_gate("proj:rust");
+    assert!(Arc::ptr_eq(&a, &b), "same key must share one gate");
+}
+
+#[test]
+fn creation_gates_are_isolated_per_key() {
+    let manager = LspManager::new_default();
+    let a = manager.creation_gate("proj:rust");
+    let b = manager.creation_gate("proj:java");
+    assert!(!Arc::ptr_eq(&a, &b), "different keys must not share a gate");
+}
+
+/// Models `get_or_create_session`'s double-checked shape against the gate:
+/// fast miss → hold per-key gate → recheck → create once. Without the
+/// gate the critical sections overlap (`max_active > 1`) and the counter
+/// exceeds 1 — the duplicate-jdtls-spawn race.
+#[test]
+fn creation_gate_serializes_concurrent_creation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let manager = Arc::new(LspManager::new_default());
+    let slot = Arc::new(parking_lot::Mutex::new(None::<String>));
+    let active = Arc::new(AtomicUsize::new(0));
+    let max_active = Arc::new(AtomicUsize::new(0));
+    let creations = Arc::new(AtomicUsize::new(0));
+
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let manager = Arc::clone(&manager);
+            let slot = Arc::clone(&slot);
+            let active = Arc::clone(&active);
+            let max_active = Arc::clone(&max_active);
+            let creations = Arc::clone(&creations);
+            std::thread::spawn(move || {
+                if slot.lock().is_some() {
+                    return; // fast path: already created
+                }
+                let gate = manager.creation_gate("proj:rust");
+                let _guard = gate.lock();
+                if slot.lock().is_some() {
+                    return; // recheck under gate: loser returns
+                }
+                let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                max_active.fetch_max(cur, Ordering::SeqCst);
+                std::thread::yield_now();
+                *slot.lock() = Some("proj:rust".to_string());
+                creations.fetch_add(1, Ordering::SeqCst);
+                active.fetch_sub(1, Ordering::SeqCst);
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
+    // 判据写成「至少一次 + 不超过一次」而不是 `== 1`：`> 0` 证明真的跑了，
+    // `<= 1` 证明没有重叠 / 重复装配。
+    let max_active = max_active.load(Ordering::SeqCst);
+    assert!(
+        max_active > 0,
+        "临界区必须真的被进入过（否则用例什么都没测）"
+    );
+    assert!(
+        max_active <= 1,
+        "creation critical sections must not overlap（观测到 {max_active} 个并发）"
+    );
+    let creations = creations.load(Ordering::SeqCst);
+    assert!(creations > 0, "同 key 并发创建必须至少发生一次");
+    assert!(
+        creations <= 1,
+        "concurrent same-key creation must happen exactly once（观测到 {creations} 次）"
+    );
+}
+
+/// Slow-path errors must release the gate: concurrent same-key failures
+/// (unknown language → no spawn attempted) all return, and a follow-up
+/// call still proceeds instead of deadlocking on a wedged gate.
+#[test]
+fn concurrent_failed_creation_never_wedges_gate() {
+    let manager = Arc::new(LspManager::new_default());
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let manager = Arc::clone(&manager);
+            std::thread::spawn(move || {
+                manager
+                    .get_or_create_session("/test/project", "no-such-lang-xyz", None)
+                    .is_err()
+            })
+        })
+        .collect();
+    // 逐线程取回结果而不是累加全局计数：判据是「每个并发调用都返回 Err」，
+    // 而不是「恰好失败 N 次」（后者在真实源类断言里是绝对零 / 精确集合同罪）。
+    let all_failed: Vec<bool> = handles
+        .into_iter()
+        .map(|h| h.join().expect("creator thread"))
+        .collect();
+    assert!(
+        all_failed.iter().all(|failed| *failed),
+        "并发失败创建必须每个都返回 Err（挂死或成功都不行）: {all_failed:?}"
+    );
+    assert!(manager
+        .get_or_create_session("/test/project", "no-such-lang-xyz", None)
+        .is_err());
+}
+
+/// Known language without AppHandle fails after the gate (no spawn), and
+/// the gate is released so the next call proceeds identically.
+#[test]
+fn get_or_create_without_app_handle_errors_and_releases_gate() {
+    let manager = LspManager::new_default();
+    assert!(manager
+        .get_or_create_session("/test/project", "rust", None)
+        .is_err());
+    assert!(manager
+        .get_or_create_session("/test/project", "rust", None)
+        .is_err());
+}
+
+// ── M2 会话健康度：停止路径（design.md M2：进程退出 → stopped）──
+
+/// 测试用会话身份（store 键 + 事件断言共用，避免散落字面量漂移）。
+const TEST_PROJECT: &str = "/tmp/proj";
+const TEST_LANG: &str = "go";
+const TEST_SERVER: &str = "gopls";
+
+/// 本项目桩会话（复用 session 域共享夹具，字段变更只改夹具一处）。
+fn stub_session(transport: Arc<dyn LspTransport>) -> LspSession {
+    crate::lsp::session::testing::stub_session(transport, TEST_PROJECT, TEST_LANG, TEST_SERVER)
+}
+
+/// 构造一个无真实进程的 go 会话并插入 store（生命周期初始 Ready）。
+///
+/// 返回生命周期句柄：会话被 close 路径接管（move 进 spawn_blocking）后，外部
+/// 只能靠共享 Arc 观察「是否已落终态」，这是关闭路径的关键不变量。
+fn insert_test_session(manager: &LspManager, transport: Arc<dyn LspTransport>) -> Arc<Lifecycle> {
+    insert_test_session_with_writer(manager, transport).0
+}
+
+/// 同上，但把 writer 接收端也交出来：关闭序列的**报文时序**必须可断言。
+fn insert_test_session_with_writer(
+    manager: &LspManager,
+    transport: Arc<dyn LspTransport>,
+) -> (
+    Arc<Lifecycle>,
+    crossbeam_channel::Receiver<lsp_server::Message>,
+) {
+    let (session, writer_rx) = crate::lsp::session::testing::stub_session_with_writer(
+        transport,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    let lifecycle = Arc::clone(&session.lifecycle);
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+    (lifecycle, writer_rx)
+}
+
+/// 项目停用（优雅关闭）必须落终态并推 `stopped` 事件（前端据此清诊断）。
+///
+/// 关闭序列现持 per-key 创建门、在阻塞池里跑（T0-3），因此终态与事件由该任务产生：
+/// 断言等它收口（有界等待，不堆真实秒数）。
+#[test]
+fn close_sessions_for_project_emits_stopped() {
+    let manager = Arc::new(LspManager::new_default());
+    let transport = Arc::new(RecordingTransport::default());
+    let lifecycle = insert_test_session(&manager, Arc::clone(&transport) as Arc<dyn LspTransport>);
+
+    manager.close_sessions_for_project(TEST_PROJECT);
+
+    assert!(
+        wait_until(
+            || transport.has(TEST_PROJECT, TEST_LANG, "stopped"),
+            WAIT_TIMEOUT
+        ),
+        "close_sessions_for_project 必须推 stopped 事件: {:?}",
+        transport.take()
+    );
+    assert!(
+        wait_until(
+            || lifecycle.status(TEST_SERVER) == LspSessionStatus::Stopped,
+            WAIT_TIMEOUT
+        ),
+        "close_sessions_for_project 必须先落终态：reader 退出据此静默，否则优雅关闭会闪错误"
+    );
+}
+
+// ── 关闭序列（11-12-lsp-graceful-shutdown）────────────────────────────
+
+/// 报文标签：`request:<method>` / `notification:<method>`。
+fn label(message: &lsp_server::Message) -> String {
+    match message {
+        lsp_server::Message::Request(r) => format!("request:{}", r.method),
+        lsp_server::Message::Notification(n) => format!("notification:{}", n.method),
+        lsp_server::Message::Response(r) => format!("response:{:?}", r.id),
+    }
+}
+
+/// 从 writer 接收端取前 `n` 条报文（超时即失败），并确认其后**再无**报文。
+fn take_sequence(
+    rx: &crossbeam_channel::Receiver<lsp_server::Message>,
+    n: usize,
+    context: &str,
+) -> Vec<String> {
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let message = rx
+            .recv()
+            .unwrap_or_else(|e| panic!("{context}: 缺少第 {} 条报文（{e}）", out.len() + 1));
+        out.push(label(&message));
+    }
+    assert!(
+        rx.try_recv().is_err(),
+        "{context}: 关闭序列只允许这两条报文，实际多出 {:?}",
+        rx.try_recv()
+    );
+    out
+}
+
+/// 项目停用必须按 LSP 规范顺序：`shutdown` **request** → 等响应 → `exit` notification。
+///
+/// 事故形态：旧实现用 `send_notification_raw` 把 `shutdown` 当 notification 发、
+/// `sleep(10ms)` 后 `kill`，
+/// jdtls 的 Eclipse workspace checkpoint 因此被 SIGKILL 截断，下次启动
+/// `Application error` 直接退出（现场见 11-12 任务 research）。
+#[test]
+fn project_deactivate_follows_protocol_order() {
+    let manager = Arc::new(LspManager::new_default());
+    let transport = Arc::new(RecordingTransport::default());
+    let (_lifecycle, writer_rx) =
+        insert_test_session_with_writer(&manager, Arc::clone(&transport) as Arc<dyn LspTransport>);
+
+    manager.close_sessions_for_project(TEST_PROJECT);
+
+    let sequence = take_sequence(&writer_rx, 2, "项目停用");
+    assert_eq!(
+        sequence,
+        vec![
+            "request:shutdown".to_string(),
+            "notification:exit".to_string()
+        ],
+        "项目停用必须发 shutdown request → exit notification（不得以 notification 发 shutdown、\
+         也不得跳过等待直接 exit）"
+    );
+}
+
+/// R1/AC1 的数据化表达：单会话关闭与项目停用**走同一条**关闭序列。
+///
+/// 两条入口各自拼装是本次事故的结构性原因（一条发 request、另一条发 notification）。
+#[test]
+fn both_close_paths_emit_the_same_protocol_sequence() {
+    let manager_single = Arc::new(LspManager::new_default());
+    let transport_single = Arc::new(RecordingTransport::default());
+    let (_lc, rx_single) = insert_test_session_with_writer(
+        &manager_single,
+        Arc::clone(&transport_single) as Arc<dyn LspTransport>,
+    );
+    manager_single
+        .close_session(TEST_PROJECT, TEST_LANG)
+        .expect("close_session");
+    let single = take_sequence(&rx_single, 2, "单会话关闭");
+
+    let manager_project = Arc::new(LspManager::new_default());
+    let transport_project = Arc::new(RecordingTransport::default());
+    let (_lc, rx_project) = insert_test_session_with_writer(
+        &manager_project,
+        Arc::clone(&transport_project) as Arc<dyn LspTransport>,
+    );
+    manager_project.close_sessions_for_project(TEST_PROJECT);
+    let project = take_sequence(&rx_project, 2, "项目停用");
+
+    assert_eq!(
+        single, project,
+        "两条关闭入口必须走同一个实现（否则迟早再漂移出一条硬杀路径）"
+    );
+}
+
+/// `exit` 必须等 `shutdown` **响应**到达之后才发：先发 `exit` 等于宣告「我不等你」，
+/// 服务器会认为会话被强拆。
+#[test]
+fn exit_is_withheld_until_shutdown_response_arrives() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (mut session, writer_rx) = crate::lsp::session::testing::stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    // 响应超时窗口拉大到 5s：负面断言需要一个**真实**的观察窗，而夹具默认的
+    // 20ms 宽限会在窗口内自主超时并发出 `exit`，把这条断言变成恒假。
+    session.shutdown_grace = Duration::from_secs(5);
+    let pending = Arc::clone(&session.pending);
+
+    let handle = std::thread::spawn(move || shutdown_and_exit(session));
+
+    let first = writer_rx.recv().expect("必须发出 shutdown request");
+    assert_eq!(label(&first), "request:shutdown");
+    // shutdown 的 id 由唯一 allocator 分配（不再硬编码 1000），只能从报文里取。
+    let id = match &first {
+        lsp_server::Message::Request(req) => req.id.clone(),
+        other => panic!("shutdown 必须以 request 形式发出: {other:?}"),
+    };
+    // 观察窗而非瞬时快照：瞬时 `try_recv` 在「实现立刻发 exit」时几乎必然
+    // 通过（exit 还在路上），等于没断言。
+    assert!(
+        matches!(
+            // @wall-clock-ok 协议顺序负向断言（响应前不得 exit）
+            writer_rx.recv_timeout(Duration::from_millis(100)),
+            Err(crossbeam_channel::RecvTimeoutError::Timeout)
+        ),
+        "响应未到达前不得发 exit（否则等于不等服务器响应）"
+    );
+
+    let responder = pending
+        .lock()
+        .expect("pending lock")
+        .remove(&id)
+        .expect("shutdown 的发送端必须在 pending 里等响应");
+    responder
+        .send(lsp_server::Message::Response(lsp_server::Response {
+            id,
+            result: Some(serde_json::json!({})),
+            error: None,
+        }))
+        .expect("送响应");
+
+    let second = writer_rx.recv().expect("响应到达后必须发 exit");
+    assert_eq!(label(&second), "notification:exit");
+
+    handle.join().expect("关闭序列线程");
+}
+
+/// 已按协议退出的服务器**不得**再被强杀（旧实现无条件 `kill_child()`）。
+#[test]
+fn exited_server_is_not_killed() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (mut session, _writer_rx) = crate::lsp::session::testing::stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    let killed = Arc::new(AtomicBool::new(false));
+    session.child = Some(crate::lsp::process::LspProcess::test_stub(
+        true,
+        Arc::clone(&killed),
+    ));
+
+    shutdown_and_exit(session);
+
+    assert!(
+        !killed.load(Ordering::SeqCst),
+        "服务器已在宽限内自行退出时必须免于强杀（硬杀正是 checkpoint 截断的成因）"
+    );
+}
+
+/// 卡死的服务器仍必须在宽限用尽后收口 —— 关闭路径不能因为「等不到退出」而永远挂着。
+#[test]
+fn hung_server_is_killed_after_grace() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (mut session, _writer_rx) = crate::lsp::session::testing::stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    session.shutdown_grace = Duration::from_millis(20);
+    let killed = Arc::new(AtomicBool::new(false));
+    session.child = Some(crate::lsp::process::LspProcess::test_stub(
+        false,
+        Arc::clone(&killed),
+    ));
+
+    let started = std::time::Instant::now();
+    shutdown_and_exit(session);
+
+    assert!(
+        killed.load(Ordering::SeqCst),
+        "宽限用尽仍存活的服务器必须被兜底 kill（否则留下持锁的孤儿进程）"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "关闭序列必须有界返回，实际 {:?}",
+        started.elapsed()
+    );
+}
+
+/// T0-2（审计 lifecycle #5 / channel D11）：退出预算是**总计**，不是每步各一份。
+///
+/// 事故形态：`close_all_sessions` 算出剩余额度传给序列，而序列把同一个额度分别
+/// 喂给「等 shutdown 响应」与「等进程退出」⇒ 3s 预算实际可拖到 6s，兼底 kill 还在
+/// deadline 之外 —— 退出窗口的真实上界与代码声明不一致。
+#[test]
+fn exit_budget_is_a_total_not_per_step() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (mut session, _writer_rx) = crate::lsp::session::testing::stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    // 沉默服务器（无人回 shutdown 响应，writer 接收端被持有但不产生 Response）
+    // + 永不退出的进程 ⇒ 两步各自都必须等满自己的额度。
+    session.shutdown_grace = Duration::from_secs(30);
+    let killed = Arc::new(AtomicBool::new(false));
+    session.child = Some(crate::lsp::process::LspProcess::test_stub(
+        false,
+        Arc::clone(&killed),
+    ));
+
+    let started = std::time::Instant::now();
+    shutdown_and_exit_with(session, Duration::from_millis(120));
+    let elapsed = started.elapsed();
+
+    assert!(
+        killed.load(Ordering::SeqCst),
+        "预算耗尽仍存活的服务器必须兜底 kill（否则留下持锁的孤儿进程）"
+    );
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "120ms 预算必须是整个序列的总时长；按步各给一份会 >=240ms，实际 {elapsed:?}"
+    );
+}
+
+/// AC3（真实消费点）：推送载荷必须**包含用户刚改的值**。
+///
+/// 历史缺陷：`changed` 只参与「受影响」判定，载荷取的是**已落盘**的生效值 ——
+/// 于是用户把开关打开、jdtls 收到的仍是关闭。纯函数测试全绿，功能方向相反。
+///
+/// 本测试用桩会话接住真实报文，断言 `workspace/didChangeConfiguration` 的
+/// `settings.java.references.includeDecompiledSources` 等于用户改动值。
+#[test]
+fn settings_push_payload_carries_the_new_value() {
+    let manager = Arc::new(LspManager::new_default());
+    let transport = Arc::new(RecordingTransport::default());
+    let (session, writer_rx, _reader) = crate::lsp::session::testing::live_stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+
+    let delivered = manager.push_settings_change(
+        TEST_PROJECT,
+        &serde_json::json!({
+            "java": { "references": { "includeDecompiledSources": true } }
+        }),
+    );
+    assert_eq!(delivered, 1, "受影响的活跃会话必须收到推送");
+
+    let msg = writer_rx.recv().expect("必须发出 didChangeConfiguration");
+    let lsp_server::Message::Notification(notif) = msg else {
+        panic!("expected notification, got {msg:?}");
+    };
+    assert_eq!(notif.method, "workspace/didChangeConfiguration");
+    assert_eq!(
+        notif.params["settings"]["java"]["references"]["includeDecompiledSources"],
+        serde_json::json!(true),
+        "载荷必须是**用户刚改的值**，不是已落盘的旧值"
+    );
+}
+
+/// AC3 反向腿：**有已声明设置根**的会话，收到无关 section 的变更时不推送。
+///
+/// 用 java 会话（插件声明了 `java.*` 设置根 ⇒ 生效设置非空）才能区分「无关」与
+/// 「不知道」：gopls / rust-analyzer 没有声明设置根，那种情况按设计**必须**推送
+///（见 `settings_touch_effective` 的文档）。
+#[test]
+fn settings_push_skips_sessions_whose_known_roots_do_not_match() {
+    let manager = Arc::new(LspManager::new_default());
+    let transport = Arc::new(RecordingTransport::default());
+    let (session, writer_rx, _reader) = crate::lsp::session::testing::live_stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        "java",
+        "jdtls",
+    );
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, "java"), session);
+
+    let delivered = manager.push_settings_change(
+        TEST_PROJECT,
+        &serde_json::json!({ "python": { "analysis": {} } }),
+    );
+    assert_eq!(delivered, 0, "已声明根不含 python ⇒ 不得推送");
+    assert!(
+        // @wall-clock-ok 负向断言：无关 section 不得推送
+        writer_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+        "未受影响的会话不得收到任何报文"
+    );
+}
+
+/// T0-3（审计 lifecycle #3 / orchestration §3）：关闭必须与创建共用 per-key 门。
+///
+/// 事故形态：`close_session` 只把会话从 store 摘除，把序列丢给阻塞池就返回。
+/// 用户立刻敲键 → `ensure_session_async` 走慢路径 → **第二个 jdtls 在旧进程尚未
+/// 退出时 spawn**，两者抢同一把 `-data` workspace 锁 → 新会话 initialize 无响
+/// 应（正是本任务要消灭的现场，只是触发者从「硬杀」换成了「立刻重建」）。
+///
+/// 判据：另起线程抢同一把创建门 —— 它只能在**序列收口之后**拿到门，即晚于
+/// `notification:exit` 被写下（并在进程退出宽限耗完之后）。
+#[test]
+fn stop_holds_the_creation_gate_until_the_sequence_finishes() {
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+    let manager = Arc::new(LspManager::new_default());
+    let transport = Arc::new(RecordingTransport::default());
+    let (mut session, writer_rx) = crate::lsp::session::testing::stub_session_with_writer(
+        Arc::clone(&transport) as Arc<dyn LspTransport>,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    );
+    let pending = Arc::clone(&session.pending);
+    // 预算拉大是为了制造一个**可观察**的收口窗口：响应立即回，`exit` 写下后
+    // 才开始等进程退出（假进程永不退）→ 门在这整段里必须一直被持有。
+    session.shutdown_grace = Duration::from_millis(500);
+    let killed = Arc::new(AtomicBool::new(false));
+    session.child = Some(crate::lsp::process::LspProcess::test_stub(
+        false,
+        Arc::clone(&killed),
+    ));
+    manager.session_store.insert(key.clone(), session);
+
+    manager
+        .close_session(TEST_PROJECT, TEST_LANG)
+        .expect("close_session");
+
+    // 竞争者**必须晚于关闭序列持门才能启动**：先观测 `shutdown` request，
+    // 它是在持门区间内写下的 ⇒ 此时门已被关闭序列拿下。先起竞争者会让它
+    // 抢先拿到门（全量并跑时调度一抖动即翻红），那是测试自己在跟实现抢赛跑，
+    // 断言的就不再是「门被持有到收口」。
+    let first = writer_rx.recv().expect("必须发出 shutdown request");
+    assert_eq!(label(&first), "request:shutdown");
+    // shutdown 的 id 由唯一 allocator 分配（不再硬编码 1000），只能从报文里取。
+    let shutdown_id = match &first {
+        lsp_server::Message::Request(req) => req.id.clone(),
+        other => panic!("shutdown 必须以 request 形式发出: {other:?}"),
+    };
+
+    let gate = manager.creation_gate(&key);
+    let acquired_at: Arc<Mutex<Option<std::time::Instant>>> = Arc::new(Mutex::new(None));
+    let acquirer = {
+        let gate = Arc::clone(&gate);
+        let acquired_at = Arc::clone(&acquired_at);
+        std::thread::spawn(move || {
+            let _guard = gate.lock();
+            if let Ok(mut slot) = acquired_at.lock() {
+                *slot = Some(std::time::Instant::now());
+            }
+        })
+    };
+
+    // ① 立刻回响应（让序列进到「等进程退出」阶段）。
+    let responder = pending
+        .lock()
+        .expect("pending lock")
+        .remove(&shutdown_id)
+        .expect("shutdown 的发送端必须在 pending 里等响应");
+    responder
+        .send(lsp_server::Message::Response(lsp_server::Response {
+            id: shutdown_id,
+            result: Some(serde_json::json!({})),
+            error: None,
+        }))
+        .expect("送响应");
+
+    // ② `exit` 已写下，但序列还在等进程退出。
+    let second = writer_rx.recv().expect("响应到达后必须发 exit");
+    assert_eq!(label(&second), "notification:exit");
+    let exit_written_at = std::time::Instant::now();
+    assert!(
+        gate.try_lock().is_none(),
+        "`exit` 已写下但进程退出宽限尚未耗完：per-key 门必须仍被关闭序列持有 \
+         （否则新会话会在旧进程存活期内 spawn，两个服务器抢同一把 workspace 锁）"
+    );
+
+    // ③ 宽限用尽 → 兼底 kill → 序列收口 → 门才释放。
+    assert!(
+        wait_until(|| killed.load(Ordering::SeqCst), WAIT_TIMEOUT),
+        "宽限用尽仍存活的服务器必须被兼底 kill"
+    );
+    assert!(
+        wait_until(
+            || acquired_at.lock().is_ok_and(|slot| slot.is_some()),
+            WAIT_TIMEOUT
+        ),
+        "关闭序列收口后必须释放 per-key 门（否则该 key 的创建永久卡住）"
+    );
+    let acquired = acquired_at
+        .lock()
+        .expect("acquired_at lock")
+        .expect("acquired_at 已写入");
+    assert!(
+        acquired >= exit_written_at,
+        "竞争者拿到门的时刻必须晚于 `exit` 写入: {acquired:?} < {exit_written_at:?}"
+    );
+    acquirer.join().expect("acquirer thread");
+}
+
+/// 单语言关闭（`lsp_restart_session` / `lsp_stop_session` / 状态栏崩溃重试按钮
+/// 都走这条）：与项目停用同构 —— 落终态 + 推 `stopped`。
+#[test]
+fn close_session_emits_stopped_and_marks_closed_terminal() {
+    let manager = Arc::new(LspManager::new_default());
+    let transport = Arc::new(RecordingTransport::default());
+    let lifecycle = insert_test_session(&manager, Arc::clone(&transport) as Arc<dyn LspTransport>);
+
+    manager.close_session(TEST_PROJECT, TEST_LANG).unwrap();
+
+    assert!(
+        wait_until(
+            || transport.has(TEST_PROJECT, TEST_LANG, "stopped"),
+            WAIT_TIMEOUT
+        ),
+        "close_session 必须推 stopped 事件: {:?}",
+        transport.take()
+    );
+    assert!(
+        wait_until(
+            || lifecycle.status(TEST_SERVER) == LspSessionStatus::Stopped,
+            WAIT_TIMEOUT
+        ),
+        "close_session 必须先落终态，否则 reader 线程随后退出会被误判为崩溃（error）"
+    );
+    assert!(
+        wait_until(
+            || !manager
+                .session_store
+                .is_alive(&session_key(TEST_PROJECT, TEST_LANG)),
+            WAIT_TIMEOUT
+        ),
+        "close_session 必须把会话从 store 摘除（否则 snapshot 会把已关闭会话报成 error）"
+    );
+}
+
+/// 重启路径（`lsp_restart_session` / Restart All / 状态栏崩溃重试）走静默关闭：
+/// **不得**推 `stopped`。
+///
+/// 第一性原理：`stopped` 是"该语言的会话就此结束"的宣告，前端据此清诊断；
+/// 而重启是**替换**——该语言的服务从未真正缺席。若中途宣告结束，状态栏 chip
+/// 会先被过滤掉（stopped 不展示）再被 starting 拉起，用户看到闪断（jdtls 重启
+/// 可达数十秒）。静默关闭仍必须落终态：reader 线程随后退出不得被误判为崩溃。
+#[tokio::test]
+async fn restart_close_is_silent_but_still_terminal() {
+    let manager = LspManager::new_default();
+    let transport = Arc::new(RecordingTransport::default());
+    let lifecycle = insert_test_session(&manager, Arc::clone(&transport) as Arc<dyn LspTransport>);
+
+    manager
+        .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+        .await;
+
+    assert!(
+        transport.take().is_empty(),
+        "重启关闭不得产生任何生命周期事件: {:?}",
+        transport.take()
+    );
+    assert_eq!(
+        lifecycle.status(TEST_SERVER),
+        LspSessionStatus::Stopped,
+        "静默关闭仍必须落终态（否则 reader 退出会被误判为崩溃 → 闪错误）"
+    );
+    assert!(
+        !manager
+            .session_store
+            .is_alive(&session_key(TEST_PROJECT, TEST_LANG)),
+        "静默关闭仍必须把会话从 store 摘除"
+    );
+}
+
+/// 重启关闭必须**等到序列收口**才返回：调用方紧接着建新会话，而服务器共享
+/// 磁盘上的会话数据目录（jdtls 的 `-data` 带 workspace 锁）。不等收口就建新的，
+/// 等于让两个 jdtls 抢同一把锁 —— 新会话必然起不来。
+#[tokio::test]
+async fn restart_close_finishes_the_sequence_before_returning() {
+    let manager = LspManager::new_default();
+    let transport = Arc::new(RecordingTransport::default());
+    let (_lifecycle, writer_rx) =
+        insert_test_session_with_writer(&manager, Arc::clone(&transport) as Arc<dyn LspTransport>);
+
+    manager
+        .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+        .await;
+
+    // await 返回时序列已经跑完（不需要任何额外等待就能拿到两条报文）。
+    let sequence = take_sequence(&writer_rx, 2, "重启关闭");
+    assert_eq!(
+        sequence,
+        vec![
+            "request:shutdown".to_string(),
+            "notification:exit".to_string()
+        ],
+        "重启关闭必须在返回前完成 shutdown request → exit notification"
+    );
+}
+
+/// 桩装配端口（带 writer 观察窗）：会话「造得出来」且出站报文可断言。
+///
+/// `StubSessionFactory` 丢弃 writer 接收端（只验证编排是否走到装配），而重放
+/// 判据恰恰要看**报文内容**（哪些 uri、哪个版本、哪份文本）。
+struct WriterCapturingFactory {
+    transport: Arc<RecordingTransport>,
+    writers: Mutex<Vec<crossbeam_channel::Receiver<lsp_server::Message>>>,
+}
+
+impl WriterCapturingFactory {
+    fn new(transport: Arc<RecordingTransport>) -> Self {
+        Self {
+            transport,
+            writers: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// 最近一次装配的会话 writer 接收端。
+    fn latest_writer(&self) -> crossbeam_channel::Receiver<lsp_server::Message> {
+        self.writers
+            .lock()
+            .expect("writers lock")
+            .pop()
+            .expect("a session must have been built")
+    }
+}
+
+impl SessionFactory for WriterCapturingFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, request: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        let (session, rx) = crate::lsp::session::testing::stub_session_with_writer(
+            request.transport,
+            request.project_path,
+            TEST_LANG,
+            TEST_SERVER,
+        );
+        self.writers.lock().expect("writers lock").push(rx);
+        Ok(session)
+    }
+}
+
+/// writer 中的 didOpen 载荷：`(uri, version, text)`。
+fn did_open_payloads(
+    rx: &crossbeam_channel::Receiver<lsp_server::Message>,
+) -> Vec<(String, i64, String)> {
+    rx.try_iter()
+        .filter_map(|m| match m {
+            lsp_server::Message::Notification(n) if n.method == "textDocument/didOpen" => {
+                let td = &n.params["textDocument"];
+                Some((
+                    td["uri"].as_str()?.to_string(),
+                    td["version"].as_i64()?,
+                    td["text"].as_str()?.to_string(),
+                ))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// AC1 + AC2：重启后 `reopen_documents` 必须真的重放已打开文档，且登记版本不回退。
+///
+/// 缺陷现场（本用例钉死）：重启关闭复用 `close_session` 把登记表一起清掉 ⇒ 新会话
+/// 建好后的重放恒 0 条（机制形同死代码）⇒ 服务器端该文档消失、编辑器不重发
+/// didOpen ⇒ hover / definition / 诊断全无，直到用户编辑才被 didChange 带回。
+#[tokio::test]
+async fn restart_replays_open_documents() {
+    let transport = Arc::new(RecordingTransport::default());
+    let factory = Arc::new(WriterCapturingFactory::new(Arc::clone(&transport)));
+    let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+
+    // 旧会话（writer 接收端存活 ⇒ `send_did_open` 能真的发送并登记）。
+    let (old_session, _old_rx) =
+        session_with_writer(Arc::clone(&transport) as Arc<dyn LspTransport>);
+    manager.session_store.insert(key.clone(), old_session);
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, "file:///a.rs", "fn a() {}", 3)
+        .unwrap();
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, "file:///b.rs", "fn b() {}", 6)
+        .unwrap();
+    manager.claim_document(TEST_PROJECT, TEST_LANG, "file:///a.rs");
+
+    // 重启：静默关闭（替换），登记表与所有权必须活下来。
+    manager
+        .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+        .await;
+    assert!(
+        manager.is_editor_owned(TEST_PROJECT, TEST_LANG, "file:///a.rs"),
+        "AC2：重启后编辑器所有权必须仍为真（否则后端拿磁盘文本代开未保存缓冲区）"
+    );
+
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("桩装配应当成功");
+
+    let mut replayed = did_open_payloads(&factory.latest_writer());
+    replayed.sort();
+    assert_eq!(
+        replayed,
+        vec![
+            ("file:///a.rs".to_string(), 3, "fn a() {}".to_string()),
+            ("file:///b.rs".to_string(), 6, "fn b() {}".to_string()),
+        ],
+        "AC1：新会话建好后必须重放 2 条 didOpen（版本不得低于登记版本，文本取登记表）"
+    );
+}
+
+/// 应用退出路径（`close_all_sessions`）也走同一序列，且**同步跑完**：
+/// 上层 `run_cleanup_and_exit` join 完就 `process::exit(0)`，spawn 出去的工作跑不到。
+#[test]
+fn app_quit_closes_through_the_same_sequence() {
+    let manager = LspManager::new_default();
+    let transport = Arc::new(RecordingTransport::default());
+    let (_lifecycle, writer_rx) =
+        insert_test_session_with_writer(&manager, Arc::clone(&transport) as Arc<dyn LspTransport>);
+
+    manager.close_all_sessions();
+
+    let sequence = take_sequence(&writer_rx, 2, "应用退出");
+    assert_eq!(
+        sequence,
+        vec![
+            "request:shutdown".to_string(),
+            "notification:exit".to_string()
+        ],
+        "退出路径不得回到「直接硬杀」（那正是 workspace 快照被截断的成因）"
+    );
+}
+
+// ── 装配端口（DIP）：manager 只编排，装配细节可注入 ──
+
+/// 用桩装配端口建一个不依赖 Tauri 运行时的 manager（已绑定项目 exec target）。
+fn manager_with_factory(factory: Arc<dyn SessionFactory>) -> LspManager {
+    let manager = LspManager::with_session_factory(AppRuntime::shared_default(), factory);
+    manager.set_project_exec_target(
+        TEST_PROJECT,
+        crate::common::executor::factory::ExecTarget::Local,
+    );
+    manager
+}
+
+/// 装配端口桩：transport 用 recording，`build` 固定失败
+/// （等价于 spawn / auto-install / initialize 失败）。
+struct FailingSessionFactory {
+    transport: Arc<RecordingTransport>,
+}
+
+impl SessionFactory for FailingSessionFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, _: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        Err(AppError::Lsp("Failed to spawn gopls".to_string()))
+    }
+}
+
+/// 装配端口桩：`build` 固定失败，并记录**每次真的尝试装配**（= 探测 / spawn 次数）。
+/// 「未换代」由 `attempt_diag.handle_for_test` 的 `Arc::ptr_eq` 单独断言。
+struct CountingFailureFactory {
+    transport: Arc<RecordingTransport>,
+    builds: std::sync::atomic::AtomicUsize,
+}
+
+impl CountingFailureFactory {
+    fn new(transport: Arc<RecordingTransport>) -> Self {
+        Self {
+            transport,
+            builds: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    fn builds(&self) -> usize {
+        self.builds.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl SessionFactory for CountingFailureFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, _: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        self.builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(AppError::Lsp(
+            "Failed to spawn lua-language-server".to_string(),
+        ))
+    }
+}
+
+/// 装配端口桩：首次 `build` 失败，之后成功（模拟「用户装上服务器后点 Retry」）。
+struct FlakySessionFactory {
+    transport: Arc<RecordingTransport>,
+    builds: std::sync::atomic::AtomicUsize,
+}
+
+impl FlakySessionFactory {
+    fn new(transport: Arc<RecordingTransport>) -> Self {
+        Self {
+            transport,
+            builds: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl SessionFactory for FlakySessionFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, request: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        let attempt = self
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if attempt == 1 {
+            return Err(AppError::Lsp(
+                "Failed to spawn lua-language-server".to_string(),
+            ));
+        }
+        Ok(stub_session(request.transport))
+    }
+}
+
+/// AC2「启动异常 → failed + 重试」：装配失败必须补发 error 事件并把错误上抛。
+///
+/// 该路径原先零覆盖 —— `LspSession::new` 需要真实 `tauri::AppHandle`，
+/// 单测无法触达；装配端口让这段编排逻辑脱离 Tauri 运行时受测。
+#[test]
+fn session_creation_failure_emits_error_event() {
+    let transport = Arc::new(RecordingTransport::default());
+    let manager = manager_with_factory(Arc::new(FailingSessionFactory {
+        transport: Arc::clone(&transport),
+    }));
+
+    let result = manager.get_or_create_session(TEST_PROJECT, TEST_LANG, None);
+
+    assert!(
+        matches!(result, Err(AppError::Lsp(_))),
+        "装配失败必须把错误原样上抛: {result:?}"
+    );
+    let events = transport.take();
+    assert!(
+        events
+            .iter()
+            .any(|(pp, lid, status, msg, _)| pp == TEST_PROJECT
+            && lid == TEST_LANG
+            && status == "error"
+            // message 即前端 chip 上展示的文案：必须携带失败原因（非空泛错误）。
+            && msg.as_deref().is_some_and(|m| m.contains("Failed to spawn gopls"))),
+        "装配失败必须经注入的 transport 发 error（状态栏重试入口的数据源）: {events:?}"
+    );
+}
+
+/// AC1a（事故直接复现）：「LSP 启动失败」后，状态栏「View logs」必须仍能读到
+/// 该次尝试的证据与失败原因 —— 不再因「会话不存在」而报错。
+///
+/// 事故现场文案：`No LSP session for: <project>:<lang>`（读路径把证据宿主
+/// 挂在「成功后才有」的进程对象上）。
+#[test]
+fn failed_creation_keeps_diagnostics_readable() {
+    let transport = Arc::new(RecordingTransport::default());
+    let manager = manager_with_factory(Arc::new(FailingSessionFactory {
+        transport: Arc::clone(&transport),
+    }));
+
+    let result = manager.get_or_create_session(TEST_PROJECT, TEST_LANG, None);
+    assert!(matches!(result, Err(AppError::Lsp(_))));
+
+    let logs = manager
+        .get_server_logs(TEST_PROJECT, TEST_LANG, None)
+        .expect("装配失败后读取日志不得再因缺会话报错（R1）");
+    assert!(
+        logs.iter()
+            .any(|entry| entry.message.contains("Failed to spawn gopls")),
+        "失败原因必须出现在该键的诊断证据里: {logs:?}"
+    );
+
+    let info = manager
+        .get_server_info(TEST_PROJECT, TEST_LANG)
+        .expect("装配失败后读取信息不得因缺会话报错（R1）");
+    assert_eq!(
+        info.outcome.as_ref().map(|o| o.status.as_str()),
+        Some("error"),
+        "终态必须记录为 error: {info:?}"
+    );
+}
+
+// ── I4/I5：创建失败的冷却（12-01-lsp-failure-attribution）──────
+
+/// I4（记忆）：一次失败场景只花一次真实进程成本。
+///
+/// 事故现场：Lua 项目没装 `lua-language-server`，每开一个文件都重新
+/// 「检查安装 → 探测 → spawn → 失败」一遍（日志里 `Spawning server: language=lua`
+/// 每请求一条）。冷却窗口内第二次调用必须零探测 / 零 spawn、错误文案**逐字相同**，
+/// 且**不重置**该键的诊断证据（`begin` 未再次执行 —— View logs 仍是那次真实尝试）。
+#[test]
+fn a_failed_creation_is_not_retried_within_the_cooldown() {
+    let transport = Arc::new(RecordingTransport::default());
+    let factory = Arc::new(CountingFailureFactory::new(Arc::clone(&transport)));
+    let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+
+    let first = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect_err("首次装配失败必须上抛（不能静默）");
+    let generation = manager
+        .attempt_diag
+        .handle_for_test(&key)
+        .expect("失败尝试必须留下证据（View logs 的数据源）");
+    assert_eq!(factory.builds(), 1, "首次必须真的尝试一次");
+
+    let second = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect_err("冷却窗口内必须继续报错（不得静默成功）");
+
+    assert_eq!(
+        first.to_string(),
+        second.to_string(),
+        "冷却命中必须返回同一份错误文案（chip 文案不得漂移）"
+    );
+    assert_eq!(factory.builds(), 1, "冷却窗口内不得再次探测 / spawn");
+    let after = manager
+        .attempt_diag
+        .handle_for_test(&key)
+        .expect("证据必须仍可读");
+    assert!(
+        Arc::ptr_eq(&generation, &after),
+        "冷却命中不得切换生代：`begin` 一旦先于 lookup 就会清空活证据"
+    );
+    // View logs 仍能读到那次真实尝试的原因（不是「从未尝试」的空证据）。
+    let logs = manager
+        .get_server_logs(TEST_PROJECT, TEST_LANG, None)
+        .expect("冷却期间读取日志不得报错");
+    assert!(
+        logs.iter().any(|entry| entry
+            .message
+            .contains("Failed to spawn lua-language-server")),
+        "冷却期间证据必须仍是那次真实尝试: {logs:?}"
+    );
+}
+
+/// I5（可恢复）：显式重启（chip Retry / Restart All）必须立即清缓存 ——
+/// **包括「根本没有会话」的情形**：创建失败时 `take_for_close` 返回 `None`，
+/// 清理必须放在那个早退**之前**，否则 Retry 在冷却窗口内变成空操作。
+#[tokio::test]
+async fn an_explicit_restart_clears_the_failure_cache() {
+    let transport = Arc::new(RecordingTransport::default());
+    let factory = Arc::new(CountingFailureFactory::new(Arc::clone(&transport)));
+    let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+
+    let first = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect_err("首次装配失败必须上抛");
+    let generation = manager
+        .attempt_diag
+        .handle_for_test(&key)
+        .expect("失败尝试必须留下证据");
+
+    manager
+        .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+        .await;
+
+    let second = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect_err("服务器仍不可用：重启后必须重新尝试并再次失败");
+
+    assert_eq!(factory.builds(), 2, "重启必须真的重新探测 / spawn");
+    assert_eq!(
+        first.to_string(),
+        second.to_string(),
+        "同一原因下文案不变（只是重新尝试过）"
+    );
+    let after = manager
+        .attempt_diag
+        .handle_for_test(&key)
+        .expect("新一次尝试必须留下证据");
+    assert!(
+        !Arc::ptr_eq(&generation, &after),
+        "重启 = 新一次尝试 ⇒ 必须换代（证据不得混入上一轮）"
+    );
+}
+
+/// 成功创建后该键不得残留失败记录（否则下一次真失败会拿到上一轮的陈旧原因）。
+///
+/// 注：冷却命中发生在 `begin` / `build` 之前，所以「缓存有值 + 本次创建成功」在
+/// 生产路径上不可达 —— 这里的成功 `clear` 是同一单写点契约的防御半边，用例钉住
+/// 可观察终态（成功之后缓存为空），并连同**重启清缓存**一起钉（去掉任一清点
+/// 都会让「失败 → Retry → 成功」这条路变成「冷却期内 Retry 无效」）。
+#[tokio::test]
+async fn a_successful_creation_clears_the_failure_cache() {
+    let transport = Arc::new(RecordingTransport::default());
+    let factory = Arc::new(FlakySessionFactory::new(Arc::clone(&transport)));
+    let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect_err("首次必须失败（服务器还没装）");
+
+    manager
+        .close_session_for_restart(TEST_PROJECT, TEST_LANG)
+        .await;
+    let key_after = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("装上服务器后重试必须成功（I5 可恢复）");
+
+    assert_eq!(key_after, key);
+    assert!(
+        manager
+            .creation_failures
+            .lookup(&key, std::time::Instant::now())
+            .is_none(),
+        "成功创建后该键不得残留失败记录"
+    );
+}
+
+/// 快路径命中活会话 ⇒ 旧失败记录必须被清（它属于上一轮 episode，不得在
+#[test]
+fn never_attempted_key_reads_empty_not_error() {
+    let manager = LspManager::new_default();
+
+    let logs = manager
+        .get_server_logs(TEST_PROJECT, TEST_LANG, None)
+        .expect("未尝试的键必须返回空数组而非 Err");
+    assert!(logs.is_empty(), "未尝试的键不得有日志: {logs:?}");
+
+    let info = manager
+        .get_server_info(TEST_PROJECT, TEST_LANG)
+        .expect("未尝试的键必须返回 unknown 而非 Err");
+    assert_eq!(info, LspServerInfo::unknown());
+    assert!(info.outcome.is_none(), "未尝试的键不得有终态记录");
+}
+
+/// 护栏（钉死 `begin` 落点）：命中共用快路径时**不得切换生代** ——
+/// `begin` 一旦出现在 fast path / 并发输家路径，等价的重复 `begin` 会让每条
+/// hover / didOpen / didChange 清空活会话日志（本条即该事故的回归钉）。
+///
+/// 与 `attempt_diagnostics.rs` 的生代用例互补：那里钉「谁在写」，这里钉
+/// 「谁**不**该铸造新代」。
+#[test]
+fn alive_session_fast_path_does_not_reset_diagnostics() {
+    use std::sync::atomic::Ordering;
+
+    let transport = Arc::new(RecordingTransport::default());
+    let factory = Arc::new(LiveSessionFactory::new(Arc::clone(&transport)));
+    let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+
+    let key = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("首次装配应当成功");
+    assert!(
+        manager.session_store.is_alive(&key),
+        "夹具必须是活会话（reader 存活），否则本用例退化为慢路径"
+    );
+
+    // 扮演 stderr 泵：经「本次尝试的句柄」写入证据。
+    let diag = factory
+        .diagnostics
+        .lock()
+        .expect("diagnostics lock")
+        .clone()
+        .expect("装配期必须交出诊断句柄");
+    diag.push_line("info", "live session stderr evidence");
+
+    let again = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("快路径复用");
+    assert_eq!(again, key);
+    // 同域约束（见 `creation_gate_serializes_concurrent_creation`）：写成区间而不是 `== 1`。
+    let builds = factory.builds.load(Ordering::SeqCst);
+    assert!(builds > 0, "首次调用必须真的装配过一次");
+    assert!(
+        builds <= 1,
+        "快路径不得再次装配（再次装配 = 切换生代 = 清空日志），观测到 {builds} 次"
+    );
+    let logs = manager
+        .get_server_logs(TEST_PROJECT, TEST_LANG, None)
+        .expect("日志可读");
+    assert!(
+        logs.iter()
+            .any(|e| e.message.contains("live session stderr evidence")),
+        "快路径不得清空活会话日志: {logs:?}"
+    );
+}
+
+/// 红线 4：单次 `lsp_get_server_logs` 的返回必须落在字节预算内 —— 条数上限
+/// 不能替代字节上限（控制字符转义最长 6×，按内容字节近似会被击穿）。
+///
+/// 证据经装配期交出的**句柄**写入（与 stderr 泵同构）——`begin` 的调用点因此
+/// 全仓只剩 `get_or_create_session` 慢路径一处，可被 grep 直接钉死。
+#[test]
+fn server_logs_read_stays_within_ipc_budget() {
+    let transport = Arc::new(RecordingTransport::default());
+    let factory = Arc::new(LiveSessionFactory::new(Arc::clone(&transport)));
+    let manager = manager_with_factory(Arc::clone(&factory) as Arc<dyn SessionFactory>);
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("装配成功后才轮到读路径");
+
+    let diag = factory
+        .diagnostics
+        .lock()
+        .expect("diagnostics lock")
+        .clone()
+        .expect("装配期必须交出诊断句柄");
+    let line = format!("{} {}", "y".repeat(1024), "x".repeat(1024));
+    for i in 0..3_000 {
+        diag.push_line("info", &format!("line {i} {line}"));
+    }
+
+    let logs = manager
+        .get_server_logs(TEST_PROJECT, TEST_LANG, None)
+        .expect("日志可读");
+    assert!(!logs.is_empty(), "预算必须至少容纳一条");
+    assert!(logs.len() < 3_000, "超预算时更旧的条目必须被丢弃");
+    let serialized: usize = logs
+        .iter()
+        .map(|e| serde_json::to_string(e).expect("serialize").len() + 1)
+        .sum();
+    assert!(
+        serialized <= LSP_SERVER_LOGS_MAX_BYTES,
+        "单次读的 JSON（{serialized}）必须落在预算（{LSP_SERVER_LOGS_MAX_BYTES}）内"
+    );
+    assert!(
+        logs.last()
+            .expect("newest")
+            .message
+            .starts_with("line 2999 "),
+        "保留的必须是最近的条目"
+    );
+}
+
+/// 活会话装配桩：返回 reader 存活的桩会话（快路径可命中），并把**本次尝试的
+/// 诊断句柄**交给用例 —— 写只走句柄，用例据此扮演 stderr 泵。
+struct LiveSessionFactory {
+    transport: Arc<RecordingTransport>,
+    diagnostics: std::sync::Mutex<Option<Arc<AttemptDiagnostics>>>,
+    /// reader 存活凭据：随工厂存活（工厂 Drop 即 reader 线程退出）。
+    _reader: std::sync::Mutex<Option<LiveReader>>,
+    builds: std::sync::atomic::AtomicUsize,
+}
+
+impl LiveSessionFactory {
+    fn new(transport: Arc<RecordingTransport>) -> Self {
+        Self {
+            transport,
+            diagnostics: std::sync::Mutex::new(None),
+            _reader: std::sync::Mutex::new(None),
+            builds: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+}
+
+impl SessionFactory for LiveSessionFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, request: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        self.builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *self.diagnostics.lock().expect("diagnostics lock") =
+            Some(Arc::clone(&request.diagnostics));
+        let (session, reader) = live_stub_session(
+            Arc::clone(&self.transport) as Arc<dyn LspTransport>,
+            TEST_PROJECT,
+            TEST_LANG,
+            TEST_SERVER,
+        );
+        *self._reader.lock().expect("reader lock") = Some(reader);
+        Ok(session)
+    }
+}
+
+/// 装配端口桩：`build` 成功返回桩会话（验证注入端口下编排语义不变）。
+struct StubSessionFactory {
+    transport: Arc<RecordingTransport>,
+}
+
+impl SessionFactory for StubSessionFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, request: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        Ok(stub_session(request.transport))
+    }
+}
+
+/// 装配成功：会话登记进 store，且不发 error（编排路径与具体装配实现解耦）。
+#[test]
+fn session_creation_success_registers_session_from_injected_factory() {
+    let transport = Arc::new(RecordingTransport::default());
+    let manager = manager_with_factory(Arc::new(StubSessionFactory {
+        transport: Arc::clone(&transport),
+    }));
+
+    let key = manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("桩装配应当成功");
+
+    assert_eq!(key, session_key(TEST_PROJECT, TEST_LANG));
+    assert!(
+        // 桩会话无 reader，故用「已登记」而非 `is_alive`（后者语义是 reader 存活）。
+        manager.session_store.with_session(&key, |_| ()).is_some(),
+        "装配成功的会话必须登记进 store"
+    );
+    assert!(
+        !transport.has(TEST_PROJECT, TEST_LANG, "error"),
+        "成功路径不得发 error 事件: {:?}",
+        transport.take()
+    );
+}
+
+// ── W3：send_did_open 归一（唯一出口）的直接单测 ────────────────────────
+
+/// 构造 writer 接收端存活的桩会话：`send_notification_raw` 会把消息送进通道，
+/// 测试据此断言 didOpen / didClose 的实际发送序列（`stub_session` 丢弃接收端、
+/// 无法观察协议消息）。
+///
+/// 夹具本体在 `session::testing`（关闭序列测试也要用同一份）；这里只是本项目
+/// 身份的简写，避免第二份手写构造随字段变更而腐坏。
+fn session_with_writer(
+    transport: Arc<dyn LspTransport>,
+) -> (LspSession, crossbeam_channel::Receiver<lsp_server::Message>) {
+    crate::lsp::session::testing::stub_session_with_writer(
+        transport,
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_SERVER,
+    )
+}
+
+/// 通道中已发出的 LSP 通知方法名（按顺序）。
+fn notif_methods(rx: &crossbeam_channel::Receiver<lsp_server::Message>) -> Vec<String> {
+    rx.try_iter()
+        .filter_map(|m| match m {
+            lsp_server::Message::Notification(n) => Some(n.method),
+            _ => None,
+        })
+        .collect()
+}
+
+const TEST_URI: &str = "file:///a.rs";
+
+/// 重复 didOpen → 先补 didClose 再 didOpen（钉死关键路径 ①）。
+#[test]
+fn send_did_open_duplicate_sends_close_before_reopen() {
+    let manager = LspManager::new_default();
+    let transport = Arc::new(RecordingTransport::default());
+    let (session, rx) = session_with_writer(Arc::clone(&transport) as Arc<dyn LspTransport>);
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+
+    // 首开 v0：仅 didOpen。
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, TEST_URI, "a", 0)
+        .unwrap();
+    // 重复 v0（编辑器在后端代开后以同版本接管）：先补 didClose 再 didOpen。
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, TEST_URI, "b", 0)
+        .unwrap();
+
+    assert_eq!(
+        notif_methods(&rx),
+        vec![
+            "textDocument/didOpen".to_string(),
+            "textDocument/didClose".to_string(),
+            "textDocument/didOpen".to_string(),
+        ],
+        "重复 didOpen 必须先补 didClose 再 didOpen（否则服务器报 duplicate DidOpenTextDocument）"
+    );
+    assert_eq!(
+        manager.open_document_version(TEST_PROJECT, TEST_LANG, TEST_URI),
+        Some(0),
+        "登记表以本次版本推进"
+    );
+}
+
+/// 版本回退（v5→v3）：行为照旧（didClose+didOpen），登记表推进到新版本。
+#[test]
+fn send_did_open_version_regression_still_reopens_and_advances() {
+    let manager = LspManager::new_default();
+    let transport = Arc::new(RecordingTransport::default());
+    let (session, rx) = session_with_writer(Arc::clone(&transport) as Arc<dyn LspTransport>);
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, TEST_URI, "a", 5)
+        .unwrap();
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, TEST_URI, "b", 3)
+        .unwrap();
+
+    assert_eq!(
+        notif_methods(&rx),
+        vec![
+            "textDocument/didOpen".to_string(),
+            "textDocument/didClose".to_string(),
+            "textDocument/didOpen".to_string(),
+        ],
+        "版本回退仍必须先补 didClose 再 didOpen"
+    );
+    assert_eq!(
+        manager.open_document_version(TEST_PROJECT, TEST_LANG, TEST_URI),
+        Some(3),
+        "回退后登记表推进到新版本，文本以本次为准"
+    );
+}
+
+/// 归一决策（纯函数，钉死关键路径 ② 的决策层）：登记表无记录 → 直接打开。
+#[test]
+fn did_open_action_first_open_is_plain() {
+    assert_eq!(did_open_action(None, 0), DidOpenAction::PlainOpen);
+    assert_eq!(did_open_action(None, 7), DidOpenAction::PlainOpen);
+}
+
+/// 重复 didOpen（同版本 = 编辑器在后端代开后接管 / 更高版本）→ Reopen 且非回退。
+#[test]
+fn did_open_action_duplicate_is_reopen_without_regression() {
+    assert_eq!(
+        did_open_action(Some(0), 0),
+        DidOpenAction::Reopen {
+            version_regressed: false
+        }
+    );
+    assert_eq!(
+        did_open_action(Some(2), 3),
+        DidOpenAction::Reopen {
+            version_regressed: false
+        }
+    );
+}
+
+/// 版本回退（version < previous）→ Reopen 且标记回退（告警分支）。
+#[test]
+fn did_open_action_version_regression_is_flagged() {
+    assert_eq!(
+        did_open_action(Some(5), 3),
+        DidOpenAction::Reopen {
+            version_regressed: true
+        }
+    );
+}
+
+/// AC4：`lsp_transport` 转发的 didChange 必须让登记表与服务器**同源**。
+///
+/// 缺陷现场：登记表的 `text/version` 只在 didOpen 时写入 ⇒ 即使重启重放修好，
+/// 重放出去的也是 didOpen 时刻的旧文本（服务器按旧文本算诊断 ⇒ 坐标错位）。
+///
+/// 为何不直接驱动 `lsp_transport` 命令：`AppStateWrapper` 需要整个应用依赖树
+/// （DB / 终端 / agent），单测构造不出来。本用例驱动的是**同一调用链**：
+/// `did_change_full_text`（全量/增量判定）+ `record_document_change`（登记表同步），
+/// 与 `lsp_transport` 通知分支里的两行完全一致。
+#[test]
+fn did_change_through_transport_updates_registry() {
+    let manager = LspManager::new_default();
+    let transport = Arc::new(RecordingTransport::default());
+    let (session, _rx) = session_with_writer(Arc::clone(&transport) as Arc<dyn LspTransport>);
+    manager
+        .session_store
+        .insert(session_key(TEST_PROJECT, TEST_LANG), session);
+    manager
+        .send_did_open(TEST_PROJECT, TEST_LANG, TEST_URI, "fn a() {}", 1)
+        .unwrap();
+
+    // ① 全量同步（`contentChanges` 无 `range`）：文本 + 版本都可信。
+    let full = serde_json::json!({
+        "textDocument": { "uri": TEST_URI, "version": 2 },
+        "contentChanges": [{ "text": "fn a() { /* edited */ }" }],
+    });
+    let version = full
+        .pointer("/textDocument/version")
+        .and_then(|v| v.as_i64());
+    manager.record_document_change(
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_URI,
+        version.expect("version"),
+        crate::lsp::commands::did_change_full_text(&full),
+    );
+
+    assert_eq!(
+        manager.open_document_version(TEST_PROJECT, TEST_LANG, TEST_URI),
+        Some(2),
+        "didChange 必须推进登记表版本（否则重放会与服务器分叉）"
+    );
+    assert_eq!(
+        replay_of(&manager),
+        vec![(
+            TEST_URI.to_string(),
+            2,
+            "fn a() { /* edited */ }".to_string()
+        )],
+        "全量同步后重放必须用最新文本，而不是 didOpen 时刻的旧文本"
+    );
+
+    // ② 增量同步（`contentChanges` 带 `range`）：后端重建不出全文 ⇒ 只推版本。
+    let incremental = serde_json::json!({
+        "textDocument": { "uri": TEST_URI, "version": 3 },
+        "contentChanges": [{
+            "range": {
+                "start": { "line": 0, "character": 5 },
+                "end": { "line": 0, "character": 6 },
+            },
+            "text": "b",
+        }],
+    });
+    let version = incremental
+        .pointer("/textDocument/version")
+        .and_then(|v| v.as_i64());
+    manager.record_document_change(
+        TEST_PROJECT,
+        TEST_LANG,
+        TEST_URI,
+        version.expect("version"),
+        crate::lsp::commands::did_change_full_text(&incremental),
+    );
+
+    assert_eq!(
+        manager.open_document_version(TEST_PROJECT, TEST_LANG, TEST_URI),
+        Some(3),
+        "增量同步也必须推版本"
+    );
+    assert_eq!(
+        replay_of(&manager),
+        vec![(
+            TEST_URI.to_string(),
+            3,
+            "fn a() { /* edited */ }".to_string()
+        )],
+        "增量同步不得改文本（重放的应停在最后一次全量文本，并另有 warn）"
+    );
+}
+
+/// 重放实际会发出的 `(uri, version, text)`：直接观察 `reopen_documents` 的输入。
+fn replay_of(manager: &LspManager) -> Vec<(String, i64, String)> {
+    let seen = std::sync::Mutex::new(Vec::new());
+    manager.session_store.reopen_documents(
+        &session_key(TEST_PROJECT, TEST_LANG),
+        |uri, _, ver, text| {
+            seen.lock()
+                .expect("seen lock")
+                .push((uri.to_string(), ver, text.to_string()));
+            true
+        },
+    );
+    seen.into_inner().expect("seen lock")
+}
+
+// ── S4：请求级失败 vs 会话级失败（错误响应不得重启服务器）──────────────
+
+/// 假 reader 的应答方式。
+#[derive(Clone, Copy)]
+enum Answer {
+    /// 回一个合法结果。
+    Ok,
+    /// 回 JSON-RPC error（`-32602` 文档未打开是 didClose/definition 交错的常态）。
+    Error { code: i32, message: &'static str },
+}
+
+impl Answer {
+    fn reply(self, id: lsp_server::RequestId) -> lsp_server::Message {
+        let response = match self {
+            Answer::Ok => {
+                lsp_server::Response::new_ok(id, serde_json::json!({ "uri": "file:///target.rs" }))
+            }
+            Answer::Error { code, message } => {
+                lsp_server::Response::new_err(id, code, message.to_string())
+            }
+        };
+        lsp_server::Message::Response(response)
+    }
+}
+
+/// 单次 `build` 的装配规格（按序消费，用尽后沿用最后一项）。
+#[derive(Clone)]
+enum BuildSpec {
+    /// 通道已死（writer 接收端被丢弃）⇒ 任何请求都是 `RequestFailure::Channel`。
+    DeadWriter,
+    /// reader 存活 + 假服务器按 [`Answer`] 应答。
+    Answer(Answer),
+}
+
+/// 假 reader：从 writer 通道取请求，直接 resolve `pending` 里的等待者。
+///
+/// 与真实 reader 线程同构（唯一区别：它不解析 JSON，只按规格应答），因此这里
+/// 验证的是**编排层**的分类与重建决策，不重复 request 域的报文测试。
+struct FakeReader {
+    stop: crossbeam_channel::Sender<()>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FakeReader {
+    fn spawn(
+        writer_rx: crossbeam_channel::Receiver<lsp_server::Message>,
+        pending: Arc<Mutex<HashMap<lsp_server::RequestId, PendingSender>>>,
+        answer: Answer,
+    ) -> Self {
+        let (stop, stop_rx) = crossbeam_channel::bounded::<()>(1);
+        let handle = std::thread::Builder::new()
+            .name("lsp-fake-reader".to_string())
+            .spawn(move || loop {
+                crossbeam_channel::select! {
+                    recv(writer_rx) -> msg => match msg {
+                        Ok(lsp_server::Message::Request(req)) => {
+                            if let Some(tx) =
+                                pending.lock().expect("pending lock").remove(&req.id)
+                            {
+                                let _ = tx.send(answer.reply(req.id));
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => return,
+                    },
+                    recv(stop_rx) -> _ => return,
+                }
+            })
+            .expect("spawn fake reader");
+        Self {
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn shutdown(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for FakeReader {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// 装配端口桩：按 [`BuildSpec`] 造「reader 存活」的会话，并记录每次 build 的
+/// 生命周期句柄与装配次数 —— 「重启是否真的换了进程」的判据只有这两个观测点。
+struct RespondingSessionFactory {
+    transport: Arc<RecordingTransport>,
+    specs: Vec<BuildSpec>,
+    builds: std::sync::atomic::AtomicUsize,
+    lifecycles: Mutex<Vec<Arc<Lifecycle>>>,
+    readers: Mutex<Vec<FakeReader>>,
+    /// reader 存活凭据：随工厂存活（工厂 Drop 即 reader 线程退出）。
+    liveness: Mutex<Vec<LiveReader>>,
+}
+
+impl RespondingSessionFactory {
+    fn new(transport: Arc<RecordingTransport>, specs: Vec<BuildSpec>) -> Self {
+        Self {
+            transport,
+            specs,
+            builds: std::sync::atomic::AtomicUsize::new(0),
+            lifecycles: Mutex::new(Vec::new()),
+            readers: Mutex::new(Vec::new()),
+            liveness: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn builds(&self) -> usize {
+        self.builds.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// 第 `index` 次装配的会话生命周期句柄。
+    fn lifecycle(&self, index: usize) -> Arc<Lifecycle> {
+        Arc::clone(&self.lifecycles.lock().expect("lifecycles lock")[index])
+    }
+}
+
+impl SessionFactory for RespondingSessionFactory {
+    fn transport(&self, _: Option<&tauri::AppHandle>) -> Result<Arc<dyn LspTransport>, AppError> {
+        Ok(Arc::clone(&self.transport) as Arc<dyn LspTransport>)
+    }
+
+    fn build(&self, _: SessionBuildRequest<'_>) -> Result<LspSession, AppError> {
+        let index = self
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let spec = self
+            .specs
+            .get(index)
+            .or_else(|| self.specs.last())
+            .cloned()
+            .unwrap_or(BuildSpec::DeadWriter);
+        let (session, writer_rx, live) =
+            crate::lsp::session::testing::live_stub_session_with_writer(
+                Arc::clone(&self.transport) as Arc<dyn LspTransport>,
+                TEST_PROJECT,
+                TEST_LANG,
+                TEST_SERVER,
+            );
+        self.lifecycles
+            .lock()
+            .expect("lifecycles lock")
+            .push(Arc::clone(&session.lifecycle));
+        match spec {
+            // 接收端就地丢弃 ⇒ 之后的 send 全部失败（通道已死）。
+            BuildSpec::DeadWriter => drop(writer_rx),
+            BuildSpec::Answer(answer) => {
+                let reader = FakeReader::spawn(writer_rx, Arc::clone(&session.pending), answer);
+                self.readers.lock().expect("readers lock").push(reader);
+            }
+        }
+        self.liveness.lock().expect("liveness lock").push(live);
+        Ok(session)
+    }
+}
+
+use crate::lsp::session::PendingSender;
+
+/// 装好一个「项目 exec target 已绑定 + 可注入装配质量」的 manager。
+fn responding_manager(
+    transport: &Arc<RecordingTransport>,
+    specs: Vec<BuildSpec>,
+) -> (Arc<LspManager>, Arc<RespondingSessionFactory>) {
+    let factory = Arc::new(RespondingSessionFactory::new(Arc::clone(transport), specs));
+    let manager = Arc::new(manager_with_factory(
+        Arc::clone(&factory) as Arc<dyn SessionFactory>
+    ));
+    (manager, factory)
+}
+
+/// R1/AC1/D2：服务器回 `-32602`（文档未打开）是**请求级**失败 ——
+/// 不得重建会话、不得消耗重启预算、不得发 error 事件，错误原样上抛。
+///
+/// 反例（修复前）：`bail!("LSP error …")` 一律进重启分支 ⇒ 一次 didClose 与
+/// definition 的常规交错就重启整台 jdts（数十秒 + 重新导入），5 次后该 key 永久
+/// `Max restart count exceeded`，而 chip 仍显示 Running。
+#[tokio::test]
+async fn server_error_does_not_consume_restart_budget() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (manager, factory) = responding_manager(
+        &transport,
+        vec![BuildSpec::Answer(Answer::Error {
+            code: -32602,
+            message: "Document not open",
+        })],
+    );
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("首次装配应当成功");
+    // 基线：把「首次装配」产生的计数清掉，断言只关心本次失败的影响。
+    manager.session_store.clear_restart(&key);
+    let before = manager.session_store.restart_count(&key);
+
+    let error = manager
+        .send_request_async(
+            TEST_PROJECT,
+            TEST_LANG,
+            "textDocument/definition",
+            serde_json::json!({}),
+            false,
+        )
+        .await
+        .expect_err("服务器回错必须上抛给调用方");
+
+    assert!(
+        error.to_string().contains("LSP error (-32602)"),
+        "错误必须原样上抛（能力探测按码分类）: {error}"
+    );
+    assert_eq!(
+        manager.session_store.restart_count(&key),
+        before,
+        "请求级失败不得消耗重启预算（否则 5 次普通错误就永久废掉该语言）"
+    );
+    let builds = factory.builds();
+    assert!(
+        builds <= 1,
+        "错误响应不得重建会话（会话完全健康），观测到 {builds} 次装配"
+    );
+    assert!(
+        !transport.has(TEST_PROJECT, TEST_LANG, "error"),
+        "请求级失败不是会话故障，前端不得收到 error: {:?}",
+        transport.take()
+    );
+}
+
+/// R2/AC2：restart 计数是**连续失败 streak** —— 一次成功请求即清零。
+///
+/// 反例（修复前）：计数只增不减 ⇒ 长跑会话的历史错误永久占用预算，5 次后该
+/// `project:lang` 再也无法自动恢复。
+#[tokio::test]
+async fn successful_request_resets_restart_streak() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (manager, _factory) = responding_manager(&transport, vec![BuildSpec::Answer(Answer::Ok)]);
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("装配应当成功");
+
+    // 制造「有失败史」的基线（3 次连续失败）。
+    manager.session_store.set_restart_count(&key, 3);
+    assert!(
+        manager.session_store.restart_count(&key) > 0,
+        "基线必须是「已经有过失败」"
+    );
+
+    let value = manager
+        .send_request_async(
+            TEST_PROJECT,
+            TEST_LANG,
+            "textDocument/definition",
+            serde_json::json!({}),
+            false,
+        )
+        .await
+        .expect("健康会话必须成功");
+    assert!(value.get("uri").is_some(), "必须拿到真实结果");
+
+    assert_eq!(
+        manager.session_store.restart_count(&key),
+        0,
+        "一次成功请求必须清零 streak（成功的请求证明该会话可用）"
+    );
+}
+
+/// R2/AC1：通道故障必须**真的重建**（旧会话先关、再建），而不是复用坏会话。
+///
+/// 反例（修复前）：`get_or_create_session` 的快路径看到活会话就复用 ⇒ 计数器
+/// 在涨、进程不换（`channel_failure` 的「重启」是空操作），重试仍在坏通道上失败。
+#[tokio::test]
+async fn channel_failure_rebuilds_the_session() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (manager, factory) = responding_manager(
+        &transport,
+        vec![BuildSpec::DeadWriter, BuildSpec::Answer(Answer::Ok)],
+    );
+    // 先装配出「通道已死的活会话」：快路径会命中它，这正是缺陷现场
+    // （旧实现会原样复用同一台坏会话）。
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("首次装配应当成功");
+
+    let value = manager
+        .send_request_async(
+            TEST_PROJECT,
+            TEST_LANG,
+            "textDocument/definition",
+            serde_json::json!({}),
+            false,
+        )
+        .await
+        .expect("通道故障后必须在新会话上重试成功");
+    assert!(value.get("uri").is_some(), "重试必须拿到真实结果");
+
+    let builds = factory.builds();
+    assert!(
+        builds >= 2,
+        "通道故障必须重新装配（活会话会被快路径复用 = 重启是空操作），观测到 {builds} 次"
+    );
+    assert!(
+        factory.lifecycle(0).is_terminal(),
+        "重建前必须先关掉旧会话（否则两个服务器抢同一 workspace 锁）"
+    );
+}
+
+/// R2：真故障（通道不可用）必须**消耗**重启预算 —— 否则「连续失败」没有成本，
+/// `MAX_RESTART_COUNT` 形同虚设（新会话仍坏 ⇒ 失败必须累计）。
+#[tokio::test]
+async fn channel_failure_consumes_the_restart_budget() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (manager, factory) = responding_manager(
+        &transport,
+        vec![BuildSpec::DeadWriter, BuildSpec::DeadWriter],
+    );
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("首次装配应当成功");
+    manager.session_store.clear_restart(&key);
+    let before = manager.session_store.restart_count(&key);
+
+    manager
+        .send_request_async(
+            TEST_PROJECT,
+            TEST_LANG,
+            "textDocument/definition",
+            serde_json::json!({}),
+            false,
+        )
+        .await
+        .expect_err("新会话的通道仍不可用 ⇒ 重试必须失败");
+
+    let builds = factory.builds();
+    assert!(builds >= 2, "必须真的重建过（观测到 {builds} 次装配）");
+    assert!(
+        manager.session_store.restart_count(&key) > before,
+        "通道故障必须消耗重启预算（streak 只在成功后清零）"
+    );
+}
+
+/// R2：streak 必须**跨重启**累计 ——「先关后建」会顺带清空计数（用户 stop 的
+/// 语义是「从头开始」），重启是同一故障 episode 的延续，必须接账。
+///
+/// 反例（本实现若不接账）：每次重启都把计数抹成 1 ⇒ 崩溃循环永远绕过
+/// `MAX_RESTART_COUNT`，用户侧表现是「无限重启、永远起不来、也没有上限提示」。
+///
+/// 基线取 1（已有一次失败）而不是 4：`prev_count > 0` 的退避是 1s，这是能区分
+/// 「接账（2）」与「从头开始（1）」的最小代价。
+#[tokio::test]
+async fn restart_streak_is_carried_across_the_rebuild() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (manager, _factory) = responding_manager(
+        &transport,
+        vec![BuildSpec::DeadWriter, BuildSpec::DeadWriter],
+    );
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+    manager
+        .get_or_create_session(TEST_PROJECT, TEST_LANG, None)
+        .expect("首次装配应当成功");
+    manager.session_store.set_restart_count(&key, 1);
+
+    manager
+        .send_request_async(
+            TEST_PROJECT,
+            TEST_LANG,
+            "textDocument/definition",
+            serde_json::json!({}),
+            false,
+        )
+        .await
+        .expect_err("新会话的通道仍不可用 ⇒ 重试必须失败");
+
+    assert_eq!(
+        manager.session_store.restart_count(&key),
+        2,
+        "历史失败（1）+ 本次失败（1）必须接账；1 表示被关闭路径抹平（崩溃循环绕过上限）"
+    );
+}
+
+/// R2：命中 `MAX_RESTART_COUNT` 时状态栏必须可见 —— 只有 warn 日志 + chip 仍显
+/// Running 等于「静默把该语言弄坏」（前端既无文案也无重试入口）。
+#[tokio::test]
+async fn max_restart_count_is_visible_to_the_frontend() {
+    let transport = Arc::new(RecordingTransport::default());
+    let (manager, _factory) = responding_manager(&transport, vec![BuildSpec::DeadWriter]);
+    let key = session_key(TEST_PROJECT, TEST_LANG);
+    manager
+        .session_store
+        .set_restart_count(&key, MAX_RESTART_COUNT);
+
+    let error = manager
+        .send_request_async(
+            TEST_PROJECT,
+            TEST_LANG,
+            "textDocument/definition",
+            serde_json::json!({}),
+            false,
+        )
+        .await
+        .expect_err("预算用尽必须失败");
+
+    assert!(
+        error.to_string().contains("Max restart count"),
+        "错误文案必须点明上限: {error}"
+    );
+    let events = transport.take();
+    let errors: Vec<_> = events.iter().filter(|e| e.2 == "error").collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "命中上限必须让前端可见（恰好一条 error，复用既有 emit_session_error）: {events:?}"
+    );
+    assert!(
+        errors[0]
+            .3
+            .as_deref()
+            .is_some_and(|m| m.contains("Max restart count")),
+        "error 文案必须说明重试预算已用尽: {events:?}"
+    );
+}

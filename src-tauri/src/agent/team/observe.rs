@@ -42,9 +42,10 @@
 use crate::agent::hooks::ingest::event::HookEvent;
 use crate::agent::team::identity::attribution_verdict;
 use crate::agent::team::identity::AttributionVerdict;
-use crate::agent::team::manager::{now_millis, TeamManager};
+use crate::agent::team::manager::TeamManager;
 use crate::agent::team::types::MemberSignal;
 use crate::common::error::AppError;
+use crate::common::utils::time::now_millis;
 
 /// 观察结果（调用方只关心「有没有动作」，细节进日志与审计）。
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -92,7 +92,7 @@
       "kind": "legit",
       "note": "路径布局 → FQCN（命令派生）"
     },
-    "src/features/symbol-nav/store/symbolNavStore.ts": {
+    "src/features/symbol-nav/store/symbol-nav/items.ts": {
       "counts": {
         "backslash": 1
       },
@@ -106,12 +106,12 @@
       "kind": "legit",
       "note": "变更列表建树（按 / 分段）"
     },
-    "src/shared/utils/fileRef.ts": {
+    "src/shared/utils/file-ref/paths.ts": {
       "counts": {
-        "backslash": 8
+        "backslash": 1
       },
       "kind": "owner",
-      "note": "身份所有者：canonicalFsPath / relativeToRoot / relativeToRootOrNull / rewriteFilePath 在此归一"
+      "note": "FileRef 身份所有者的共享路径形态辅助：unifySlashes / canonicalFsPath / relativeToRoot / relativeToRootOrNull"
     },
     "src/shared/utils/fileTree.ts": {
       "counts": {
@@ -119,14 +119,6 @@
       },
       "kind": "legit",
       "note": "取文件名用于显示"
-    },
-    "src/shared/utils/gitFileDecoration.ts": {
-      "counts": {
-        "backslash": 1,
-        "strip": 1
-      },
-      "kind": "legit",
-      "note": "git 输出路径 → 内部 map key"
     },
     "src/shared/utils/languageRegistry.ts": {
       "counts": {
@@ -150,9 +142,17 @@
       },
       "kind": "legit",
       "note": "md 内链 → 绝对路径"
+    },
+    "src/shared/utils/git-file-decoration/summary.ts": {
+      "counts": {
+        "backslash": 1,
+        "strip": 1
+      },
+      "kind": "legit",
+      "note": "git 输出路径 → 内部 map key"
     }
   },
-  "owner": "src/shared/utils/fileRef.ts",
+  "owner": "src/shared/utils/file-ref/paths.ts",
   "valid_kinds": [
     "debt",
     "legit",

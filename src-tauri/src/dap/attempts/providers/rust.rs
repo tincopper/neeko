@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::super::types::{DebugArtifact, NativeDebugRequest, TargetKind};
 use super::provider::{ArtifactResolution, BuildSpec, DebugBuildProvider};
+use crate::common::text::strip_ansi;
 use crate::dap::project_context::ExecWorkspace;
 use crate::dap::types::{DebugBuildOutput, LaunchConfig};
 use crate::AppError;
@@ -80,26 +81,18 @@ struct Candidate {
     executable: String,
 }
 
-fn strip_ansi(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            while matches!(chars.next(), Some(c) if !c.is_ascii_alphabetic()) {}
-            continue;
-        }
-        if c != '\r' {
-            out.push(c);
-        }
-    }
-    out.trim().to_string()
+/// 构建输出行的清洗：剥离 ANSI 转义（唯一实现在 `common::text`），再去掉 `\r` 与首尾空白。
+///
+/// `\r` 与 `trim` 是**本域特有**的语义（DAP 输出行常带 CRLF，且 JSON 候选行不能带前后空白），
+/// 不属于通用原语，所以包装留在 provider 里。
+fn ansi_line(line: &str) -> String {
+    strip_ansi(line).replace('\r', "").trim().to_string()
 }
 
 fn collect_candidates(output: &str, want_test: bool) -> Vec<Candidate> {
     let mut candidates = Vec::new();
     for line in output.lines() {
-        let clean = strip_ansi(line);
+        let clean = ansi_line(line);
         if !clean.starts_with('{') {
             continue;
         }

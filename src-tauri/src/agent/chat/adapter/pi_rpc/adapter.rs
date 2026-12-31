@@ -1,7 +1,7 @@
 //! [`PiRpcAdapter`] —— 把 `pi --mode rpc` 传输接到 [`PiSession`] 上。
 //!
 //! 只做两件事：把 `AgentConfig` 的启动命令交给会话，声明本传输的能力。
-//! 协议细节在 `process.rs` / `translate.rs` / `session.rs`，配置投影在 `config.rs`。
+//! 协议细节在 `process/` / `translate.rs` / `session/`，配置投影在 `config.rs`。
 
 use async_trait::async_trait;
 use serde_json::json;
@@ -77,7 +77,7 @@ impl PiRpcAdapter {
 ///
 /// # 为什么 `tail` 必须在后
 ///
-/// pi 对重复选项是**后写者胜**（`process.rs` 的 `launch_args` 记录了实测）。用户在
+/// pi 对重复选项是**后写者胜**（`process/` 的 `launch_args` 记录了实测）。用户在
 /// `AgentConfig.chat.args` 里完全可能写了 `--session <别的 id>` 或 `-c`；若适配器的
 /// `--session` 排在前面，user args 会**静默劫持恢复目标** —— 界面显示的是 A 会话历史，
 /// 实际接续的是 B。

@@ -21,7 +21,7 @@
 - 为什么限定 `scheme://`：只有这类通道名在本仓形成了稳定的双端约定（`agent-chat://` /
   `translation://` / `browser://` / `agent-team://`）。形如 `file-changed`、`dap-event`、
   `notification-refocus` 的名字没有统一的前缀约定，而且同一命名空间里混着大量非事件常量
-  （`agent/hooks/ingest/event.rs::EVENT_TURN_STARTED` 是 hook 事件键、`agent/team/manager.rs`
+  （`agent/hooks/ingest/event.rs::EVENT_TURN_STARTED` 是 hook 事件键、`agent/team/manager/core.rs`
   的 `EVENT_CLAIM` 是 IPC 消息种类）—— 把它们纳进来会造出「常量 vs 通道」的假阳性。
   **边界如实声明**：A1–A3 不覆盖无协议事件名，那一半由 A4（派生形态）与各域的跨栈
   互锁测试兜住（例：`src/shared/__tests__/lspEventConstant.test.ts`）。

@@ -112,10 +112,12 @@ src-tauri/
     │   └── commands.rs       # get_system_fonts
     ├── skill/                # Skill 系统（自包含子系统）
     │   ├── mod.rs
-    │   ├── commands.rs       # Skill 命令（~20 个）
+    │   ├── commands/         # 56 个命令 + 按命令族拆分的 *_service.rs（红线 6：命令只做参数/校验/State/调度）
+    │   ├── service.rs        # 技能域业务编排入口（转出各 *_service 模块）
+    │   ├── paths.rs          # 纯路径推导
+    │   ├── dto.rs            # API 契约类型
+    │   ├── installer/        # 本地/Git 安装与预览
     │   ├── content_hash.rs
-    │   ├── installer.rs
-    │   ├── skill_store.rs
     │   ├── types.rs
     │   └── ...
     ├── mcp/                  # MCP 系统（自包含子系统，从 skill/ 拆分）
@@ -270,13 +272,13 @@ pub struct AppStateWrapper {
 
 ### 命令的职责和分布
 
-所有 `#[tauri::command]` 函数按领域拆分到各领域的 `commands.rs` 中。所有命令通过 `lib.rs` 中的 `neeko_invoke_handler!` 宏集中注册（不再使用各模块内的 `generate_handler!`）：
+所有 `#[tauri::command]` 函数按领域拆分到各领域的 `commands.rs` 或 `commands/` 目录中（已拆分的 `commands/` 由薄的 `mod.rs` 做 glob re-export，子模块按命令族分组，业务编排落在 `service.rs` / `*_service.rs`）。命令清单由 `src-tauri/src/neeko_invoke_handler.rs` 集中维护，经 `lib.rs` 中的 `neeko_invoke_handler!` 宏展开注册（不再使用各模块内的 `generate_handler!`）：
 
 | 领域模块 | 命令文件 | 职责 |
 |----------|----------|------|
-| `project/` | `commands.rs` | 本地项目 CRUD（add/remove/list/get 等）。另有 `commands_ide.rs` 处理 IDE 启动 |
+| `project/` | `commands/` | 本地项目 CRUD（add/remove/list/get 等）。另有 `commands_ide.rs` 处理 IDE 启动 |
 | `project/commands_ide.rs` | `commands_ide.rs` | IDE 启动（本地/WSL/SSH） |
-| `git/` | `commands.rs` | 所有 Git 操作：stage/unstage、commit、push/pull/fetch、branch、worktree、PR、commit message 生成等（~40 个命令） |
+| `git/` | `commands/` | 所有 Git 操作：stage/unstage、commit、push/pull/fetch、branch、worktree、PR、commit message 生成等 |
 | `terminal/` | `commands.rs` | 本地终端/WSL/SSH 会话的 create/close/resize |
 | `connection/` | `commands.rs` | WSL 枚举 + SSH 连接测试和目录列表；WSL 部分委派到 `services.rs`，SSH 部分委派到 `RemoteTerminalManager` |
 | `agent/` | `commands.rs` + `commands_commit.rs` | Agent CRUD、commit message 生成 |
@@ -286,16 +288,16 @@ pub struct AppStateWrapper {
 | `file/` | `commands.rs` | `reveal_in_file_manager` |
 | `settings/` | `commands.rs` | `get_system_fonts` |
 | `theme/` | `commands.rs` | `sync_agent_theme` |
-| `skill/` | `commands.rs` | Skill 操作（~20 个命令） |
-| `mcp/` | `commands.rs` | MCP 操作（~25 个命令）：server CRUD、tag group CRUD、project bindings、deployment targets、registry search/fetch、test connection、slash resource resolve |
-| `lsp/` | `commands.rs` | 6 个 LSP 命令：request/notification/open/change/close document + session list |
+| `skill/` | `commands/` | Skill 操作（56 个命令），业务编排在 `service.rs` + `commands/*_service.rs` |
+| `mcp/` | `commands/` | MCP 操作：server CRUD、tag group CRUD、project bindings、deployment targets、registry search/fetch、test connection、slash resource resolve |
+| `lsp/` | `commands/` | LSP 命令：request/notification/open/change/close document + session list + navigation + settings |
 | `server/` | 无（**基础设施层，不开 Tauri 命令**） | 进程内 HTTP 网关引擎：`engine.rs`（bind/分层/挂载路由组/优雅停机）、`gate.rs`（统一鉴权门）、`group.rs`（`RouteGroup` + `FailurePolicy`）。**零业务分支、零 `tauri::`**（护栏 `check_server_no_business_dep`）；业务路由组由组合根注入（如 `agent/hooks/ingest/handlers.rs::route_group`）。新增客户端形态 = 加一个路由组 + 一行注册，引擎与门零改动 |
 
 ### 新代码应该放在哪里
 
 | 新代码类型 | 位置 |
 |-----------|------|
-| 新 Tauri 命令 | `<domain>/commands.rs` 中实现并导出，将命令路径加入 `lib.rs` 的 `neeko_invoke_handler!` |
+| 新 Tauri 命令 | `<domain>/commands.rs`（或已拆分的 `<domain>/commands/` 目录，`mod.rs` 只做 glob re-export）中实现并导出，将命令路径加入 `src-tauri/src/neeko_invoke_handler.rs` |
 | 无 State 依赖的纯业务逻辑 | `<domain>/services.rs`（patterns 见下方 §services.rs） |
 | 新 Manager | 新建 `<domain>/manager.rs`，在 `lib.rs` 中用 `pub mod` 声明，添加到 `AppStateWrapper` |
 | Git 操作（纯逻辑） | `git/local.rs`、`git/wsl.rs` 或 `git/remote.rs` |

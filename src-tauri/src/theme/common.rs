@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use crate::common::executor::factory::ExecTarget;
 use crate::common::utils::command::local::base64_write_script;
 
@@ -69,14 +67,6 @@ pub fn read_config_bool(key: &str) -> bool {
         Err(_) => return false,
     };
     config.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
-/// 获取用户 home 目录下的路径
-pub fn home_subdir(subdir: &str) -> std::io::Result<PathBuf> {
-    let home = dirs::home_dir().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "Failed to get home directory")
-    })?;
-    Ok(home.join(subdir))
 }
 
 // ─── WSL 主题文件同步（pi / opencode 共用）───────────────────────────────

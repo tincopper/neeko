@@ -15,10 +15,11 @@
 //! 空白对话（那正是本任务要消灭的用户可见缺陷）。
 
 use crate::agent::team::execution::{start_member, CredentialLedger, MemberExecutor};
-use crate::agent::team::manager::{now_millis, TeamManager};
+use crate::agent::team::manager::TeamManager;
 use crate::agent::team::types::{TeamMember, TeamState};
 use crate::agent::team::view::MemberSessionLookup;
 use crate::common::error::AppError;
+use crate::common::utils::time::now_millis;
 
 /// 审计事件类别：一次恢复动作的**全景**（一次调用恰好一条）。
 pub const EVENT_RESUME_TEAM: &str = "resume_team";

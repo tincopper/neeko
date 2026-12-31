@@ -51,29 +51,6 @@ impl RecomputeGate {
         };
         gate.lock_owned().await
     }
-
-    /// 丢弃某单元的闸门（该单元已不存在时调用，避免表无界增长）。
-    pub fn forget(&self, key: &str) {
-        let removed = self
-            .gates
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(key);
-        // 显式 drop：若此刻仍有持有者在飞，它会安全地跑完（Arc 由它持有）。
-        drop(removed);
-    }
-
-    /// 当前闸门条目数（测试观测口）。
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.gates.lock().map_or(0, |gates| gates.len())
-    }
-
-    /// 是否没有任何闸门（测试观测口）。
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
 }
 
 #[cfg(test)]
@@ -130,23 +107,5 @@ mod tests {
         // @wall-clock-ok 挂死保护：不同 key 不得互相阻塞
         let other = tokio::time::timeout(Duration::from_millis(200), gate.acquire("k2")).await;
         assert!(other.is_ok(), "不同单元的重算不得互相阻塞");
-    }
-
-    #[test]
-    fn forget_removes_the_slot() {
-        let gate = RecomputeGate::new();
-        let _ = futures_block_on(gate.acquire("k1"));
-        assert_eq!(gate.len(), 1);
-        gate.forget("k1");
-        assert!(gate.is_empty());
-    }
-
-    /// 测试用的最小阻塞驱动（仅测试码；生产路径始终在 tokio 上下文里 await）。
-    fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(future)
     }
 }

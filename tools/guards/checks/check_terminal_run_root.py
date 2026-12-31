@@ -29,7 +29,7 @@
   不得对会话做 `terminal_router.local()` / `.remote()` 直连操作（`close*` / `resize` / `drain`）——
   绕过 owner 路由表会：① SSH 会话静默关不掉；② `owners` 登记永久泄漏（`take_owner` 不被调用）。
   唯一合法拆除入口是 `TerminalRouter::close_session`。豁免：`terminal/router.rs`（路由器自身）、
-  `app_state.rs`（取 manager 实例注入字段，不操作会话）、`connection/commands.rs`（连接级探活/枚举，
+  `app_state/shutdown.rs`（取 manager 实例注入字段，不操作会话）、`connection/commands.rs`（连接级探活/枚举，
   本来就只有远端管理器有该能力）。
 
 > 豁免：测试文件（`__tests__` / `*.test.ts(x)` / `#[cfg(test)]` 所在文件按路径不判；Rust 测试
@@ -46,7 +46,7 @@ RS_SCOPES = (
     "src-tauri/src/task/**/*.rs",
     "src-tauri/src/project/**/*.rs",
     "src-tauri/src/connection/**/*.rs",
-    "src-tauri/src/app_state.rs",
+    "src-tauri/src/app_state/**/*.rs",
 )
 TS_SCOPES = (
     "src/features/terminal/**/*.ts",
@@ -79,7 +79,7 @@ ROUTER_BYPASS_RE = re.compile(r"terminal_router\s*\.\s*(?:local|remote)\s*\(\s*\
 # 豁免：路由器自身（唯一合法的操作者）与只取 manager 实例/连接级能力的站点。
 G4_EXEMPT_FILES = {
     "src-tauri/src/terminal/router.rs",
-    "src-tauri/src/app_state.rs",
+    "src-tauri/src/app_state/shutdown.rs",
     "src-tauri/src/connection/commands.rs",
 }
 

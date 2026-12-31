@@ -28,9 +28,10 @@
 
 use std::time::{Duration, Instant};
 
-use crate::agent::team::manager::{now_millis, TeamManager};
+use crate::agent::team::manager::TeamManager;
 use crate::agent::team::types::{DoneVerification, MemberRole, MemberState, TeamTaskState};
 use crate::common::error::AppError;
+use crate::common::utils::time::now_millis;
 
 /// 等到什么程度算「好了」（design §4.3 / §6）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

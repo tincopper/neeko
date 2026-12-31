@@ -2,6 +2,7 @@ use super::*;
 
 use std::sync::{Arc, Mutex};
 
+use crate::common::executor::factory::ExecTarget;
 use crate::common::executor::ExecChunkSink;
 use crate::common::executor::ExecStream;
 

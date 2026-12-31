@@ -12,8 +12,8 @@
    （例如 `operations/worktree.rs::normalized_worktree`，它的调用方在阻塞池里等它）；
 3. **不在阻塞池包装内**：`spawn_blocking(...)` / `run_blocking(...)` / `run_blocking_result(...)`
    的括号区间内一律豁免（`spawn_blocking(move || WorkspaceRef::resolve(..))` 正是正确写法）。
-   三个包装名缺一不可：`run_blocking_result` 是本仓命令层的主力形态（`library/skill/commands.rs`
-   51 处、`library/mcp/commands.rs` 28 处都在扫描集内），漏识别会让池内合法调用集体变成误报。
+   三个包装名缺一不可：`run_blocking_result` 是本仓命令层的主力形态（`library/skill/commands/**`
+   与 `library/mcp/commands/**` 的调用都在扫描集内），漏识别会让池内合法调用集体变成误报。
 
 | 禁止（同步核心） | 必须改用（异步入口） |
 | --- | --- |

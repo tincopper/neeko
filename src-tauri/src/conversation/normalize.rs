@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::VecDeque;
 use std::sync::LazyLock;
 
@@ -9,7 +7,7 @@ use crate::common::agent::transcript_noise::{
     strip_harness_sentence_prefixes, strip_hidden_blocks, strip_html_comments,
     strip_image_references,
 };
-use crate::conversation::text::strip_ansi;
+use crate::common::text::strip_ansi;
 
 /// 预览（摘要）字符上限
 pub(crate) const PREVIEW_MAX_CHARS: usize = 220;
@@ -192,6 +190,8 @@ const fn role_label(role: &str) -> &'static str {
 }
 
 /// 连续空白（含换行）—— 标题/预览统一折叠为单空格。
+// 静态正则字面量语法固定，编译失败只可能是构建期错误。
+#[allow(clippy::expect_used)]
 static WHITESPACE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s+").expect("infallible: static pattern"));
 
@@ -215,6 +215,7 @@ const fn is_word_char(c: char) -> bool {
 
 /// 剥离工具调用标记（预览专用）。
 /// 格式如 `🔧 `Read` ```json {"file": "..."} ``` ` → 移除整段。
+#[allow(clippy::expect_used)]
 fn strip_tool_call_patterns(s: &str) -> String {
     let re =
         Regex::new(r"🔧 `[^`]+` ```json .*? ```\s*").expect("infallible: static regex pattern");

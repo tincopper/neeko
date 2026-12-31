@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
 use crate::common::agent::title::TitleCandidate;
+use crate::conversation::scope::{discovery_roots_for, EncodeStyle};
 use crate::conversation::types::MessageBlock;
 
 /// 删除能力三态（不是 bool）。
@@ -187,6 +188,11 @@ pub trait AgentSessionAdapter: Send + Sync {
         self.parse_all_metas()
     }
 
+    /// Directory-encoding style for project-scoped discovery (`None` = full walk).
+    fn encode_style(&self) -> Option<EncodeStyle> {
+        None
+    }
+
     /// Optional project-scoped discovery roots for WalkDir-based adapters.
     ///
     /// - `None` → manager walks the full `session_root()` (default / unscoped).
@@ -195,8 +201,8 @@ pub trait AgentSessionAdapter: Send + Sync {
     ///
     /// Bulk adapters (`parse_all_metas*`) ignore this; they scope inside SQL / bulk parse.
     fn discovery_roots(&self, project_roots: Option<&[PathBuf]>) -> Option<Vec<PathBuf>> {
-        let _ = project_roots;
-        None
+        self.encode_style()
+            .and_then(|style| discovery_roots_for(self.session_root(), project_roots, style))
     }
 }
 

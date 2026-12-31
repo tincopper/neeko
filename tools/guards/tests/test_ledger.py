@@ -60,6 +60,17 @@ class LoadTest(unittest.TestCase):
         self.write({"manifest": {"a.ts": {"kind": "legit"}}})
         self.assertEqual(load_ledger("sample")["manifest"]["a.ts"]["kind"], "legit")
 
+    def test_allowed_empty_collection_is_accepted(self):
+        self.write({"baseline": {}, "max_lines": 500})
+        self.assertEqual(
+            load_ledger(
+                "sample",
+                required_keys=("max_lines", "baseline"),
+                allow_empty_keys=("baseline",),
+            )["baseline"],
+            {},
+        )
+
 
 class ShippedLedgersTest(unittest.TestCase):
     def test_real_ledgers_load_with_their_required_keys(self):

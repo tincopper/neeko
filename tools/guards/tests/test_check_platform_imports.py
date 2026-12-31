@@ -167,6 +167,45 @@ class PlatformImportsTest(unittest.TestCase):
         )
         self.assertEqual(result.verdict, PASS, result.findings)
 
+    def test_cfg_on_a_function_parameter_gates_only_that_parameter(self):
+        """`#[cfg(unix)]` 贴在参数上只门控该参数 —— 函数体里的使用点不算被编译掉。
+
+        回归（terminal/services 拆分后暴露）：`fn f(#[cfg(unix)] fd: Option<RawFd>) -> Result<()>`
+        的 cfg 只门控 `fd`，但 body_open_line + brace_end 把它当成门控整个函数 —— 于是 `thread` /
+        `Result` 的全部使用点被判为「在 unix 上被编译掉」，macOS 本机误报。
+        """
+        result = self.run_guard(
+            "use std::thread;\n"
+            "\n"
+            "fn spawn(\n"
+            "    id: &str,\n"
+            "    #[cfg(unix)] fd: Option<i32>,\n"
+            ") -> Result<(), ()> {\n"
+            "    thread::Builder::new().spawn(move || { let _ = id; })?;\n"
+            "    #[cfg(unix)]\n"
+            "    let _ = fd;\n"
+            "    Ok(())\n"
+            "}\n"
+        )
+        self.assertEqual(result.verdict, PASS, result.findings)
+
+    def test_cfg_on_a_block_inside_a_closure_stays_block_scoped(self):
+        """闭包体（最内层是 `{`）里的 `#[cfg]` 仍只门控那个块，不能吞掉后面的代码。"""
+        result = self.run_guard(
+            "use std::thread;\n"
+            "\n"
+            "fn spawn() {\n"
+            "    thread::Builder::new().spawn(move || {\n"
+            "        #[cfg(windows)]\n"
+            "        {\n"
+            "            let _ = 1;\n"
+            "        }\n"
+            "        let _ = 2;\n"
+            "    });\n"
+            "}\n"
+        )
+        self.assertEqual(result.verdict, PASS, result.findings)
+
     def test_unreadable_file_is_skipped_without_breaking_the_scan(self):
         class Exploding:
             def rel(self, path):

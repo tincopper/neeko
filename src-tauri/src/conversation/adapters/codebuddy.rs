@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 
 use crate::common::agent::descriptor;
+use crate::common::text::strip_ansi;
 use crate::conversation::adapter::{
     AgentSessionAdapter, ParsedMessage, ParsedMeta, SessionDeleteSupport,
 };
 use crate::conversation::adapters::{parse_timestamp, read_jsonl, unsanitize_project_dir};
 use crate::conversation::normalize::{is_harness_injected_user_turn, recent_messages_from};
-use crate::conversation::text::strip_ansi;
 
 /// CodeBuddy 会话适配器。
 ///

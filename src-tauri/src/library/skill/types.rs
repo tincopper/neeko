@@ -92,21 +92,6 @@ pub struct TagGroupRecord {
     pub updated_at: i64,
 }
 
-/// Per-skill per-tool toggle within a tag group.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ToolToggleRecord {
-    /// Parent tag group identifier.
-    pub tag_group_id: String,
-    /// Skill identifier.
-    pub skill_id: String,
-    /// Target tool key.
-    pub tool: String,
-    /// Whether the tool is enabled for this skill in this group.
-    pub enabled: bool,
-    /// Last update timestamp.
-    pub updated_at: i64,
-}
-
 // -- Prompt Record --
 
 /// A reusable prompt resource stored in the SQLite database.

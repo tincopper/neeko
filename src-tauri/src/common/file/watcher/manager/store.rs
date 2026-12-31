@@ -311,15 +311,6 @@ impl StatusStore {
         arc
     }
 
-    /// 作废某单元的**数据**（保留号段水位）：语义是「此刻没有权威数据」。
-    ///
-    /// 只在「该单元确实不再存在」时调用（项目移除 / worktree 删除）。单纯的「切走视图」
-    /// **不得**作废 —— 那正是旧实现里「未挂载 = 无权威数据」把资源状态混进数据契约的入口。
-    pub(in crate::common::file::watcher) fn forget(&mut self, key: &str) {
-        self.entries.remove(key);
-        self.dirty.remove(key);
-    }
-
     /// 项目级的**数据作废**：只丢条目与脏位，**号段一律保留**。
     ///
     /// **号段为什么不跟着删**（2026-11-05 现场回归，机制同 2026-09-29 的「13 次推送全是 v1」）：
@@ -578,19 +569,6 @@ mod tests {
             3,
             "作废后重新起号必须仍大于前端手里那份（否则被闸门判成旧的丢掉）"
         );
-    }
-
-    #[test]
-    fn forget_clears_data_but_keeps_version_floor() {
-        let now = Instant::now();
-        let mut store = StatusStore::new();
-        assert_eq!(store.upsert(snapshot(0), now).version, 1);
-        assert_eq!(store.upsert(snapshot(0), now).version, 2);
-        store.forget(&key());
-        assert!(store.snapshot(&key()).is_none());
-        assert_eq!(store.version_floor(&key()), Some(2));
-        // 「作废 → 重算」产出的第一份快照必须仍大于前端手里的 2（否则被闸门丢掉）
-        assert_eq!(store.upsert(snapshot(0), now).version, 3);
     }
 
     #[test]

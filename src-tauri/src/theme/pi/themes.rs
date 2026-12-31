@@ -1,0 +1,402 @@
+//! Pi 主题的 5 套配色表。
+
+use super::schema::{build_pi_theme_json, PiThemeColors};
+
+fn generate_dark_theme() -> serde_json::Value {
+    build_pi_theme_json(&PiThemeColors {
+        name: "neeko-classic-dark",
+        vars: &[
+            ("blue", "#61afef"),
+            ("green", "#98c379"),
+            ("yellow", "#e5c07b"),
+            ("red", "#e06c75"),
+            ("cyan", "#56b6c2"),
+            ("gray", "#888888"),
+            ("dimGray", "#666666"),
+            ("darkGray", "#333333"),
+        ],
+        // Core UI
+        accent: "blue",
+        border: "blue",
+        border_accent: "cyan",
+        border_muted: "darkGray",
+        success: "green",
+        error: "red",
+        warning: "yellow",
+        muted: "gray",
+        dim: "dimGray",
+        text: "",
+        thinking_text: "gray",
+        // Backgrounds
+        selected_bg: "#3f4045",
+        user_message_bg: "#252528",
+        user_message_text: "",
+        custom_message_bg: "#2d2e32",
+        custom_message_text: "",
+        custom_message_label: "blue",
+        tool_pending_bg: "#2d2e32",
+        tool_success_bg: "#283228",
+        tool_error_bg: "#3c2828",
+        tool_title: "",
+        tool_output: "gray",
+        // Markdown
+        md_heading: "yellow",
+        md_link: "blue",
+        md_link_url: "dimGray",
+        md_code: "blue",
+        md_code_block: "green",
+        md_code_block_border: "gray",
+        md_quote: "gray",
+        md_quote_border: "gray",
+        md_hr: "gray",
+        md_list_bullet: "blue",
+        // Diffs
+        tool_diff_added: "green",
+        tool_diff_removed: "red",
+        tool_diff_context: "gray",
+        // Syntax (One Dark palette)
+        syntax_comment: "#5c6370",
+        syntax_keyword: "#c678dd",
+        syntax_function: "#61afef",
+        syntax_variable: "#e06c75",
+        syntax_string: "#98c379",
+        syntax_number: "#d19a66",
+        syntax_type: "#e5c07b",
+        syntax_operator: "#56b6c2",
+        syntax_punctuation: "#abb2bf",
+        // Thinking
+        thinking_off: "darkGray",
+        thinking_minimal: "#555555",
+        thinking_low: "#5f87af",
+        thinking_medium: "blue",
+        thinking_high: "#c678dd",
+        thinking_xhigh: "red",
+        // Bash
+        bash_mode: "green",
+        // Export
+        export_page_bg: "#1a1b1e",
+        export_card_bg: "#252528",
+        export_info_bg: "#3c3728",
+    })
+}
+
+fn generate_one_dark_pro_theme() -> serde_json::Value {
+    build_pi_theme_json(&PiThemeColors {
+        name: "neeko-one-dark-pro",
+        vars: &[
+            ("blue", "#61afef"),
+            ("green", "#98c379"),
+            ("yellow", "#e5c07b"),
+            ("red", "#e06c75"),
+            ("cyan", "#56b6c2"),
+            ("gray", "#828997"),
+            ("dimGray", "#5c6370"),
+            ("darkGray", "#3e4451"),
+        ],
+        // Core UI
+        accent: "blue",
+        border: "blue",
+        border_accent: "cyan",
+        border_muted: "darkGray",
+        success: "green",
+        error: "red",
+        warning: "yellow",
+        muted: "gray",
+        dim: "dimGray",
+        text: "",
+        thinking_text: "gray",
+        // Backgrounds
+        selected_bg: "#464d5b",
+        user_message_bg: "#2c313a",
+        user_message_text: "",
+        custom_message_bg: "#333842",
+        custom_message_text: "",
+        custom_message_label: "blue",
+        tool_pending_bg: "#333842",
+        tool_success_bg: "#2e3a2e",
+        tool_error_bg: "#3e2c2c",
+        tool_title: "",
+        tool_output: "gray",
+        // Markdown
+        md_heading: "yellow",
+        md_link: "blue",
+        md_link_url: "dimGray",
+        md_code: "blue",
+        md_code_block: "green",
+        md_code_block_border: "gray",
+        md_quote: "gray",
+        md_quote_border: "gray",
+        md_hr: "gray",
+        md_list_bullet: "blue",
+        // Diffs
+        tool_diff_added: "green",
+        tool_diff_removed: "red",
+        tool_diff_context: "gray",
+        // Syntax (One Dark Pro)
+        syntax_comment: "#5c6370",
+        syntax_keyword: "#c678dd",
+        syntax_function: "#61afef",
+        syntax_variable: "#e06c75",
+        syntax_string: "#98c379",
+        syntax_number: "#d19a66",
+        syntax_type: "#e5c07b",
+        syntax_operator: "#56b6c2",
+        syntax_punctuation: "#abb2bf",
+        // Thinking
+        thinking_off: "darkGray",
+        thinking_minimal: "#5c6370",
+        thinking_low: "#5f87af",
+        thinking_medium: "blue",
+        thinking_high: "#c678dd",
+        thinking_xhigh: "red",
+        // Bash
+        bash_mode: "green",
+        // Export
+        export_page_bg: "#21252b",
+        export_card_bg: "#2c313a",
+        export_info_bg: "#3c3728",
+    })
+}
+
+fn generate_claude_theme() -> serde_json::Value {
+    build_pi_theme_json(&PiThemeColors {
+        name: "neeko-claude",
+        vars: &[
+            ("terracotta", "#c96442"),
+            ("green", "#5a8a5e"),
+            ("gold", "#b8860b"),
+            ("red", "#c0392b"),
+            ("gray", "#7a6555"),
+            ("dimGray", "#a89282"),
+            ("warmGray", "#d8cdc0"),
+        ],
+        // Core UI
+        accent: "terracotta",
+        border: "terracotta",
+        border_accent: "#d4764e",
+        border_muted: "warmGray",
+        success: "green",
+        error: "red",
+        warning: "gold",
+        muted: "gray",
+        dim: "dimGray",
+        text: "",
+        thinking_text: "gray",
+        // Backgrounds
+        selected_bg: "#d5ccbe",
+        user_message_bg: "#faf7f2",
+        user_message_text: "",
+        custom_message_bg: "#e6dfd6",
+        custom_message_text: "",
+        custom_message_label: "terracotta",
+        tool_pending_bg: "#e6dfd6",
+        tool_success_bg: "#e8f0e8",
+        tool_error_bg: "#f0e8e8",
+        tool_title: "",
+        tool_output: "gray",
+        // Markdown
+        md_heading: "gold",
+        md_link: "terracotta",
+        md_link_url: "dimGray",
+        md_code: "terracotta",
+        md_code_block: "green",
+        md_code_block_border: "gray",
+        md_quote: "gray",
+        md_quote_border: "gray",
+        md_hr: "warmGray",
+        md_list_bullet: "terracotta",
+        // Diffs
+        tool_diff_added: "green",
+        tool_diff_removed: "red",
+        tool_diff_context: "gray",
+        // Syntax (Claude earthy palette)
+        syntax_comment: "#a89282",
+        syntax_keyword: "#8b5cf6",
+        syntax_function: "#c96442",
+        syntax_variable: "#c0392b",
+        syntax_string: "#5a8a5e",
+        syntax_number: "#b8860b",
+        syntax_type: "#b8860b",
+        syntax_operator: "#c96442",
+        syntax_punctuation: "#2d1e14",
+        // Thinking
+        thinking_off: "warmGray",
+        thinking_minimal: "gray",
+        thinking_low: "#8b6b4e",
+        thinking_medium: "terracotta",
+        thinking_high: "#8b5cf6",
+        thinking_xhigh: "red",
+        // Bash
+        bash_mode: "green",
+        // Export
+        export_page_bg: "#f0ebe2",
+        export_card_bg: "#faf7f2",
+        export_info_bg: "#fffae6",
+    })
+}
+
+fn generate_light_theme() -> serde_json::Value {
+    build_pi_theme_json(&PiThemeColors {
+        name: "neeko-light",
+        vars: &[
+            ("blue", "#2f7cd3"),
+            ("green", "#4a9e3f"),
+            ("yellow", "#c49000"),
+            ("red", "#d32f2f"),
+            ("gray", "#6e6e6e"),
+            ("dimGray", "#a0a0a0"),
+            ("lightGray", "#d4d4d4"),
+        ],
+        // Core UI
+        accent: "blue",
+        border: "blue",
+        border_accent: "blue",
+        border_muted: "lightGray",
+        success: "green",
+        error: "red",
+        warning: "yellow",
+        muted: "gray",
+        dim: "dimGray",
+        text: "",
+        thinking_text: "gray",
+        // Backgrounds
+        selected_bg: "#d2d4d9",
+        user_message_bg: "#ffffff",
+        user_message_text: "",
+        custom_message_bg: "#f4f5f7",
+        custom_message_text: "",
+        custom_message_label: "blue",
+        tool_pending_bg: "#f4f5f7",
+        tool_success_bg: "#e8f0e8",
+        tool_error_bg: "#f0e8e8",
+        tool_title: "",
+        tool_output: "gray",
+        // Markdown
+        md_heading: "yellow",
+        md_link: "blue",
+        md_link_url: "dimGray",
+        md_code: "blue",
+        md_code_block: "green",
+        md_code_block_border: "gray",
+        md_quote: "gray",
+        md_quote_border: "gray",
+        md_hr: "lightGray",
+        md_list_bullet: "green",
+        // Diffs
+        tool_diff_added: "green",
+        tool_diff_removed: "red",
+        tool_diff_context: "gray",
+        // Syntax (Light palette)
+        syntax_comment: "#a0a1a7",
+        syntax_keyword: "#a626a4",
+        syntax_function: "#4078f2",
+        syntax_variable: "#e45649",
+        syntax_string: "#50a14f",
+        syntax_number: "#986801",
+        syntax_type: "#986801",
+        syntax_operator: "#4078f2",
+        syntax_punctuation: "#383a42",
+        // Thinking
+        thinking_off: "lightGray",
+        thinking_minimal: "dimGray",
+        thinking_low: "blue",
+        thinking_medium: "#2f7cd3",
+        thinking_high: "#875f87",
+        thinking_xhigh: "#8b008b",
+        // Bash
+        bash_mode: "green",
+        // Export
+        export_page_bg: "#ebecf0",
+        export_card_bg: "#ffffff",
+        export_info_bg: "#fffae6",
+    })
+}
+
+fn generate_oklch_dark_theme() -> serde_json::Value {
+    build_pi_theme_json(&PiThemeColors {
+        name: "neeko-dark",
+        vars: &[
+            ("blue", "#78a0dc"),
+            ("green", "#6dbd6d"),
+            ("yellow", "#c9b458"),
+            ("red", "#c0392b"),
+            ("cyan", "#56b6c2"),
+            ("gray", "#888888"),
+            ("dimGray", "#666666"),
+            ("darkGray", "#333333"),
+        ],
+        // Core UI
+        accent: "blue",
+        border: "blue",
+        border_accent: "cyan",
+        border_muted: "darkGray",
+        success: "green",
+        error: "red",
+        warning: "yellow",
+        muted: "gray",
+        dim: "dimGray",
+        text: "",
+        thinking_text: "gray",
+        // Backgrounds
+        selected_bg: "#2a2a2a",
+        user_message_bg: "#1f1f1f",
+        user_message_text: "",
+        custom_message_bg: "#262626",
+        custom_message_text: "",
+        custom_message_label: "blue",
+        tool_pending_bg: "#262626",
+        tool_success_bg: "#1f2a1f",
+        tool_error_bg: "#2a1f1f",
+        tool_title: "",
+        tool_output: "gray",
+        // Markdown
+        md_heading: "yellow",
+        md_link: "blue",
+        md_link_url: "dimGray",
+        md_code: "blue",
+        md_code_block: "green",
+        md_code_block_border: "gray",
+        md_quote: "gray",
+        md_quote_border: "gray",
+        md_hr: "gray",
+        md_list_bullet: "blue",
+        // Diffs
+        tool_diff_added: "green",
+        tool_diff_removed: "red",
+        tool_diff_context: "gray",
+        // Syntax (OKLCH Dark palette)
+        syntax_comment: "#666666",
+        syntax_keyword: "#9b7edb",
+        syntax_function: "#78a0dc",
+        syntax_variable: "#c0392b",
+        syntax_string: "#6dbd6d",
+        syntax_number: "#c9b458",
+        syntax_type: "#c9b458",
+        syntax_operator: "#56b6c2",
+        syntax_punctuation: "#cccccc",
+        // Thinking
+        thinking_off: "darkGray",
+        thinking_minimal: "#555555",
+        thinking_low: "#5f87af",
+        thinking_medium: "blue",
+        thinking_high: "#9b7edb",
+        thinking_xhigh: "red",
+        // Bash
+        bash_mode: "green",
+        // Export
+        export_page_bg: "#141414",
+        export_card_bg: "#1f1f1f",
+        export_info_bg: "#2a2a1f",
+    })
+}
+
+/// 本主题的全部配色文件（文件名 → JSON 载荷），安装顺序固定。
+pub(crate) fn theme_files() -> [(&'static str, serde_json::Value); 5] {
+    [
+        ("neeko-classic-dark", generate_dark_theme()),
+        ("neeko-one-dark-pro", generate_one_dark_pro_theme()),
+        ("neeko-claude", generate_claude_theme()),
+        ("neeko-light", generate_light_theme()),
+        ("neeko-dark", generate_oklch_dark_theme()),
+    ]
+}

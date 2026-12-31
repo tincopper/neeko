@@ -93,8 +93,13 @@ fn list_agent_models_asks_the_adapter_for_capability() {
 /// | `SetConfigOption`（popover 控件） | 改推理档位无效 |
 #[test]
 fn every_model_switch_entry_point_uses_the_shared_judgement() {
-    let source = fs::read_to_string("src/agent/chat/adapter/acp.rs")
-        .expect("read adapter/acp.rs (run from src-tauri)");
+    let source = [
+        fs::read_to_string("src/agent/chat/adapter/acp/adapter.rs")
+            .expect("read adapter/acp/adapter.rs (run from src-tauri)"),
+        fs::read_to_string("src/agent/chat/adapter/acp/translate.rs")
+            .expect("read adapter/acp/translate.rs (run from src-tauri)"),
+    ]
+    .join("\n");
 
     // create 路径：首轮 prompt 之前必须先切模型
     let create_body = source
