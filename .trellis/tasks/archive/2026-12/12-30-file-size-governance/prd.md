@@ -51,13 +51,13 @@
 
 ## Acceptance Criteria
 
-- [ ] AC1：第 1-8 项死代码全部删除，删除前后 `cargo clippy --all-targets -- -D warnings` 与 `pnpm type-check` 均绿。
-- [ ] AC2：`conversation/text.rs::strip_ansi` 收敛到 `common::text::strip_ansi`，`cargo test` 全绿且行为不变。
-- [ ] AC3：`git/services/commit/prompt.rs` 与 `dap/attempts/providers/rust.rs` 的 `strip_ansi` 差异被显式记录（注释或统一 helper 的参数），不静默改变行为。
-- [ ] AC4：`library/skill/commands.rs` 的命令层瘦到只做「参数接收 + 校验 + 调度」，业务逻辑落 service；56 个命令签名与返回类型不变。
-- [ ] AC5：`pnpm check:quick` 绿；`cargo test` 全绿；`vitest run` 全绿。
-- [ ] AC6：每个被改动的超千行文件，净生产码下降；且没有在报告中把「内联测试搬移」当作生产码削减。
-- [ ] AC7：全仓只剩 1 份 `strip_ansi` 实现 + 1 个域内薄包装；`cargo test` 全绿。
+- [x] AC1：第 1-8 项死代码全部删除，删除前后 `cargo clippy --all-targets -- -D warnings` 与 `pnpm type-check` 均绿。
+- [x] AC2：`conversation/text.rs::strip_ansi` 收敛到 `common::text::strip_ansi`，`cargo test` 全绿且行为不变。
+- [x] AC3：`git/services/commit/prompt.rs` 与 `dap/attempts/providers/rust.rs` 的 `strip_ansi` 差异被显式记录（注释或统一 helper 的参数），不静默改变行为。
+- [x] AC4：`library/skill/commands.rs` 的命令层瘦到只做「参数接收 + 校验 + 调度」，业务逻辑落 service；56 个命令签名与返回类型不变。
+- [x] AC5：`pnpm check:quick` 绿；`cargo test` 全绿；`vitest run` 全绿。
+- [x] AC6：每个被改动的超千行文件，净生产码下降；且没有在报告中把「内联测试搬移」当作生产码削减。
+- [x] AC7：全仓只剩 1 份 `strip_ansi` 实现 + 1 个域内薄包装；`cargo test` 全绿。
 
 ## Acceptance Criteria（本任务不承诺）
 

@@ -1823,3 +1823,35 @@ conversation 标题观察经回调写入实时注册表；Codex 共享 daemon ho
 ### Status
 
 [OK] **Completed**
+
+
+## Session 625: 文件规模治理：死代码清理与高内聚重构
+<!-- trellis-session: v=2 fp=f88558931492c573 -->
+
+**Date**: 2026-12-31
+**Task**: 文件规模治理：死代码清理与高内聚重构
+**Branch**: `main`
+
+### Summary
+
+拆分超 500 行模块并清零文件规模基线；新增 check_file_size ratchet 护栏；收敛前端重复类型/逻辑并清理死代码与调试日志
+
+### Main Changes
+
+- Rust/前端 god 模块按职责拆分，全部生产文件降至 ≤500 行
+- 删除影子副本、孤儿文件与零引用 API 封装，收敛重复类型与 strip_ansi
+- 新增 check_file_size 护栏与空基线语义，同步 ledger/spec
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0ae9d9d6` | refactor(repo): split oversized modules and enforce 500-line budget |
+
+### Testing
+
+- [OK] cargo test 4312 passed / 15 ignored；vitest 1096 文件 / 10353 tests；pnpm check:quick 50/50
+
+### Status
+
+[OK] **Completed**
