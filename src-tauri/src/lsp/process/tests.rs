@@ -7,10 +7,7 @@ use std::time::{Duration, Instant};
 use crate::common::executor::factory::ExecTarget;
 use crate::lsp::spawn_spec::LspExecContext;
 
-use super::command::{
-    classify_probe_run, probe_command, run_command_streaming, CommandError, CommandRun,
-    ProbeVerdict,
-};
+use super::command::{classify_probe_run, probe_command, CommandError, CommandRun, ProbeVerdict};
 use super::java_home::{parse_java_home, JAVA_HOME_CACHE};
 use super::lifecycle::{mark_exited, new_exit_gate, wait_exited, LspProcess};
 
@@ -105,6 +102,8 @@ fn run_command_blocking_collects_stdout_and_stderr_verbatim() {
 #[cfg(unix)]
 fn run_command_streaming_forwards_lines_and_returns_exit_code() {
     use std::sync::Mutex;
+
+    use super::command::run_command_streaming;
 
     let lines = Arc::new(Mutex::new(Vec::<String>::new()));
     let sink = Arc::clone(&lines);
