@@ -299,7 +299,10 @@ export default function (pi) {
     // `/new` / resume 之后的第一帧：新会话要立刻拿到这一行的名字。
     void syncSessionName(pi);
     // 子会话不得改写 `lastSessionId`（身份兜底不能被子 agent 抢走）。
-    lastSessionId = sessionIdOf(ctx) || lastSessionId;
+    const id = sessionIdOf(ctx) || lastSessionId;
+    lastSessionId = id;
+    // `/new` 立刻同步侧栏：不上报就要等用户发第一条消息，期间侧栏与恢复仍指旧会话。
+    void post("session_started", id, null, topicOf(ctx));
   });
 
   // 开工腿：一个回合进行中必须有「在跑」的权威事实。

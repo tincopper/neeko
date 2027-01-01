@@ -6,7 +6,7 @@
 
 use super::shape::HookEntry;
 use crate::agent::chat::notify::event_keys;
-use crate::agent::hooks::ingest::event::EVENT_TURN_STARTED;
+use crate::agent::hooks::ingest::event::{EVENT_SESSION_STARTED, EVENT_TURN_STARTED};
 
 /// Claude Code 规范事件面 → 语义键。**三源共用一份**（claude / codebuddy / qoder）。
 ///
@@ -27,7 +27,17 @@ use crate::agent::hooks::ingest::event::EVENT_TURN_STARTED;
 /// 实测（2026-10-16）：两种写法下 `std::ptr::eq` 均判为不相等 —— 而「三源共享同一份而非
 /// 各复制一份」正是本表要防的漂移源（父任务 AC3），必须有机器判据。
 /// 用 static 数组后地址恒为 static 自身，指针判据稳定成立。
-pub static CLAUDE_COMPAT_ENTRIES: [HookEntry; 4] = [
+pub static CLAUDE_COMPAT_ENTRIES: [HookEntry; 5] = [
+    // 会话启动 / 换会话（`/clear`、TUI 的 `new`、resume）：立刻上报，否则新建会话要等
+    // 第一条 prompt 的 `UserPromptSubmit` 才改绑，期间侧栏与重启恢复都停在历史会话。
+    // 后端只改绑身份 + 回落标题，不置 `has_user_input`、不记状态观察。
+    // `SessionStart` 的 matcher 匹配 `source`（startup|resume|clear|compact），
+    // 省略 matcher = 全匹配（与 UserPromptSubmit / Stop 同形）。
+    HookEntry {
+        native_event: "SessionStart",
+        matcher: None,
+        event_key: EVENT_SESSION_STARTED,
+    },
     // 权限门 = 等待用户行动（主路径）。
     HookEntry {
         native_event: "PermissionRequest",

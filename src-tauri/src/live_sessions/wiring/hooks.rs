@@ -44,7 +44,7 @@ use crate::common::agent::descriptor::{descriptor_by_hook_source, HookProcessEnv
 use crate::conversation::ConversationManager;
 use crate::live_sessions::emit_changed;
 use crate::live_sessions::entry::TitleSource;
-use crate::live_sessions::registry::{Registry, ReportAuthority, TabEventKind};
+use crate::live_sessions::registry::{NativeIdOutcome, Registry, ReportAuthority, TabEventKind};
 use crate::live_sessions::state::Signal;
 use crate::AppStateWrapper;
 
@@ -54,48 +54,51 @@ use crate::AppStateWrapper;
 /// 不定义（定义在 [`crate::agent::hooks::ingest::event::EVENT_TURN_STARTED`]）。
 pub(crate) use crate::agent::hooks::ingest::event::EVENT_TURN_STARTED;
 use crate::agent::hooks::ingest::event::{
-    EVENT_SESSION_DELETED, EVENT_SESSION_RENAMED, EVENT_SESSION_VIEWED,
+    EVENT_SESSION_DELETED, EVENT_SESSION_RENAMED, EVENT_SESSION_STARTED, EVENT_SESSION_VIEWED,
 };
 
-/// 语义事件 → 权威状态信号。
+/// 一条 hook 上报在投影层的**处置类别** —— 语义键 → 处置的唯一分类点。
 ///
-/// 这些事件来自 CLI 自己的生命周期，而不是对 PTY 字节流的推断：
-/// - `turn_completed` ⇒ `Ready`；
-/// - 审批 / 输入请求 ⇒ `AwaitingApproval`；
-/// - 失败 ⇒ `Failed`（终止态吸收迟到信号）。
+/// 「哪些事件算权威 / 哪些是 tab 族 / 哪些只配更新标题」的答案只有这一张表：任何
+/// 第二张判据（内联 `if event_key == …`）都会成为漂移源，症状是「状态跳了但身份没换」。
+/// 集合互斥且穷尽（[`Disposition::Informational`] 是兜底臂）：新增语义键时编译器强制
+/// 在此显式处置，不会静默落入错误分支。
 ///
-/// 返回 `None` 的是纯信息事件，只允许更新标题。
-///
-/// 键名直接引用 agent 域的**常量单一源**（`event_keys`）：模板与通知分类用的是同一份
-/// 词汇表，这里再抄一遍字面量就会在模板改名时静默失效。
+/// 键名直接引用 agent 域的**常量单一源**（`event_keys` / `ingest::event`）：模板与
+/// 通知分类用的是同一份词汇表，这里再抄一遍字面量就会在模板改名时静默失效。
+#[derive(Debug, PartialEq, Eq)]
+enum Disposition {
+    /// tab 族语义键 → [`TabEventKind`]（`Deleted` 不解析标题）。
+    Tab(TabEventKind),
+    /// CLI 启动 / 换会话：身份权威，但**不**代表「用户在用」、也**不**开启一轮 ——
+    /// 只改绑 native id 与标题，不置可见性、不记状态观察。
+    SessionStarted,
+    /// 权威状态信号 → [`Signal`]（来自 CLI 自己的生命周期，而非 PTY 字节流推断）。
+    Authoritative(Signal),
+    /// 纯信息事件：只允许更新标题。
+    Informational,
+}
+
+/// 语义键 → 处置的唯一映射（[`project`] 据此静态分发）。
 #[must_use]
-fn authoritative_signal(event_key: &str) -> Option<Signal> {
+fn classify(event_key: &str) -> Disposition {
     match event_key {
-        event_keys::TURN_COMPLETED => Some(Signal::TurnFinished),
+        EVENT_SESSION_VIEWED => Disposition::Tab(TabEventKind::Viewed),
+        EVENT_SESSION_RENAMED => Disposition::Tab(TabEventKind::Renamed),
+        EVENT_SESSION_DELETED => Disposition::Tab(TabEventKind::Deleted),
+        EVENT_SESSION_STARTED => Disposition::SessionStarted,
+        event_keys::TURN_COMPLETED => Disposition::Authoritative(Signal::TurnFinished),
         // 「有活在飞」（后台子 agent 在会话已判完成后才起来，如定时任务 / ctrl+b 转后台）。
         // 没有这条腿时该会话会**永久**停在 Ready：上一次的 `turn_completed` 已写下结论，
         // 字节推断（含子 agent 的 spinner 帧）再也推不动它，直到用户下一次提交输入。
         // 本键把「还在干活」定成权威事实；门保持置位是有意的 —— 收尾由模板补发的那条
         // `turn_completed` 负责（模板的花名册保证两边成对）。
-        EVENT_TURN_STARTED => Some(Signal::TurnStarted),
+        EVENT_TURN_STARTED => Disposition::Authoritative(Signal::TurnStarted),
         event_keys::APPROVAL_REQUESTED | event_keys::INPUT_REQUESTED => {
-            Some(Signal::ApprovalRequested)
+            Disposition::Authoritative(Signal::ApprovalRequested)
         }
-        event_keys::SESSION_FAILED => Some(Signal::Failed),
-        _ => None,
-    }
-}
-
-/// tab 族语义键 → [`TabEventKind`]（唯一映射点）。
-///
-/// 只认 `ingest::event` 的三个 tab 族常量；其余键返回 `None`，继续走既有权威/信息路径。
-#[must_use]
-fn tab_event_of(event_key: &str) -> Option<TabEventKind> {
-    match event_key {
-        EVENT_SESSION_VIEWED => Some(TabEventKind::Viewed),
-        EVENT_SESSION_RENAMED => Some(TabEventKind::Renamed),
-        EVENT_SESSION_DELETED => Some(TabEventKind::Deleted),
-        _ => None,
+        event_keys::SESSION_FAILED => Disposition::Authoritative(Signal::Failed),
+        _ => Disposition::Informational,
     }
 }
 
@@ -137,6 +140,8 @@ fn attributed_session_or_fallback(
 /// - **只有** `topic` 缺失且 registry 尚无真标题时才回落 `cached_title_for`
 ///   （registry 条目的 `agent_id` + `event.agent_session_id`）查 conversation 缓存；
 /// - 权威事件 ⇒ 置位 `has_user_input`、记一条 rank 最高的观察；
+/// - `session_started`（CLI 启动 / 换会话）⇒ 权威改绑 native id + 按主题命名，但
+///   **不**置 `has_user_input`、不记状态观察（启动 ≠ 用户在用）；
 /// - 纯信息事件 ⇒ 只更新标题；
 /// - tab 族语义键（`session_viewed` / `session_renamed` / `session_deleted`）⇒ 走
 ///   [`Registry::report_tab_event`]（`Deleted` 不解析标题）；已进入 tab 模式的权威信号走
@@ -158,52 +163,76 @@ fn project(
         return false;
     };
     let session_id = session_id.as_str();
-    let event_key = event.event.as_str();
     let native_id = event.agent_session_id.trim();
 
-    // tab 族事件：先于权威信号与单会话原生 id 写入。`Deleted` 不解析标题（不查缓存）。
-    if let Some(kind) = tab_event_of(event_key) {
-        let resolved = match kind {
-            TabEventKind::Deleted => None,
-            _ => resolve_title(registry, event, session_id, cached_title_for),
-        };
-        let title = borrowed_title(&resolved);
-        return registry.report_tab_event(session_id, native_id, kind, title);
+    match classify(event.event.as_str()) {
+        // tab 族事件：先于权威信号与单会话原生 id 写入。`Deleted` 不解析标题（不查缓存）。
+        Disposition::Tab(kind) => {
+            let resolved = match kind {
+                TabEventKind::Deleted => None,
+                _ => resolve_title(registry, event, session_id, cached_title_for),
+            };
+            let title = borrowed_title(&resolved);
+            registry.report_tab_event(session_id, native_id, kind, title)
+        }
+        // CLI 会话启动 / 换会话（pi / omp 的 `session_start`）：携带的 `agent_session_id`
+        // 是当前会话的权威身份（模板子会话门已挡掉嵌套 agent），但**不**代表「用户在用」
+        // —— 权威只用于改绑身份，可见性与状态观察都不动。
+        Disposition::SessionStarted => record_identity_and_title(
+            registry,
+            event,
+            session_id,
+            native_id,
+            ReportAuthority::Authoritative,
+            cached_title_for,
+        ),
+        Disposition::Authoritative(signal) => {
+            // 排查面：**哪个事件真的到了**。hook 链路失效时症状与「来源不存在」完全一样
+            // （会话停在输出推断上），而事件名是唯一能区分二者的证据。
+            log::debug!(
+                "[live_sessions] hook {} → {signal:?} for {}",
+                event.event,
+                crate::live_sessions::log_id::short(session_id)
+            );
+            // 路由判据（tab / 单会话）与标题解析时机都由注册表决定：单会话必须先写
+            // native id 再解析标题（换会话会清旧标题），tab 路径无此约束。
+            registry.report_authoritative_signal(session_id, native_id, signal, || {
+                resolve_title(registry, event, session_id, cached_title_for)
+            })
+        }
+        // 信息事件按**信息**权威记录 native id（注册表拒绝改绑，子会话带不走父行身份）。
+        Disposition::Informational => record_identity_and_title(
+            registry,
+            event,
+            session_id,
+            native_id,
+            ReportAuthority::Informational,
+            cached_title_for,
+        ),
     }
+}
 
-    // 权威判定只此一处：`authoritative_signal` 的结果同时决定「native id 能否改绑」
-    // 与「状态怎么分派」—— 两处各判一次就是第二张「哪些事件算数」的表，漂移的症状是
-    // 「状态跳了但身份没换」。分派与 `record_native_session_id` 的 authority 都封在
-    // `Registry::report_authoritative_signal` 里，接线层不重复判。
-    let signal = authoritative_signal(event_key);
-
-    if let Some(signal) = signal {
-        // 排查面：**哪个事件真的到了**。hook 链路失效时症状与「来源不存在」完全一样
-        // （会话停在输出推断上），而事件名是唯一能区分二者的证据。
-        log::debug!(
-            "[live_sessions] hook {} → {signal:?} for {}",
-            event.event,
-            crate::live_sessions::log_id::short(session_id)
-        );
-        // 路由判据（tab / 单会话）与标题解析时机都由注册表决定：单会话必须先写
-        // native id 再解析标题（换会话会清旧标题），tab 路径无此约束。
-        return registry.report_authoritative_signal(session_id, native_id, signal, || {
-            resolve_title(registry, event, session_id, cached_title_for)
-        });
-    }
-
-    // 原生会话 id（`resume_command` 的唯一入参）：**必须在标题解析之前写**。
-    // 换会话会清掉旧标题，而 `resolve_title` 的「`Prompt` 只命名一次」闸门读的正是
-    // `has_real_title()` —— 顺序反过来，claude / codebuddy / qoder（主题唯一来源是
-    // `UserPromptSubmit.prompt`）换会话后会永久保留旧名字。
-    registry.record_native_session_id(
-        session_id,
-        &event.agent_session_id,
-        ReportAuthority::Informational,
-    );
+/// 「按权威性记录 native id → 解析标题 → 只写标题（不置可见性）」的共享编排腿。
+///
+/// 顺序是契约：改绑会清掉旧标题，必须先于 `resolve_title` 的「`Prompt` 只命名一次」
+/// 闸门（读 `has_real_title()`）—— 顺序反过来，claude / codebuddy / qoder（主题唯一
+/// 来源是 `UserPromptSubmit.prompt`）换会话后会永久保留旧名字。
+///
+/// `Informational` 永远不可能 `Rebound`（注册表拒绝信息权威改绑），故
+/// 「改绑算可见变化」的返回值对两条腿同样成立。
+fn record_identity_and_title(
+    registry: &Registry,
+    event: &HookEvent,
+    session_id: &str,
+    native_id: &str,
+    authority: ReportAuthority,
+    cached_title_for: &dyn Fn(&str, &str) -> Option<String>,
+) -> bool {
+    let outcome = registry.record_native_session_id(session_id, native_id, authority);
     let resolved = resolve_title(registry, event, session_id, cached_title_for);
     let title = borrowed_title(&resolved);
-    registry.report(session_id, title, false)
+    let retitled = registry.report(session_id, title, false);
+    outcome == NativeIdOutcome::Rebound || retitled
 }
 
 /// 把 [`resolve_title`] 的拥有所有权结果借成注册表入口需要的 `(TitleSource, &str)`。
@@ -588,6 +617,57 @@ mod tests {
         assert_eq!(entry.native_session_id.as_deref(), Some("agent-2"));
     }
 
+    /// `session_started`（pi/omp `session_start`）：`/new` 后**立即**把行改绑到新会话，
+    /// 不等下一条 turn 上报；标题回落占位（旧会话主题不得冒充新会话），版本号 bump。
+    ///
+    /// 反证：把这个事件当普通信息事件（`Informational`）处理 ⇒ `record_native_session_id`
+    /// 拒绝改绑，本用例红的正是「恢复仍指历史会话」那条现象。
+    #[test]
+    fn session_started_rebinds_the_row_immediately() {
+        let registry = registry_with_terminal("pty-1");
+        assert!(project_cached(
+            &registry,
+            &event(
+                event_keys::TURN_COMPLETED,
+                Some("pty-1"),
+                Some("旧会话的主题")
+            ),
+            &|_, _| None,
+        ));
+        let before = registry.version();
+
+        let mut started = event(EVENT_SESSION_STARTED, Some("pty-1"), None);
+        started.agent_session_id = "agent-2".into();
+        assert!(
+            project_cached(&registry, &started, &|_, _| None),
+            "改绑是可见变化，必须通知前端重拉"
+        );
+
+        let entry = &registry.snapshot()[0];
+        assert_eq!(entry.native_session_id.as_deref(), Some("agent-2"));
+        assert_eq!(entry.title, "");
+        assert_eq!(entry.title_source, TitleSource::Placeholder);
+        assert!(entry.has_user_input, "行的可见性属于行，不随换会话重置");
+        assert!(registry.version() > before);
+    }
+
+    /// `session_started` 在**首次**启动时只记录原生 id（供恢复寻址）且**不置可见性**、
+    /// 不 bump（UI 上没有可见变化）：启动一个 agent 不等于用户已经用过它。
+    #[test]
+    fn session_started_on_a_fresh_row_records_identity_without_engaging() {
+        let registry = registry_with_terminal("pty-1");
+        let before = registry.version();
+
+        let mut started = event(EVENT_SESSION_STARTED, Some("pty-1"), None);
+        started.agent_session_id = "agent-1".into();
+        assert!(!project_cached(&registry, &started, &|_, _| None));
+
+        let entry = &registry.snapshot()[0];
+        assert_eq!(entry.native_session_id.as_deref(), Some("agent-1"));
+        assert!(!entry.has_user_input, "未使用过的会话不得出现在侧栏");
+        assert_eq!(registry.version(), before);
+    }
+
     /// 已安装的旧 shim 不带 `title_source`：按既有语义解释为 CLI 自述（Native），
     /// 不得因为缺字段就把标题丢掉。
     #[test]
@@ -655,9 +735,10 @@ mod tests {
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
     }
 
-    /// 迟到的纯信息事件只允许补标题，不得改写完成态。
+    /// 迟到的非权威上报（`session_started` 的 resume 形态 / 未知信息键）只允许补标题，
+    /// 不得改写完成态：两条腿都不记状态观察，标题只随同源升级。
     #[test]
-    fn informational_event_after_completion_keeps_the_hook_verdict() {
+    fn late_non_authoritative_reports_keep_the_hook_verdict() {
         let registry = registry_with_terminal("pty-1");
         assert!(project(
             &registry,
@@ -665,12 +746,16 @@ mod tests {
         ));
         assert!(project(
             &registry,
-            &event("session_started", Some("pty-1"), Some("richer title"))
+            &event(EVENT_SESSION_STARTED, Some("pty-1"), Some("richer title"))
+        ));
+        assert!(project(
+            &registry,
+            &event("mystery_event", Some("pty-1"), Some("later title"))
         ));
 
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.state, SessionState::Ready);
-        assert_eq!(entry.title, "richer title");
+        assert_eq!(entry.title, "later title");
         assert!(!registry.apply_activity("pty-1"));
         assert_eq!(registry.snapshot()[0].state, SessionState::Ready);
     }
@@ -755,7 +840,7 @@ mod tests {
         let registry = registry_with_terminal("pty-1");
         assert!(project(
             &registry,
-            &event("session_started", Some("pty-1"), Some("标题"))
+            &event("mystery_event", Some("pty-1"), Some("标题"))
         ));
         let entry = &registry.snapshot()[0];
         assert_eq!(entry.title, "标题");
@@ -926,30 +1011,37 @@ mod tests {
         event
     }
 
-    /// `tab_event_of` 纯映射只认三个 tab 族键。
+    /// `classify` 纯映射的全表断言：每个语义键恰有一类处置，未知键兜底 `Informational`。
     #[test]
-    fn tab_event_of_maps_only_the_three_tab_keys() {
+    fn classify_maps_every_semantic_key_exactly_once() {
+        use Disposition::{Authoritative, Informational, SessionStarted, Tab};
+        assert_eq!(classify(EVENT_SESSION_VIEWED), Tab(TabEventKind::Viewed));
+        assert_eq!(classify(EVENT_SESSION_RENAMED), Tab(TabEventKind::Renamed));
+        assert_eq!(classify(EVENT_SESSION_DELETED), Tab(TabEventKind::Deleted));
+        assert_eq!(classify(EVENT_SESSION_STARTED), SessionStarted);
         assert_eq!(
-            super::tab_event_of(EVENT_SESSION_VIEWED),
-            Some(TabEventKind::Viewed)
+            classify(EVENT_TURN_STARTED),
+            Authoritative(Signal::TurnStarted)
         );
         assert_eq!(
-            super::tab_event_of(EVENT_SESSION_RENAMED),
-            Some(TabEventKind::Renamed)
+            classify(event_keys::TURN_COMPLETED),
+            Authoritative(Signal::TurnFinished)
         );
         assert_eq!(
-            super::tab_event_of(EVENT_SESSION_DELETED),
-            Some(TabEventKind::Deleted)
+            classify(event_keys::APPROVAL_REQUESTED),
+            Authoritative(Signal::ApprovalRequested)
         );
-        for other in [
-            EVENT_TURN_STARTED,
-            event_keys::TURN_COMPLETED,
-            event_keys::APPROVAL_REQUESTED,
-            event_keys::SESSION_FAILED,
-            "session_started",
-            "",
-        ] {
-            assert_eq!(super::tab_event_of(other), None, "{other:?} 不是 tab 族键");
+        assert_eq!(
+            classify(event_keys::INPUT_REQUESTED),
+            Authoritative(Signal::ApprovalRequested)
+        );
+        assert_eq!(
+            classify(event_keys::SESSION_FAILED),
+            Authoritative(Signal::Failed)
+        );
+        // 模板可独立发版：未知键只配更新标题（不置可见性、不记观察）。
+        for unknown in ["mystery_event", ""] {
+            assert_eq!(classify(unknown), Informational, "{unknown:?} 必须兜底");
         }
     }
 
@@ -1366,7 +1458,7 @@ mod tests {
         let changed = project(
             &registry,
             &tab_event(
-                "session_started",
+                "mystery_event",
                 "pty-1",
                 "tab-a",
                 Some("绕过投影的标题"),

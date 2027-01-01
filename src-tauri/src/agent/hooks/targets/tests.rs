@@ -10,6 +10,7 @@ use super::dirs::{
 use super::entries::CLAUDE_COMPAT_ENTRIES;
 use super::shape::{HookEntry, InstallShape};
 use crate::agent::chat::notify::event_keys;
+use crate::agent::hooks::ingest::event::EVENT_SESSION_STARTED;
 
 /// 进程级 env 的**互斥 + 成对还原**。
 ///
@@ -372,6 +373,15 @@ fn claude_compat_entries_cover_action_and_completion() {
     ] {
         assert!(keys.contains(&expected), "缺少语义键 {expected}: {keys:?}");
     }
+    // 换会话事件同样由 Claude 兼容面覆盖（含 Codex 的 hooks.json，与 Claude 同 schema）。
+    assert!(
+        CLAUDE_COMPAT_ENTRIES
+            .iter()
+            .any(|e| e.native_event == "SessionStart"
+                && e.event_key == EVENT_SESSION_STARTED
+                && e.matcher.is_none()),
+        "SessionStart 必须映射到 session_started 且不写 matcher（省略 = 全source）"
+    );
     // matcher 只在需要时声明：PermissionRequest 需要 `*`，Stop/StopFailure 不写该字段。
     let permission = CLAUDE_COMPAT_ENTRIES
         .iter()

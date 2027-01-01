@@ -516,6 +516,15 @@ tooltip 已经给出路（装 hooks 后可改善）。
    的返回值 —— 在 `project` 里**算一次、用两次**（身份写入 + 状态分派）。信息事件携带的 id 可能
    来自子会话（第 39 轮事故），而模板是数据，注册表不能假设数据永远对。**新接 CLI 必须先有
    子会话门，才能把它的生命周期事件放进权威白名单**。
+
+   **唯一例外：`session_started`**（pi / omp 的 `session_start` 模板事件，以及 Claude 兼容面
+   `CLAUDE_COMPAT_ENTRIES` 的 `SessionStart`：claude / codebuddy / qoder / codex hooks.json）。它不经 `authoritative_signal`，
+   而是走 identity-only 分支：`record_native_session_id(Authoritative)` + `report(engage=false)`
+   （不置 `has_user_input`、不记状态观察、不翻轮）。存在理由：`/new` 立刻换会话，若只等下一轮
+   `turn_started` 才改绑，期间侧栏与重启恢复都还指旧会话（`session_started_rebinds_the_row_immediately`
+   与 `session_started_on_a_fresh_row_records_identity_without_engaging`）。安全性依赖同一前置条件：
+   两个模板都经 `onStatus` 子会话门（`templates_gate_child_sessions_at_a_single_registration_point`）
+   且 `session_start` 携带的是 `sessionIdOf(ctx)`。
 2. **改绑是原子转移，不是字段级散写**（`registry::rebind_conversation`）：换 id、标题回落到构造态
    （空串 + `Placeholder`，`upgrade_title` 仍是唯一的**文本**写点）、`turn = 0`、清空观察、非终态
    行置 `Unverified`。`has_user_input` / `turn_count` 不动 —— 它们属于行。

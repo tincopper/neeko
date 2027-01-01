@@ -447,6 +447,8 @@ export default function (pi) {
     // 花名册必须清空 —— 否则新会话会被一次「拖住的完成」永久卡在 Running。
     if (id && id !== lastSessionId) resetRoster();
     lastSessionId = id;
+    // `/new` 立刻同步侧栏：不上报就要等用户发第一条消息，期间侧栏与恢复仍指旧会话。
+    void post("session_started", id, null, topicOf(ctx));
   });
 
   // 一轮结束（turn 完成）。`agent_settled` 是 pi 的**稳定终点**：

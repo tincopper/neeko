@@ -455,6 +455,32 @@ fn pi_template_observes_title_on_start_and_session_info_change() {
     assert_title_observation_template("pi", crate::agent::hooks::templates::PI_TEMPLATE);
 }
 
+/// `/new` 必须由 `session_start` 立刻上报 `session_started`（pi / omp 各自独立断言）：
+/// 不上报就要等用户发第一条消息，期间侧栏与重启恢复仍指向旧会话。
+///
+/// 判据落在 handler 体内并剔掉行注释：写了又注释掉不算上报。
+#[test]
+fn pi_and_omp_report_session_started_on_session_start() {
+    use crate::agent::hooks::ingest::event::EVENT_SESSION_STARTED;
+    use crate::common::testing::strip_line_comments;
+
+    for (label, template) in [
+        ("pi", crate::agent::hooks::templates::PI_TEMPLATE),
+        ("omp", crate::agent::hooks::templates::OMP_TEMPLATE),
+    ] {
+        let body = handler_body(&template_text(template), "session_start");
+        let post = format!("post(\"{EVENT_SESSION_STARTED}\"");
+        assert!(
+            strip_line_comments(&body).contains(&post),
+            "{label} 模板的 session_start 未上报 {post:?}（/new 后侧栏与恢复仍指旧会话）"
+        );
+        assert!(
+            strip_line_comments(&body).contains("topicOf(ctx)"),
+            "{label} 模板的 session_started 未携带当前主题（resume 后标题无法立即恢复）"
+        );
+    }
+}
+
 /// OMP 变体与 pi 同一条标题观察契约（各自 `include_str!`，互不代偿）。
 #[test]
 fn omp_template_observes_title_on_start_and_session_info_change() {

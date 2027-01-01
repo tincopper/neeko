@@ -11,7 +11,7 @@ use crate::live_sessions::title;
 ///
 /// 身份指 `--resume` 的目标（`native_session_id`）与它附带的标题 / 轮次坐标。
 /// 分两档而不是用 `bool`，因为调用点写出 `Authoritative` 比写 `true` 更难误解，
-/// 而「哪些事件算权威」的答案只有一处（`wiring::hooks::authoritative_signal`）。
+/// 而「哪些事件算权威」的答案只有一处（`wiring::hooks::classify`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReportAuthority {
     /// 纯信息事件（只带标题）：可以命名，但**不得**换掉这条会话的身份。

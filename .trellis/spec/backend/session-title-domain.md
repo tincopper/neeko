@@ -59,6 +59,7 @@ User（用户改名） > Native（CLI 自述 / conversation provider title）
 | CLI hook | CLI 生命周期事件 | shim → `/hook/{source}` → `wiring::hooks::project`（来源由载荷声明） |
 | 转录扫描 | 打开 History / 后台扫描 / 磁盘索引 hydrate | adapter `parse_meta` → conversation 缓存 → **标题观察回调** → `Registry::set_title_for_native`（来源随候选；`user_title` 为 `User`） |
 | CLI 会话改名 | pi `session_info_changed` | 模板发 `title_changed`（信息事件）→ `report`（不置 `has_user_input`、不改状态） |
+| CLI 换会话 | pi / omp `session_start`；claude 兼容面 `SessionStart`（含 Codex hooks.json） | 模板 / shim 发 `session_started` → identity-only 改绑 native id；标题按换会话规则回落（`User` 保留）或立即命名，不置 `has_user_input` / 不改状态 |
 | **写回 CLI**（反向） | 用户改名后、下一个回合边界 | 模板 `GET /hook/{source}/session-name` → CLI 自己的改名 API（pi / omp）。只写 `User` 来源，能力缺失即跳过。判据与能力表见 `agent-hooks-domain.md` §名字写回 |
 
 三条硬约束：

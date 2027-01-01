@@ -61,6 +61,15 @@ pub const EVENT_SESSION_DELETED: &str = "session_deleted";
 /// 后者驱动多 tab 行状态。
 pub const EVENT_TITLE_CHANGED: &str = "title_changed";
 
+/// 语义事件键：CLI 启动 / 切换了一条会话（pi / omp `session_start`）。
+///
+/// 来源是模板的 `onStatus("session_start")`（子会话门已挡掉嵌套 agent）⇒ 携带的
+/// `agent_session_id` 是**当前**会话的权威身份。用途只有一条：`new` / `/new` 之后立刻
+/// 改绑行的 `native_session_id` 并清掉旧会话主题，否则侧栏与重启恢复都还停在旧会话上。
+///
+/// 它**不**置位 `has_user_input`、也**不**产生状态观察（不等同于「用户在用」或「一轮开始」）。
+pub const EVENT_SESSION_STARTED: &str = "session_started";
+
 /// CLI hook 上报的一条状态事件（Neeko 与 shim 之间唯一的载荷契约）。
 ///
 /// 字段回答三个问题：**是谁**（`agent_session_id`）、**发生了什么**（`event` / `detail` /
@@ -75,8 +84,8 @@ pub const EVENT_TITLE_CHANGED: &str = "title_changed";
 pub struct HookEvent {
     /// agent 侧会话 id（归属 instance 的原料）。
     pub agent_session_id: String,
-    /// 语义事件键（模板侧归一）：`turn_completed` / `approval_requested` / `input_requested`
-    /// / `session_failed`。
+    /// 语义事件键（模板侧归一）：取值即本文件上方的 `EVENT_*` 常量 —— 不在此复述
+    /// 清单，两份名单必然漂移。
     ///
     /// 字符串而非枚举：模板与服务端可独立发版（枚举会让「未知事件」变成反序列化失败，
     /// 破坏 fail-open）。未知值由各消费者自行忽略。

@@ -1443,10 +1443,20 @@ pub(crate) fn is_suppressed_hook(event: &HookEvent) -> bool; // tr_ 前缀 || �
   pi 仅 user 变体带 `prompt`，OMP 载荷无 `messageType` 字段；上界 `MAX_CACHED_TOPICS` 与 `topicOf` 同口径），
   `agent_start` 的 `turn_started` 携带 `topicOf(ctx)`；新增 `session_info_changed` 监听，非子会话有 name 时发
   `title_changed`（`EVENT_TITLE_CHANGED`，信息事件，不改状态且不置 `has_user_input`）。
+  `session_start` 发 `session_started`（`EVENT_SESSION_STARTED`，带当前 `sessionIdOf(ctx)` 与 `topicOf(ctx)`）：
+  后端只做 native id 改绑 + 标题回落/命名，**不**置 `has_user_input`、**不**记状态观察 —— 让 `/new`
+  立刻同步侧栏与恢复目标，而不是等下一轮（见 `live-sessions-state.md` §13）。
+- **Claude 兼容四源（claude / codebuddy / qoder / codex hooks.json）**：`CLAUDE_COMPAT_ENTRIES`
+  新增 `SessionStart → session_started`（`matcher: None`，规范里省略即全 `source`）：shim 的通用字段链已从
+  `session_id` 取会话身份，无需新增 per-CLI 知识；codex 的 `notify` 仍只在首轮完成时改绑，
+  `SessionStart` 走已信任的 hooks.json 面时才是即时的（新条目需用户在 Codex TUI 确认一次）。
 - **测试锚点**：`hooks::tests::codex_daemon_hook_without_hint_binds_unique_live_terminal_by_cwd`、
   `codex_daemon_hook_ambiguous_without_recent_input_is_dropped`、
   `codex_daemon_hook_uses_most_recent_input_when_ambiguous`、
   `codex_daemon_hook_exact_native_match_does_not_require_cwd`、`title_changed_updates_title_without_user_input_or_state_change`、
   `pty_inherited_agent_without_hint_is_still_dropped`；
   `registry::tests::resolve_hook_session_*`、`descriptor::tests::codex_hooks_run_in_the_shared_daemon_environment`；
-  `templates::tests::pi_template_observes_title_on_start_and_session_info_change`。
+  `templates::tests::pi_template_observes_title_on_start_and_session_info_change`、
+  `templates::tests::pi_and_omp_report_session_started_on_session_start`；
+  `wiring::hooks::tests::session_started_rebinds_the_row_immediately`、
+  `wiring::hooks::tests::session_started_on_a_fresh_row_records_identity_without_engaging`。
