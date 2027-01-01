@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.22] - 2027-01-01
+
+### 🚀 Features
+
+- **live-sessions**: Observe conversation titles and bind daemon hooks
+- **agent-hooks**: Report session titles from pi and omp
+- **hooks**: Report session_started to rebind live session immediately
+
+### 🐛 Bug Fixes
+
+- **live-sessions**: Rank running sessions first in the sidebar
+- **live-sessions**: Inherit the source row's updated_at when adopting
+- **watcher**: Resync the file tree when notify reports Rescan
+- **files**: Converge file tree refreshes on re-focus and re-entry
+- **ci**: Drop removed theme feature and gate unix test import
+
+### 🚜 Refactor
+
+- **repo**: Split oversized modules and enforce 500-line budget
+
+### 📚 Documentation
+
+- **spec**: Sync title observation and hook attribution contracts
+
+### 🧪 Testing
+
+- **rust**: Replace wall-clock waits with deterministic sync
+- **rust**: Finish wall-clock wait removal and empty the ratchet baseline
+- **frontend**: Run pure-logic tests in the node environment
+- **frontend**: Merge split component and hook test files
+
+### ⚙️ Miscellaneous Tasks
+
+- **task**: Archive 12-28-live-session-title-observation-callback and record journal
+- **ci**: Drop the Rust coverage gate from CI
+- **task**: Archive 12-30-file-size-governance and record journal
+
 ## [1.0.21] - 2026-12-27
 
 ### 🐛 Bug Fixes
@@ -17,6 +54,10 @@ All notable changes to this project will be documented in this file.
 
 - **symbol-nav**: Await the language pack instead of sampling it
 - **work-items**: Pin the provider feed contract in one place
+
+### ⚙️ Miscellaneous Tasks
+
+- Release v1.0.21
 
 ## [1.0.20] - 2026-12-26
 
